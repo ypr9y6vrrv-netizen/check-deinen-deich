@@ -26,13 +26,13 @@ export function buildTerrain(tx, ty, s, N, edges) {
   const mPerLocal = 1 / s;
   const mx0 = tx * TILE_M, my0 = ty * TILE_M;
   const grid = new SegGrid(size, 24);
-  const full = cs * 0.75, fade = cs * 1.75;
+  const full = Math.min(cs * 0.75, 6), fade = Math.min(cs * 1.75, 14);
   for (const e of edges) {
     if (e.brunnel === 'tunnel') continue;
     const hw = e.prof.width / 2;
     for (let i = 0; i < e.x.length - 1; i++) {
       // Brücken nur an den Enden (dicht über Grund) anpassen
-      if (e.brunnel === 'bridge' && (e.h[i] - e.hT[i] > 2.0 || e.h[i + 1] - e.hT[i + 1] > 2.0)) continue;
+      if ((e.h[i] - e.hT[i] > (e.brunnel === 'bridge' ? 2.0 : 3.5) || e.h[i + 1] - e.hT[i + 1] > (e.brunnel === 'bridge' ? 2.0 : 3.5))) continue; // hochgelegte Rampen: Stützwand statt Erddamm
       grid.add({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i], hb: e.h[i + 1], hw, rank: e.prof.rank }, hw + fade);
     }
   }
@@ -53,7 +53,9 @@ export function buildTerrain(tx, ty, s, N, edges) {
           const lim0 = sg.hw + full, lim1 = sg.hw + fade;
           if (d > lim1) continue;
           const w = d <= lim0 ? 1 : 1 - (d - lim0) / (lim1 - lim0);
-          if (w > bestW + 1e-3 || (Math.abs(w - bestW) <= 1e-3 && d < bestD)) { bestW = w; bestD = d; bestH = sg.ha + (sg.hb - sg.ha) * t - 0.3; }
+          const hh = sg.ha + (sg.hb - sg.ha) * t - 0.3;
+          // bei Überlagerung (Kreuzung auf zwei Ebenen) gewinnt die tiefere Straße – kein Erddamm über der unteren Fahrbahn
+          if (bestW === 0 || w > bestW + 0.25 || (w > bestW - 0.25 && hh < bestH - 1.5) || (Math.abs(w - bestW) <= 0.25 && Math.abs(hh - bestH) <= 1.5 && d < bestD)) { bestW = w; bestD = d; bestH = hh; }
         }
         if (bestW > 0) h = h + (bestH - h) * bestW;
       }

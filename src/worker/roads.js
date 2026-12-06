@@ -267,7 +267,7 @@ const COL_RAIL_DARK = [0.46, 0.48, 0.5];
 const COL_POST = [0.3, 0.31, 0.32];
 const COL_KERB = [0.72, 0.71, 0.68];
 const COL_WALK = [0.56, 0.55, 0.53];
-const COL_SHOULDER = [0.36, 0.38, 0.3];
+const COL_SHOULDER = [0.3, 0.36, 0.24];
 const COL_ZEBRA = [0.92, 0.92, 0.9];
 const COL_TUNNEL_WALL = [0.78, 0.77, 0.72];
 const COL_TUNNEL_CEIL = [0.30, 0.30, 0.31];
@@ -316,8 +316,15 @@ export function buildRoadMeshes(edges, lht, urbanFactor, terrainFn, rnd) {
           const xi0 = e.x[i] + rx[i] * ii, zi0 = e.z[i] + rz[i] * ii, xi1 = e.x[j] + rx[j] * ij, zi1 = e.z[j] + rz[j] * ij;
           const xo0 = e.x[i] + rx[i] * oi, zo0 = e.z[i] + rz[i] * oi, xo1 = e.x[j] + rx[j] * oj, zo1 = e.z[j] + rz[j] * oj;
           const ti = terrainFn(xo0, zo0), tj = terrainFn(xo1, zo1);
+          const di = yi - ti, dj = yj - tj;
+          if (di < 0.25 && dj < 0.25) continue;
+          if (di > 2.2 || dj > 2.2) {
+            // hoch über dem Gelände (Rampe/Überführung): senkrechte Stützwand statt schräger Fläche
+            const ci = terrainFn(xi0, zi0), cj = terrainFn(xi1, zi1);
+            struct.wall(xi0, zi0, xi1, zi1, Math.min(ci, yi) - 1, yi - 0.02, Math.min(cj, yj) - 1, yj - 0.02, COL_CONCRETE, 0, 0, 0, side < 0);
+            continue;
+          }
           const bi = Math.min(yi - 0.05, ti - 0.3), bj = Math.min(yj - 0.05, tj - 0.3);
-          if (yi - ti < 0.25 && yj - tj < 0.25) continue;
           const A = struct.v(xi0, yi - 0.01, zi0, 0, 1, 0, 0, 0, ...COL_SHOULDER), B = struct.v(xi1, yj - 0.01, zi1, 0, 1, 0, 0, 0, ...COL_SHOULDER);
           const C = struct.v(xo1, bj, zo1, 0, 1, 0, 0, 0, ...COL_SHOULDER), D = struct.v(xo0, bi, zo0, 0, 1, 0, 0, 0, ...COL_SHOULDER);
           struct.i.push(A, B, C, A, C, D, A, C, B, A, D, C);

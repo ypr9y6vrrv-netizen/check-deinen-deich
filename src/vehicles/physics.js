@@ -90,9 +90,9 @@ export class Vehicle {
     let throttle = inp.throttle, brake = inp.brake;
     // Lenkung: geschwindigkeitsabhängige Begrenzung (Haftgrenze)
     const uAbs = Math.abs(this.u);
-    const dLim = Math.min(this.maxSteer, (this.mu * G * this.L) / Math.max(1, uAbs * uAbs) + ALPHA_PEAK * 1.05);
+    const dLim = Math.min(this.maxSteer, (this.mu * G * this.L) / Math.max(1, uAbs * uAbs) + ALPHA_PEAK * 1.6);
     const target = clamp(inp.steer, -1, 1);
-    const rate = (Math.abs(target) < Math.abs(this.steer) || Math.sign(target) !== Math.sign(this.steer)) ? 5.5 : (inp.analog ? 12 : 2.6);
+    const rate = (Math.abs(target) < Math.abs(this.steer) || Math.sign(target) !== Math.sign(this.steer)) ? 5.5 : (inp.analog ? 12 : 4.5);
     this.steer += clamp(target - this.steer, -rate * dt, rate * dt);
     this.delta = -this.steer * dLim; // rechts lenken = negativ (mathematischer Drehsinn)
 
@@ -175,12 +175,13 @@ export class Vehicle {
     if (clutch === 0.5) Fdrive = Te * Math.sign(ratio) * Math.abs(ratio) * eta / this.r; // schleifende Kupplung überträgt Motormoment
 
     // --- Untergrund
-    const gnd = world ? world.groundAt(this.x, this.z, this.y, this._gnd || (this._gnd = {})) : { h: 0, known: true, edge: null };
+    const gnd = world ? world.groundAt(this.x, this.z, this.y, this._gnd || (this._gnd = {}), this.onRoad) : { h: 0, known: true, edge: null };
     const onRoad = gnd.edge;
     this.onRoad = onRoad;
     let muS = this.mu;
-    if (!onRoad) { muS *= this.isTruck ? 0.7 : 0.62; this.surface = 'grass'; }
-    else if (onRoad.slot === 5) { muS *= 0.75; this.surface = 'gravel'; } else this.surface = 'road';
+    if (!onRoad && (this._offT = (this._offT || 0) + dt) > 0.4) { muS *= this.isTruck ? 0.7 : 0.75; this.surface = 'grass'; }
+    else if (!onRoad) this.surface = 'road';
+    else if ((this._offT = 0, onRoad.slot === 5)) { muS *= 0.75; this.surface = 'gravel'; } else this.surface = 'road';
     // Steigung entlang der Fahrtrichtung
     let slope = 0;
     if (world && gnd.known) {
@@ -268,10 +269,10 @@ export class Vehicle {
       const rMax = muS * G / Math.max(uAbs, 1);
       const rT = clamp(rKin, -rMax, rMax);
       const err = this.yawRate - rT;
-      if (Math.abs(err) > 0.12 || Math.abs(this.v) > 0.12 * uAbs + 0.8) {
-        Mz -= err * this.Iz * 6;
-        Fy -= this.v * this.m * 1.2;
-        if (Fx > 0) Fx *= 0.6;
+      if (Math.abs(err) > 0.3 || Math.abs(this.v) > 0.2 * uAbs + 1.2) {
+        Mz -= err * this.Iz * 2.5;
+        Fy -= this.v * this.m * 0.4;
+        if (Fx > 0) Fx *= 0.8;
         this.escActive = true;
       }
     }

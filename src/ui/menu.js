@@ -1,3 +1,6 @@
+import maplibregl from 'maplibre-gl';
+import mlCss from 'maplibre-gl/dist/maplibre-gl.css';
+{ const st = document.createElement('style'); st.textContent = mlCss; document.head.appendChild(st); }
 // Menüs: Fahrzeugwahl mit technischen Daten, Ort (Suche/Karte/Vorschläge), Zeit & Verkehr, Einstellungen, Steuerung
 import { CARS, torqueAt } from '../vehicles/specs.js';
 import { PRESETS } from './places.js';
@@ -29,6 +32,8 @@ export class Menu {
       b.onclick = () => this.show(id);
       this.tabBtns[id] = b;
     }
+    const mapBtn = el('button', 'drive map-start', head, '🗺 Startort auf Karte wählen');
+    mapBtn.onclick = () => this.openMap();
     this.driveBtn = el('button', 'drive', head, 'Losfahren ▶');
     this.driveBtn.onclick = () => this.app.closeMenu();
     this.body = el('div', 'menu-body', root);
@@ -268,9 +273,9 @@ export class Menu {
     this.mapModal.style.display = '';
     const pos = this.app.position();
     try {
-      if (!window.maplibregl) await loadMapLibre();
+      this.mapGo.textContent = this.app.started ? 'Hierhin teleportieren' : 'Hier losfahren ▶';
       if (!this.map) {
-        const ml = window.maplibregl;
+        const ml = maplibregl;
         this.map = new ml.Map({ container: this.mapEl, style: 'https://tiles.openfreemap.org/styles/liberty', center: pos ? [pos.lon, pos.lat] : [9.9, 53.55], zoom: pos ? 12 : 4, attributionControl: { compact: true } });
         this.map.addControl(new ml.NavigationControl(), 'top-right');
         this.carMarker = new ml.Marker({ color: '#ff3b30' });
@@ -287,7 +292,7 @@ export class Menu {
       }
       if (pos) this.carMarker.setLngLat([pos.lon, pos.lat]).addTo(this.map);
     } catch (e) {
-      this.mapEl.innerHTML = '<div class="map-err">Die Karte konnte nicht geladen werden (keine Internetverbindung zu unpkg.com / openfreemap.org?).<br>Bitte die Ortssuche oder Koordinaten im Menü verwenden.</div>';
+      this.mapEl.innerHTML = '<div class="map-err">Die Karte konnte nicht geladen werden (keine Internetverbindung zu openfreemap.org?).<br>Bitte die Ortssuche oder Koordinaten im Menü verwenden.</div>';
     }
   }
 
@@ -427,15 +432,3 @@ export class Menu {
   }
 }
 
-let mlPromise = null;
-function loadMapLibre() {
-  if (mlPromise) return mlPromise;
-  mlPromise = new Promise((resolve, reject) => {
-    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css';
-    document.head.appendChild(css);
-    const s = document.createElement('script'); s.src = 'https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js';
-    s.onload = () => resolve(); s.onerror = () => { mlPromise = null; reject(new Error('MapLibre nicht ladbar')); };
-    document.head.appendChild(s);
-  });
-  return mlPromise;
-}

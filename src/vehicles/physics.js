@@ -300,23 +300,20 @@ export class Vehicle {
     this.wheelRot += this.u / this.r * dt * (spinR ? 1 + this.spin * 3 : 1);
     this.lastThrottle = throttle;
 
-    // --- Vertikal
-    const g2 = world ? world.groundAt(this.x, this.z, this.y, this._gnd) : { h: 0, known: true };
+    // --- Vertikal (robust: Fahrbahn folgen, nur an echten Kanten abheben)
+    const g2 = world ? world.groundAt(this.x, this.z, this.y, this._gnd, this.onRoad) : { h: 0, known: true };
     if (g2.known) {
       const h = g2.h;
-      if (this.y > h + 0.3 || (this.airborne && this.y > h)) {
+      if (this.airborne) {
         this.vy -= G * dt; this.y += this.vy * dt;
         if (this.y <= h) { if (this.vy < -4) this.events.push({ type: 'land', v: -this.vy }); this.y = h; this.vy = 0; this.airborne = false; }
-        else this.airborne = true;
+      } else if (h < this.y - 0.6) {
+        // Kante (Brückenende, Mauer, Abhang): frei fallen
+        this.airborne = true; this.vy = Math.min(0, this.vy); this.vy -= G * dt; this.y += this.vy * dt;
       } else {
-        // Bodenkontakt: vertikale Geschwindigkeit der Fahrbahn mitführen (für Sprünge über Kuppen)
-        const vyG = clamp((h - this.y) / dt, -12, 12);
-        this.vy += (vyG - this.vy) * Math.min(1, dt * 12);
-        if (uAbs < 20) this.vy = Math.min(this.vy, 0.5);
+        const vyG = clamp((h - this.y) / dt, -15, 15);
+        this.vy += (vyG - this.vy) * Math.min(1, dt * 8);
         this.y = h;
-        this.airborne = false;
-        // Kuppe: Fahrzeug hebt ab, wenn der Boden schneller fällt als die Schwerkraft zieht
-        if (this.vy > 2.5) { this.y = h + 0.001; }
       }
     }
     // Dynamisches Nicken/Wanken (Optik)

@@ -70,6 +70,18 @@ function box(w, h, d, x, y, z, color, rx = 0) {
   g.translate(x, y, z);
   return paint(g, color);
 }
+function rb(w, h, d, x, y, z, color, rot = {}) {
+  const g = new THREE.BoxGeometry(w, h, d);
+  if (rot.rx) g.rotateX(rot.rx);
+  if (rot.rz) g.rotateZ(rot.rz);
+  if (rot.ry) g.rotateY(rot.ry);
+  g.translate(x, y, z);
+  return paint(g, color);
+}
+function cyl(r, len, x, y, z) {
+  const g = new THREE.CylinderGeometry(r, r, len, 14, 1, true); g.rotateX(Math.PI / 2); g.translate(x, y, z);
+  return paint(g, '#ccc');
+}
 function paint(g, color) {
   const c = new THREE.Color(color);
   const n = g.attributes.position.count;
@@ -98,6 +110,10 @@ function wheelGeos(r, width, rimColor = '#b9bcc2', spokes = 5) {
   }
   const hub = new THREE.CylinderGeometry(r * 0.16, r * 0.16, 0.06, 12); hub.rotateZ(Math.PI / 2); hub.translate(width * 0.5, 0, 0);
   parts.push(paint(hub, rimColor));
+  const brake = new THREE.CylinderGeometry(r * 0.6, r * 0.6, 0.03, 24); brake.rotateZ(Math.PI / 2); brake.translate(width * 0.3, 0, 0);
+  parts.push(paint(brake, '#5a5c60'));
+  const lip = new THREE.TorusGeometry(r * 0.69, 0.012, 4, 32); lip.rotateY(Math.PI / 2); lip.translate(width * 0.5, 0, 0);
+  parts.push(paint(lip, rimColor));
   const caliper = new THREE.BoxGeometry(0.06, r * 0.45, r * 0.35); caliper.translate(width * 0.36, r * 0.32, 0);
   return { wheel: mergeGeos(parts), caliper: paint(caliper, '#c21d1d') };
 }
@@ -189,23 +205,93 @@ export function buildCar(spec, envMap) {
     arch.position.set(s * (hw - 0.2), r, z);
     group.add(arch);
   }
-  // Scheinwerfer + Rückleuchten
+  // Scheinwerfer, Rückleuchten und modelltypische Details
   const head = lightMat('#ffffff', 2.5), tail = lightMat('#ff1010', 1.2);
-  const hl = new THREE.Mesh(mergeGeos([box(0.42, 0.06, 0.14, hw * 0.62, top(0.06) - 0.08, zF + 0.22, '#fff'), box(0.42, 0.06, 0.14, -hw * 0.62, top(0.06) - 0.08, zF + 0.22, '#fff')]), head);
-  group.add(hl);
-  const tl = new THREE.Mesh(mergeGeos([box(W * 0.86, 0.05, 0.06, 0, top(0.985) - 0.06, zR - 0.02, '#f00')]), tail);
-  group.add(tl);
-  // Stilelemente
+  const H_ = [], T_ = [], D_ = [], C_ = [];
+  const yF = top(0.05) - 0.07, yT = top(0.985) - 0.06, zFl = zF + 0.2, zRl = zR - 0.03;
+  const both = (fn) => { fn(1); fn(-1); };
+  const id = spec.id;
+  if (id === 'chiron-ss' || id === 'tourbillon') {
+    // Vier LED-Linsen je Seite, Hufeisen, durchgehendes Leuchtband hinten (Chiron) / Rundlichter (Tourbillon)
+    both(sd => { for (let k = 0; k < 4; k++) H_.push(rb(0.07, 0.05, 0.08, sd * (hw * 0.5 + k * 0.085), yF - k * 0.012, zFl + k * 0.035, '#fff')); });
+    if (id === 'chiron-ss') T_.push(rb(W * 0.9, 0.04, 0.05, 0, yT, zRl, '#f00'));
+    else both(sd => T_.push(rb(0.5, 0.05, 0.05, sd * hw * 0.5, yT, zRl, '#f00', { rz: sd * 0.12 })));
+    D_.push(rb(0.03, 0.12, L * 0.45, 0, roofH + 0.04, zAt(0.5), spec.look.color)); // Mittelfinne
+    both(sd => D_.push(rb(0.04, 0.24, 0.34, sd * hw * 0.92, H * 0.48, zAt(0.58), '#050505'))); // seitl. Lufteinlass
+    D_.push(rb(W * 0.7, 0.16, 0.06, 0, H * 0.22, zR - 0.04, '#0a0a0a')); // Diffusor
+    for (let k = -3; k <= 3; k++) D_.push(rb(0.02, 0.2, 0.4, k * 0.2, clear + 0.12, zR - 0.22, '#151515'));
+  } else if (id === 'veyron-ss') {
+    both(sd => { for (let k = 0; k < 2; k++) H_.push(rb(0.13, 0.11, 0.08, sd * (hw * 0.55 + k * 0.16), yF, zFl + k * 0.05, '#fff')); });
+    both(sd => T_.push(rb(0.42, 0.05, 0.05, sd * hw * 0.55, yT, zRl, '#f00')));
+    both(sd => D_.push(rb(0.18, 0.18, 0.7, sd * 0.24, roofH + 0.06, zAt(0.56), '#0a0a0a'))); // Dach-Hutzen
+  } else if (id === 'jesko-absolut') {
+    both(sd => H_.push(rb(0.4, 0.05, 0.1, sd * hw * 0.6, yF, zFl, '#fff', { ry: sd * 0.25 })));
+    both(sd => { T_.push(rb(0.14, 0.14, 0.04, sd * hw * 0.62, yT - 0.05, zRl, '#f00')); T_.push(rb(0.1, 0.1, 0.04, sd * hw * 0.38, yT - 0.05, zRl, '#f00')); });
+    both(sd => { D_.push(rb(0.24, 0.02, 0.14, sd * hw * 0.85, H * 0.3, zF + 0.3, '#111', { rz: sd * 0.25 })); D_.push(rb(0.05, 0.3, 0.5, sd * hw * 0.94, H * 0.45, zAt(0.6), '#050505')); });
+    D_.push(rb(0.3, 0.12, 0.9, 0, roofH + 0.06, zAt(0.62), '#111')); // Dach-Lufthutze
+  } else if (id === 'nevera') {
+    both(sd => H_.push(rb(0.46, 0.025, 0.12, sd * hw * 0.6, yF + 0.02, zFl, '#fff', { ry: sd * 0.15 })));
+    T_.push(rb(W * 0.92, 0.03, 0.05, 0, yT, zRl, '#f00'));
+    both(sd => D_.push(rb(0.05, 0.22, 0.6, sd * hw * 0.95, H * 0.42, zAt(0.6), '#050505')));
+  } else if (id === 'venom-f5' || id === 'tuatara') {
+    both(sd => H_.push(rb(0.34, 0.04, 0.16, sd * hw * 0.62, yF, zFl, '#fff', { ry: sd * 0.4 })));
+    both(sd => T_.push(rb(0.5, 0.04, 0.05, sd * hw * 0.5, yT, zRl, '#f00', { rz: sd * -0.08 })));
+    if (id === 'tuatara') both(sd => D_.push(rb(0.04, 0.3, 1.1, sd * hw * 0.55, H * st.deck + 0.1, zAt(0.88), spec.look.color)));
+    else D_.push(rb(0.28, 0.1, 0.8, 0, roofH + 0.05, zAt(0.6), '#111'));
+    both(sd => D_.push(rb(0.05, 0.28, 0.55, sd * hw * 0.94, H * 0.46, zAt(0.6), '#050505')));
+  } else if (id === 'valkyrie') {
+    both(sd => H_.push(rb(0.16, 0.05, 0.1, sd * hw * 0.78, yF + 0.05, zFl + 0.1, '#fff')));
+    T_.push(rb(0.04, 0.1, 0.04, 0, roofH * 0.8, zRl - 0.3, '#f00'));
+    both(sd => T_.push(rb(0.03, 0.12, 0.04, sd * hw * 0.6, yT, zRl, '#f00')));
+    both(sd => D_.push(rb(0.4, 0.4, 1.2, sd * hw * 0.68, H * 0.3, zF + 0.75, '#050505'))); // Venturi-Tunnel vorne
+  } else if (id === 'amg-one') {
+    both(sd => H_.push(rb(0.3, 0.05, 0.1, sd * hw * 0.62, yF, zFl, '#fff', { ry: sd * 0.2 })));
+    both(sd => T_.push(rb(0.36, 0.05, 0.05, sd * hw * 0.6, yT, zRl, '#f00')));
+    D_.push(rb(0.4, 0.1, 0.4, 0, H * 0.32, zF + 0.1, '#050505')); // Kühlergrill
+  } else if (id === 'p1') {
+    both(sd => H_.push(rb(0.36, 0.06, 0.12, sd * hw * 0.62, yF, zFl, '#fff', { ry: sd * 0.35, rz: sd * 0.15 })));
+    T_.push(rb(W * 0.84, 0.035, 0.05, 0, yT + 0.03, zRl, '#f00', { rx: 0.2 }));
+    both(sd => D_.push(rb(0.06, 0.3, 0.6, sd * hw * 0.93, H * 0.48, zAt(0.58), '#050505')));
+    both(sd => D_.push(rb(0.04, 0.05, 1.2, sd * hw * 0.5, top(0.3) + 0.02, zAt(0.2), '#050505')));
+  } else if (id === 'laferrari') {
+    both(sd => H_.push(rb(0.4, 0.05, 0.14, sd * hw * 0.65, yF + 0.03, zFl + 0.1, '#fff', { ry: sd * 0.5 })));
+    both(sd => { T_.push(rb(0.14, 0.1, 0.04, sd * hw * 0.7, yT, zRl, '#f00')); T_.push(rb(0.1, 0.08, 0.04, sd * hw * 0.48, yT, zRl, '#f00')); });
+    D_.push(rb(W * 0.5, 0.03, 0.16, 0, H * 0.38, zF + 0.12, '#111')); // Nasenflügel
+    both(sd => D_.push(rb(0.06, 0.3, 0.7, sd * hw * 0.92, H * 0.44, zAt(0.55), '#050505')));
+  } else if (id === '918') {
+    both(sd => { for (let k = 0; k < 4; k++) H_.push(rb(0.06, 0.06, 0.06, sd * (hw * 0.62 + (k % 2) * 0.09), yF + Math.floor(k / 2) * 0.08, zFl + 0.05, '#fff')); });
+    T_.push(rb(W * 0.86, 0.03, 0.05, 0, yT, zRl, '#f00'));
+  } else if (id === 'huayra-bc') {
+    both(sd => { for (let k = 0; k < 3; k++) H_.push(rb(0.08, 0.08, 0.06, sd * (hw * 0.6 + k * 0.1), yF + (k === 1 ? 0.04 : 0), zFl + k * 0.03, '#fff')); });
+    both(sd => { for (let k = 0; k < 2; k++) T_.push(rb(0.1, 0.1, 0.04, sd * (hw * 0.55 + k * 0.14), yT, zRl, '#f00')); });
+    for (let k = 0; k < 4; k++) { const ang = k * Math.PI / 2 + Math.PI / 4; C_.push(cyl(0.05, 0.14, 0.08 * Math.cos(ang), H * 0.42 + 0.08 * Math.sin(ang), zR - 0.04)); }
+  } else if (id === 'revuelto') {
+    both(sd => { H_.push(rb(0.32, 0.03, 0.1, sd * hw * 0.6, yF, zFl, '#fff', { ry: sd * 0.35 })); H_.push(rb(0.03, 0.12, 0.1, sd * hw * 0.6, yF - 0.05, zFl + 0.05, '#fff')); });
+    both(sd => { T_.push(rb(0.3, 0.03, 0.04, sd * hw * 0.6, yT, zRl, '#f00')); T_.push(rb(0.03, 0.12, 0.04, sd * hw * 0.6, yT - 0.05, zRl, '#f00')); });
+    D_.push(rb(0.26, 0.12, 0.06, 0, H * 0.45, zR - 0.02, '#0a0a0a'));
+    both(sd => D_.push(rb(0.05, 0.3, 0.7, sd * hw * 0.93, H * 0.46, zAt(0.6), '#050505')));
+  } else {
+    both(sd => H_.push(rb(0.42, 0.06, 0.14, sd * hw * 0.62, yF, zFl, '#fff')));
+    T_.push(rb(W * 0.86, 0.05, 0.06, 0, yT, zRl, '#f00'));
+  }
+  // Außenspiegel, Türfuge, Kennzeichenfläche
+  both(sd => { D_.push(rb(0.18, 0.08, 0.12, sd * (hw * st.cabW + 0.12), H * st.cowl + 0.04, zAt(st.ws + 0.03), spec.look.color)); D_.push(rb(0.04, 0.02, 0.06, sd * (hw * st.cabW + 0.03), H * st.cowl + 0.02, zAt(st.ws + 0.03), '#111')); });
+  D_.push(rb(0.52, 0.11, 0.01, 0, H * 0.3, zR + 0.005, '#e8e8e8'));
+  group.add(new THREE.Mesh(mergeGeos(H_), head));
+  group.add(new THREE.Mesh(mergeGeos(T_), tail));
+  const detailMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, metalness: 0.4, roughness: 0.35, clearcoat: 0.8 });
+  group.add(new THREE.Mesh(mergeGeos(D_), detailMat));
+  if (C_.length) group.add(new THREE.Mesh(mergeGeos(C_), M.chrome));
+  // Bugatti-Hufeisen und C-Linie
   const extras = [];
   if (spec.look.style === 'bugatti' || spec.look.style === 'veyron') {
-    // Hufeisen-Kühlergrill + C-Linie
     const grille = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.035, 8, 20, Math.PI * 1.6), M.chrome);
     grille.rotation.z = Math.PI * 0.7; grille.position.set(0, H * 0.27, zF + 0.05);
     group.add(grille);
-    for (const s of [1, -1]) {
-      const cl = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.03, 6, 24, Math.PI * 1.15), new THREE.MeshPhysicalMaterial({ color: spec.look.accent, metalness: 0.9, roughness: 0.2 }));
+    if (id !== 'veyron-ss') for (const s of [1, -1]) {
+      const cl = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.025, 6, 24, Math.PI * 1.0), new THREE.MeshPhysicalMaterial({ color: spec.look.accent, metalness: 0.9, roughness: 0.2 }));
       cl.rotation.y = Math.PI / 2; cl.rotation.z = Math.PI * 0.42;
-      cl.position.set(s * hw * st.waist * 1.0, H * 0.5, -a + wb * 0.42);
+      cl.position.set(s * hw * st.waist * 0.99, H * 0.4, -a + wb * 0.42);
       group.add(cl);
     }
   }
@@ -216,7 +302,7 @@ export function buildCar(spec, envMap) {
   if (spec.look.style === 'porsche') {
     for (const s of [1, -1]) extras.push(box(0.1, 0.06, 0.1, s * 0.22, H * st.deck + 0.03, zAt(0.7), '#333'));
   }
-  if (spec.look.wing === 'fins' || spec.look.style === 'lmp') {
+  if (spec.look.style === 'lmp') {
     extras.push(box(0.03, 0.32, 1.3, hw * 0.6, H * st.deck + 0.12, zAt(0.86), spec.look.color));
     extras.push(box(0.03, 0.32, 1.3, -hw * 0.6, H * st.deck + 0.12, zAt(0.86), spec.look.color));
   }

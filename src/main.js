@@ -16,17 +16,17 @@ import { tzOffsetHours, isLeftHandTraffic, RAD } from './shared/geo.js';
 import { laneOffset } from './shared/roadclasses.js';
 
 const QUALITY = {
-  low: { terrainN: 32, texSize: 512, maxTrees: 500, shadowMap: 1024, shadowBox: 70 },
-  medium: { terrainN: 48, texSize: 1024, maxTrees: 1400, shadowMap: 2048, shadowBox: 90 },
-  high: { terrainN: 64, texSize: 1024, maxTrees: 2600, shadowMap: 2048, shadowBox: 110 },
-  ultra: { terrainN: 64, texSize: 2048, maxTrees: 4000, shadowMap: 4096, shadowBox: 140 },
+  low: { terrainN: 48, texSize: 512, maxTrees: 500, shadowMap: 1024, shadowBox: 70 },
+  medium: { terrainN: 80, texSize: 1024, maxTrees: 1400, shadowMap: 2048, shadowBox: 90 },
+  high: { terrainN: 112, texSize: 1024, maxTrees: 2600, shadowMap: 2048, shadowBox: 110 },
+  ultra: { terrainN: 128, texSize: 2048, maxTrees: 4000, shadowMap: 4096, shadowBox: 140 },
 };
 const DEFAULTS = {
   quality: 'medium', radius: 2, renderScale: 1, fov: 62, shadows: true, trees: true, hud: true, units: 'kmh',
   gearbox: 'auto', tc: true, esc: true, rails: true, collide: true, volume: 0.7,
 };
 const STORE = 'weltfahrt.einstellungen.v1';
-const PHYS_DT = 1 / 240;
+const PHYS_DT = 1 / 120;
 const MASS = { limousine: 1550, kompakt: 1250, kombi: 1650, suv: 2100, transporter: 2800, sattelzug: 32000, bus: 15000 };
 const pad2 = (n) => String(n).padStart(2, '0');
 
@@ -42,7 +42,7 @@ class App {
     r.shadowMap.type = THREE.PCFShadowMap;
     document.getElementById('view').appendChild(r.domElement);
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(this.settings.fov, innerWidth / innerHeight, 0.25, 12000);
+    this.camera = new THREE.PerspectiveCamera(this.settings.fov, innerWidth / innerHeight, 0.5, 12000);
     this.scene.add(this.camera);
     // Welt
     const q = QUALITY[this.settings.quality];
@@ -143,7 +143,7 @@ class App {
     I.on('camera', () => { const m = this.rig.next(); this.toast('Kamera: ' + m.name); });
     for (let i = 1; i <= 5; i++) I.on('cam' + i, () => { const m = this.rig.set(i - 1); this.toast('Kamera: ' + m.name); });
     I.on('traffic', () => { this.setTraffic({ enabled: !this.traffic.enabled }); });
-    I.on('map', () => { if (!this.started) return; this.paused = true; this.input.enabled = false; this.audio.suspend(); this.menu.openMap(); });
+    I.on('map', () => { if (!this.started) { this.menu.openMap(); return; } this.paused = true; this.input.enabled = false; this.audio.suspend(); this.menu.openMap(); });
     I.on('lights', () => { this.lightsMode = this.lightsMode === 'auto' ? 'on' : this.lightsMode === 'on' ? 'off' : 'auto'; this.toast('Licht: ' + { auto: 'Automatik', on: 'an', off: 'aus' }[this.lightsMode]); });
     I.on('reset', () => this.resetToRoad());
     I.on('fullscreen', () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); });
@@ -444,14 +444,14 @@ class App {
       this.acc += dt;
       let n = 0;
       const shiftUp = inp.shiftUp, shiftDown = inp.shiftDown;
-      while (this.acc >= PHYS_DT && n < 40) {
+      while (this.acc >= PHYS_DT && n < 12) {
         car.step(PHYS_DT, inp, W, opts);
         inp.shiftUp = false; inp.shiftDown = false;
         for (const ev of car.events) { this.audio.event(ev); if (ev.type === 'crash') this.rig.shake = Math.max(this.rig.shake, ev.v * 0.02); }
         this.acc -= PHYS_DT; n++;
       }
       void shiftUp; void shiftDown;
-      if (this.acc > PHYS_DT * 40) this.acc = 0;
+      if (this.acc > PHYS_DT * 12) this.acc = 0;
       // Absturz ins Bodenlose verhindern
       if (car.y < -500 || !isFinite(car.x)) this.resetToRoad();
       this._updateCache(false);

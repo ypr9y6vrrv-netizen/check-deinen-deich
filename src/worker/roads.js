@@ -242,6 +242,8 @@ const COL_CONCRETE_DARK = [0.45, 0.44, 0.42];
 const COL_RAIL = [0.66, 0.68, 0.7];
 const COL_RAIL_DARK = [0.46, 0.48, 0.5];
 const COL_POST = [0.3, 0.31, 0.32];
+const COL_KERB = [0.72, 0.71, 0.68];
+const COL_WALK = [0.56, 0.55, 0.53];
 const COL_TUNNEL_WALL = [0.78, 0.77, 0.72];
 const COL_TUNNEL_CEIL = [0.30, 0.30, 0.31];
 
@@ -276,6 +278,33 @@ export function buildRoadMeshes(edges, lht, urbanFactor, terrainFn, rnd) {
       prevL = L; prevR = R;
     }
     e.lift = lift;
+
+    // Gehwege mit Bordstein in Städten (nicht an den Kreuzungsenden)
+    if (!e.brunnel && urbanFactor > 0.3 && pr.rank >= 4 && pr.rank <= 8) {
+      const sw = pr.rank <= 5 ? 2.8 : 2.2, kh = 0.14;
+      const cl = [];
+      let c = 0; cl.push(0);
+      for (let i = 1; i < n; i++) { c += Math.hypot(e.x[i] - e.x[i - 1], e.z[i] - e.z[i - 1]); cl.push(c); }
+      const cut = hw + sw + 1.5;
+      if (c > cut * 2 + 2) {
+        for (const side of [-1, 1]) {
+          for (let i = 0; i < n - 1; i++) {
+            const j = i + 1;
+            if (cl[j] < cut || cl[i] > c - cut) continue;
+            const yi = e.h[i] + lift + kh, yj = e.h[j] + lift + kh;
+            const ii = (hw + 0.05) * sc[i] * side, ij = (hw + 0.05) * sc[j] * side;
+            const oi = (hw + sw) * sc[i] * side, oj = (hw + sw) * sc[j] * side;
+            const xi0 = e.x[i] + rx[i] * ii, zi0 = e.z[i] + rz[i] * ii, xi1 = e.x[j] + rx[j] * ij, zi1 = e.z[j] + rz[j] * ij;
+            const xo0 = e.x[i] + rx[i] * oi, zo0 = e.z[i] + rz[i] * oi, xo1 = e.x[j] + rx[j] * oj, zo1 = e.z[j] + rz[j] * oj;
+            struct.wall(xi0, zi0, xi1, zi1, yi - kh - 0.1, yi, yj - kh - 0.1, yj, COL_KERB, 0, 0, 0, side > 0);
+            const a = struct.v(xi0, yi, zi0, 0, 1, 0, 0, 0, ...COL_WALK), bb = struct.v(xi1, yj, zi1, 0, 1, 0, 0, 0, ...COL_WALK);
+            const cc = struct.v(xo1, yj, zo1, 0, 1, 0, 0, 0, ...COL_WALK), d = struct.v(xo0, yi, zo0, 0, 1, 0, 0, 0, ...COL_WALK);
+            if (side > 0) struct.i.push(a, cc, bb, a, d, cc); else struct.i.push(a, bb, cc, a, cc, d);
+            struct.wall(xo0, zo0, xo1, zo1, yi - 0.6, yi, yj - 0.6, yj, COL_KERB, 0, 0, 0, side < 0);
+          }
+        }
+      }
+    }
 
     if (e.brunnel === 'bridge') {
       // Brückenkörper: Brüstung + Seitenwände + Unterseite

@@ -165,3 +165,4 @@ kbd { background: #222932; border: 1px solid #3a4450; border-bottom-width: 3px; 
   .hud-inst { transform: scale(0.8); transform-origin: right bottom; }
   .hud-mini { width: 160px; height: 160px; }
 }
+.drive.map-start { background: #1f6feb; box-shadow: 0 4px 18px rgba(31, 111, 235, 0.35); font-size: 16px; margin-right: 10px; }

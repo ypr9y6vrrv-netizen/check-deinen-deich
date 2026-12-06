@@ -34,6 +34,8 @@ class CellGrid {
   get(x, z) { return this.map.get(Math.floor(x / this.cell) * 100000 + Math.floor(z / this.cell)); }
 }
 
+const _OFFS = [0, 0, -8, 0, 8, 0, 0, -8, 0, 8];
+
 export class World {
   constructor(renderer, scene, settings) {
     this.renderer = renderer;
@@ -348,20 +350,20 @@ export class World {
   // Straßensegmente in der Nähe (inkl. Nachbarkachel am Rand)
   _segsNear(x, z, out) {
     out.length = 0;
-    const TW = this.tileW;
-    const seen = new Set();
-    for (const [dx, dz] of [[0, 0], [-8, 0], [8, 0], [0, -8], [0, 8]]) {
-      const t = this.tileAt(x + dx, z + dz);
-      if (!t || seen.has(t)) continue; seen.add(t);
+    const seen = this._seenT || (this._seenT = []);
+    seen.length = 0;
+    const OFF = _OFFS;
+    for (let k = 0; k < 10; k += 2) {
+      const t = this.tileAt(x + OFF[k], z + OFF[k + 1]);
+      if (!t || seen.includes(t)) continue; seen.push(t);
       const items = t.segGrid.get(x - t.ox, z - t.oz);
-      if (items) for (const it of items) out.push(it);
+      if (items) for (let q = 0; q < items.length; q++) out.push(items[q]);
     }
-    void TW;
     return out;
   }
 
   // Fahrbahnoberfläche/Gelände unter einem Punkt
-  groundAt(x, z, yRef, out = {}) {
+  groundAt(x, z, yRef, out = {}, prefer = null) {
     const th = this.terrainAt(x, z);
     out.h = th; out.edge = null; out.lateral = 0; out.known = th !== null; out.seg = -1; out.t = 0; out.terrain = th;
     if (th === null) return out;
@@ -373,7 +375,9 @@ export class World {
       const okA = h <= yRef + 1.3, okB = bestH <= yRef + 1.3;
       if ((okA && (!okB || h > bestH)) || (!okA && !okB && h < bestH)) { bestH = h; bestE = e; bestLat = lat; bestSeg = seg; bestT = t; }
     };
-    for (const { e, i } of segs) {
+    let prefH = null, prefLat = 0, prefSeg = -1, prefT = 0;
+    for (let q = 0; q < segs.length; q++) {
+      const { e, i } = segs[q];
       const p = e.pts;
       const ax = p[i * 3], az = p[i * 3 + 2], bx = p[i * 3 + 3], bz = p[i * 3 + 5];
       const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
@@ -386,10 +390,15 @@ export class World {
       // Seite bestimmen (rechts positiv)
       const side = (dx * (z - az) - dz * (x - ax)) > 0 ? 1 : -1;
       consider(h, e, dist * side, i, t);
+      if (e === prefer && dist <= hw + 0.3 && (prefH === null || Math.abs(h - yRef) < Math.abs(prefH - yRef))) { prefH = h; prefLat = dist * side; prefSeg = i; prefT = t; }
     }
+    // Hysterese: auf der bisherigen Fahrbahn bleiben (verhindert Springen an Kreuzungen/Überlappungen)
+    if (prefH !== null && Math.abs(prefH - yRef) < 0.9) { out.h = prefH; out.edge = prefer; out.lateral = prefLat; out.seg = prefSeg; out.t = prefT; return out; }
     // Gelände als Kandidat (in Tunneln liegt es über dem Fahrzeug)
     consider(th, null, 0, -1, 0);
     if (bestE && bestE.brunnel !== 'tunnel' && bestE.brunnel !== 'bridge' && bestH < th - 0.5 && yRef > th - 1) { bestH = th; bestE = null; }
+    // Unter dem Gelände ohne Fahrbahn (Lücke im Tunnel): nicht nach oben teleportieren
+    if (!bestE && th > yRef + 2) { out.h = yRef; out.edge = null; out.known = true; return out; }
     out.h = bestH; out.edge = bestE; out.lateral = bestLat; out.seg = bestSeg; out.t = bestT;
     return out;
   }

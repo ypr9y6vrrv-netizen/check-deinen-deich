@@ -15,7 +15,7 @@ async function buildAll() {
   const worker = await buildWorker();
   await esbuild.build({
     entryPoints: ['src/main.js'], bundle: true, format: 'iife', outfile: 'dist/game.js', minify: !watch, sourcemap: watch ? 'inline' : false,
-    target: 'es2020', define: { __WORKER_SOURCE__: JSON.stringify(worker) }, legalComments: 'eof',
+    target: 'es2020', loader: { '.css': 'text' }, define: { __WORKER_SOURCE__: JSON.stringify(worker) }, legalComments: 'eof',
   });
   console.log(`dist/game.js gebaut (${Date.now() - t0} ms)`);
 }

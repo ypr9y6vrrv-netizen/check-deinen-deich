@@ -96,6 +96,14 @@ export function buildBuildings(T, E, k, hAt, region, rnd) {
       const jit = 0.92 + hash32(f.id || 2, 5) * 0.16;
       wall = wall.map(c => Math.min(1, c * jit));
       const uOff = Math.floor(seed * 4) * 3;
+      const isBrick = WALL_BRICK.some(h => { const c = rgb(h); return Math.abs(c[0] - wall[0] / jit) < 0.02 && Math.abs(c[1] - wall[1] / jit) < 0.02; });
+      const btype = p.class || p.type || '';
+      let style;
+      if (H > 30 || /office|commercial|retail|industrial/.test(btype)) style = H > 14 ? 2 : 0;
+      else if (isBrick || H <= 9) style = 3;
+      else if (!region.arid && H >= 12 && H <= 28 && hash32(f.id || 8, 23) < (region.brick ? 0.35 : 0.55)) style = 1;
+      else style = 0;
+      const SV = style * 1000;
       const ref = [cu * k, base - 1, cv * k];
 
       // Kollisionsdaten (nur bodennahe Gebäude)
@@ -123,7 +131,7 @@ export function buildBuildings(T, E, k, hAt, region, rnd) {
           for (let q = 0; q < 4; q++) {
             const a = c[q], b = c[(q + 1) % 4];
             const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-            const uv = [[per / 12, 0], [(per + len) / 12, 0], [(per + len) / 12, (He - base) / 12.8], [per / 12, (He - base) / 12.8]];
+            const uv = [[per / 12, SV], [(per + len) / 12, SV], [(per + len) / 12, (He - base) / 12.8 + SV], [per / 12, (He - base) / 12.8 + SV]];
             face(mb, [[a[0], b0, a[1]], [b[0], b0, b[1]], [b[0], He, b[1]], [a[0], He, a[1]]], wall, ref, uv);
             per += len;
           }
@@ -131,8 +139,8 @@ export function buildBuildings(T, E, k, hAt, region, rnd) {
           face(mb, [C[0], C[1], R1, R0], roof, ref);
           face(mb, [C[2], C[3], R0, R1], roof, ref);
           const gableCol = hip ? roof : wall;
-          face(mb, [C[1], C[2], R1], gableCol, ref, hip ? null : [[0.25, (He - base) / 12.8], [0.5, (He - base) / 12.8], [0.375, (Hr - base) / 12.8]]);
-          face(mb, [C[3], C[0], R0], gableCol, ref, hip ? null : [[0.25, (He - base) / 12.8], [0.5, (He - base) / 12.8], [0.375, (Hr - base) / 12.8]]);
+          face(mb, [C[1], C[2], R1], gableCol, ref, hip ? null : [[0.25, (He - base) / 12.8 + SV], [0.5, (He - base) / 12.8 + SV], [0.375, (Hr - base) / 12.8 + SV]]);
+          face(mb, [C[3], C[0], R0], gableCol, ref, hip ? null : [[0.25, (He - base) / 12.8 + SV], [0.5, (He - base) / 12.8 + SV], [0.375, (Hr - base) / 12.8 + SV]]);
           continue;
         }
       }
@@ -140,7 +148,7 @@ export function buildBuildings(T, E, k, hAt, region, rnd) {
       // Flachdach-Gebäude: Wände + Dach
       const yb = minH > 0 ? base + minH : base - 1.2;
       const yt = base + H;
-      const vb = (yb - base) / 12.8, vt = (yt - base) / 12.8;
+      const vb = Math.max(0, (yb - base) / 12.8) + SV, vt = (yt - base) / 12.8 + SV;
       for (const r of [o, ...poly.holes]) {
         let per = uOff;
         const n = r.length / 2;

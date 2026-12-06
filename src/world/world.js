@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { TILE_M, lonLatToMerc, mercToLonLat, RAD } from '../shared/geo.js';
 import { RoadGraph } from './roadgraph.js';
-import { makeRoadAtlas, makeFacade, makeTreeGeometries, makeLampGeometry, makeGlowTexture } from './assets.js';
+import { makeRoadAtlas, makeFacade, patchFacadeMaterial, makeTreeGeometries, makeLampGeometry, makeGlowTexture } from './assets.js';
 
 /* global __WORKER_SOURCE__ */
 
@@ -69,7 +69,7 @@ export class World {
       road: new THREE.MeshStandardMaterial({ map: this.roadTex, roughness: 0.92, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }),
       struct: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide }),
       lights: new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false }),
-      building: new THREE.MeshStandardMaterial({ vertexColors: true, map: fac.map, emissiveMap: fac.emissive, emissive: new THREE.Color(1, 0.85, 0.6), emissiveIntensity: 0, roughness: 0.82, metalness: 0.05 }),
+      building: patchFacadeMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, map: fac.map, emissiveMap: fac.emissive, emissive: new THREE.Color(1, 0.85, 0.6), emissiveIntensity: 0, roughness: 0.82, metalness: 0.05 })),
       tree: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true }),
       lamp: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.4 }),
       glow: new THREE.PointsMaterial({ size: 9, map: makeGlowTexture(), color: new THREE.Color(1.0, 0.78, 0.48), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true, toneMapped: false }),

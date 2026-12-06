@@ -244,6 +244,7 @@ const COL_RAIL_DARK = [0.46, 0.48, 0.5];
 const COL_POST = [0.3, 0.31, 0.32];
 const COL_KERB = [0.72, 0.71, 0.68];
 const COL_WALK = [0.56, 0.55, 0.53];
+const COL_ZEBRA = [0.92, 0.92, 0.9];
 const COL_TUNNEL_WALL = [0.78, 0.77, 0.72];
 const COL_TUNNEL_CEIL = [0.30, 0.30, 0.31];
 
@@ -253,6 +254,7 @@ export function buildRoadMeshes(edges, lht, urbanFactor, terrainFn, rnd) {
   const struct = new MeshBuf();
   const lights = new MeshBuf();
   const lamps = [];
+  const streetTrees = [];
   const half = 0.5 / 2048;
   for (const e of edges) {
     const pr = e.prof;
@@ -301,6 +303,28 @@ export function buildRoadMeshes(edges, lht, urbanFactor, terrainFn, rnd) {
             const cc = struct.v(xo1, yj, zo1, 0, 1, 0, 0, 0, ...COL_WALK), d = struct.v(xo0, yi, zo0, 0, 1, 0, 0, 0, ...COL_WALK);
             if (side > 0) struct.i.push(a, cc, bb, a, d, cc); else struct.i.push(a, bb, cc, a, cc, d);
             struct.wall(xo0, zo0, xo1, zo1, yi - 0.6, yi, yj - 0.6, yj, COL_KERB, 0, 0, 0, side < 0);
+          }
+        }
+        // Punkt entlang der Achse
+        const at = (d) => { let i = 0; while (i < n - 2 && cl[i + 1] < d) i++; const t = Math.min(1, Math.max(0, (d - cl[i]) / Math.max(0.01, cl[i + 1] - cl[i]))); return { x: e.x[i] + (e.x[i + 1] - e.x[i]) * t, z: e.z[i] + (e.z[i + 1] - e.z[i]) * t, h: e.h[i] + (e.h[i + 1] - e.h[i]) * t, rx: rx[i], rz: rz[i], w: hw * sc[i] }; };
+        // Zebrastreifen an beiden Enden
+        if (pr.rank >= 5) for (const d0 of [cut - 3.5, c - cut + 0.5]) {
+          {
+            const P0 = at(d0), P1 = at(d0 + 3);
+            for (let w = -P0.w + 0.3; w < P0.w - 0.4; w += 1.0) {
+              const w1 = w + 0.5, y0 = P0.h + lift + 0.012, y1 = P1.h + lift + 0.012;
+              const A = struct.v(P0.x + P0.rx * w, y0, P0.z + P0.rz * w, 0, 1, 0, 0, 0, ...COL_ZEBRA), B = struct.v(P0.x + P0.rx * w1, y0, P0.z + P0.rz * w1, 0, 1, 0, 0, 0, ...COL_ZEBRA);
+              const C2 = struct.v(P1.x + P1.rx * w1, y1, P1.z + P1.rz * w1, 0, 1, 0, 0, 0, ...COL_ZEBRA), D = struct.v(P1.x + P1.rx * w, y1, P1.z + P1.rz * w, 0, 1, 0, 0, 0, ...COL_ZEBRA);
+              struct.i.push(A, B, C2, A, C2, D, A, C2, B, A, D, C2);
+            }
+          }
+        }
+        // Straßenbäume am Gehwegrand
+        if (pr.rank >= 5 && pr.rank <= 7 && streetTrees.length < 3000) {
+          const off = rnd() * 10;
+          for (let d = cut + 4 + off; d < c - cut - 4; d += 11 + rnd() * 5) {
+            const P = at(d), sd = rnd() < 0.5 ? -1 : 1, o = (P.w + sw - 0.7) * sd;
+            if (rnd() < 0.8) streetTrees.push(P.x + P.rx * o, P.h + lift, P.z + P.rz * o, 0.6 + rnd() * 0.35, 0);
           }
         }
       }
@@ -416,7 +440,7 @@ export function buildRoadMeshes(edges, lht, urbanFactor, terrainFn, rnd) {
       }
     }
   }
-  return { road: road.out(false, true), struct: struct.out(true, false), lights: lights.out(true, false), lamps: new Float32Array(lamps) };
+  return { road: road.out(false, true), struct: struct.out(true, false), lights: lights.out(true, false), lamps: new Float32Array(lamps), streetTrees };
 }
 
 // Kanten-Daten für den Hauptthread (Verkehr, Fahrphysik)

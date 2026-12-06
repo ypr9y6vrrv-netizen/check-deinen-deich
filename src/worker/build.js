@@ -72,6 +72,11 @@ export async function buildTile(req) {
     }
     trees = new Float32Array(arr);
   }
+  if (opts.trees !== false && meshes.streetTrees.length) {
+    const st = meshes.streetTrees;
+    for (let i = 0; i < st.length; i += 5) st[i + 1] = Math.max(st[i + 1] - 0.1, hAt(st[i], st[i + 2]));
+    trees = trees ? new Float32Array([...trees, ...st]) : new Float32Array(st);
+  }
 
   // Ortsnamen
   const places = [];

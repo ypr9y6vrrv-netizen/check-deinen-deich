@@ -82,48 +82,107 @@ export function makeRoadAtlas(renderer) {
   return tex;
 }
 
-// Fassadentextur (Grauwerte, mit Fensterraster) + Leuchttextur für die Nacht
+// Fassaden-Atlas: 4 Stile nebeneinander (je 512 px = 12 m breit, 12,8 m hoch)
+// 0 modern verputzt · 1 Altbau · 2 Glas-Büro · 3 Wohnhaus/Backstein
 export function makeFacade(renderer) {
-  const S = 512;
-  const cols = 4, floors = 4;
-  const c = canvas(S, S), e = canvas(S, S);
+  const S = 512, N = 4;
+  const c = canvas(S * N, S), e = canvas(S * N, S);
   const ctx = c.getContext('2d'), ex = e.getContext('2d');
-  ctx.fillStyle = '#f2f2f2'; ctx.fillRect(0, 0, S, S);
-  grain(ctx, 0, 0, S, S, 14, 3);
-  ex.fillStyle = '#000'; ex.fillRect(0, 0, S, S);
-  const cw = S / cols, fh = S / floors;
+  ex.fillStyle = '#000'; ex.fillRect(0, 0, S * N, S);
   let seed = 11;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let f = 0; f < floors; f++) {
-    for (let q = 0; q < cols; q++) {
-      const x = q * cw + cw * 0.22, y = f * fh + fh * 0.22, w = cw * 0.56, h = fh * 0.56;
-      // Fensterrahmen + Glas
+  const lit = (x, y, w, h, p = 0.38) => {
+    if (rnd() >= p) return;
+    const warm = rnd();
+    ex.fillStyle = warm < 0.7 ? `rgb(255,${200 + Math.floor(rnd() * 30)},${120 + Math.floor(rnd() * 50)})` : warm < 0.9 ? 'rgb(235,240,255)' : 'rgb(140,170,255)';
+    ex.globalAlpha = 0.55 + rnd() * 0.45; ex.fillRect(x, y, w, h); ex.globalAlpha = 1;
+  };
+  const glass = (x, y, w, h, a = '#4a5866', b = '#6e7f8f') => {
+    const g = ctx.createLinearGradient(x, y, x + w, y + h);
+    g.addColorStop(0, a); g.addColorStop(0.5, b); g.addColorStop(1, a);
+    ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(x, y, w, h * 0.3);
+  };
+  // 0: modern verputzt
+  {
+    const o = 0; ctx.fillStyle = '#f2f2f2'; ctx.fillRect(o, 0, S, S); grain(ctx, o, 0, S, S, 14, 3);
+    const cw = S / 4, fh = S / 4;
+    for (let f = 0; f < 4; f++) for (let q = 0; q < 4; q++) {
+      const x = o + q * cw + cw * 0.2, y = f * fh + fh * 0.2, w = cw * 0.6, h = fh * 0.58;
       ctx.fillStyle = '#9a9a9a'; ctx.fillRect(x - 3, y - 3, w + 6, h + 6);
-      const g = ctx.createLinearGradient(x, y, x + w, y + h);
-      g.addColorStop(0, '#4a5866'); g.addColorStop(0.5, '#6e7f8f'); g.addColorStop(1, '#3b4652');
-      ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
-      ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(x, y, w, h * 0.35);
-      ctx.fillStyle = '#8a8a8a'; ctx.fillRect(x + w / 2 - 1.5, y, 3, h);
-      // Fensterbank
-      ctx.fillStyle = '#cfcfcf'; ctx.fillRect(x - 5, y + h + 3, w + 10, 5);
-      // Licht nachts
-      if (rnd() < 0.38) {
-        const warm = rnd();
-        ex.fillStyle = warm < 0.7 ? `rgb(255,${200 + Math.floor(rnd() * 30)},${120 + Math.floor(rnd() * 50)})` : warm < 0.9 ? 'rgb(235,240,255)' : 'rgb(140,170,255)';
-        ex.globalAlpha = 0.55 + rnd() * 0.45;
-        ex.fillRect(x, y, w, h);
-        ex.globalAlpha = 1;
+      glass(x, y, w, h); ctx.fillStyle = '#8a8a8a'; ctx.fillRect(x + w / 2 - 1.5, y, 3, h);
+      ctx.fillStyle = '#d4d4d4'; ctx.fillRect(x - 5, y + h + 3, w + 10, 5);
+      lit(x, y, w, h);
+    }
+  }
+  // 1: Altbau – hohe Fenster mit Stuck, Gesimse
+  {
+    const o = S; ctx.fillStyle = '#f4f1ea'; ctx.fillRect(o, 0, S, S); grain(ctx, o, 0, S, S, 10, 2);
+    const cw = S / 4, fh = S / 3.5;
+    for (let f = 0; f < 4; f++) {
+      const y0 = f * fh;
+      ctx.fillStyle = '#d9d4c8'; ctx.fillRect(o, y0 + fh - 10, S, 8); // Gesims
+      ctx.fillStyle = '#c9c3b5'; ctx.fillRect(o, y0 + fh - 3, S, 3);
+      for (let q = 0; q < 4; q++) {
+        const x = o + q * cw + cw * 0.28, y = y0 + fh * 0.2, w = cw * 0.44, h = fh * 0.62;
+        ctx.fillStyle = '#e2ddd0'; ctx.fillRect(x - 8, y - 18, w + 16, 12); // Verdachung
+        ctx.fillStyle = '#cfc9bb'; ctx.fillRect(x - 6, y - 6, w + 12, h + 12);
+        glass(x, y, w, h, '#3d4750', '#5f6c78');
+        ctx.fillStyle = '#efefef'; ctx.fillRect(x + w / 2 - 2, y, 4, h); ctx.fillRect(x, y + h * 0.3, w, 4);
+        ctx.fillStyle = '#ddd7ca'; ctx.fillRect(x - 8, y + h + 6, w + 16, 6);
+        lit(x, y, w, h, 0.45);
       }
+    }
+  }
+  // 2: Glas-Büro – Vorhangfassade
+  {
+    const o = S * 2; ctx.fillStyle = '#c8ccd0'; ctx.fillRect(o, 0, S, S);
+    const cw = S / 6, fh = S / 3.6;
+    for (let f = 0; f < 4; f++) for (let q = 0; q < 6; q++) {
+      const x = o + q * cw + 3, y = f * fh + fh * 0.12, w = cw - 6, h = fh * 0.8;
+      glass(x, y, w, h, '#33475a', '#7d95aa');
+      lit(x, y, w, h, 0.3);
+    }
+    ctx.fillStyle = 'rgba(40,50,60,0.6)'; for (let f = 0; f < 4; f++) ctx.fillRect(o, f * fh, S, fh * 0.1);
+  }
+  // 3: Wohnhaus/Backstein – Fugenraster, kleinere Fenster
+  {
+    const o = S * 3; ctx.fillStyle = '#efefef'; ctx.fillRect(o, 0, S, S);
+    ctx.fillStyle = 'rgba(0,0,0,0.13)';
+    for (let y = 0; y < S; y += 8) { ctx.fillRect(o, y, S, 1.5); for (let x = (y / 8) % 2 ? 0 : 12; x < S; x += 24) ctx.fillRect(o + x, y, 1.5, 8); }
+    grain(ctx, o, 0, S, S, 18, 3);
+    const cw = S / 3, fh = S / 4;
+    for (let f = 0; f < 4; f++) for (let q = 0; q < 3; q++) {
+      const x = o + q * cw + cw * 0.3, y = f * fh + fh * 0.25, w = cw * 0.4, h = fh * 0.5;
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(x - 4, y - 4, w + 8, h + 8);
+      glass(x, y, w, h, '#3a434c', '#5a6672');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(x + w / 2 - 2, y, 4, h);
+      ctx.fillStyle = '#bdbdbd'; ctx.fillRect(x - 6, y + h + 4, w + 12, 5);
+      lit(x, y, w, h, 0.35);
     }
   }
   const mk = (cv, srgb) => {
     const t = new THREE.CanvasTexture(cv);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
     t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     return t;
   };
   return { map: mk(c, true), emissive: mk(e, true) };
+}
+
+// Shader-Anpassung: u wiederholt sich je Stil, Stil steckt in v (v + Stil·1000)
+export function patchFacadeMaterial(mat) {
+  mat.onBeforeCompile = (sh) => {
+    const fn = `
+vec2 facUv(vec2 uv) { float st = floor(uv.y / 1000.0); return vec2((fract(uv.x) * 0.996 + 0.002 + st) / 4.0, fract(uv.y - st * 1000.0)); }
+vec4 facTex(sampler2D t, vec2 uv) { vec2 g = vec2(0.25, 1.0); return textureGrad(t, facUv(uv), dFdx(uv) * g, dFdy(uv) * g); }
+`;
+    sh.fragmentShader = sh.fragmentShader.replace('void main() {', fn + 'void main() {')
+      .replace('#include <map_fragment>', 'vec4 sampledDiffuseColor = facTex(map, vMapUv); diffuseColor *= sampledDiffuseColor;')
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= facTex(emissiveMap, vEmissiveMapUv).rgb;');
+  };
+  return mat;
 }
 
 // Geometrie eines Baums (Vertex-Farben) – Laub- und Nadelbaum

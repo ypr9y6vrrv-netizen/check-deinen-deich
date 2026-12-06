@@ -284,6 +284,18 @@ export class Traffic {
           vLim = Math.min(vLim, Math.sqrt(vm * vm + 2 * 2.5 * q));
         }
         const toEnd = v.e.len - v.s;
+        // Ampel am Ende der Kante
+        if (this.signals && toEnd < 70) {
+          const node = v.dir > 0 ? v.e.nodeB : v.e.nodeA;
+          if (node) {
+            const st = this.signals.state(node, v.hx, v.hz);
+            const stopAt = toEnd - (v.e.width || 7) / 2 - 5.5;
+            // Gelb: nur halten, wenn es noch bequem geht
+            if (st === 2 || st === 3 || (st === 1 && v.v * v.v / (2 * Math.max(0.5, stopAt)) < 4)) {
+              if (stopAt > -1 && stopAt < gap) { gap = Math.max(0.3, stopAt); vl = 0; }
+            }
+          }
+        }
         if (toEnd < 80) { const vt = this._turnSpeed(v); vLim = Math.min(vLim, Math.sqrt(vt * vt + 2 * 2.2 * toEnd)); }
         // IDM
         const aMax = v.truck ? 0.8 : 1.7, bComf = 2.6, s0 = 2.5, T = v.truck ? 1.8 : 1.25;

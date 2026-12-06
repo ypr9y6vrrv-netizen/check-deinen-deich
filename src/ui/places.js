@@ -1,6 +1,8 @@
 // Vorgegebene Startorte (Koordinaten auf bzw. nahe der genannten Straße; Richtung in Grad, 0 = Nord)
 export const PRESETS = [
   { id: 'elbtunnel', name: 'Hamburg – Elbtunnel (A7 Richtung Süden)', desc: 'Kurz vor dem Neuen Elbtunnel. Von hier aus die A7 über Hannover, Kassel, Würzburg, Ulm bis Füssen – und weiter über den Fernpass und Brenner nach Italien.', lat: 53.5652, lon: 9.9088, heading: 180, road: 'motorway', region: 'DE' },
+  { id: 'wesertunnel', name: 'Wesertunnel (B437, Kleinensiel–Dedesdorf)', desc: 'Straßentunnel unter der Weser zwischen Wesermarsch und Landkreis Cuxhaven. Falls du nicht direkt davor stehst: Taste M und auf die B437 klicken.', lat: 53.4009, lon: 8.4880, heading: 90, road: 'primary', region: 'DE' },
+  { id: 'koehlbrand', name: 'Köhlbrandbrücke Hamburg', desc: 'Die 3,6 km lange Schrägseilbrücke über den Köhlbrand im Hamburger Hafen.', lat: 53.5305, lon: 9.9330, heading: 90, road: 'any', region: 'DE' },
   { id: 'brenner', name: 'Brennerpass (A13/A22)', desc: 'Grenze Österreich–Italien auf 1370 m. Richtung Süden geht es auf der Brennerautobahn bergab nach Sterzing und Bozen.', lat: 47.0045, lon: 11.5060, heading: 180, road: 'motorway', region: 'AT/IT' },
   { id: 'kassel', name: 'Kasseler Berge (A7)', desc: 'Hügelige Autobahn mit langen Steigungen – viele Lkw unter der Woche.', lat: 51.2700, lon: 9.5070, heading: 180, road: 'motorway', region: 'DE' },
   { id: 'nordschleife', name: 'Nürburgring Nordschleife', desc: 'Start am Nürburgring. Die Nordschleife ist in den Kartendaten als Rennstrecke eingetragen.', lat: 50.3356, lon: 6.9475, heading: 0, road: 'raceway', region: 'DE' },

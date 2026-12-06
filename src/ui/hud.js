@@ -1,5 +1,6 @@
 // Head-up-Display: Drehzahlmesser, Tacho, Gang, Ladedruck, Assistenzsysteme, Minikarte, Ort/Straße, Uhr
 const WEEKDAYS = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
+const LAMP_TIPS = { tc: 'Traktionskontrolle – Taste J', esc: 'ESP (Schleuderschutz) – Taste X', abs: 'ABS – Taste I', lights: 'Licht: Automatik/an/aus – Taste L', mode: 'Getriebe Automatik/manuell – Taste G', limit: 'Geschwindigkeitsbegrenzer – Taste V' };
 
 const el = (tag, cls, parent, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; if (parent) parent.appendChild(e); return e; };
 
@@ -29,7 +30,7 @@ export class HUD {
     this.tctx = this.tacho.getContext('2d');
     this.lamps = el('div', 'lamps', this.inst);
     this.lampEls = {};
-    for (const [k, t] of [['tc', 'TC'], ['esc', 'ESP'], ['abs', 'ABS'], ['lights', '◐'], ['mode', 'A'], ['limit', 'LIM']]) this.lampEls[k] = el('span', 'lamp lamp-' + k, this.lamps, t);
+    for (const [k, t] of [['tc', 'TC'], ['esc', 'ESP'], ['abs', 'ABS'], ['lights', '💡'], ['mode', 'A'], ['limit', 'LIM']]) { this.lampEls[k] = el('span', 'lamp lamp-' + k, this.lamps, t); this.lampEls[k].title = LAMP_TIPS[k]; }
     this.carName = el('div', 'carname', this.inst);
     // Minikarte
     this.mini = el('canvas', 'hud-mini', root);
@@ -74,10 +75,10 @@ export class HUD {
       const L = this.lampEls;
       L.tc.classList.toggle('on', car.tcActive); L.tc.classList.toggle('off', !info.opts.tc);
       L.esc.classList.toggle('on', car.escActive); L.esc.classList.toggle('off', !info.opts.esc);
-      L.abs.classList.toggle('on', car.absActive);
+      L.abs.classList.toggle('on', car.absActive); L.abs.classList.toggle('off', info.opts.abs === false);
       L.lights.classList.toggle('on', info.lights);
       L.mode.textContent = info.opts.autoGear ? 'AUTO' : 'MAN';
-      L.limit.classList.toggle('on', car.limiterHit);
+      L.limit.classList.toggle('on', !!info.opts.limitKmh || car.limiterHit); L.limit.textContent = info.opts.limitKmh ? 'LIM ' + info.opts.limitKmh : 'LIM';
     }
     if (this.frame % 15 === 0) {
       // Ort

@@ -12,6 +12,7 @@ import { CameraRig, CAM_MODES } from './ui/camera.js';
 import { HUD } from './ui/hud.js';
 import { Menu } from './ui/menu.js';
 import { QuickPanel } from './ui/quick.js';
+import { Signals } from './world/signals.js';
 import { PRESETS } from './ui/places.js';
 import { tzOffsetHours, isLeftHandTraffic, RAD } from './shared/geo.js';
 import { laneOffset } from './shared/roadclasses.js';
@@ -24,7 +25,7 @@ const QUALITY = {
 };
 const DEFAULTS = {
   quality: 'medium', radius: 2, renderScale: 1, fov: 62, shadows: true, trees: true, hud: true, units: 'kmh',
-  gearbox: 'auto', tc: true, esc: true, rails: true, collide: true, volume: 0.7,
+  gearbox: 'auto', tc: true, esc: true, abs: true, rails: true, collide: true, volume: 0.7,
 };
 const STORE = 'weltfahrt.einstellungen.v1';
 const PHYS_DT = 1 / 120;
@@ -51,6 +52,8 @@ class App {
     this.world = new World(r, this.scene, this.worldSettings);
     this.env = new Environment(r, this.scene);
     this.traffic = new Traffic(this.scene, this.world);
+    this.signals = new Signals(this.scene, this.world);
+    this.traffic.signals = this.signals;
     this.input = new Input();
     this.input.attachCanvas(r.domElement);
     this.rig = new CameraRig(this.camera);
@@ -152,6 +155,13 @@ class App {
     I.on('fullscreen', () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); });
     I.on('gearbox', () => { this.applySettings({ gearbox: this.settings.gearbox === 'auto' ? 'manual' : 'auto' }); this.toast('Getriebe: ' + (this.settings.gearbox === 'auto' ? 'Automatik' : 'manuell (E/Q)')); });
     I.on('mute', () => { this.audio.setMuted(!this.audio.muted); this.toast(this.audio.muted ? 'Ton aus' : 'Ton an'); });
+    I.on('esc', () => { this.applySettings({ esc: !this.settings.esc }); this.toast('ESP ' + (this.settings.esc ? 'an' : 'aus')); });
+    I.on('abs', () => { this.applySettings({ abs: !this.settings.abs }); this.toast('ABS ' + (this.settings.abs ? 'an' : 'aus – Räder können blockieren')); });
+    I.on('limit', () => {
+      if (this.limitKmh) { this.limitKmh = 0; this.toast('Geschwindigkeitsbegrenzer aus'); return; }
+      const v = Math.max(30, Math.round(this.car.u * 3.6 / 10) * 10);
+      this.limitKmh = v; this.toast('Geschwindigkeitsbegrenzer: ' + v + ' km/h (V = aus)');
+    });
     I.on('tc', () => { this.applySettings({ tc: !this.settings.tc }); this.toast('Traktionskontrolle ' + (this.settings.tc ? 'an' : 'aus')); });
     I.on('units', () => this.applySettings({ units: this.settings.units === 'kmh' ? 'mph' : 'kmh' }));
     I.on('hud', () => this.applySettings({ hud: !this.settings.hud }));
@@ -440,7 +450,7 @@ class App {
         W.rebase(car.x, car.z); this.rig.snap();
       }
     }
-    const opts = { autoGear: this.settings.gearbox === 'auto' || car.ev, tc: this.settings.tc, esc: this.settings.esc, rails: this.settings.rails, collide: this.settings.collide };
+    const opts = { autoGear: this.settings.gearbox === 'auto' || car.ev, tc: this.settings.tc, esc: this.settings.esc, abs: this.settings.abs, limitKmh: this.limitKmh || 0, rails: this.settings.rails, collide: this.settings.collide };
     const inp = this.input.poll(dt);
     const active = this.started && !this.paused && !this.pending && !this.freeze;
     if (active) {
@@ -464,6 +474,7 @@ class App {
       const tctx = { hour: this.time.hour, weekday: this._weekday(), lon: this.cache.lon, lat: this.cache.lat };
       const tC = performance.now(); P.phys = P.phys * 0.9 + (tC - tB) * 0.1;
       this.traffic.update(dt, pl, tctx, W.origin, this.env.nightF);
+      this.signals.update(dt, car.x, car.z, W.origin, this.traffic.lht);
       P.traffic = P.traffic * 0.9 + (performance.now() - tC) * 0.1;
       this._trafficCollisions();
       this.audio.horn(inp.horn);

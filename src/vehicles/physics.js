@@ -88,6 +88,8 @@ export class Vehicle {
     this.events.length = 0;
     // --- Eingaben
     let throttle = inp.throttle, brake = inp.brake;
+    // Geschwindigkeitsbegrenzer (LIM)
+    if (opts.limitKmh && this.u * 3.6 > opts.limitKmh - 3) throttle = Math.min(throttle, Math.max(0, (opts.limitKmh - this.u * 3.6) / 3));
     // Lenkung: geschwindigkeitsabhängige Begrenzung (Haftgrenze)
     const uAbs = Math.abs(this.u);
     const dLim = Math.min(this.maxSteer, (this.mu * G * this.L) / Math.max(1, uAbs * uAbs) + ALPHA_PEAK * 1.6);
@@ -186,15 +188,15 @@ export class Vehicle {
     let slope = 0;
     if (world && gnd.known) {
       const fx = this.fx, fz = this.fz, d = Math.max(1.2, this.L * 0.6);
-      const g1 = world.groundAt(this.x + fx * d, this.z + fz * d, this.y + 1, this._g1 || (this._g1 = {}));
-      const g2 = world.groundAt(this.x - fx * d, this.z - fz * d, this.y + 1, this._g2 || (this._g2 = {}));
+      const g1 = world.groundAt(this.x + fx * d, this.z + fz * d, this.y + 1, this._g1 || (this._g1 = {}), this.onRoad);
+      const g2 = world.groundAt(this.x - fx * d, this.z - fz * d, this.y + 1, this._g2 || (this._g2 = {}), this.onRoad);
       if (g1.known && g2.known) slope = clamp((g1.h - g2.h) / (2 * d), -0.5, 0.5);
       const lx = -Math.sin(this.theta), lz = -Math.cos(this.theta), w = s.track * 0.5;
-      const g3 = world.groundAt(this.x + lx * w, this.z + lz * w, this.y + 1, this._g3 || (this._g3 = {}));
-      const g4 = world.groundAt(this.x - lx * w, this.z - lz * w, this.y + 1, this._g4 || (this._g4 = {}));
+      const g3 = world.groundAt(this.x + lx * w, this.z + lz * w, this.y + 1, this._g3 || (this._g3 = {}), this.onRoad);
+      const g4 = world.groundAt(this.x - lx * w, this.z - lz * w, this.y + 1, this._g4 || (this._g4 = {}), this.onRoad);
       const rollT = (g3.known && g4.known) ? clamp((g3.h - g4.h) / (2 * w), -0.4, 0.4) : 0;
-      this.pitch += (Math.atan(slope) - this.pitch) * Math.min(1, dt * 10);
-      this.roll += (Math.atan(rollT) - this.roll) * Math.min(1, dt * 10);
+      this.pitch += (Math.atan(slope) - this.pitch) * Math.min(1, dt * 5);
+      this.roll += (Math.atan(rollT) - this.roll) * Math.min(1, dt * 5);
     }
 
     // --- Radlasten
@@ -230,9 +232,11 @@ export class Vehicle {
     if (brake > 0 && uAbs > 0.05) {
       const want = brake * (this.isTruck ? 0.65 : 1.35) * this.m * G + brake * fd * 0.9;
       FbF = want * (this.isTruck ? 0.5 : 0.62); FbR = want - FbF;
-      if (FbF > limFL * 0.98) { FbF = limFL * 0.98; this.absActive = true; }
-      if (FbR > limRL * 0.98) { FbR = limRL * 0.98; this.absActive = true; }
-    }
+      if (opts.abs !== false) {
+        if (FbF > limFL * 0.98) { FbF = limFL * 0.98; this.absActive = true; }
+        if (FbR > limRL * 0.98) { FbR = limRL * 0.98; this.absActive = true; }
+      } else if (FbF > limFL || FbR > limRL) { FbF = Math.min(FbF, limFL * 0.8); FbR = Math.min(FbR, limRL * 0.8); this.locked = true; } // blockierende Räder: weniger Bremskraft
+    } else this.locked = false;
     let hbGrip = 1;
     if (inp.handbrake) { FbR = Math.max(FbR, limR * 0.85); hbGrip = 0.35; }
     const sgnU = Math.sign(this.u) || 1;
@@ -248,7 +252,7 @@ export class Vehicle {
     const alphaR = -Math.atan2(this.v - this.b * this.yawRate, Math.abs(uE));
     const availF = Math.sqrt(Math.max(0, limF * limF - (FxF / 1.12) ** 2));
     const availR = Math.sqrt(Math.max(0, (limR * hbGrip) ** 2 - (FxR / 1.12) ** 2)) * (spinR ? 0.55 : 1);
-    const FyF = availF * Math.sin(C_TIRE * Math.atan(B_TIRE * alphaF)) * (spinF ? 0.6 : 1);
+    const FyF = availF * Math.sin(C_TIRE * Math.atan(B_TIRE * alphaF)) * (spinF ? 0.6 : 1) * (this.locked ? 0.25 : 1); // blockierte Vorderräder: kaum Lenkwirkung
     const FyR = availR * Math.sin(C_TIRE * Math.atan(B_TIRE * alphaR));
     this.slipF = Math.abs(alphaF) / ALPHA_PEAK; this.slipR = Math.abs(alphaR) / ALPHA_PEAK;
 
@@ -308,7 +312,7 @@ export class Vehicle {
       if (this.airborne) {
         this.vy -= G * dt; this.y += this.vy * dt;
         if (this.y <= h) { if (this.vy < -4) this.events.push({ type: 'land', v: -this.vy }); this.y = h; this.vy = 0; this.airborne = false; }
-      } else if (h < this.y - 0.6) {
+      } else if (h < this.y - (this.onRoad ? 1.5 : 0.8)) {
         // Kante (Brückenende, Mauer, Abhang): frei fallen
         this.airborne = true; this.vy = Math.min(0, this.vy); this.vy -= G * dt; this.y += this.vy * dt;
       } else {

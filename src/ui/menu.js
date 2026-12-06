@@ -406,7 +406,8 @@ export class Menu {
     seg(L, 'Einheit', 'units', [['kmh', 'km/h'], ['mph', 'mph']]);
     seg(R, 'Getriebe', 'gearbox', [['auto', 'Automatik'], ['manual', 'Manuell (E/Q)']]);
     chk(R, 'Traktionskontrolle (TC)', 'tc', 'Taste J');
-    chk(R, 'Stabilitätskontrolle (ESP)', 'esc');
+    chk(R, 'Stabilitätskontrolle (ESP)', 'esc', 'Taste X');
+    chk(R, 'Antiblockiersystem (ABS)', 'abs', 'Taste I');
     chk(R, 'Leitplanken auf Autobahnen', 'rails', 'Man kann die Autobahn nicht seitlich verlassen');
     chk(R, 'Kollision mit Gebäuden', 'collide');
     slider(R, 'Lautstärke', 'volume', 0, 1, 0.05, v => Math.round(v * 100) + ' %');
@@ -423,7 +424,7 @@ export class Menu {
       ['E / Shift', 'Hochschalten (manuell)'], ['Q / Strg', 'Herunterschalten (manuell)'], ['G', 'Automatik / manuell'],
       ['C, 1–5', 'Kamera wechseln'], ['Maus ziehen / Mausrad', 'Umschauen / Zoom'], ['B', 'Nach hinten schauen'],
       ['T', 'Verkehr an / aus'], ['M', 'Weltkarte – überallhin teleportieren'], ['R', 'Zurück auf die Straße'],
-      ['L', 'Licht'], ['H', 'Hupe'], ['J', 'Traktionskontrolle an/aus'], ['N', 'Zeitraffer umschalten'],
+      ['L', 'Licht'], ['H', 'Hupe'], ['J', 'Traktionskontrolle (TC) an/aus'], ['X', 'ESP an/aus'], ['I', 'ABS an/aus'], ['V', 'Geschwindigkeitsbegrenzer (LIM) setzen/aus'], ['G', 'Getriebe Automatik/manuell'], ['Z', 'Schnellmenü Zeit & Verkehr'], ['N', 'Zeitraffer umschalten'],
       ['U', 'km/h ↔ mph'], ['K', 'Ton aus/an'], ['O', 'HUD ein/aus'], ['F', 'Vollbild'], ['Esc / P', 'Menü (Pause)'],
     ];
     const t = el('table', 'keys', p);

@@ -244,6 +244,7 @@ const COL_RAIL_DARK = [0.46, 0.48, 0.5];
 const COL_POST = [0.3, 0.31, 0.32];
 const COL_KERB = [0.72, 0.71, 0.68];
 const COL_WALK = [0.56, 0.55, 0.53];
+const COL_SHOULDER = [0.36, 0.38, 0.3];
 const COL_ZEBRA = [0.92, 0.92, 0.9];
 const COL_TUNNEL_WALL = [0.78, 0.77, 0.72];
 const COL_TUNNEL_CEIL = [0.30, 0.30, 0.31];
@@ -280,6 +281,26 @@ export function buildRoadMeshes(edges, lht, urbanFactor, terrainFn, rnd) {
       prevL = L; prevR = R;
     }
     e.lift = lift;
+
+    // Böschung/Bankett: Fahrbahnränder bis ins Gelände ziehen (keine schwebenden Straßen)
+    if (!e.brunnel) {
+      for (let i = 0; i < n - 1; i++) {
+        const j = i + 1;
+        const yi = e.h[i] + lift, yj = e.h[j] + lift;
+        for (const side of [-1, 1]) {
+          const ii = (hw + 0.02) * sc[i] * side, ij = (hw + 0.02) * sc[j] * side;
+          const oi = (hw + 2.5) * sc[i] * side, oj = (hw + 2.5) * sc[j] * side;
+          const xi0 = e.x[i] + rx[i] * ii, zi0 = e.z[i] + rz[i] * ii, xi1 = e.x[j] + rx[j] * ij, zi1 = e.z[j] + rz[j] * ij;
+          const xo0 = e.x[i] + rx[i] * oi, zo0 = e.z[i] + rz[i] * oi, xo1 = e.x[j] + rx[j] * oj, zo1 = e.z[j] + rz[j] * oj;
+          const ti = terrainFn(xo0, zo0), tj = terrainFn(xo1, zo1);
+          const bi = Math.min(yi - 0.05, ti - 0.3), bj = Math.min(yj - 0.05, tj - 0.3);
+          if (yi - ti < 0.25 && yj - tj < 0.25) continue;
+          const A = struct.v(xi0, yi - 0.01, zi0, 0, 1, 0, 0, 0, ...COL_SHOULDER), B = struct.v(xi1, yj - 0.01, zi1, 0, 1, 0, 0, 0, ...COL_SHOULDER);
+          const C = struct.v(xo1, bj, zo1, 0, 1, 0, 0, 0, ...COL_SHOULDER), D = struct.v(xo0, bi, zo0, 0, 1, 0, 0, 0, ...COL_SHOULDER);
+          struct.i.push(A, B, C, A, C, D, A, C, B, A, D, C);
+        }
+      }
+    }
 
     // Gehwege mit Bordstein in Städten (nicht an den Kreuzungsenden)
     if (!e.brunnel && urbanFactor > 0.3 && pr.rank >= 4 && pr.rank <= 8) {

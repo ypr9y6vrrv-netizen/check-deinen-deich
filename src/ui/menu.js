@@ -401,7 +401,8 @@ export class Menu {
     slider(L, 'Auflösung', 'renderScale', 0.5, 1, 0.05, v => Math.round(v * 100) + ' %');
     slider(L, 'Sichtfeld', 'fov', 50, 85, 1, v => v + '°');
     chk(L, 'Schatten', 'shadows');
-    chk(L, 'Bäume', 'trees');
+    chk(L, 'Bäume, Büsche und Gras', 'trees');
+    chk(L, 'Windräder, Einzelbäume und Hecken laden', 'osm', 'Zusatzdaten aus OpenStreetMap (Overpass-API)');
     chk(L, 'HUD anzeigen', 'hud', 'Taste O');
     seg(L, 'Einheit', 'units', [['kmh', 'km/h'], ['mph', 'mph']]);
     seg(R, 'Getriebe', 'gearbox', [['auto', 'Automatik'], ['manual', 'Manuell (E/Q)']]);

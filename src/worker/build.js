@@ -5,7 +5,8 @@ import { ensureDem, demHeight } from './dem.js';
 import { resolveBrunnels } from './brunnel.js';
 import { buildRoads, buildRoadMeshes, packEdges } from './roads.js';
 import { buildTerrain, terrainMesh, gridHeight } from './terrain.js';
-import { paintGround, treeMask } from './ground.js';
+import { paintGround } from './ground.js';
+import { buildVegetation } from './vegetation.js';
 import { buildBuildings } from './buildings.js';
 import { transferables } from './meshbuf.js';
 
@@ -51,31 +52,14 @@ export async function buildTile(req) {
   const groundCanvas = paintGround(T, texSize, E, k, biome, x, y);
   const ground = groundCanvas.transferToImageBitmap();
 
-  // Bäume
-  let trees = null;
-  const mask = treeMask(T, E, k);
-  if (mask && opts.trees !== false) {
-    const S = mask.S;
-    let cover = 0; for (let i = 0; i < mask.data.length; i++) cover += mask.data[i];
-    const areaM2 = cover / 255 / (S * S) * (TILE_M * s) ** 2;
-    const target = Math.min(opts.maxTrees || 3500, Math.floor(areaM2 / 110));
-    const arr = [];
-    const conifer = Math.abs(center.lat) > 55 ? 0.7 : Math.abs(center.lat) > 45 ? 0.45 : 0.15;
-    let tries = 0;
-    while (arr.length / 5 < target && tries++ < target * 4) {
-      const u = rnd(), v = rnd();
-      const m = mask.data[Math.min(S - 1, Math.floor(v * S)) * S + Math.min(S - 1, Math.floor(u * S))];
-      if (m === 0 || rnd() * 255 > m) continue;
-      const lx = u * TILE_M * s, lz = v * TILE_M * s;
-      const type = rnd() < conifer ? 1 : 0;
-      arr.push(lx, hAt(lx, lz) - 0.3, lz, 0.75 + rnd() * 0.6, type);
-    }
-    trees = new Float32Array(arr);
-  }
-  if (opts.trees !== false && meshes.streetTrees.length) {
-    const st = meshes.streetTrees;
-    for (let i = 0; i < st.length; i += 5) st[i + 1] = Math.max(st[i + 1] - 0.1, hAt(st[i], st[i + 2]));
-    trees = trees ? new Float32Array([...trees, ...st]) : new Float32Array(st);
+  // Vegetation (Wälder, Einzelbäume, Büsche, Obstwiesen, Straßenbäume) und Graskarte
+  let veg = null, grass = null;
+  if (opts.trees !== false) {
+    const v = buildVegetation(T, E, k, {
+      tileM: TILE_M * s, biome, lat: center.lat, wx0: mx0 * s, wz0: my0 * s, hAt, rnd,
+      maxTrees: opts.maxTrees || 16000, streetTrees: meshes.streetTrees,
+    });
+    veg = v.veg; grass = v.grass;
   }
 
   // Ortsnamen
@@ -107,7 +91,7 @@ export async function buildTile(req) {
     ground,
     road: meshes.road, struct: meshes.struct, lights: meshes.lights, lamps: meshes.lamps,
     buildings: bld.mesh, coll: bld.coll,
-    trees, places, names,
+    veg, grass, places, names,
     edges: packEdges(edges),
   };
   return { result, transfer: transferables(result) };

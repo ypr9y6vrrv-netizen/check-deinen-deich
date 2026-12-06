@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import { TILE_M, lonLatToMerc, mercToLonLat, RAD } from '../shared/geo.js';
 import { RoadGraph } from './roadgraph.js';
-import { makeRoadAtlas, makeFacade, patchFacadeMaterial, makeTreeGeometries, makeLampGeometry, makeGlowTexture } from './assets.js';
+import { makeRoadAtlas, makeFacade, patchFacadeMaterial, makeLampGeometry, makeGlowTexture } from './assets.js';
+import { Vegetation } from './vegetation.js';
 
 /* global __WORKER_SOURCE__ */
 
@@ -57,6 +58,7 @@ export class World {
     this.night = 0;
     this.listeners = { tileAdded: [], tileRemoved: [] };
     this._makeMaterials();
+    this.veg = new Vegetation(this);
   }
 
   on(ev, fn) { this.listeners[ev].push(fn); }
@@ -70,11 +72,9 @@ export class World {
       struct: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide }),
       lights: new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false }),
       building: patchFacadeMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, map: fac.map, emissiveMap: fac.emissive, emissive: new THREE.Color(1, 0.85, 0.6), emissiveIntensity: 0, roughness: 0.82, metalness: 0.05 })),
-      tree: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true }),
       lamp: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.4 }),
       glow: new THREE.PointsMaterial({ size: 9, map: makeGlowTexture(), color: new THREE.Color(1.0, 0.78, 0.48), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true, toneMapped: false }),
     };
-    this.treeGeos = makeTreeGeometries();
     this.lampGeo = makeLampGeometry();
   }
 
@@ -126,6 +126,7 @@ export class World {
     const m = lonLatToMerc(lon, lat);
     this.origin = { x: Math.round(m.x * this.s), z: Math.round(m.y * this.s) };
     this.root.position.set(0, 0, 0);
+    this.veg.reset(); this.veg.setOrigin(this.origin);
   }
 
   fromLonLat(lon, lat) { const m = lonLatToMerc(lon, lat); return { x: m.x * this.s, z: m.y * this.s }; }
@@ -136,6 +137,7 @@ export class World {
   rebase(x, z) {
     this.origin = { x: Math.round(x), z: Math.round(z) };
     for (const t of this.tiles.values()) if (t.group) t.group.position.set(t.ox - this.origin.x, 0, t.oz - this.origin.z);
+    this.veg.setOrigin(this.origin);
   }
 
   tileKey(tx, ty) { return tx + '/' + ty; }
@@ -235,6 +237,7 @@ export class World {
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.needsUpdate = true;
     const tmat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0 });
+    this.veg.patchTerrain(tmat);
     const terrain = new THREE.Mesh(bufGeo(d.terrain), tmat);
     terrain.receiveShadow = true;
     terrain.name = 'terrain';
@@ -244,24 +247,6 @@ export class World {
     if (d.struct) { const m = new THREE.Mesh(bufGeo(d.struct), this.mats.struct); m.castShadow = q.shadows; m.receiveShadow = true; g.add(m); }
     if (d.lights) { g.add(new THREE.Mesh(bufGeo(d.lights), this.mats.lights)); }
     if (d.buildings) { const m = new THREE.Mesh(bufGeo(d.buildings), this.mats.building); m.castShadow = q.shadows; m.receiveShadow = true; g.add(m); }
-    // Bäume
-    if (d.trees && d.trees.length) {
-      const counts = [0, 0];
-      for (let i = 0; i < d.trees.length; i += 5) counts[d.trees[i + 4]]++;
-      const meshes = counts.map((c, ti) => { if (!c) return null; const im = new THREE.InstancedMesh(this.treeGeos[ti], this.mats.tree, c); im.castShadow = q.shadows; im.receiveShadow = false; return im; });
-      const idx = [0, 0];
-      const m4 = new THREE.Matrix4(), qu = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3(), ax = new THREE.Vector3(0, 1, 0);
-      for (let i = 0; i < d.trees.length; i += 5) {
-        const ti = d.trees[i + 4];
-        ps.set(d.trees[i], d.trees[i + 1], d.trees[i + 2]);
-        const s = d.trees[i + 3] * (ti === 1 ? 1.25 : 1.1);
-        sc.set(s, s * (0.9 + (i % 7) * 0.04), s);
-        qu.setFromAxisAngle(ax, (i * 2.399) % 6.283);
-        m4.compose(ps, qu, sc);
-        meshes[ti].setMatrixAt(idx[ti]++, m4);
-      }
-      for (const m of meshes) if (m) { m.computeBoundingSphere(); g.add(m); }
-    }
     // Laternen
     if (d.lamps && d.lamps.length) {
       const n = d.lamps.length / 4;
@@ -287,6 +272,8 @@ export class World {
     tile.heights = d.heights; tile.N = d.N; tile.cs = d.cs; tile.size = d.size;
     tile.lht = d.lht; tile.urban = d.urban; tile.biome = d.biome;
     tile.places = d.places; tile.names = d.names;
+    // Bäume, Büsche, Gras (braucht die Geländehöhen der Kachel)
+    this.veg.addTile(tile, d, g);
     tile.state = 'ready';
     // Straßengraph + Segment-Index (lokal)
     tile.edges = this.graph.addTile(tile, d.edges, tile.ox, tile.oz);
@@ -317,7 +304,7 @@ export class World {
     if (t.group) {
       this.root.remove(t.group);
       t.group.traverse(o => {
-        if (o.geometry && o.geometry !== this.lampGeo && !this.treeGeos.includes(o.geometry)) o.geometry.dispose();
+        if (o.geometry && o.geometry !== this.lampGeo) o.geometry.dispose();
         if (o.isInstancedMesh) o.dispose();
       });
       t.group = null;
@@ -325,6 +312,7 @@ export class World {
     if (t.groundTex) { t.groundTex.dispose(); if (t.groundTex.image && t.groundTex.image.close) t.groundTex.image.close(); t.groundTex = null; }
     if (t.groundMat) { t.groundMat.dispose(); t.groundMat = null; }
     if (t.edges) { for (const fn of this.listeners.tileRemoved) fn(t); this.graph.removeTile(t); t.edges = null; }
+    this.veg.removeTile(t);
     t.state = 'gone';
   }
 
@@ -337,7 +325,10 @@ export class World {
   terrainAt(x, z) {
     const t = this.tileAt(x, z);
     if (!t) return null;
-    const lx = x - t.ox, lz = z - t.oz;
+    return this.heightInTile(t, x - t.ox, z - t.oz);
+  }
+
+  heightInTile(t, lx, lz) {
     const { heights, N, cs } = t;
     const V = N + 1;
     let fx = Math.max(0, Math.min(N - 1e-6, lx / cs)), fz = Math.max(0, Math.min(N - 1e-6, lz / cs));
@@ -494,7 +485,8 @@ export class World {
   }
 
   setShadows(on) {
-    for (const t of this.tiles.values()) if (t.group) t.group.traverse(o => { if (o.isMesh && o.name !== 'terrain' && o.material !== this.mats.road && o.material !== this.mats.lights) o.castShadow = on; });
+    for (const t of this.tiles.values()) if (t.group) t.group.traverse(o => { if (o.isMesh && o.name !== 'terrain' && o.name !== 'veg-bb' && o.material !== this.mats.road && o.material !== this.mats.lights) o.castShadow = on; });
+    this.veg.setShadows(on);
   }
 
   dispose() {

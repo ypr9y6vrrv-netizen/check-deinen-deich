@@ -96,16 +96,16 @@ export class Environment {
     this.sun.target.position.set(focus.x, focus.y, focus.z);
     this.sun.visible = day > 0.01;
     // Himmelslicht
-    const hemiDay = new THREE.Color(0xbcd4f2), hemiNight = new THREE.Color(0x2a3d66);
+    const hemiDay = new THREE.Color(0xbcd4f2), hemiNight = new THREE.Color(0x3a5288);
     this.hemi.color.copy(hemiNight).lerp(hemiDay, day);
-    this.hemi.groundColor.setRGB(0.32 * day + 0.03, 0.3 * day + 0.03, 0.26 * day + 0.04);
-    this.hemi.intensity = (0.5 + 0.7 * day + cloud * 0.25 * day) * (1 - 0.7 * tunnel);
+    this.hemi.groundColor.setRGB(0.32 * day + 0.07, 0.3 * day + 0.07, 0.26 * day + 0.09);
+    this.hemi.intensity = (1.05 + 0.15 * day + cloud * 0.25 * day) * (1 - 0.7 * tunnel);
     // Mond
     const mp = moonPosition(dateMs, lat, lon);
     const md = new THREE.Vector3(-Math.sin(mp.azimuth) * Math.cos(mp.altitude), Math.sin(mp.altitude), Math.cos(mp.azimuth) * Math.cos(mp.altitude));
     const illum = 1 - Math.abs(mp.phase - 0.5) * 2; // 1 = Vollmond
     const moonUp = smooth(-2, 6, mp.altitude * 180 / Math.PI);
-    this.moon.intensity = 0.35 * this.nightF * moonUp * (0.25 + 0.75 * illum);
+    this.moon.intensity = 0.6 * this.nightF * moonUp * (0.3 + 0.7 * illum);
     this.moon.position.set(focus.x + md.x * 400, focus.y + md.y * 400, focus.z + md.z * 400);
     this.moon.target.position.set(focus.x, focus.y, focus.z);
     this.moonDisc.position.set(camPos.x + md.x * 5500, camPos.y + md.y * 5500, camPos.z + md.z * 5500);
@@ -121,7 +121,7 @@ export class Environment {
     const vd = this.viewDist;
     this.scene.fog.near = vd * (this.weather === 'dunst' ? 0.15 : 0.35);
     this.scene.fog.far = vd * (this.weather === 'dunst' ? 0.75 : 1.0);
-    this.renderer.toneMappingExposure = 0.55 + 0.25 * (1 - day) + (cloud > 0.6 ? 0.1 : 0);
+    this.renderer.toneMappingExposure = 0.55 + 0.55 * (1 - day) + (cloud > 0.6 ? 0.1 : 0);
     // Umgebungs-Map gelegentlich neu rendern
     if (this.lastEnvSun.distanceTo(d) > 0.02) {
       this.lastEnvSun.copy(d);

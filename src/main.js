@@ -13,19 +13,21 @@ import { HUD } from './ui/hud.js';
 import { Menu } from './ui/menu.js';
 import { QuickPanel } from './ui/quick.js';
 import { Signals } from './world/signals.js';
+import { Turbines } from './world/turbines.js';
+import { OsmExtra } from './world/osmextra.js';
 import { PRESETS } from './ui/places.js';
 import { tzOffsetHours, isLeftHandTraffic, RAD } from './shared/geo.js';
 import { laneOffset } from './shared/roadclasses.js';
 
 const QUALITY = {
-  low: { terrainN: 48, texSize: 512, maxTrees: 500, shadowMap: 1024, shadowBox: 70 },
-  medium: { terrainN: 80, texSize: 1024, maxTrees: 1400, shadowMap: 2048, shadowBox: 90 },
-  high: { terrainN: 112, texSize: 1024, maxTrees: 2600, shadowMap: 2048, shadowBox: 110 },
-  ultra: { terrainN: 128, texSize: 2048, maxTrees: 4000, shadowMap: 4096, shadowBox: 140 },
+  low: { terrainN: 48, texSize: 512, maxTrees: 5000, nearR: 60, grassR: 0, shadowMap: 1024, shadowBox: 70 },
+  medium: { terrainN: 80, texSize: 1024, maxTrees: 14000, nearR: 100, grassR: 38, shadowMap: 2048, shadowBox: 90 },
+  high: { terrainN: 112, texSize: 1024, maxTrees: 24000, nearR: 140, grassR: 52, shadowMap: 2048, shadowBox: 110 },
+  ultra: { terrainN: 128, texSize: 2048, maxTrees: 38000, nearR: 190, grassR: 70, shadowMap: 4096, shadowBox: 140 },
 };
 const DEFAULTS = {
   quality: 'medium', radius: 2, renderScale: 1, fov: 62, shadows: true, trees: true, hud: true, units: 'kmh',
-  gearbox: 'auto', tc: true, esc: true, abs: true, rails: true, collide: true, volume: 0.7,
+  gearbox: 'auto', tc: true, esc: true, abs: true, rails: true, collide: true, volume: 0.7, osm: true,
 };
 const STORE = 'weltfahrt.einstellungen.v1';
 const PHYS_DT = 1 / 120;
@@ -48,11 +50,13 @@ class App {
     this.scene.add(this.camera);
     // Welt
     const q = QUALITY[this.settings.quality];
-    this.worldSettings = { radius: this.settings.radius, quality: { terrainN: q.terrainN, texSize: q.texSize, trees: this.settings.trees, maxTrees: q.maxTrees, shadows: this.settings.shadows } };
+    this.worldSettings = { radius: this.settings.radius, quality: { terrainN: q.terrainN, texSize: q.texSize, trees: this.settings.trees, maxTrees: q.maxTrees, nearR: q.nearR, grassR: q.grassR, shadows: this.settings.shadows } };
     this.world = new World(r, this.scene, this.worldSettings);
     this.env = new Environment(r, this.scene);
     this.traffic = new Traffic(this.scene, this.world);
     this.signals = new Signals(this.scene, this.world);
+    this.turbines = new Turbines(this.world);
+    this.osm = new OsmExtra(this.world, this.world.veg, this.turbines, params.get('overpass') || undefined);
     this.traffic.signals = this.signals;
     this.input = new Input();
     this.input.attachCanvas(r.domElement);
@@ -115,13 +119,14 @@ class App {
     const q = QUALITY[S.quality] || QUALITY.medium;
     const wq = this.worldSettings.quality;
     const rebuild = !initial && (wq.terrainN !== q.terrainN || wq.texSize !== q.texSize || wq.trees !== S.trees || wq.maxTrees !== q.maxTrees);
-    Object.assign(wq, { terrainN: q.terrainN, texSize: q.texSize, trees: S.trees, maxTrees: q.maxTrees, shadows: S.shadows });
+    Object.assign(wq, { terrainN: q.terrainN, texSize: q.texSize, trees: S.trees, maxTrees: q.maxTrees, nearR: q.nearR, grassR: q.grassR, shadows: S.shadows });
     this.worldSettings.radius = S.radius;
     this.renderer.shadowMap.enabled = S.shadows;
     this.env.sun.shadow.mapSize.set(q.shadowMap, q.shadowMap);
     if (this.env.sun.shadow.map) { this.env.sun.shadow.map.dispose(); this.env.sun.shadow.map = null; }
     this.env.followShadow(null, S.shadows, q.shadowBox);
     this.world.setShadows(S.shadows);
+    this.osm.setEnabled(S.osm !== false);
     this.rig.baseFov = S.fov;
     this.hud.units = S.units;
     this.audio.setVolume(S.volume);
@@ -518,6 +523,13 @@ class App {
     const pos = this.position() || { lat: 53.5, lon: 10 };
     const envInfo = this.env.update(dt, this.utcMs(), pos.lat, pos.lon, this.camera.position, focus, this.tunnelF);
     W.setNight(envInfo.night);
+    if (this.started) {
+      // Wind (Rotorausrichtung): je Tag eine Richtung, meist aus West
+      const day = Math.floor(this.utcMs() / 86400000);
+      this.turbines.setWind(215 + ((Math.sin(day * 12.9898) * 43758.5453) % 1 + 1) % 1 * 95);
+      this.osm.update(dt, this.cache.lon, this.cache.lat);
+      this.turbines.update(dt, W.origin, envInfo.night, this.camera.position);
+    }
     // Licht
     const lightsOn = this.lightsMode === 'on' || (this.lightsMode === 'auto' && (envInfo.night > 0.25 || this.tunnelF > 0.3));
     this.lightsOn = lightsOn;
@@ -532,6 +544,7 @@ class App {
         surfaceText: car.surface === 'grass' ? 'Gelände' : car.surface === 'gravel' ? 'Schotter' : '',
       });
     }
+    if (this.started) W.veg.update(dt, this.camera.position, W.origin);
     const tR = performance.now();
     this.renderer.render(this.scene, this.camera);
     P.render = P.render * 0.9 + (performance.now() - tR) * 0.1;

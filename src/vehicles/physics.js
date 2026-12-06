@@ -2,7 +2,7 @@
 import { torqueAt } from './specs.js';
 
 const G = 9.81, RHO = 1.225;
-const B_TIRE = 14, C_TIRE = 1.45;
+const B_TIRE = 14, C_TIRE = 1.45, C_TIRE_R = 1.3;
 const ALPHA_PEAK = Math.tan(Math.PI / (2 * C_TIRE)) / B_TIRE;
 
 const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
@@ -23,6 +23,14 @@ export class Vehicle {
     this.ev = s.engine.kind === 'ev';
     this.turbo = s.engine.turbos > 0;
     this.maxSteer = s.truck ? 0.62 : 0.58;
+    // Achsbalance aus den Reifenbreiten (z. B. 285 vorne / 355 hinten): breitere Hinterreifen
+    // bauen mehr Seitenkraft pro Schräglaufwinkel auf -> serienmäßig leichtes Untersteuern
+    const wm = String(s.tire.desc || '').match(/(\d{3})\D[^·]*·\s*(\d{3})/);
+    const ratio = wm ? clamp(+wm[2] / +wm[1], 1, 1.5) : 1;
+    this.stiffR = s.truck ? 1.3 : clamp(1.12 + 0.8 * (ratio - 1), 1.12, 1.4);
+    this.gripR = s.truck ? 1.15 : clamp(1.08 + 0.25 * (ratio - 1), 1.08, 1.16);
+    // Lkw: Kippgrenze statt Reifenhaftung begrenzt die Querbeschleunigung (≈ 0,5 g)
+    this.latMu = s.truck ? 0.6 : 1;
     this.state();
     this.trailers = [];
     if (s.truck) this._initTrailers();
@@ -35,7 +43,7 @@ export class Vehicle {
     this.ax = 0; this.ay = 0; this.pitch = 0; this.roll = 0; this.dynPitch = 0; this.dynRoll = 0;
     this.wheelRot = 0; this.slipF = 0; this.slipR = 0; this.spin = 0;
     this.tcActive = false; this.escActive = false; this.absActive = false; this.limiter = false; this.limiterHit = false;
-    this.events = []; this.throttle = 0; this.brake = 0; this.revTimer = 0; this.airborne = false;
+    this.events = []; this.throttle = 0; this.brake = 0; this.revTimer = 0; this.airborne = false; this.escCut = 0; this.fdPrev = 0;
     this.onRoad = null; this.surface = 'road'; this.lastThrottle = 0; this.engineBrake = 0;
     this.odometer = 0; this.crash = 0;
   }
@@ -90,13 +98,25 @@ export class Vehicle {
     let throttle = inp.throttle, brake = inp.brake;
     // Geschwindigkeitsbegrenzer (LIM)
     if (opts.limitKmh && this.u * 3.6 > opts.limitKmh - 3) throttle = Math.min(throttle, Math.max(0, (opts.limitKmh - this.u * 3.6) / 3));
-    // Lenkung: geschwindigkeitsabhängige Begrenzung (Haftgrenze)
+    // Lenkung: geschwindigkeitsabhängige Begrenzung an der Haftgrenze (inkl. Abtrieb)
     const uAbs = Math.abs(this.u);
-    const dLim = Math.min(this.maxSteer, (this.mu * G * this.L) / Math.max(1, uAbs * uAbs) + ALPHA_PEAK * 1.6);
+    const muEff = this.mu * this.latMu * (1 + this.fdPrev / (this.m * G));
+    const dLim = Math.min(this.maxSteer, Math.atan(this.L * 0.95 * muEff * G / Math.max(1, uAbs * uAbs)) + ALPHA_PEAK * 0.95);
     const target = clamp(inp.steer, -1, 1);
-    const rate = (Math.abs(target) < Math.abs(this.steer) || Math.sign(target) !== Math.sign(this.steer)) ? 5.5 : (inp.analog ? 12 : 4.5);
+    const back = Math.abs(target) < Math.abs(this.steer) || Math.sign(target) !== Math.sign(this.steer);
+    // Tastatur: bei hohem Tempo langsamer einlenken (sonst zu ruckartig)
+    const rate = back ? (inp.analog ? 12 : 5.5 * clamp(1.25 - uAbs / 120, 0.7, 1)) : (inp.analog ? 12 : 4.5 * clamp(1.3 - uAbs / 90, 0.5, 1));
     this.steer += clamp(target - this.steer, -rate * dt, rate * dt);
-    this.delta = -this.steer * dLim; // rechts lenken = negativ (mathematischer Drehsinn)
+    // Gegenlenk-Hilfe (Teil des ESP): bricht das Heck aus, lenken die Räder leicht in Rutschrichtung
+    let assist = 0;
+    // ohne ESP (nur Tastatur) eine schwächere Hilfe, damit Driften möglich bleibt
+    const aGain = opts.esc ? 0.9 : (inp.analog ? 0 : 0.6), aMax = opts.esc ? 0.14 : 0.09;
+    if (aGain > 0 && uAbs > 6 && !this.airborne) {
+      const beta = Math.atan2(this.v, uAbs);
+      if (beta * this.yawRate < 0 && Math.abs(beta) > 0.03) assist = clamp((Math.abs(beta) - 0.03) * aGain, 0, aMax) * Math.sign(beta);
+    }
+    this.assist = assist;
+    this.delta = -this.steer * dLim + assist; // rechts lenken = negativ (mathematischer Drehsinn)
 
     // --- Rückwärtsgang-Logik (automatisch)
     if (opts.autoGear) {
@@ -130,14 +150,15 @@ export class Vehicle {
       this.boost += (tgt - this.boost) * Math.min(1, dt / tau);
     }
     // Automatik schalten
-    if (opts.autoGear && this.gear >= 1 && this.shiftT <= 0 && !this.ev) {
+    this.shiftHold = Math.max(0, (this.shiftHold || 0) - dt);
+    if (opts.autoGear && this.gear >= 1 && this.shiftT <= 0 && !this.ev && this.shiftHold <= 0) {
       const up = e.redline * (0.62 + 0.36 * clamp(throttle * 1.2, 0, 1));
-      if (this.rpm > up && this.gear < tr.gears && !this.airborne) this._shift(this.gear + 1, opts);
+      const rpmLower = this.gear > 1 ? Math.abs(wheelRpm * this.gearRatio(this.gear - 1)) : Infinity;
+      if (this.rpm > up && this.gear < tr.gears && !this.airborne && brake < 0.1) { this._shift(this.gear + 1, opts); this.shiftHold = 0.5; }
       else if (this.gear > 1) {
         const down = e.redline * (0.28 + 0.32 * throttle) + (this.isTruck ? 250 : 0);
-        const rpmLower = Math.abs(wheelRpm * this.gearRatio(this.gear - 1));
-        if (this.rpm < down && rpmLower < e.redline * 0.9) this._shift(this.gear - 1, opts);
-        else if (brake > 0.3 && rpmLower < e.redline * 0.72 && rpmLower > e.idle * 1.6) this._shift(this.gear - 1, opts);
+        if (this.rpm < down && rpmLower < e.redline * 0.9) { this._shift(this.gear - 1, opts); this.shiftHold = 0.35; }
+        else if (brake > 0.3 && rpmLower < e.redline * 0.56 && rpmLower > e.idle * 1.6) { this._shift(this.gear - 1, opts); this.shiftHold = 0.35; }
       }
     }
     // Kupplung / Anfahren
@@ -208,53 +229,77 @@ export class Vehicle {
     Fzf = Math.max(Fzf, mg * 0.08); Fzr = Math.max(Fzr, mg * 0.08);
     if (this.airborne) { Fzf = 0; Fzr = 0; }
 
-    // --- Antriebskräfte pro Achse
-    const frontShare = s.drive === 'AWD' ? (s.front || 0.35) : s.drive === 'FWD' ? 1 : 0;
-    let FdF = Fdrive * frontShare, FdR = Fdrive * (1 - frontShare);
-    this.tcActive = false;
-    const muL = muS * 1.12 * (s.tf || 1);           // Längsreibung (Reifen + Launch-Control)
-    const limF = muS * Fzf, limR = muS * Fzr;
-    const limFL = muL * Fzf, limRL = muL * Fzr;
-    let spinF = false, spinR = false;
-    if (s.drive === 'AWD') {
-      // Allrad: Überschuss einer Achse an die andere weitergeben (Mittendifferenzial/Torque-Vectoring)
-      if (Math.abs(FdF) > limFL && Math.abs(FdR) < limRL) { const over = Math.abs(FdF) - limFL; FdF = Math.sign(FdF) * limFL; FdR += Math.sign(FdR || FdF) * Math.min(over, limRL - Math.abs(FdR)); }
-      else if (Math.abs(FdR) > limRL && Math.abs(FdF) < limFL) { const over = Math.abs(FdR) - limRL; FdR = Math.sign(FdR) * limRL; FdF += Math.sign(FdF || FdR) * Math.min(over, limFL - Math.abs(FdF)); }
-    }
-    if (Math.abs(FdF) > limFL) { if (opts.tc) { FdF = Math.sign(FdF) * limFL * 0.97; this.tcActive = true; } else { FdF = Math.sign(FdF) * limFL * 0.85; spinF = true; } }
-    if (Math.abs(FdR) > limRL) { if (opts.tc) { FdR = Math.sign(FdR) * limRL * 0.97; this.tcActive = true; } else { FdR = Math.sign(FdR) * limRL * 0.85; spinR = true; } }
-    const excess = (spinF || spinR) ? Math.min(0.8, (Math.abs(Fdrive) - (limFL + limRL) * 0.85) / Math.max(1, Math.abs(Fdrive))) : 0;
-    this.spin += ((spinF || spinR ? Math.max(0.15, excess) : 0) - this.spin) * Math.min(1, dt * 6);
-
-    // --- Bremsen (mit ABS)
-    let FbF = 0, FbR = 0;
-    this.absActive = false;
-    if (brake > 0 && uAbs > 0.05) {
-      const want = brake * (this.isTruck ? 0.65 : 1.35) * this.m * G + brake * fd * 0.9;
-      FbF = want * (this.isTruck ? 0.5 : 0.62); FbR = want - FbF;
-      if (opts.abs !== false) {
-        if (FbF > limFL * 0.98) { FbF = limFL * 0.98; this.absActive = true; }
-        if (FbR > limRL * 0.98) { FbR = limRL * 0.98; this.absActive = true; }
-      } else if (FbF > limFL || FbR > limRL) { FbF = Math.min(FbF, limFL * 0.8); FbR = Math.min(FbR, limRL * 0.8); this.locked = true; } // blockierende Räder: weniger Bremskraft
-    } else this.locked = false;
-    let hbGrip = 1;
-    if (inp.handbrake) { FbR = Math.max(FbR, limR * 0.85); hbGrip = 0.35; }
+    this.fdPrev = fd;
     const sgnU = Math.sign(this.u) || 1;
-    // Längskräfte gesamt (Körper)
-    const FxF = FdF - FbF * sgnU, FxR = FdR - FbR * sgnU;
 
-    // --- Querkräfte (Pacejka, Reibungskreis)
+    // --- Schräglaufwinkel und reine Seitenkraft-Ausnutzung (vor der Kraftverteilung)
     const uE = Math.abs(this.u) < 0.8 ? 0.8 * sgnU : this.u;
     const cd = Math.cos(this.delta), sd = Math.sin(this.delta);
     const vfl = uE * cd + (this.v + this.a * this.yawRate) * sd;
     const vft = -uE * sd + (this.v + this.a * this.yawRate) * cd;
     const alphaF = -Math.atan2(vft, Math.abs(vfl));
     const alphaR = -Math.atan2(this.v - this.b * this.yawRate, Math.abs(uE));
-    const availF = Math.sqrt(Math.max(0, limF * limF - (FxF / 1.12) ** 2));
-    const availR = Math.sqrt(Math.max(0, (limR * hbGrip) ** 2 - (FxR / 1.12) ** 2)) * (spinR ? 0.55 : 1);
-    const FyF = availF * Math.sin(C_TIRE * Math.atan(B_TIRE * alphaF)) * (spinF ? 0.6 : 1) * (this.locked ? 0.25 : 1); // blockierte Vorderräder: kaum Lenkwirkung
-    const FyR = availR * Math.sin(C_TIRE * Math.atan(B_TIRE * alphaR));
-    this.slipF = Math.abs(alphaF) / ALPHA_PEAK; this.slipR = Math.abs(alphaR) / ALPHA_PEAK;
+    const pf = Math.sin(C_TIRE * Math.atan(B_TIRE * alphaF));
+    const pr = Math.sin(C_TIRE_R * Math.atan(B_TIRE * this.stiffR * alphaR)); // Hinterreifen: gutmütiger Abfall nach dem Grenzbereich
+    const qF = Math.abs(pf), qR = Math.abs(pr);
+
+    // --- Antriebskräfte pro Achse
+    const frontShare = s.drive === 'AWD' ? (s.front || 0.35) : s.drive === 'FWD' ? 1 : 0;
+    let FdF = Fdrive * frontShare, FdR = Fdrive * (1 - frontShare);
+    if (this.escCut > 0 && Fdrive > 0) { FdF *= 1 - this.escCut; FdR *= 1 - this.escCut; } // ESP nimmt Leistung zurück
+    this.tcActive = false;
+    const muL = muS * 1.12 * (s.tf || 1);           // Längsreibung (Reifen + Launch-Control)
+    const limF = muS * this.latMu * Fzf, limR = muS * this.latMu * this.gripR * Fzr;
+    const limFL = muL * Fzf, limRL = muL * Fzr; // Längsrichtung: Herstellerwerte (0–100) bleiben stimmig
+    // Traktionskontrolle mit kombiniertem Schlupf: lässt nur so viel Vortrieb zu, dass die Seitenführung bleibt
+    const capF = opts.tc ? limFL * Math.sqrt(Math.max(0.1, 1 - (qF * 0.9) ** 2)) : limFL;
+    const capR = opts.tc ? limRL * Math.sqrt(Math.max(0.1, 1 - (qR * 0.95) ** 2)) : limRL;
+    let spinF = false, spinR = false;
+    if (s.drive === 'AWD') {
+      // Allrad: Überschuss einer Achse an die andere weitergeben (Mittendifferenzial/Torque-Vectoring)
+      if (Math.abs(FdF) > capF && Math.abs(FdR) < capR) { const over = Math.abs(FdF) - capF; FdF = Math.sign(FdF) * capF; FdR += Math.sign(FdR || FdF) * Math.min(over, capR - Math.abs(FdR)); }
+      else if (Math.abs(FdR) > capR && Math.abs(FdF) < capF) { const over = Math.abs(FdR) - capR; FdR = Math.sign(FdR) * capR; FdF += Math.sign(FdF || FdR) * Math.min(over, capF - Math.abs(FdF)); }
+    }
+    if (opts.tc) {
+      if (Math.abs(FdF) > capF) { FdF = Math.sign(FdF) * capF * 0.98; if (Fdrive > 0 && capF < limFL * 0.98) this.tcActive = true; else if (Fdrive > 0) this.tcActive = true; }
+      if (Math.abs(FdR) > capR) { FdR = Math.sign(FdR) * capR * 0.98; if (Fdrive > 0) this.tcActive = true; }
+    } else {
+      if (Math.abs(FdF) > limFL) { FdF = Math.sign(FdF) * limFL * 0.85; spinF = true; }
+      if (Math.abs(FdR) > limRL) { FdR = Math.sign(FdR) * limRL * 0.85; spinR = true; }
+    }
+    const excess = (spinF || spinR) ? Math.min(0.8, (Math.abs(Fdrive) - (limFL + limRL) * 0.85) / Math.max(1, Math.abs(Fdrive))) : 0;
+    this.spin += ((spinF || spinR ? Math.max(0.15, excess) : 0) - this.spin) * Math.min(1, dt * 6);
+
+    // --- Bremsen (ABS hält Lenkfähigkeit, EBD entlastet die Hinterachse in Kurven)
+    let FbF = 0, FbR = 0;
+    this.absActive = false;
+    if (brake > 0 && uAbs > 0.05) {
+      const want = brake * (this.isTruck ? 0.65 : 1.35) * this.m * G + brake * fd * 0.9;
+      FbF = want * (this.isTruck ? 0.5 : 0.64); FbR = want - FbF;
+      if (opts.abs !== false) {
+        // EBD: Bremskraftverteilung folgt der dynamischen Achslast (entlastetes Heck bremst weniger)
+        const rShare = 0.92 * Fzr / Math.max(1, Fzf + Fzr);
+        if (FbR > want * rShare) { FbF += FbR - want * rShare; FbR = want * rShare; }
+        const capBF = limFL * Math.sqrt(Math.max(0.25, 1 - (qF * 0.8) ** 2)) * 0.98;
+        const capBR = limRL * Math.sqrt(Math.max(0.12, 1 - (qR * 0.95) ** 2)) * 0.95;
+        if (FbF > capBF) { FbF = capBF; this.absActive = true; }
+        if (FbR > capBR) { FbR = capBR; this.absActive = true; }
+        this.locked = false;
+      } else if (FbF > limFL || FbR > limRL) { FbF = Math.min(FbF, limFL * 0.8); FbR = Math.min(FbR, limRL * 0.8); this.locked = true; } // blockierende Räder: weniger Bremskraft
+      else this.locked = false;
+    } else this.locked = false;
+    let hbGrip = 1;
+    if (inp.handbrake) { FbR = Math.max(FbR, limR * 0.85); hbGrip = 0.35; }
+    // Längskräfte gesamt (Körper)
+    const FxF = FdF - FbF * sgnU, FxR = FdR - FbR * sgnU;
+
+    // --- Querkräfte (Pacejka, Reibungskreis)
+    const kxF = Math.min(1, Math.abs(FxF) / Math.max(1, limFL)), kxR = Math.min(1, Math.abs(FxR) / Math.max(1, limRL));
+    const availF = limF * Math.sqrt(Math.max(0, 1 - kxF * kxF));
+    const availR = limR * hbGrip * Math.sqrt(Math.max(0, 1 - kxR * kxR)) * (spinR ? 0.55 : 1);
+    const FyF = availF * pf * (spinF ? 0.6 : 1) * (this.locked ? 0.25 : 1); // blockierte Vorderräder: kaum Lenkwirkung
+    const FyR = availR * pr;
+    this.slipF = Math.abs(alphaF) / ALPHA_PEAK; this.slipR = Math.abs(alphaR) * this.stiffR / ALPHA_PEAK;
 
     // --- Widerstände
     const drag = 0.5 * RHO * s.aero.cd * s.aero.A * this.u * Math.abs(this.u);
@@ -266,20 +311,35 @@ export class Vehicle {
     let Mz = this.a * (FxF * sd + FyF * cd) - this.b * FyR;
     if (this.airborne) { Fx = -drag; Fy = 0; Mz = 0; }
 
-    // --- ESP
+    // --- ESP: Giermoment durch gezieltes Abbremsen einzelner Räder + Leistungsreduktion
     this.escActive = false;
-    if (opts.esc && uAbs > 4 && !this.airborne) {
-      const rKin = this.u * Math.tan(this.delta) / this.L;
-      const rMax = muS * G / Math.max(uAbs, 1);
-      const rT = clamp(rKin, -rMax, rMax);
-      const err = this.yawRate - rT;
-      if (Math.abs(err) > 0.3 || Math.abs(this.v) > 0.2 * uAbs + 1.2) {
-        Mz -= err * this.Iz * 2.5;
-        Fy -= this.v * this.m * 0.4;
-        if (Fx > 0) Fx *= 0.8;
+    let cut = 0;
+    if (opts.esc && uAbs > 4 && !this.airborne && !inp.handbrake) {
+      const vch = 38; // charakteristische Geschwindigkeit (leicht untersteuernde Referenz)
+      const rRef0 = this.u * Math.tan(this.delta - this.assist) / (this.L * (1 + (this.u / vch) ** 2));
+      const rMax = 0.95 * (limF + limR) / this.m / uAbs;
+      // nicht schneller drehen, als die aktuelle Querbeschleunigung die Bahn krümmt (sonst wächst der Schwimmwinkel)
+      const rPath = Math.abs(Fy / this.m) / uAbs + 0.04;
+      const rRef = clamp(rRef0, -Math.min(rMax, rPath), Math.min(rMax, rPath));
+      const beta = Math.atan2(this.v, uAbs);
+      const dir = Math.sign(this.yawRate) || 1;
+      const over = (this.yawRate - rRef) * dir;            // > 0: Auto dreht stärker ein als gewollt (Übersteuern)
+      const bLim = 0.05 + 0.08 * clamp(12 / uAbs, 0, 1);
+      let corr = 0;
+      if (over > 0.03 && Math.abs(this.yawRate) > 0.02) corr += (over - 0.03) * 10;
+      const bEx = Math.abs(beta) - bLim;
+      let Mc = 0;
+      if (corr > 0) Mc -= dir * corr * this.Iz;
+      if (bEx > 0 && beta * this.yawRate <= 0.0001) Mc += Math.sign(beta) * bEx * 30 * this.Iz;
+      if (Mc !== 0) {
+        const McMax = 1.0 * (limF + limR) * s.track * 0.5;
+        Mz += clamp(Mc, -McMax, McMax);
+        cut = clamp(corr * 0.4 + Math.max(0, bEx) * 4, 0, 0.85);
+        if (Fx > 0) Fx -= Math.abs(Mc) / Math.max(1, s.track) * 0.25; // Bremseingriff kostet etwas Tempo
         this.escActive = true;
       }
     }
+    this.escCut += (cut - this.escCut) * Math.min(1, dt * (cut > this.escCut ? 20 : 4));
 
     // --- Integration
     const axB = Fx / this.m, ayB = Fy / this.m;

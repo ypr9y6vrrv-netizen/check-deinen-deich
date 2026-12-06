@@ -1,0 +1,494 @@
+// Kachelverwaltung: Streaming der echten Welt rund um das Fahrzeug
+import * as THREE from 'three';
+import { TILE_M, lonLatToMerc, mercToLonLat, RAD } from '../shared/geo.js';
+import { RoadGraph } from './roadgraph.js';
+import { makeRoadAtlas, makeFacade, makeTreeGeometries, makeLampGeometry, makeGlowTexture } from './assets.js';
+
+/* global __WORKER_SOURCE__ */
+
+const DEFAULT_TILEJSON = 'https://tiles.openfreemap.org/planet';
+const DEFAULT_DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+
+function bufGeo(d, opts = {}) {
+  if (!d) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(d.position, 3));
+  if (d.normal) g.setAttribute('normal', new THREE.BufferAttribute(d.normal, 3, true));
+  if (d.uv) g.setAttribute('uv', new THREE.BufferAttribute(d.uv, 2));
+  if (d.color && !opts.noColor) g.setAttribute('color', new THREE.BufferAttribute(d.color, 3, true));
+  g.setIndex(new THREE.BufferAttribute(d.index, 1));
+  g.computeBoundingSphere();
+  g.computeBoundingBox();
+  return g;
+}
+
+class CellGrid {
+  constructor(cell) { this.cell = cell; this.map = new Map(); }
+  add(x0, z0, x1, z1, item) {
+    const c = this.cell;
+    for (let z = Math.floor(z0 / c); z <= Math.floor(z1 / c); z++)
+      for (let x = Math.floor(x0 / c); x <= Math.floor(x1 / c); x++) {
+        const k = x * 100000 + z; let a = this.map.get(k); if (!a) this.map.set(k, a = []); a.push(item);
+      }
+  }
+  get(x, z) { return this.map.get(Math.floor(x / this.cell) * 100000 + Math.floor(z / this.cell)); }
+}
+
+export class World {
+  constructor(renderer, scene, settings) {
+    this.renderer = renderer;
+    this.scene = scene;
+    this.settings = settings;
+    this.root = new THREE.Group();
+    this.root.name = 'world';
+    scene.add(this.root);
+    this.tiles = new Map();
+    this.graph = new RoadGraph();
+    this.s = 1;
+    this.origin = { x: 0, z: 0 };
+    this.workers = [];
+    this.pending = new Map();
+    this.ready = [];
+    this.reqId = 1;
+    this.generation = 0;
+    this.status = '';
+    this.night = 0;
+    this.listeners = { tileAdded: [], tileRemoved: [] };
+    this._makeMaterials();
+  }
+
+  on(ev, fn) { this.listeners[ev].push(fn); }
+
+  _makeMaterials() {
+    const r = this.renderer;
+    this.roadTex = makeRoadAtlas(r);
+    const fac = makeFacade(r);
+    this.mats = {
+      road: new THREE.MeshStandardMaterial({ map: this.roadTex, roughness: 0.92, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }),
+      struct: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide }),
+      lights: new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false }),
+      building: new THREE.MeshStandardMaterial({ vertexColors: true, map: fac.map, emissiveMap: fac.emissive, emissive: new THREE.Color(1, 0.85, 0.6), emissiveIntensity: 0, roughness: 0.82, metalness: 0.05 }),
+      tree: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true }),
+      lamp: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.4 }),
+      glow: new THREE.PointsMaterial({ size: 9, map: makeGlowTexture(), color: new THREE.Color(1.0, 0.78, 0.48), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true, toneMapped: false }),
+    };
+    this.treeGeos = makeTreeGeometries();
+    this.lampGeo = makeLampGeometry();
+  }
+
+  async init(params = {}) {
+    let tileUrl = params.tiles;
+    if (!tileUrl) {
+      const res = await fetch(params.tilejson || DEFAULT_TILEJSON);
+      if (!res.ok) throw new Error('Kartenserver nicht erreichbar (HTTP ' + res.status + ')');
+      const tj = await res.json();
+      tileUrl = tj.tiles[0];
+    }
+    this.tileUrl = tileUrl;
+    const src = typeof __WORKER_SOURCE__ !== 'undefined' ? __WORKER_SOURCE__ : null;
+    if (!src) throw new Error('Worker-Code fehlt (bitte mit "npm run build" bauen)');
+    const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+    const n = Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 1));
+    for (let i = 0; i < n; i++) {
+      const w = new Worker(url);
+      w.busy = 0;
+      w.onmessage = (ev) => this._onWorker(w, ev.data);
+      w.onerror = (e) => console.error('Worker-Fehler', e);
+      w.postMessage({ type: 'init', tileUrl, demUrl: params.dem || DEFAULT_DEM });
+      this.workers.push(w);
+    }
+  }
+
+  _onWorker(w, m) {
+    if (m.type === 'ready') return;
+    const p = this.pending.get(m.id);
+    if (!p) return;
+    this.pending.delete(m.id);
+    w.busy--;
+    const tile = this.tiles.get(p.key);
+    if (!tile || tile.reqId !== m.id) { if (m.result && m.result.ground && m.result.ground.close) m.result.ground.close(); return; }
+    if (m.type === 'built') { this.ready.push({ tile, data: m.result }); }
+    else if (m.type === 'error') { tile.state = 'error'; tile.retryAt = performance.now() + 4000; tile.error = m.error; console.warn('Kachel-Fehler', p.key, m.error); }
+    else if (m.type === 'cancelled') { this.tiles.delete(p.key); }
+  }
+
+  // Neue Region: alles verwerfen, Maßstab und Ursprung neu setzen
+  reset(lon, lat) {
+    for (const t of [...this.tiles.values()]) this._unload(t);
+    this.tiles.clear();
+    for (const [id, p] of this.pending) { p.worker.postMessage({ type: 'cancel', id }); }
+    this.ready.length = 0;
+    this.generation++;
+    this.s = Math.cos(lat * RAD);
+    this.latRef = lat;
+    const m = lonLatToMerc(lon, lat);
+    this.origin = { x: Math.round(m.x * this.s), z: Math.round(m.y * this.s) };
+    this.root.position.set(0, 0, 0);
+  }
+
+  fromLonLat(lon, lat) { const m = lonLatToMerc(lon, lat); return { x: m.x * this.s, z: m.y * this.s }; }
+  toLonLat(x, z) { return mercToLonLat(x / this.s, z / this.s); }
+  get tileW() { return TILE_M * this.s; }
+
+  // Darstellungs-Ursprung verschieben (Gleitkommagenauigkeit)
+  rebase(x, z) {
+    this.origin = { x: Math.round(x), z: Math.round(z) };
+    for (const t of this.tiles.values()) if (t.group) t.group.position.set(t.ox - this.origin.x, 0, t.oz - this.origin.z);
+  }
+
+  tileKey(tx, ty) { return tx + '/' + ty; }
+
+  update(focus, vel) {
+    const TW = this.tileW;
+    const R = this.settings.radius;
+    const ctx = Math.floor(focus.x / TW), cty = Math.floor(focus.z / TW);
+    const want = new Map();
+    const add = (tx, ty, pri) => { const k = this.tileKey(tx, ty); const o = want.get(k); if (!o || o.pri > pri) want.set(k, { tx, ty, pri }); };
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+      const cx = (ctx + dx + 0.5) * TW, cz = (cty + dy + 0.5) * TW;
+      add(ctx + dx, cty + dy, Math.hypot(cx - focus.x, cz - focus.z));
+    }
+    // Vorausschau in Fahrtrichtung
+    if (vel) {
+      const sp = Math.hypot(vel.x, vel.z);
+      if (sp > 15) {
+        for (const tAhead of [6, 12]) {
+          const ax = focus.x + vel.x * tAhead, az = focus.z + vel.z * tAhead;
+          const atx = Math.floor(ax / TW), aty = Math.floor(az / TW);
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+            if (Math.abs(atx + dx - ctx) > R + 1 || Math.abs(aty + dy - cty) > R + 1) continue;
+            add(atx + dx, aty + dy, Math.hypot((atx + dx + 0.5) * TW - focus.x, (aty + dy + 0.5) * TW - focus.z) * 0.7);
+          }
+        }
+      }
+    }
+    // Entladen
+    for (const t of [...this.tiles.values()]) {
+      if (Math.max(Math.abs(t.x - ctx), Math.abs(t.y - cty)) > R + 2 && !want.has(t.key)) {
+        if (t.state === 'loading') { this._cancel(t); }
+        this._unload(t);
+        this.tiles.delete(t.key);
+      }
+    }
+    // Anfordern
+    const list = [...want.values()].filter(w => { const t = this.tiles.get(this.tileKey(w.tx, w.ty)); return !t || (t.state === 'error' && performance.now() > t.retryAt); }).sort((a, b) => a.pri - b.pri);
+    const maxInFlight = this.workers.length * 2;
+    for (const w of list) {
+      if (this.pending.size >= maxInFlight) break;
+      this._request(w.tx, w.ty);
+    }
+    // Fertige Kacheln einbauen (Zeitbudget)
+    const t0 = performance.now();
+    this.ready.sort((a, b) => Math.hypot(a.tile.x - ctx, a.tile.y - cty) - Math.hypot(b.tile.x - ctx, b.tile.y - cty));
+    while (this.ready.length && performance.now() - t0 < 7) {
+      const r = this.ready.shift();
+      if (this.tiles.get(r.tile.key) !== r.tile) continue;
+      this._integrate(r.tile, r.data);
+    }
+    let loaded = 0, total = 0;
+    for (const w of want.values()) { total++; const t = this.tiles.get(this.tileKey(w.tx, w.ty)); if (t && t.state === 'ready') loaded++; }
+    this.progress = { loaded, total };
+  }
+
+  _request(tx, ty) {
+    const key = this.tileKey(tx, ty);
+    const id = this.reqId++;
+    let w = this.workers[0];
+    for (const x of this.workers) if (x.busy < w.busy) w = x;
+    w.busy++;
+    const tile = this.tiles.get(key) || { key, x: tx, y: ty };
+    tile.state = 'loading'; tile.reqId = id;
+    this.tiles.set(key, tile);
+    this.pending.set(id, { key, worker: w });
+    const q = this.settings.quality;
+    w.postMessage({ type: 'build', id, x: tx, y: ty, s: this.s, opts: { terrainN: q.terrainN, texSize: q.texSize, trees: q.trees, maxTrees: q.maxTrees } });
+  }
+
+  _cancel(t) {
+    for (const [id, p] of this.pending) if (p.key === t.key) { p.worker.postMessage({ type: 'cancel', id }); }
+  }
+
+  isReadyAround(x, z, r = 1) {
+    const TW = this.tileW;
+    const tx = Math.floor(x / TW), ty = Math.floor(z / TW);
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      const t = this.tiles.get(this.tileKey(tx + dx, ty + dy));
+      if (!t || t.state !== 'ready') return false;
+    }
+    return true;
+  }
+
+  _integrate(tile, d) {
+    const g = new THREE.Group();
+    tile.ox = tile.x * this.tileW; tile.oz = tile.y * this.tileW;
+    g.position.set(tile.ox - this.origin.x, 0, tile.oz - this.origin.z);
+    g.name = 'tile ' + tile.key;
+    const q = this.settings.quality;
+    // Gelände
+    const tex = new THREE.Texture(d.ground);
+    tex.flipY = false;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.needsUpdate = true;
+    const tmat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0 });
+    const terrain = new THREE.Mesh(bufGeo(d.terrain), tmat);
+    terrain.receiveShadow = true;
+    terrain.name = 'terrain';
+    g.add(terrain);
+    tile.groundTex = tex; tile.groundMat = tmat;
+    if (d.road) { const m = new THREE.Mesh(bufGeo(d.road), this.mats.road); m.receiveShadow = true; m.renderOrder = 1; g.add(m); }
+    if (d.struct) { const m = new THREE.Mesh(bufGeo(d.struct), this.mats.struct); m.castShadow = q.shadows; m.receiveShadow = true; g.add(m); }
+    if (d.lights) { g.add(new THREE.Mesh(bufGeo(d.lights), this.mats.lights)); }
+    if (d.buildings) { const m = new THREE.Mesh(bufGeo(d.buildings), this.mats.building); m.castShadow = q.shadows; m.receiveShadow = true; g.add(m); }
+    // Bäume
+    if (d.trees && d.trees.length) {
+      const counts = [0, 0];
+      for (let i = 0; i < d.trees.length; i += 5) counts[d.trees[i + 4]]++;
+      const meshes = counts.map((c, ti) => { if (!c) return null; const im = new THREE.InstancedMesh(this.treeGeos[ti], this.mats.tree, c); im.castShadow = q.shadows; im.receiveShadow = false; return im; });
+      const idx = [0, 0];
+      const m4 = new THREE.Matrix4(), qu = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3(), ax = new THREE.Vector3(0, 1, 0);
+      for (let i = 0; i < d.trees.length; i += 5) {
+        const ti = d.trees[i + 4];
+        ps.set(d.trees[i], d.trees[i + 1], d.trees[i + 2]);
+        const s = d.trees[i + 3] * (ti === 1 ? 1.25 : 1.1);
+        sc.set(s, s * (0.9 + (i % 7) * 0.04), s);
+        qu.setFromAxisAngle(ax, (i * 2.399) % 6.283);
+        m4.compose(ps, qu, sc);
+        meshes[ti].setMatrixAt(idx[ti]++, m4);
+      }
+      for (const m of meshes) if (m) { m.computeBoundingSphere(); g.add(m); }
+    }
+    // Laternen
+    if (d.lamps && d.lamps.length) {
+      const n = d.lamps.length / 4;
+      const im = new THREE.InstancedMesh(this.lampGeo, this.mats.lamp, n);
+      const glowPos = new Float32Array(n * 3);
+      const m4 = new THREE.Matrix4(), qu = new THREE.Quaternion(), sc = new THREE.Vector3(1, 1, 1), ps = new THREE.Vector3(), ax = new THREE.Vector3(0, 1, 0);
+      for (let i = 0; i < n; i++) {
+        const x = d.lamps[i * 4], y = d.lamps[i * 4 + 1], z = d.lamps[i * 4 + 2], rot = d.lamps[i * 4 + 3];
+        ps.set(x, y, z); qu.setFromAxisAngle(ax, rot); m4.compose(ps, qu, sc); im.setMatrixAt(i, m4);
+        // Kopf liegt bei (0, 7.35, -1.45) lokal
+        glowPos[i * 3] = x - Math.sin(rot) * 1.45; glowPos[i * 3 + 1] = y + 7.2; glowPos[i * 3 + 2] = z - Math.cos(rot) * 1.45;
+      }
+      im.computeBoundingSphere();
+      im.castShadow = false;
+      g.add(im);
+      const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(glowPos, 3)); pg.computeBoundingSphere();
+      const pts = new THREE.Points(pg, this.mats.glow); pts.renderOrder = 5; pts.name = 'glow';
+      g.add(pts);
+      tile.glowPos = glowPos;
+    }
+    this.root.add(g);
+    tile.group = g;
+    tile.heights = d.heights; tile.N = d.N; tile.cs = d.cs; tile.size = d.size;
+    tile.lht = d.lht; tile.urban = d.urban; tile.biome = d.biome;
+    tile.places = d.places; tile.names = d.names;
+    tile.state = 'ready';
+    // Straßengraph + Segment-Index (lokal)
+    tile.edges = this.graph.addTile(tile, d.edges, tile.ox, tile.oz);
+    tile.segGrid = new CellGrid(24);
+    for (const e of tile.edges) {
+      const hw = e.width / 2 + 2;
+      for (let i = 0; i < e.n - 1; i++) {
+        const ax = e.pts[i * 3] - tile.ox, az = e.pts[i * 3 + 2] - tile.oz, bx = e.pts[i * 3 + 3] - tile.ox, bz = e.pts[i * 3 + 5] - tile.oz;
+        tile.segGrid.add(Math.min(ax, bx) - hw, Math.min(az, bz) - hw, Math.max(ax, bx) + hw, Math.max(az, bz) + hw, { e, i });
+      }
+    }
+    // Gebäude-Kollision
+    tile.bGrid = new CellGrid(20);
+    if (d.coll) {
+      const { pts, off, h } = d.coll;
+      for (let b = 0; b < off.length; b++) {
+        const s0 = off[b], s1 = b + 1 < off.length ? off[b + 1] : pts.length / 2;
+        let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+        for (let i = s0; i < s1; i++) { x0 = Math.min(x0, pts[i * 2]); x1 = Math.max(x1, pts[i * 2]); z0 = Math.min(z0, pts[i * 2 + 1]); z1 = Math.max(z1, pts[i * 2 + 1]); }
+        if ((x1 - x0) * (z1 - z0) > 250000) continue; // riesige Flächen (Fehlerdaten) ignorieren
+        tile.bGrid.add(x0, z0, x1, z1, { s0, s1, pts, y0: h[b * 2], y1: h[b * 2 + 1] });
+      }
+    }
+    for (const fn of this.listeners.tileAdded) fn(tile);
+  }
+
+  _unload(t) {
+    if (t.group) {
+      this.root.remove(t.group);
+      t.group.traverse(o => {
+        if (o.geometry && o.geometry !== this.lampGeo && !this.treeGeos.includes(o.geometry)) o.geometry.dispose();
+        if (o.isInstancedMesh) o.dispose();
+      });
+      t.group = null;
+    }
+    if (t.groundTex) { t.groundTex.dispose(); if (t.groundTex.image && t.groundTex.image.close) t.groundTex.image.close(); t.groundTex = null; }
+    if (t.groundMat) { t.groundMat.dispose(); t.groundMat = null; }
+    if (t.edges) { for (const fn of this.listeners.tileRemoved) fn(t); this.graph.removeTile(t); t.edges = null; }
+    t.state = 'gone';
+  }
+
+  tileAt(x, z) {
+    const TW = this.tileW;
+    const t = this.tiles.get(this.tileKey(Math.floor(x / TW), Math.floor(z / TW)));
+    return t && t.state === 'ready' ? t : null;
+  }
+
+  terrainAt(x, z) {
+    const t = this.tileAt(x, z);
+    if (!t) return null;
+    const lx = x - t.ox, lz = z - t.oz;
+    const { heights, N, cs } = t;
+    const V = N + 1;
+    let fx = Math.max(0, Math.min(N - 1e-6, lx / cs)), fz = Math.max(0, Math.min(N - 1e-6, lz / cs));
+    const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, w = fz - j;
+    const a = heights[j * V + i], b = heights[j * V + i + 1], c = heights[(j + 1) * V + i], d = heights[(j + 1) * V + i + 1];
+    if (u + w <= 1) return a + (b - a) * u + (c - a) * w;
+    return d + (c - d) * (1 - u) + (b - d) * (1 - w);
+  }
+
+  // Straßensegmente in der Nähe (inkl. Nachbarkachel am Rand)
+  _segsNear(x, z, out) {
+    out.length = 0;
+    const TW = this.tileW;
+    const seen = new Set();
+    for (const [dx, dz] of [[0, 0], [-8, 0], [8, 0], [0, -8], [0, 8]]) {
+      const t = this.tileAt(x + dx, z + dz);
+      if (!t || seen.has(t)) continue; seen.add(t);
+      const items = t.segGrid.get(x - t.ox, z - t.oz);
+      if (items) for (const it of items) out.push(it);
+    }
+    void TW;
+    return out;
+  }
+
+  // Fahrbahnoberfläche/Gelände unter einem Punkt
+  groundAt(x, z, yRef, out = {}) {
+    const th = this.terrainAt(x, z);
+    out.h = th; out.edge = null; out.lateral = 0; out.known = th !== null; out.seg = -1; out.t = 0; out.terrain = th;
+    if (th === null) return out;
+    const segs = this._segsNear(x, z, this._tmpSegs || (this._tmpSegs = []));
+    let bestH = null, bestE = null, bestLat = 0, bestSeg = -1, bestT = 0;
+    const consider = (h, e, lat, seg, t) => {
+      // Oberflächen bis knapp über dem Fahrzeug: höchste; sonst die niedrigste
+      if (bestH === null) { bestH = h; bestE = e; bestLat = lat; bestSeg = seg; bestT = t; return; }
+      const okA = h <= yRef + 1.3, okB = bestH <= yRef + 1.3;
+      if ((okA && (!okB || h > bestH)) || (!okA && !okB && h < bestH)) { bestH = h; bestE = e; bestLat = lat; bestSeg = seg; bestT = t; }
+    };
+    for (const { e, i } of segs) {
+      const p = e.pts;
+      const ax = p[i * 3], az = p[i * 3 + 2], bx = p[i * 3 + 3], bz = p[i * 3 + 5];
+      const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+      let t = l2 > 0 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const qx = ax + dx * t - x, qz = az + dz * t - z;
+      const dist = Math.hypot(qx, qz);
+      const hw = e.width / 2;
+      if (dist > hw + 0.6) continue;
+      const h = p[i * 3 + 1] + (p[i * 3 + 4] - p[i * 3 + 1]) * t;
+      // Seite bestimmen (rechts positiv)
+      const side = (dx * (z - az) - dz * (x - ax)) > 0 ? 1 : -1;
+      consider(h, e, dist * side, i, t);
+    }
+    // Gelände als Kandidat (in Tunneln liegt es über dem Fahrzeug)
+    consider(th, null, 0, -1, 0);
+    if (bestE && bestE.brunnel !== 'tunnel' && bestE.brunnel !== 'bridge' && bestH < th - 0.5 && yRef > th - 1) { bestH = th; bestE = null; }
+    out.h = bestH; out.edge = bestE; out.lateral = bestLat; out.seg = bestSeg; out.t = bestT;
+    return out;
+  }
+
+  // Nächstgelegene Straße (für Spawn/Zurücksetzen)
+  nearestRoad(x, z, maxDist = 400, filter = null) {
+    let best = null;
+    for (const t of this.tiles.values()) {
+      if (t.state !== 'ready' || !t.edges) continue;
+      if (x < t.ox - maxDist || x > t.ox + t.size + maxDist || z < t.oz - maxDist || z > t.oz + t.size + maxDist) continue;
+      for (const e of t.edges) {
+        if (filter && !filter(e)) continue;
+        const p = e.pts;
+        for (let i = 0; i < e.n - 1; i++) {
+          const ax = p[i * 3], az = p[i * 3 + 2], bx = p[i * 3 + 3], bz = p[i * 3 + 5];
+          const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+          let tt = l2 > 0 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0; tt = tt < 0 ? 0 : tt > 1 ? 1 : tt;
+          const d = Math.hypot(ax + dx * tt - x, az + dz * tt - z);
+          if (d < maxDist && (!best || d < best.dist)) best = { e, seg: i, t: tt, dist: d, along: e.cum[i] + (e.cum[i + 1] - e.cum[i]) * tt };
+        }
+      }
+    }
+    return best;
+  }
+
+  // Kreis-Kollision mit Gebäuden: liefert Schubvektor oder null
+  collideBuildings(x, z, r, y) {
+    const t = this.tileAt(x, z);
+    if (!t || !t.bGrid) return null;
+    const items = t.bGrid.get(x - t.ox, z - t.oz);
+    if (!items) return null;
+    const lx = x - t.ox, lz = z - t.oz;
+    let best = null;
+    for (const b of items) {
+      if (y < b.y0 - 1 || y > b.y1 + 0.5) continue;
+      const { pts, s0, s1 } = b;
+      let inside = false, minD = Infinity, nx = 0, nz = 0;
+      for (let i = s0, j = s1 - 1; i < s1; j = i++) {
+        const ax = pts[j * 2], az = pts[j * 2 + 1], bx = pts[i * 2], bz = pts[i * 2 + 1];
+        if (((az > lz) !== (bz > lz)) && (lx < (bx - ax) * (lz - az) / (bz - az) + ax)) inside = !inside;
+        const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+        let tt = l2 > 0 ? ((lx - ax) * dx + (lz - az) * dz) / l2 : 0; tt = tt < 0 ? 0 : tt > 1 ? 1 : tt;
+        const qx = lx - (ax + dx * tt), qz = lz - (az + dz * tt);
+        const d = Math.hypot(qx, qz);
+        if (d < minD) { minD = d; if (d > 1e-6) { nx = qx / d; nz = qz / d; } else { const l = Math.sqrt(l2) || 1; nx = dz / l; nz = -dx / l; } }
+      }
+      let depth;
+      if (inside) { depth = minD + r; nx = -nx; nz = -nz; }
+      else if (minD < r) depth = r - minD;
+      else continue;
+      if (!best || depth > best.depth) best = { depth, nx, nz };
+    }
+    return best;
+  }
+
+  placeName(x, z) {
+    let best = null, bestScore = Infinity;
+    const rankW = { city: 0.25, town: 0.45, village: 0.8, suburb: 0.6, quarter: 0.9, hamlet: 1.2, neighbourhood: 1.1, isolated_dwelling: 2 };
+    for (const t of this.tiles.values()) {
+      if (t.state !== 'ready' || !t.places) continue;
+      for (const p of t.places) {
+        const w = rankW[p.cls]; if (w === undefined) continue;
+        const d = Math.hypot(t.ox + p.x - x, t.oz + p.z - z) * w;
+        if (d < bestScore) { bestScore = d; best = p; }
+      }
+    }
+    return best ? best.name : '';
+  }
+
+  roadName(x, z) {
+    const t = this.tileAt(x, z);
+    if (!t || !t.names) return null;
+    const lx = x - t.ox, lz = z - t.oz;
+    let best = null, bd = 25;
+    for (const nm of t.names) {
+      const p = nm.pts;
+      for (let i = 0; i + 3 < p.length; i += 2) {
+        const ax = p[i], az = p[i + 1], bx = p[i + 2], bz = p[i + 3];
+        const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+        let tt = l2 > 0 ? ((lx - ax) * dx + (lz - az) * dz) / l2 : 0; tt = tt < 0 ? 0 : tt > 1 ? 1 : tt;
+        const d = Math.hypot(ax + dx * tt - lx, az + dz * tt - lz);
+        if (d < bd) { bd = d; best = nm; }
+      }
+    }
+    return best;
+  }
+
+  setNight(f, tunnelGlow) {
+    this.night = f;
+    this.mats.building.emissiveIntensity = f * 1.6;
+    this.mats.glow.opacity = Math.min(1, f * 1.2);
+    void tunnelGlow;
+  }
+
+  setShadows(on) {
+    for (const t of this.tiles.values()) if (t.group) t.group.traverse(o => { if (o.isMesh && o.name !== 'terrain' && o.material !== this.mats.road && o.material !== this.mats.lights) o.castShadow = on; });
+  }
+
+  dispose() {
+    for (const w of this.workers) w.terminate();
+  }
+}

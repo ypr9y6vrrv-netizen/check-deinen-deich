@@ -1,0 +1,20 @@
+// Vorgegebene Startorte (Koordinaten auf bzw. nahe der genannten Straße; Richtung in Grad, 0 = Nord)
+export const PRESETS = [
+  { id: 'elbtunnel', name: 'Hamburg – Elbtunnel (A7 Richtung Süden)', desc: 'Kurz vor dem Neuen Elbtunnel. Von hier aus die A7 über Hannover, Kassel, Würzburg, Ulm bis Füssen – und weiter über den Fernpass und Brenner nach Italien.', lat: 53.5652, lon: 9.9088, heading: 180, road: 'motorway', region: 'DE' },
+  { id: 'brenner', name: 'Brennerpass (A13/A22)', desc: 'Grenze Österreich–Italien auf 1370 m. Richtung Süden geht es auf der Brennerautobahn bergab nach Sterzing und Bozen.', lat: 47.0045, lon: 11.5060, heading: 180, road: 'motorway', region: 'AT/IT' },
+  { id: 'kassel', name: 'Kasseler Berge (A7)', desc: 'Hügelige Autobahn mit langen Steigungen – viele Lkw unter der Woche.', lat: 51.2700, lon: 9.5070, heading: 180, road: 'motorway', region: 'DE' },
+  { id: 'nordschleife', name: 'Nürburgring Nordschleife', desc: 'Start am Nürburgring. Die Nordschleife ist in den Kartendaten als Rennstrecke eingetragen.', lat: 50.3356, lon: 6.9475, heading: 0, road: 'raceway', region: 'DE' },
+  { id: 'monaco', name: 'Monaco – Casino', desc: 'Enge Straßen des Grand-Prix-Kurses, Tunnel unter dem Fairmont-Hotel.', lat: 43.7394, lon: 7.4277, heading: 90, road: 'any', region: 'MC' },
+  { id: 'stelvio', name: 'Stilfser Joch (SS38)', desc: '48 Kehren auf 2757 m – eine der berühmtesten Passstraßen der Welt.', lat: 46.5287, lon: 10.4531, heading: 90, road: 'any', region: 'IT' },
+  { id: 'transfagarasan', name: 'Transfăgărășan (Rumänien)', desc: 'Spektakuläre Gebirgsstraße durch die Karpaten.', lat: 45.6033, lon: 24.6168, heading: 0, road: 'any', region: 'RO' },
+  { id: 'berlin', name: 'Berlin – Brandenburger Tor', desc: 'Dichter Stadtverkehr, Straße des 17. Juni bis zur Siegessäule.', lat: 52.5163, lon: 13.3777, heading: 270, road: 'primary', region: 'DE' },
+  { id: 'paris', name: 'Paris – Arc de Triomphe', desc: 'Der berüchtigte Kreisverkehr am Étoile mit zwölf Zufahrten.', lat: 48.8738, lon: 2.2950, heading: 90, road: 'primary', region: 'FR' },
+  { id: 'london', name: 'London – Westminster', desc: 'Linksverkehr! Parliament Square und Westminster Bridge.', lat: 51.5007, lon: -0.1246, heading: 90, road: 'primary', region: 'UK' },
+  { id: 'nyc', name: 'New York – Times Square', desc: 'Manhattan-Raster zwischen Wolkenkratzern.', lat: 40.7580, lon: -73.9855, heading: 30, road: 'primary', region: 'US' },
+  { id: 'vegas', name: 'Las Vegas Strip', desc: 'Nachts am schönsten: Las Vegas Boulevard zwischen den Casinos.', lat: 36.1147, lon: -115.1728, heading: 0, road: 'primary', region: 'US' },
+  { id: 'bigsur', name: 'Big Sur – Highway 1', desc: 'Kalifornische Küstenstraße mit der Bixby Creek Bridge.', lat: 36.3717, lon: -121.9017, heading: 180, road: 'any', region: 'US' },
+  { id: 'tokyo', name: 'Tokio – Shibuya', desc: 'Linksverkehr in der Megacity, Shuto-Expressway in der Nähe.', lat: 35.6595, lon: 139.7005, heading: 0, road: 'primary', region: 'JP' },
+  { id: 'dubai', name: 'Dubai – Sheikh Zayed Road', desc: 'Zwölfspurige Stadtautobahn vor dem Burj Khalifa.', lat: 25.2000, lon: 55.2700, heading: 45, road: 'motorway', region: 'AE' },
+  { id: 'outback', name: 'Outback – Stuart Highway (Alice Springs)', desc: 'Road-Train-Land: schnurgerade durch das rote Zentrum Australiens. Tipp: Kenworth Road Train wählen.', lat: -23.8000, lon: 133.8800, heading: 180, road: 'trunk', region: 'AU', car: 'roadtrain' },
+  { id: 'cooberpedy', name: 'Outback – Coober Pedy', desc: 'Opal-Stadt mitten in der Wüste am Stuart Highway.', lat: -29.0100, lon: 134.7500, heading: 180, road: 'trunk', region: 'AU', car: 'roadtrain' },
+];

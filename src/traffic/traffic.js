@@ -1,0 +1,425 @@
+// KI-Verkehr auf dem echten Straßennetz (Intelligent Driver Model + Spurwechsel)
+import * as THREE from 'three';
+import { laneOffset } from '../shared/roadclasses.js';
+import { buildTrafficTypes } from '../vehicles/models.js';
+import { makeGlowTexture } from '../world/assets.js';
+
+// Tagesgang (Anteil des Spitzenverkehrs) je Stunde
+const CAR_WEEKDAY = [0.12, 0.08, 0.06, 0.06, 0.1, 0.25, 0.6, 1.0, 0.95, 0.75, 0.7, 0.72, 0.75, 0.72, 0.75, 0.85, 1.0, 1.0, 0.85, 0.65, 0.5, 0.4, 0.3, 0.2];
+const CAR_FRIDAY = [0.14, 0.1, 0.07, 0.06, 0.1, 0.24, 0.55, 0.92, 0.9, 0.75, 0.75, 0.8, 0.88, 0.95, 1.05, 1.12, 1.12, 1.0, 0.85, 0.68, 0.55, 0.45, 0.36, 0.26];
+const CAR_SATURDAY = [0.2, 0.14, 0.09, 0.06, 0.06, 0.1, 0.18, 0.3, 0.45, 0.6, 0.72, 0.8, 0.82, 0.8, 0.75, 0.72, 0.7, 0.65, 0.6, 0.5, 0.42, 0.38, 0.32, 0.25];
+const CAR_SUNDAY = [0.22, 0.15, 0.1, 0.07, 0.05, 0.06, 0.1, 0.15, 0.22, 0.35, 0.48, 0.55, 0.58, 0.6, 0.62, 0.65, 0.65, 0.62, 0.58, 0.5, 0.42, 0.35, 0.28, 0.2];
+const TRUCK_WEEKDAY = [0.55, 0.5, 0.5, 0.55, 0.65, 0.8, 0.95, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0.95, 0.85, 0.75, 0.7, 0.65, 0.6, 0.6, 0.58];
+
+// Fahrzeuge je km und Fahrstreifen bei Spitzenverkehr
+const DENS = { motorway: 11, trunk: 8, primary: 6, secondary: 4, tertiary: 3, minor: 2.2, service: 0.4 };
+const TRUCK_SHARE = { motorway: 0.24, trunk: 0.13, primary: 0.08, secondary: 0.05, tertiary: 0.03, minor: 0.01, service: 0.01 };
+
+const CAR_COLORS = ['#f2f2f2', '#e8e8e8', '#1a1a1a', '#222428', '#9ea3a8', '#7d8288', '#5b5f64', '#2b3f66', '#1d2e4f', '#8a1c1c', '#b31f24', '#2f4f3a', '#6b4e2e', '#c7b48a', '#3a6ea5', '#e0c341'];
+const TRUCK_COLORS = ['#f4f4f4', '#e6e6e6', '#d0d4d8', '#1f3f7a', '#a01818', '#2a2a2a', '#ffffff', '#f0e6c8'];
+
+export function trafficFactor(hour, weekday, truck, lon, lat) {
+  const h = Math.floor(((hour % 24) + 24) % 24), f = hour - Math.floor(hour);
+  const lerp = (arr) => arr[h] * (1 - f) + arr[(h + 1) % 24] * f;
+  if (!truck) {
+    const arr = weekday === 6 ? CAR_SUNDAY : weekday === 5 ? CAR_SATURDAY : weekday === 4 ? CAR_FRIDAY : CAR_WEEKDAY;
+    return lerp(arr);
+  }
+  const europe = lon > -10 && lon < 30 && lat > 35 && lat < 60;
+  if (weekday === 6) return europe ? (hour >= 22 ? 0.55 : 0.04) : 0.4;     // Sonntagsfahrverbot
+  if (weekday === 5) return hour < 14 ? 0.5 : 0.25;
+  return lerp(TRUCK_WEEKDAY);
+}
+
+export class Traffic {
+  constructor(scene, world) {
+    this.scene = scene;
+    this.world = world;
+    this.types = buildTrafficTypes();
+    this.vehicles = [];
+    this.enabled = true;
+    this.density = 1;
+    this.maxVehicles = 140;
+    this.radius = 900;
+    this.spawnTimer = 0;
+    this.lht = false;
+    this.cap = 220;
+    this.group = new THREE.Group();
+    scene.add(this.group);
+    const bodyMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.35 });
+    const lightMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+    this.meshes = this.types.map(t => {
+      const m = new THREE.InstancedMesh(t.geo, bodyMat, this.cap);
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.setColorAt(0, new THREE.Color(1, 1, 1));
+      m.count = 0; m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false;
+      const l = new THREE.InstancedMesh(t.lights, lightMat, this.cap);
+      l.instanceMatrix.setUsage(THREE.DynamicDrawUsage); l.count = 0; l.frustumCulled = false;
+      this.group.add(m); this.group.add(l);
+      return { body: m, lights: l, free: Array.from({ length: this.cap }, (_, i) => this.cap - 1 - i), used: 0 };
+    });
+    // Leuchtpunkte (Scheinwerfer/Rückleuchten) für die Nacht
+    const glow = makeGlowTexture();
+    const mkPts = (color, size) => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.cap * 2 * 3), 3));
+      g.setDrawRange(0, 0);
+      const m = new THREE.PointsMaterial({ size, map: glow, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, toneMapped: false });
+      const p = new THREE.Points(g, m); p.frustumCulled = false; this.group.add(p); return p;
+    };
+    this.headPts = mkPts(new THREE.Color(1, 0.95, 0.85), 2.6);
+    this.tailPts = mkPts(new THREE.Color(1, 0.12, 0.08), 1.6);
+    this._m4 = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._e = new THREE.Euler(0, 0, 0, 'YXZ'); this._p = new THREE.Vector3(); this._s = new THREE.Vector3(1, 1, 1);
+    this._smp = {};
+    this.hash = new Map();
+    world.on('tileRemoved', (t) => { for (const v of this.vehicles) if (v.e && v.e.tile === t) v.dead = true; });
+  }
+
+  clear() {
+    for (const v of this.vehicles) this._release(v);
+    this.vehicles.length = 0;
+  }
+
+  _release(v) {
+    const M = this.meshes[v.ti];
+    M.free.push(v.slot);
+  }
+
+  _laneOff(v) { return laneOffset(v.e, Math.min(v.lane, v.e.lanes - 1)) * (this.lhtOf(v.e) ? -1 : 1); }
+  lhtOf(e) { return e.tile && e.tile.lht; }
+
+  _pos(v) {
+    const e = v.e;
+    const d = v.dir > 0 ? v.s : e.len - v.s;
+    const p = e.sample(d, this._smp);
+    const tx = p.tx * v.dir, tz = p.tz * v.dir;
+    const rx = -tz, rz = tx;
+    v.x = p.x + rx * v.lat; v.z = p.z + rz * v.lat; v.y = p.y;
+    v.hx = tx; v.hz = tz;
+    v.slope = p.slope * v.dir;
+  }
+
+  _chooseNext(v) {
+    const exits = this.world.graph.exits(v.e, v.dir > 0);
+    if (!exits.length) { v.next = null; return; }
+    const e = v.e;
+    const i = v.dir > 0 ? e.n - 1 : 0, j = v.dir > 0 ? e.n - 2 : 1;
+    let tx = (e.pts[i * 3] - e.pts[j * 3]), tz = (e.pts[i * 3 + 2] - e.pts[j * 3 + 2]);
+    const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
+    let total = 0;
+    const ws = exits.map(x => {
+      const ne = x.e;
+      const a = x.dir > 0 ? 0 : ne.n - 1, b = x.dir > 0 ? 1 : ne.n - 2;
+      let nx = ne.pts[b * 3] - ne.pts[a * 3], nz = ne.pts[b * 3 + 2] - ne.pts[a * 3 + 2];
+      const nl = Math.hypot(nx, nz) || 1; nx /= nl; nz /= nl;
+      const cos = tx * nx + tz * nz;
+      let w = (ne.traffic + 0.04) * Math.pow(0.15 + 0.85 * Math.max(0, cos), 2);
+      if (cos < -0.3) w *= 0.02;
+      if (e.cls === 'motorway' && !e.ramp && ne.ramp) w *= 0.12;
+      if (ne.traffic === 0) w *= 0.05;
+      x.cos = cos; total += w; return w;
+    });
+    let r = Math.random() * total;
+    let k = 0; for (; k < exits.length - 1; k++) { r -= ws[k]; if (r <= 0) break; }
+    v.next = exits[k];
+  }
+
+  _turnSpeed(v) {
+    if (!v.next) return 4;
+    const c = v.next.cos !== undefined ? v.next.cos : 1;
+    if (c > 0.97) return 99;
+    const ang = Math.acos(Math.max(-1, Math.min(1, c)));
+    const R = Math.max(5, 14 / ang);
+    return Math.sqrt(3.0 * R);
+  }
+
+  _desired(e, truck, bus) {
+    let v = e.speed / 3.6;
+    const urban = e.tile && e.tile.urban > 0.55;
+    if (urban && e.cls !== 'motorway' && e.cls !== 'trunk') v = Math.min(v, 50 / 3.6);
+    if (e.cls === 'motorway' && !e.ramp && e.speed >= 130) {
+      // Autobahn ohne Tempolimit: breite Verteilung
+      v = truck ? 85 / 3.6 : (115 + Math.random() * 60) / 3.6;
+    }
+    if (truck) v = Math.min(v, bus ? 80 / 3.6 : 85 / 3.6);
+    return v * (0.9 + Math.random() * 0.2);
+  }
+
+  _spawn(edge, s, player, timeCtx) {
+    const tLon = timeCtx.lon, tLat = timeCtx.lat;
+    const truckW = (TRUCK_SHARE[edge.cls] || 0.02) * trafficFactor(timeCtx.hour, timeCtx.weekday, true, tLon, tLat) / Math.max(0.15, trafficFactor(timeCtx.hour, timeCtx.weekday, false, tLon, tLat));
+    const isTruck = Math.random() < Math.min(0.5, truckW);
+    const urban = edge.tile && edge.tile.urban > 0.6;
+    const isBus = !isTruck && urban && (edge.cls === 'primary' || edge.cls === 'secondary') && Math.random() < 0.05;
+    let ti;
+    if (isTruck) ti = this.types.findIndex(t => t.name === 'sattelzug');
+    else if (isBus) ti = this.types.findIndex(t => t.name === 'bus');
+    else { const r = Math.random(); ti = r < 0.32 ? 0 : r < 0.6 ? 1 : r < 0.75 ? 2 : r < 0.93 ? 3 : 4; }
+    const M = this.meshes[ti];
+    if (!M.free.length) return null;
+    let dir = edge.oneway === -1 ? -1 : edge.oneway === 1 ? 1 : (Math.random() < 0.5 ? 1 : -1);
+    const lanes = edge.lanes;
+    let lane = Math.floor(Math.random() * lanes);
+    if (isTruck || isBus) lane = Math.min(lane, lanes >= 3 ? 1 : 0);
+    const t = this.types[ti];
+    const v = { ti, type: t, e: edge, dir, s, lane, lat: 0, v: 0, a: 0, len: t.L, w: t.W, truck: !!t.truck, bus: !!t.bus, next: null, crashed: 0, timer: Math.random(), dead: false, x: 0, y: 0, z: 0, hx: 0, hz: 1 };
+    v.lat = this._laneOff(v);
+    v.v0 = this._desired(edge, v.truck, v.bus);
+    v.v = v.v0 * 0.85;
+    v.slot = M.free.pop();
+    const col = new THREE.Color(v.truck ? TRUCK_COLORS[Math.floor(Math.random() * TRUCK_COLORS.length)] : CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)]);
+    v.color = col;
+    this._pos(v);
+    // Abstand zu anderen prüfen
+    for (const o of this.vehicles) { if (Math.abs(o.x - v.x) < 30 && Math.abs(o.z - v.z) < 30 && Math.hypot(o.x - v.x, o.z - v.z) < (v.len + o.len) / 2 + 12) { M.free.push(v.slot); return null; } }
+    if (player && Math.hypot(player.x - v.x, player.z - v.z) < 25) { M.free.push(v.slot); return null; }
+    this._chooseNext(v);
+    this.vehicles.push(v);
+    return v;
+  }
+
+  // Ziel-Anzahl und Kandidaten-Kanten
+  _candidates(px, pz, timeCtx) {
+    const R = this.radius;
+    const out = []; let target = 0, total = 0;
+    const fCar = trafficFactor(timeCtx.hour, timeCtx.weekday, false, timeCtx.lon, timeCtx.lat);
+    const fTruck = trafficFactor(timeCtx.hour, timeCtx.weekday, true, timeCtx.lon, timeCtx.lat);
+    for (const t of this.world.tiles.values()) {
+      if (t.state !== 'ready' || !t.edges) continue;
+      if (px < t.ox - R || px > t.ox + t.size + R || pz < t.oz - R || pz > t.oz + t.size + R) continue;
+      const urbanF = 0.35 + 0.9 * t.urban;
+      for (const e of t.edges) {
+        if (!e.traffic) continue;
+        const mx = e.pts[Math.floor(e.n / 2) * 3], mz = e.pts[Math.floor(e.n / 2) * 3 + 2];
+        const d = Math.hypot(mx - px, mz - pz);
+        if (d > R) continue;
+        const dens = DENS[e.cls] || 1;
+        const share = TRUCK_SHARE[e.cls] || 0.02;
+        const f = fCar * (1 - share) + fTruck * share;
+        const lanesTotal = e.oneway ? e.lanes : e.lanes * 2;
+        let w = e.len / 1000 * dens * lanesTotal * f;
+        if (e.cls !== 'motorway' && e.cls !== 'trunk') w *= urbanF;
+        target += w;
+        total += w;
+        out.push({ e, w, d });
+      }
+    }
+    return { list: out, target: Math.min(this.maxVehicles, target * this.density), total };
+  }
+
+  update(dt, player, timeCtx, origin, nightF) {
+    const W = this.world;
+    if (!this.enabled) {
+      if (this.vehicles.length) this.clear();
+      for (const M of this.meshes) { M.body.count = 0; M.lights.count = 0; }
+      this.headPts.geometry.setDrawRange(0, 0); this.tailPts.geometry.setDrawRange(0, 0);
+      return;
+    }
+    const px = player.x, pz = player.z;
+    // Spawnen
+    this.spawnTimer -= dt;
+    if (this.spawnTimer <= 0) {
+      this.spawnTimer = 0.25;
+      const c = this._candidates(px, pz, timeCtx);
+      this.target = c.target;
+      let tries = 0;
+      const initial = this.vehicles.length < c.target * 0.5;
+      while (this.vehicles.length < c.target && tries++ < (initial ? 40 : 6) && c.list.length) {
+        let r = Math.random() * c.total, pick = c.list[0];
+        for (const it of c.list) { r -= it.w; if (r <= 0) { pick = it; break; } }
+        const e = pick.e;
+        const s = Math.random() * e.len;
+        const tmp = {}; e.sample(s, tmp);
+        const dx = tmp.x - px, dz = tmp.z - pz, dist = Math.hypot(dx, dz);
+        // Nicht direkt sichtbar einblenden: weit weg oder hinter dem Spieler
+        const behind = (dx * player.hx + dz * player.hz) < 0;
+        if (!initial && dist < 260 && !(behind && dist > 90)) continue;
+        if (initial && dist < 60) continue;
+        this._spawn(e, e.oneway === -1 ? e.len - s : s, player, timeCtx);
+      }
+    }
+    // Räumliches Raster
+    const H = this.hash; H.clear();
+    const cell = 40;
+    const put = (o) => { const k = Math.floor(o.x / cell) * 100003 + Math.floor(o.z / cell); let a = H.get(k); if (!a) H.set(k, a = []); a.push(o); };
+    for (const v of this.vehicles) put(v);
+    const pl = { x: px, z: pz, hx: player.hx, hz: player.hz, v: player.speed, len: player.len, w: player.w, isPlayer: true };
+    put(pl);
+
+    for (const v of this.vehicles) {
+      if (v.dead) continue;
+      if (Math.hypot(v.x - px, v.z - pz) > this.radius + 280) { v.dead = true; continue; }
+      if (v.crashed > 0) {
+        v.crashed -= dt; v.v = Math.max(0, v.v - 7 * dt);
+        if (v.crashed <= 0 && Math.hypot(v.x - px, v.z - pz) > 120) v.dead = true;
+        v.s += v.v * dt;
+      } else {
+        // Vorderfahrzeug suchen
+        let gap = 200, vl = 0;
+        const ax = v.x + v.hx * 45, az = v.z + v.hz * 45;
+        const ci = Math.floor(ax / cell), cj = Math.floor(az / cell);
+        for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
+          const a = H.get((ci + di) * 100003 + (cj + dj)); if (!a) continue;
+          for (const o of a) {
+            if (o === v) continue;
+            const rx = o.x - v.x, rz = o.z - v.z;
+            const along = rx * v.hx + rz * v.hz;
+            if (along <= 0 || along > 120) continue;
+            const lat = -rx * v.hz + rz * v.hx;
+            if (Math.abs(lat) > (o.isPlayer ? 2.2 : 1.7)) continue;
+            const dot = o.hx * v.hx + o.hz * v.hz;
+            if (!o.isPlayer && dot < 0.3) continue;
+            const g = along - (v.len + (o.len || 4.5)) / 2;
+            if (g < gap) { gap = g; vl = o.isPlayer ? Math.max(0, o.v * Math.max(0, dot)) : o.v * dot; }
+          }
+        }
+        // Kurven- und Kreuzungsgeschwindigkeit
+        const d = v.dir > 0 ? v.s : v.e.len - v.s;
+        let vLim = v.v0;
+        const look = Math.min(60, v.e.len - v.s);
+        for (const q of [0, 15, 30, 45, 60]) {
+          if (q > look) break;
+          const dd = v.dir > 0 ? d + q : d - q;
+          const vm = v.e.vmaxAt(dd);
+          vLim = Math.min(vLim, Math.sqrt(vm * vm + 2 * 2.5 * q));
+        }
+        const toEnd = v.e.len - v.s;
+        if (toEnd < 80) { const vt = this._turnSpeed(v); vLim = Math.min(vLim, Math.sqrt(vt * vt + 2 * 2.2 * toEnd)); }
+        // IDM
+        const aMax = v.truck ? 0.8 : 1.7, bComf = 2.6, s0 = 2.5, T = v.truck ? 1.8 : 1.25;
+        const v0 = Math.max(1, vLim);
+        let acc = aMax * (1 - Math.pow(v.v / v0, 4));
+        if (gap < 199) {
+          const sStar = s0 + Math.max(0, v.v * T + v.v * (v.v - vl) / (2 * Math.sqrt(aMax * bComf)));
+          acc -= aMax * Math.pow(sStar / Math.max(0.5, gap), 2);
+        }
+        acc -= (v.slope || 0) * 9.81 * (v.truck ? 0.6 : 0.2);
+        acc = Math.max(-9, Math.min(aMax, acc));
+        v.a = acc;
+        v.v = Math.max(0, v.v + acc * dt);
+        v.s += v.v * dt;
+        // Spurwechsel (mehrspurige Richtungsfahrbahnen)
+        v.timer -= dt;
+        if (v.timer <= 0 && v.e.lanes > 1) {
+          v.timer = 1 + Math.random();
+          const maxLane = v.truck ? Math.min(1, v.e.lanes - 1) : v.e.lanes - 1;
+          const wantOvertake = gap < 70 && vl < v.v0 - 3 && v.lane < maxLane;
+          const keepRight = v.lane > 0 && !wantOvertake;
+          const tryLane = wantOvertake ? v.lane + 1 : keepRight ? v.lane - 1 : -1;
+          if (tryLane >= 0 && this._laneFree(v, tryLane, H, cell, keepRight ? 80 : 40)) v.lane = tryLane;
+        }
+      }
+      // Kantenwechsel
+      let guard = 0;
+      while (v.s >= v.e.len && guard++ < 5) {
+        if (!v.next || v.next.e.dead) { v.dead = true; break; }
+        v.s -= v.e.len;
+        v.e = v.next.e; v.dir = v.next.dir;
+        v.lane = Math.min(v.lane, v.e.lanes - 1);
+        if (v.truck) v.lane = Math.min(v.lane, v.e.lanes >= 3 ? 1 : 0);
+        v.v0 = this._desired(v.e, v.truck, v.bus);
+        this._chooseNext(v);
+      }
+      if (v.dead) continue;
+      // Querversatz weich nachführen
+      const target = this._laneOff(v);
+      const dl = target - v.lat;
+      v.lat += Math.sign(dl) * Math.min(Math.abs(dl), dt * (Math.abs(dl) > 4 ? 6 : 1.3));
+      this._pos(v);
+    }
+    // Kollision mit dem Spieler
+    this.collisions = [];
+    for (const v of this.vehicles) {
+      if (v.dead) continue;
+      const dx = v.x - px, dz = v.z - pz;
+      if (Math.abs(dx) > 25 || Math.abs(dz) > 25) continue;
+      const hit = this._collide(v, player);
+      if (hit) this.collisions.push(hit);
+    }
+    // Aufräumen
+    if (this.vehicles.some(v => v.dead)) {
+      const keep = [];
+      for (const v of this.vehicles) { if (v.dead) this._release(v); else keep.push(v); }
+      this.vehicles = keep;
+    }
+    this._render(origin, nightF);
+  }
+
+  _laneFree(v, lane, H, cell, ahead) {
+    const off = laneOffset(v.e, lane) * (this.lhtOf(v.e) ? -1 : 1);
+    const dlat = off - v.lat;
+    const ci = Math.floor(v.x / cell), cj = Math.floor(v.z / cell);
+    for (let di = -2; di <= 2; di++) for (let dj = -2; dj <= 2; dj++) {
+      const a = H.get((ci + di) * 100003 + (cj + dj)); if (!a) continue;
+      for (const o of a) {
+        if (o === v) continue;
+        const rx = o.x - v.x, rz = o.z - v.z;
+        const along = rx * v.hx + rz * v.hz;
+        const lat = -rx * v.hz + rz * v.hx;
+        // rechts = positiv in Fahrtrichtung -> Ziel-Querlage
+        const latR = -lat;
+        if (Math.abs(latR - dlat) > 2.2) continue;
+        const behindNeed = o.isPlayer ? 35 : 22;
+        if (along > -behindNeed && along < ahead) return false;
+      }
+    }
+    return true;
+  }
+
+  _collide(v, P) {
+    // Je Fahrzeug 3 Kreise entlang der Längsachse
+    const cr = v.w * 0.5, pr = P.w * 0.5;
+    const offs = [-v.len / 2 + cr, 0, v.len / 2 - cr];
+    const poffs = [-P.len / 2 + pr, 0, P.len / 2 - pr];
+    let best = null;
+    for (const o of offs) {
+      const cx = v.x + v.hx * o, cz = v.z + v.hz * o;
+      for (const po of poffs) {
+        const qx = P.x + P.hx * po, qz = P.z + P.hz * po;
+        const dx = qx - cx, dz = qz - cz;
+        const d = Math.hypot(dx, dz);
+        const pen = cr + pr - d;
+        if (pen > 0 && (!best || pen > best.pen)) best = { pen, nx: d > 1e-4 ? dx / d : 1, nz: d > 1e-4 ? dz / d : 0, v };
+      }
+    }
+    if (best && Math.abs((v.y || 0) - (P.y || 0)) > 3) return null;
+    return best;
+  }
+
+  _render(origin, nightF) {
+    for (const M of this.meshes) M.used = 0;
+    const m4 = this._m4, q = this._q, e = this._e, p = this._p, s = this._s;
+    const hp = this.headPts.geometry.attributes.position.array, tp = this.tailPts.geometry.attributes.position.array;
+    let nh = 0;
+    const night = nightF > 0.05;
+    for (const v of this.vehicles) {
+      const M = this.meshes[v.ti];
+      e.set(Math.atan(v.slope || 0), Math.atan2(-v.hx, -v.hz), 0, 'YXZ');
+      q.setFromEuler(e);
+      p.set(v.x - origin.x, v.y, v.z - origin.z);
+      m4.compose(p, q, s);
+      M.body.setMatrixAt(M.used, m4);
+      M.lights.setMatrixAt(M.used, m4);
+      M.body.setColorAt(M.used, v.color);
+      M.used++;
+      if (night && nh < this.cap) {
+        const t = v.type, hw = t.W * 0.32;
+        const rx = -v.hz, rz = v.hx;
+        const fx = v.x + v.hx * t.L / 2, fz = v.z + v.hz * t.L / 2, bx = v.x - v.hx * t.L / 2, bz = v.z - v.hz * t.L / 2;
+        hp[nh * 6] = fx + rx * hw - origin.x; hp[nh * 6 + 1] = v.y + t.headY; hp[nh * 6 + 2] = fz + rz * hw - origin.z;
+        hp[nh * 6 + 3] = fx - rx * hw - origin.x; hp[nh * 6 + 4] = v.y + t.headY; hp[nh * 6 + 5] = fz - rz * hw - origin.z;
+        tp[nh * 6] = bx + rx * hw - origin.x; tp[nh * 6 + 1] = v.y + t.tailY; tp[nh * 6 + 2] = bz + rz * hw - origin.z;
+        tp[nh * 6 + 3] = bx - rx * hw - origin.x; tp[nh * 6 + 4] = v.y + t.tailY; tp[nh * 6 + 5] = bz - rz * hw - origin.z;
+        nh++;
+      }
+    }
+    for (const M of this.meshes) {
+      M.body.count = M.used; M.lights.count = M.used;
+      M.body.instanceMatrix.needsUpdate = true; M.lights.instanceMatrix.needsUpdate = true;
+      if (M.body.instanceColor) M.body.instanceColor.needsUpdate = true;
+    }
+    this.headPts.geometry.setDrawRange(0, nh * 2); this.tailPts.geometry.setDrawRange(0, nh * 2);
+    this.headPts.geometry.attributes.position.needsUpdate = true; this.tailPts.geometry.attributes.position.needsUpdate = true;
+    this.headPts.material.opacity = Math.min(1, nightF * 1.3); this.tailPts.material.opacity = Math.min(1, nightF * 1.3);
+  }
+}

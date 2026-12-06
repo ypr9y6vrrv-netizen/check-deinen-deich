@@ -1,1 +1,87 @@
-# check-deinen-deich
+# Weltfahrt – Hypercars auf der echten Erde
+
+Ein Fahrspiel im Browser: echte Hypercars (und zwei Lkw) mit echten technischen Daten auf einer 1:1-Nachbildung der Erde – mit echten Straßen, 3D-Gebäuden, Gelände, Brücken, Tunneln und KI-Verkehr. Du kannst jederzeit überallhin springen: z. B. in Hamburg vor den Elbtunnel und die A7 bis nach Italien fahren, oder mit dem Road Train durchs australische Outback.
+
+## Starten
+
+**Variante 1 – ohne Installation:** `index.html` im Browser öffnen (Doppelklick). Das fertige Spiel liegt bereits in `dist/game.js`.
+
+**Variante 2 – mit lokalem Webserver** (empfohlen, falls der Browser lokale Dateien einschränkt):
+
+```bash
+npm run serve        # danach http://localhost:8080 öffnen
+```
+
+Eine Internetverbindung ist nötig: Karten- und Höhendaten werden live geladen. Empfohlen wird ein aktueller Chrome, Edge oder Firefox mit Grafikkarte (WebGL 2).
+
+**Selbst bauen** (nur nötig, wenn du den Quellcode in `src/` änderst):
+
+```bash
+npm install
+npm run build        # erzeugt dist/game.js
+npm run watch        # baut bei jeder Änderung neu
+```
+
+## Funktionen
+
+- **Fahrzeuge mit echten Daten:** Bugatti Chiron Super Sport, Bugatti Tourbillon, Bugatti Veyron Super Sport, Koenigsegg Jesko Absolut, Rimac Nevera, Hennessey Venom F5, SSC Tuatara, Aston Martin Valkyrie, Mercedes-AMG ONE, McLaren P1, Ferrari LaFerrari, Porsche 918 Spyder, Pagani Huayra BC, Lamborghini Revuelto – dazu ein Mercedes-Benz Actros mit Sattelauflieger und ein Kenworth T909 Road Train mit drei Anhängern (≈ 110 t).
+  Im Menü stehen für jedes Fahrzeug Motor (Bauart, Hubraum, Zylinder, Aufladung, Anzahl Turbolader, Ladedruck), Leistung und Drehmoment mit Drehzahlen, Leerlauf/Nenndrehzahl/Begrenzer, Getriebe mit allen Übersetzungen, Antrieb, Gewicht, Abmessungen, Reifen, cw-Wert, Abtrieb, Vmax, 0–100 und 0–200 – plus Drehmoment- und Leistungskurve.
+- **Fahrphysik:** Drehmomentkurve, Turbo-Ladedruck mit Ansprechverzögerung, Kupplung/Anfahren, Automatik oder manuell (sequenziell), Drehzahlbegrenzer, Reifenmodell (Pacejka) mit Reibungskreis, Achslastverlagerung, Abtrieb, Luftwiderstand, Steigungen, Allrad-Momentenverteilung, Traktionskontrolle, ESP, ABS, Handbremse, Motorbremse beim Lkw, Anhänger-Physik. Die Beschleunigungswerte sind auf die Herstellerangaben abgestimmt.
+- **Sound:** synthetischer Motorklang passend zur Bauart (W16, V16, V8, V12, V6-Hybrid, E-Motor, Diesel), Turbo-Pfeifen, Blow-Off, Schaltknall, Reifenquietschen, Wind, Tunnelhall, Hupe.
+- **Die echte Welt:** Straßen, Gebäude (mit echten Höhen), Wasser, Wald, Felder, Orte und Straßennamen aus OpenStreetMap; Gelände aus echten Höhendaten; Brücken, Tunnel, Leitplanken, Straßenlaternen; Links- oder Rechtsverkehr je nach Land. Die Welt wird beim Fahren nachgeladen – du kannst also ohne Unterbrechung von Hamburg bis Italien fahren.
+- **Verkehr:** viele Fahrzeuge in Städten, wenige auf dem Land; auf Autobahnen je nach Wochentag und Uhrzeit mehr oder weniger Pkw und Lkw (Berufsverkehr, Freitagnachmittag, Samstag, Sonntagsfahrverbot für Lkw in Europa). Der Verkehr lässt sich **jederzeit mit `T` ein- und ausschalten** (oder im Menü), Dichte und maximale Anzahl sind einstellbar.
+- **Zeit & Wetter:** Uhrzeit, Wochentag und Datum im Menü einstellbar (Ortszeit am Fahrzeug), Zeitraffer, echter Sonnen- und Mondstand, Sterne, Nacht mit beleuchteten Fenstern und Scheinwerfern, vier Wetterstufen.
+- **Teleport:** Ortssuche (z. B. „Elbtunnel Hamburg“), Koordinaten, anklickbare Weltkarte (Taste `M`, jederzeit) und bekannte Strecken (Elbtunnel/A7, Brenner, Nordschleife, Monaco, Stilfser Joch, Transfăgărășan, Big Sur, Las Vegas, New York, Tokio, Dubai, Outback/Stuart Highway u. a.).
+
+## Steuerung
+
+| Taste | Funktion |
+|---|---|
+| W / ↑ | Gas |
+| S / ↓ | Bremse (im Stand halten = Rückwärtsgang) |
+| A D / ← → | Lenken |
+| Leertaste | Handbremse |
+| E / Shift · Q / Strg | Hoch-/Herunterschalten (manuell) |
+| G | Automatik / manuell |
+| C oder 1–5 | Kamera (Verfolger, weit, Motorhaube, Stoßstange, Kino) |
+| Maus ziehen / Mausrad | Umschauen / Zoom |
+| B | Nach hinten schauen |
+| T | Verkehr an / aus |
+| M | Weltkarte – überallhin teleportieren |
+| R | Zurück auf die Straße |
+| L | Licht (Automatik / an / aus) |
+| H | Hupe |
+| J | Traktionskontrolle an / aus |
+| N | Zeitraffer umschalten |
+| U | km/h ↔ mph |
+| K | Ton aus / an |
+| O | HUD ein / aus |
+| F | Vollbild |
+| Esc / P | Menü (Pause) |
+
+Gamepads (Xbox-/PlayStation-Layout) werden ebenfalls unterstützt: RT Gas, LT Bremse, linker Stick lenken, A Handbremse, RB/LB schalten, Y Kamera, B zurücksetzen, Start Menü, Select Karte.
+
+## Gut zu wissen
+
+- **Datenquellen:** Kartendaten © [OpenStreetMap-Mitwirkende](https://www.openstreetmap.org/copyright) (ODbL), Vektorkacheln von [OpenFreeMap](https://openfreemap.org) im OpenMapTiles-Schema, Höhendaten aus den [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (SRTM, GMTED u. a.), Ortssuche über [Photon](https://photon.komoot.io) bzw. Nominatim, Weltkarte mit MapLibre GL.
+- **Genauigkeit:** Leistung, Drehmoment, Drehzahlen, Gewicht, Maße, Getriebeart und Fahrleistungen sind Herstellerangaben (gerundet). Einzelne Getriebeübersetzungen und die genaue Form der Drehmomentkurven veröffentlichen die Hersteller meist nicht – hier sind es plausible Näherungen. Die Fahrzeugmodelle sind stilisiert.
+- **Gebäude** werden aus den OSM-Grundrissen und -Höhen erzeugt (keine fotorealistischen Texturen). Wo OSM keine Höhe kennt, wird eine typische Höhe angenommen.
+- **Verkehr** fährt auf dem echten Straßennetz; die Mengen beruhen auf typischen Tagesgängen, nicht auf Live-Verkehrsdaten.
+- **Leistung:** Bei ruckelnder Darstellung im Menü unter „Einstellungen“ Qualität „Niedrig“, Sichtweite „Nah“ und eine geringere Auflösung wählen.
+- **Eigene Kartenserver** lassen sich per URL-Parameter setzen: `?tiles=https://…/{z}/{x}/{y}.pbf` (OpenMapTiles-Schema, Zoomstufe 14), `?tilejson=…`, `?dem=…` (Terrarium-PNG). Weitere Parameter: `?lat=…&lon=…&heading=…` (Startpunkt), `?preset=elbtunnel`, `?car=nevera`, `?hour=21.5`, `?autostart=1`.
+
+## Aufbau des Quellcodes
+
+```
+src/
+  main.js              Hauptprogramm (Spielschleife, Teleport, Zeit, Verkehr, Kollisionen)
+  vehicles/specs.js    Fahrzeugdatenbank mit technischen Daten
+  vehicles/physics.js  Fahrdynamik (Motor, Turbo, Getriebe, Reifen, Aerodynamik, Assistenzsysteme)
+  vehicles/models.js   3D-Modelle (Hypercars, Lkw, Verkehrsfahrzeuge)
+  traffic/traffic.js   KI-Verkehr (Folgemodell, Spurwechsel, Tages-/Wochengang)
+  world/               Kachel-Streaming, Straßengraph, Texturen
+  worker/              Web Worker: Vektorkacheln dekodieren, Straßen/Brücken/Tunnel, Gelände, Gebäude
+  env/environment.js   Himmel, Sonne, Mond, Sterne, Nebel, Licht
+  audio/audio.js       Motorsound (WebAudio)
+  ui/                  HUD, Menüs, Kamera, Eingabe, Startorte
+```

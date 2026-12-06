@@ -1,0 +1,148 @@
+// Globaler Straßengraph (über alle geladenen Kacheln) für Verkehr, Minikarte und Spawn
+
+let EDGE_ID = 1;
+
+export class Edge {
+  constructor(d, tile, ox, oz) {
+    this.id = EDGE_ID++;
+    this.tile = tile;
+    const n = d.pts.length / 3;
+    this.n = n;
+    this.pts = new Float64Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      this.pts[i * 3] = d.pts[i * 3] + ox;
+      this.pts[i * 3 + 1] = d.pts[i * 3 + 1];
+      this.pts[i * 3 + 2] = d.pts[i * 3 + 2] + oz;
+    }
+    this.cum = new Float64Array(n);
+    for (let i = 1; i < n; i++) this.cum[i] = this.cum[i - 1] + Math.hypot(this.pts[i * 3] - this.pts[i * 3 - 3], this.pts[i * 3 + 2] - this.pts[i * 3 - 1]);
+    this.len = this.cum[n - 1];
+    Object.assign(this, {
+      keyA: d.keyA, keyB: d.keyB, clipA: d.clipA, clipB: d.clipB, cls: d.cls, rank: d.rank, oneway: d.oneway, ramp: d.ramp,
+      lanes: d.lanes, laneW: d.laneW, groupOff: d.groupOff, width: d.width, speed: d.speed, traffic: d.traffic, brunnel: d.brunnel,
+    });
+    this.nodeA = null; this.nodeB = null;
+    // Kurvigkeit: Geschwindigkeitslimit pro Punkt (aus Richtungsänderung)
+    this.vmax = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      if (i === 0 || i === n - 1) { this.vmax[i] = 999; continue; }
+      const ax = this.pts[i * 3] - this.pts[i * 3 - 3], az = this.pts[i * 3 + 2] - this.pts[i * 3 - 1];
+      const bx = this.pts[i * 3 + 3] - this.pts[i * 3], bz = this.pts[i * 3 + 5] - this.pts[i * 3 + 2];
+      const la = Math.hypot(ax, az), lb = Math.hypot(bx, bz);
+      const ang = Math.acos(Math.max(-1, Math.min(1, (ax * bx + az * bz) / (la * lb || 1))));
+      const R = ang > 1e-3 ? ((la + lb) / 2) / ang : 1e6;
+      this.vmax[i] = Math.sqrt(3.2 * R);
+    }
+    // über mehrere Punkte glätten (kurze Segmente)
+    const v2 = Float32Array.from(this.vmax);
+    for (let i = 1; i < n - 1; i++) {
+      let m = this.vmax[i];
+      for (let j = i - 3; j <= i + 3; j++) if (j > 0 && j < n - 1) m = Math.min(m, this.vmax[j] * (1 + Math.abs(this.cum[j] - this.cum[i]) / 60));
+      v2[i] = m;
+    }
+    this.vmax = v2;
+  }
+  // Position (+Tangente) an Distanz d entlang der Geometrie
+  sample(d, out) {
+    const c = this.cum, n = this.n;
+    if (d <= 0) d = 0; if (d >= this.len) d = this.len;
+    let lo = 0, hi = n - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (c[m] <= d) lo = m; else hi = m; }
+    const l = c[hi] - c[lo];
+    const t = l > 0 ? (d - c[lo]) / l : 0;
+    const p = this.pts;
+    out.x = p[lo * 3] + (p[hi * 3] - p[lo * 3]) * t;
+    out.y = p[lo * 3 + 1] + (p[hi * 3 + 1] - p[lo * 3 + 1]) * t;
+    out.z = p[lo * 3 + 2] + (p[hi * 3 + 2] - p[lo * 3 + 2]) * t;
+    let tx = p[hi * 3] - p[lo * 3], tz = p[hi * 3 + 2] - p[lo * 3 + 2];
+    const tl = Math.hypot(tx, tz) || 1;
+    out.tx = tx / tl; out.tz = tz / tl;
+    out.slope = l > 0 ? (p[hi * 3 + 1] - p[lo * 3 + 1]) / l : 0;
+    out.seg = lo;
+    return out;
+  }
+  vmaxAt(d) {
+    const c = this.cum; let lo = 0, hi = this.n - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (c[m] <= d) lo = m; else hi = m; }
+    return Math.min(this.vmax[lo], this.vmax[hi]);
+  }
+}
+
+export class RoadGraph {
+  constructor() {
+    this.nodes = new Map();
+    this.edgesByTile = new Map();
+    this.edgeCount = 0;
+    this.dangling = new Set();
+  }
+  node(key) {
+    let n = this.nodes.get(key);
+    if (!n) { n = { key, links: [], x: 0, y: 0, z: 0, alias: null }; this.nodes.set(key, n); }
+    return n;
+  }
+  addTile(tile, edgesData, ox, oz) {
+    const list = [];
+    for (const d of edgesData) {
+      const e = new Edge(d, tile, ox, oz);
+      if (e.len < 0.5) continue;
+      list.push(e);
+    }
+    for (const e of list) {
+      e.nodeA = this._attach(e, true);
+      e.nodeB = this._attach(e, false);
+    }
+    this.edgesByTile.set(tile.key, list);
+    this.edgeCount += list.length;
+    return list;
+  }
+  _attach(e, atStart) {
+    const key = atStart ? e.keyA : e.keyB;
+    const clip = atStart ? e.clipA : e.clipB;
+    const i = atStart ? 0 : e.n - 1;
+    const x = e.pts[i * 3], y = e.pts[i * 3 + 1], z = e.pts[i * 3 + 2];
+    let n = this.nodes.get(key);
+    if (!n && clip) {
+      // Kachelgrenze: passenden Knoten in der Nähe suchen (Rundungsabweichungen)
+      for (const m of this._nearDangling(x, z)) { if (Math.hypot(m.x - x, m.z - z) < 2.5) { n = m; break; } }
+    }
+    if (!n) { n = this.node(key); n.x = x; n.y = y; n.z = z; n.clip = clip; }
+    n.links.push({ e, atStart });
+    if (n.clip && n.links.length === 1) this.dangling.add(n); else this.dangling.delete(n);
+    return n;
+  }
+  _nearDangling(x, z) {
+    const out = [];
+    for (const n of this.dangling) if (Math.abs(n.x - x) < 3 && Math.abs(n.z - z) < 3) out.push(n);
+    return out;
+  }
+  removeTile(tile) {
+    const list = this.edgesByTile.get(tile.key);
+    if (!list) return;
+    for (const e of list) {
+      for (const n of [e.nodeA, e.nodeB]) {
+        if (!n) continue;
+        n.links = n.links.filter(l => l.e !== e);
+        if (n.links.length === 0) { this.nodes.delete(n.key); this.dangling.delete(n); }
+        else if (n.clip && n.links.length === 1) this.dangling.add(n);
+      }
+      e.dead = true;
+    }
+    this.edgeCount -= list.length;
+    this.edgesByTile.delete(tile.key);
+  }
+  *allEdges() { for (const l of this.edgesByTile.values()) yield* l; }
+  // Verbindungen beim Verlassen einer Kante am Knoten (in Fahrtrichtung)
+  exits(e, forward) {
+    const node = forward ? e.nodeB : e.nodeA;
+    if (!node) return [];
+    const out = [];
+    for (const l of node.links) {
+      if (l.e === e && l.atStart === !forward) continue;
+      const dir = l.atStart ? 1 : -1; // Fahrtrichtung entlang der neuen Kante
+      if (l.e.oneway === 1 && dir !== 1) continue;
+      if (l.e.oneway === -1 && dir !== -1) continue;
+      out.push({ e: l.e, dir });
+    }
+    return out;
+  }
+}

@@ -1,0 +1,441 @@
+// Menüs: Fahrzeugwahl mit technischen Daten, Ort (Suche/Karte/Vorschläge), Zeit & Verkehr, Einstellungen, Steuerung
+import { CARS, torqueAt } from '../vehicles/specs.js';
+import { PRESETS } from './places.js';
+import { WEEKDAYS } from './hud.js';
+
+const el = (tag, cls, parent, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; if (parent) parent.appendChild(e); return e; };
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n, d = 0) => Number(n).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+const DRIVE = { AWD: 'Allrad', RWD: 'Hinterrad', FWD: 'Vorderrad' };
+const KIND = { ice: 'Verbrenner', hybrid: 'Hybrid', ev: 'Elektro', diesel: 'Diesel' };
+
+const TABS = [
+  ['car', 'Fahrzeug'], ['place', 'Ort'], ['time', 'Zeit & Verkehr'], ['settings', 'Einstellungen'], ['keys', 'Steuerung'],
+];
+
+export class Menu {
+  constructor(root, app) {
+    this.root = root;
+    this.app = app;
+    this.isOpen = false;
+    this.selCar = app.carId;
+    root.innerHTML = '';
+    const head = el('div', 'menu-head', root);
+    el('div', 'logo', head, '<b>WELT</b>FAHRT<small>Hypercars auf der echten Erde</small>');
+    this.tabBar = el('nav', 'tabs', head);
+    this.tabBtns = {};
+    for (const [id, name] of TABS) {
+      const b = el('button', 'tab', this.tabBar, name);
+      b.onclick = () => this.show(id);
+      this.tabBtns[id] = b;
+    }
+    this.driveBtn = el('button', 'drive', head, 'Losfahren ▶');
+    this.driveBtn.onclick = () => this.app.closeMenu();
+    this.body = el('div', 'menu-body', root);
+    this.panes = {};
+    for (const [id] of TABS) this.panes[id] = el('div', 'pane pane-' + id, this.body);
+    this._buildCar();
+    this._buildPlace();
+    this._buildTime();
+    this._buildSettings();
+    this._buildKeys();
+    this.footer = el('div', 'menu-foot', root, 'Kartendaten © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap-Mitwirkende</a> · Kacheln: <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> / OpenMapTiles · Höhen: AWS Terrain Tiles (SRTM, GMTED u. a.) · Suche: Photon / Nominatim');
+    this.show('car');
+  }
+
+  show(id) {
+    this.tab = id;
+    for (const k in this.panes) { this.panes[k].style.display = k === id ? '' : 'none'; this.tabBtns[k].classList.toggle('active', k === id); }
+    if (id === 'time') this._refreshTime();
+    if (id === 'place') this._refreshPlace();
+    if (id === 'car') this._renderCarDetail(this.selCar);
+  }
+
+  open(tab) {
+    this.isOpen = true;
+    this.root.style.display = '';
+    this.driveBtn.textContent = this.app.started ? 'Weiterfahren ▶' : 'Losfahren ▶';
+    this.show(tab || this.tab || 'car');
+  }
+  close() { this.isOpen = false; this.root.style.display = 'none'; if (this.mapModal) this.mapModal.style.display = 'none'; }
+
+  // ---------------- Fahrzeug
+  _buildCar() {
+    const p = this.panes.car;
+    const list = el('div', 'car-list', p);
+    this.carDetail = el('div', 'car-detail', p);
+    this.carCards = {};
+    const groups = [['Hypercars', c => !c.truck], ['Lkw', c => !!c.truck]];
+    for (const [title, f] of groups) {
+      el('div', 'group-title', list, title);
+      for (const c of CARS.filter(f)) {
+        const card = el('button', 'car-card', list);
+        card.innerHTML = `<span class="swatch" style="background:${c.look.color}"></span><span class="mk">${esc(c.maker)}</span><span class="nm">${esc(c.name)}</span><span class="kv">${fmt(c.ps)} PS · ${fmt(c.vmax)} km/h</span>`;
+        card.onclick = () => { this.selCar = c.id; this._renderCarDetail(c.id); };
+        card.ondblclick = () => { this._chooseCar(c.id); };
+        this.carCards[c.id] = card;
+      }
+    }
+  }
+
+  _chooseCar(id) {
+    this.app.selectCar(id);
+    this._renderCarDetail(id);
+  }
+
+  _renderCarDetail(id) {
+    const c = CARS.find(x => x.id === id) || CARS[0];
+    for (const k in this.carCards) { this.carCards[k].classList.toggle('sel', k === id); this.carCards[k].classList.toggle('cur', k === this.app.carId); }
+    const e = c.engine, t = c.trans;
+    const torqueRpm = e.torqueFrom === e.torqueTo ? `${fmt(e.torqueFrom)}` : `${fmt(e.torqueFrom)}–${fmt(e.torqueTo)}`;
+    const kgps = c.mass / c.ps;
+    const rows = [
+      ['Motor', [
+        ['Antriebsart', KIND[e.kind]],
+        ['Bauart', e.layout],
+        e.displacement ? ['Hubraum', `${fmt(e.displacement)} cm³`] : null,
+        e.cylinders ? ['Zylinder', fmt(e.cylinders)] : null,
+        ['Aufladung', e.aspiration + (e.turbos > 0 ? ` (${e.turbos} Lader)` : '')],
+        e.maxBoost ? ['max. Ladedruck', `${fmt(e.maxBoost, 1)} bar`] : null,
+        ['Leistung', `${fmt(e.powerKW)} kW / ${fmt(c.ps)} PS bei ${fmt(e.powerRpm)} U/min`],
+        ['max. Drehmoment', `${fmt(e.peakTorque)} Nm bei ${torqueRpm} U/min`],
+        e.kind !== 'ev' ? ['Leerlauf', `${fmt(e.idle)} U/min`] : null,
+        ['Nenndrehzahl / Begrenzer', `${fmt(e.redline)} / ${fmt(e.limiter)} U/min`],
+        e.electric ? ['Elektrisch', e.electric] : null,
+        e.battery ? ['Batterie', e.battery] : null,
+        e.fuel ? ['Kraftstoff', e.fuel] : null,
+      ]],
+      ['Kraftübertragung', [
+        ['Getriebe', t.label],
+        ['Gänge', fmt(t.gears)],
+        ['Übersetzungen', t.ratios.map(r => fmt(r, 2)).join(' · ') + ` · Achse ${fmt(t.final, 2)}`],
+        ['Antrieb', DRIVE[c.drive] || c.drive],
+      ]],
+      ['Fahrwerk & Karosserie', [
+        ['Gewicht', `${fmt(c.mass)} kg`],
+        ['Leistungsgewicht', `${fmt(kgps, 2)} kg/PS`],
+        ['Gewichtsverteilung v/h', `${Math.round(c.wf * 100)} / ${Math.round(100 - c.wf * 100)} %`],
+        ['L × B × H', `${fmt(c.dims.L, 3)} × ${fmt(c.dims.W, 3)} × ${fmt(c.dims.H, 3)} m`],
+        ['Radstand', `${fmt(c.wheelbase, 3)} m`],
+        ['Reifen', c.tire.desc],
+        ['cw-Wert', fmt(c.aero.cd, 2)],
+        c.aero.clA ? ['Abtrieb', `${fmt(0.5 * 1.225 * c.aero.clA * (250 / 3.6) ** 2 * 0.10197)} kg bei 250 km/h`] : null,
+      ]],
+      ['Fahrleistungen', [
+        ['Höchstgeschwindigkeit', `${fmt(c.vmax)} km/h` + (c.vmaxNote ? ` (${esc(c.vmaxNote)})` : '')],
+        ['0–100 km/h', c.z100],
+        ['0–200 km/h', c.z200],
+      ]],
+    ];
+    const isCur = c.id === this.app.carId;
+    let html = `<div class="cd-head"><div><div class="cd-maker">${esc(c.maker)} · ${c.year}</div><div class="cd-name">${esc(c.name)}</div><div class="cd-cat">${esc(c.cat)}</div></div>
+      <button class="choose ${isCur ? 'cur' : ''}">${isCur ? '✓ Ausgewählt' : 'Dieses Fahrzeug wählen'}</button></div>
+      <div class="cd-big"><div><b>${fmt(c.ps)}</b><span>PS</span></div><div><b>${fmt(e.peakTorque)}</b><span>Nm</span></div><div><b>${fmt(c.vmax)}</b><span>km/h</span></div><div><b>${esc(c.z100)}</b><span>0–100</span></div></div>
+      <canvas class="cd-curve" width="760" height="260"></canvas><div class="cd-grid">`;
+    for (const [title, items] of rows) {
+      html += `<div class="cd-sec"><h4>${title}</h4><table>`;
+      for (const it of items) if (it) html += `<tr><td>${esc(it[0])}</td><td>${esc(it[1])}</td></tr>`;
+      html += '</table></div>';
+    }
+    html += '</div><p class="note">Herstellerangaben (gerundet). Getriebeübersetzungen und die genaue Form der Drehmomentkurve sind, wo nicht veröffentlicht, plausible Näherungen.</p>';
+    this.carDetail.innerHTML = html;
+    this.carDetail.querySelector('.choose').onclick = () => this._chooseCar(c.id);
+    this._drawCurve(this.carDetail.querySelector('.cd-curve'), c);
+  }
+
+  _drawCurve(cv, c) {
+    const g = cv.getContext('2d'), W = cv.width, H = cv.height, e = c.engine;
+    const pad = { l: 60, r: 60, t: 18, b: 34 };
+    const maxR = e.limiter * 1.02;
+    let maxT = 0, maxP = 0;
+    const pts = [];
+    for (let i = 0; i <= 120; i++) {
+      const rpm = (e.kind === 'ev' ? 0 : e.idle) + (maxR - (e.kind === 'ev' ? 0 : e.idle)) * i / 120;
+      const T = torqueAt(e, rpm), P = T * rpm * 2 * Math.PI / 60 / 1000;
+      pts.push([rpm, T, P]); maxT = Math.max(maxT, T); maxP = Math.max(maxP, P);
+    }
+    maxT *= 1.1; maxP = Math.max(maxP, e.powerKW) * 1.1;
+    const X = r => pad.l + (W - pad.l - pad.r) * r / maxR, YT = t => H - pad.b - (H - pad.t - pad.b) * t / maxT, YP = p => H - pad.b - (H - pad.t - pad.b) * p / maxP;
+    g.clearRect(0, 0, W, H);
+    g.fillStyle = 'rgba(255,255,255,0.03)'; g.fillRect(pad.l, pad.t, W - pad.l - pad.r, H - pad.t - pad.b);
+    g.font = '13px "Rajdhani", "Segoe UI", sans-serif'; g.fillStyle = '#8b98a5'; g.strokeStyle = 'rgba(255,255,255,0.08)'; g.lineWidth = 1;
+    const step = maxR > 12000 ? 2000 : maxR > 3000 ? 1000 : 250;
+    g.textAlign = 'center';
+    for (let r = 0; r <= maxR; r += step) { g.beginPath(); g.moveTo(X(r), pad.t); g.lineTo(X(r), H - pad.b); g.stroke(); g.fillText(fmt(r), X(r), H - pad.b + 18); }
+    if (e.kind !== 'ev') { g.fillStyle = 'rgba(255,60,50,0.12)'; g.fillRect(X(e.redline), pad.t, X(maxR) - X(e.redline), H - pad.t - pad.b); }
+    const line = (fn, col) => { g.beginPath(); pts.forEach((p, i) => { const x = X(p[0]), y = fn(p); if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.strokeStyle = col; g.lineWidth = 2.5; g.stroke(); };
+    line(p => YT(p[1]), '#36c5ff');
+    line(p => YP(p[2]), '#ff9f1c');
+    g.textAlign = 'left'; g.fillStyle = '#36c5ff'; g.fillText(`Drehmoment (max. ${fmt(e.peakTorque)} Nm)`, pad.l + 8, pad.t + 14);
+    g.fillStyle = '#ff9f1c'; g.fillText(`Leistung (max. ${fmt(e.powerKW)} kW)`, pad.l + 8, pad.t + 32);
+    g.textAlign = 'right'; g.fillStyle = '#8b98a5'; g.fillText('U/min', W - 6, H - pad.b + 18);
+  }
+
+  // ---------------- Ort
+  _buildPlace() {
+    const p = this.panes.place;
+    const left = el('div', 'place-left', p);
+    el('h3', '', left, 'Ort suchen');
+    const row = el('div', 'search-row', left);
+    this.searchIn = el('input', 'search', row); this.searchIn.placeholder = 'z. B. Elbtunnel Hamburg, Stelvio, Alice Springs …';
+    const sBtn = el('button', 'btn', row, 'Suchen');
+    this.results = el('div', 'results', left);
+    const go = () => this._search(this.searchIn.value.trim());
+    sBtn.onclick = go;
+    this.searchIn.onkeydown = (e) => { if (e.key === 'Enter') go(); };
+    el('h3', '', left, 'Koordinaten');
+    const crow = el('div', 'search-row', left);
+    this.coordIn = el('input', 'search', crow); this.coordIn.placeholder = 'Breite, Länge – z. B. 53.5652, 9.9088';
+    const cBtn = el('button', 'btn', crow, 'Hinspringen');
+    cBtn.onclick = () => {
+      const m = this.coordIn.value.replace(/[°NnEe]/g, '').split(/[ ,;]+/).filter(Boolean).map(Number);
+      if (m.length >= 2 && isFinite(m[0]) && isFinite(m[1]) && Math.abs(m[0]) <= 85 && Math.abs(m[1]) <= 180) this._teleport({ name: `${m[0].toFixed(4)}, ${m[1].toFixed(4)}`, lat: m[0], lon: m[1], road: 'any' });
+      else this.app.toast('Bitte Koordinaten als „Breite, Länge“ eingeben');
+    };
+    const mrow = el('div', 'map-row', left);
+    const mBtn = el('button', 'btn big', mrow, '🗺  Weltkarte öffnen – Ort anklicken');
+    mBtn.onclick = () => this.openMap();
+    this.posInfo = el('div', 'pos-info', left);
+    el('h3', '', left, 'Startrichtung');
+    const hrow = el('div', 'seg', left);
+    this.headingSel = 'auto';
+    for (const [k, n] of [['auto', 'Automatisch'], ['0', 'Nord'], ['90', 'Ost'], ['180', 'Süd'], ['270', 'West']]) {
+      const b = el('button', 'segb' + (k === 'auto' ? ' on' : ''), hrow, n);
+      b.onclick = () => { this.headingSel = k; for (const x of hrow.children) x.classList.toggle('on', x === b); };
+    }
+    const right = el('div', 'place-right', p);
+    el('h3', '', right, 'Bekannte Strecken');
+    const grid = el('div', 'preset-grid', right);
+    for (const pr of PRESETS) {
+      const card = el('button', 'preset', grid);
+      card.innerHTML = `<span class="rg">${esc(pr.region)}</span><b>${esc(pr.name)}</b><span>${esc(pr.desc)}</span>`;
+      card.onclick = () => this._teleport(pr);
+    }
+  }
+
+  _refreshPlace() {
+    const pos = this.app.position();
+    this.posInfo.innerHTML = pos ? `Aktuelle Position: <b>${pos.lat.toFixed(5)}, ${pos.lon.toFixed(5)}</b>${pos.place ? ' · ' + esc(pos.place) : ''}` : '';
+  }
+
+  _teleport(place) {
+    const p = { ...place };
+    if (this.headingSel !== 'auto') p.heading = Number(this.headingSel);
+    this.app.teleport(p);
+  }
+
+  async _search(q) {
+    if (!q) return;
+    this.results.innerHTML = '<div class="muted">Suche …</div>';
+    let items = [];
+    try {
+      const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=8&lang=de`);
+      if (!r.ok) throw new Error(r.status);
+      const j = await r.json();
+      items = j.features.map(f => {
+        const pr = f.properties;
+        const parts = [pr.name, pr.street, pr.city || pr.county, pr.state, pr.country].filter(Boolean);
+        return { name: [...new Set(parts)].join(', '), lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], kind: pr.osm_value || pr.type };
+      });
+    } catch (e) {
+      try {
+        const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&accept-language=de&q=${encodeURIComponent(q)}`);
+        const j = await r.json();
+        items = j.map(x => ({ name: x.display_name, lat: +x.lat, lon: +x.lon, kind: x.type }));
+      } catch (e2) { this.results.innerHTML = '<div class="muted">Suche nicht erreichbar. Bitte Karte oder Koordinaten verwenden.</div>'; return; }
+    }
+    if (!items.length) { this.results.innerHTML = '<div class="muted">Nichts gefunden.</div>'; return; }
+    this.results.innerHTML = '';
+    for (const it of items) {
+      const b = el('button', 'result', this.results, `<b>${esc(it.name)}</b><span>${esc(it.kind || '')} · ${it.lat.toFixed(4)}, ${it.lon.toFixed(4)}</span>`);
+      b.onclick = () => this._teleport({ name: it.name, lat: it.lat, lon: it.lon, road: 'any' });
+    }
+  }
+
+  // Weltkarte (MapLibre GL, wird bei Bedarf nachgeladen)
+  async openMap() {
+    if (!this.mapModal) {
+      const m = this.mapModal = el('div', 'map-modal', document.body);
+      const bar = el('div', 'map-bar', m);
+      el('span', 'map-title', bar, 'Klicke auf eine Straße, um dorthin zu springen');
+      this.mapGo = el('button', 'btn primary', bar, 'Hierhin teleportieren');
+      this.mapGo.disabled = true;
+      const close = el('button', 'btn', bar, 'Schließen');
+      close.onclick = () => { m.style.display = 'none'; if (!this.isOpen) this.app.resumeFromMap(); };
+      this.mapEl = el('div', 'map-canvas', m);
+      this.mapGo.onclick = () => { if (this.mapPick) { m.style.display = 'none'; this._teleport({ ...this.mapPick, road: 'any' }); } };
+    }
+    this.mapModal.style.display = '';
+    const pos = this.app.position();
+    try {
+      if (!window.maplibregl) await loadMapLibre();
+      if (!this.map) {
+        const ml = window.maplibregl;
+        this.map = new ml.Map({ container: this.mapEl, style: 'https://tiles.openfreemap.org/styles/liberty', center: pos ? [pos.lon, pos.lat] : [9.9, 53.55], zoom: pos ? 12 : 4, attributionControl: { compact: true } });
+        this.map.addControl(new ml.NavigationControl(), 'top-right');
+        this.carMarker = new ml.Marker({ color: '#ff3b30' });
+        this.pickMarker = new ml.Marker({ color: '#36c5ff' });
+        this.map.on('click', (ev) => {
+          this.mapPick = { lat: ev.lngLat.lat, lon: ev.lngLat.lng, name: `${ev.lngLat.lat.toFixed(4)}, ${ev.lngLat.lng.toFixed(4)}` };
+          this.pickMarker.setLngLat(ev.lngLat).addTo(this.map);
+          this.mapGo.disabled = false;
+        });
+        this.map.on('dblclick', (ev) => { ev.preventDefault(); this.mapGo.onclick(); });
+      } else {
+        this.map.resize();
+        if (pos) this.map.jumpTo({ center: [pos.lon, pos.lat], zoom: Math.max(this.map.getZoom(), 11) });
+      }
+      if (pos) this.carMarker.setLngLat([pos.lon, pos.lat]).addTo(this.map);
+    } catch (e) {
+      this.mapEl.innerHTML = '<div class="map-err">Die Karte konnte nicht geladen werden (keine Internetverbindung zu unpkg.com / openfreemap.org?).<br>Bitte die Ortssuche oder Koordinaten im Menü verwenden.</div>';
+    }
+  }
+
+  // ---------------- Zeit & Verkehr
+  _buildTime() {
+    const p = this.panes.time;
+    const L = el('div', 'col', p), R = el('div', 'col', p);
+    el('h3', '', L, 'Uhrzeit (Ortszeit)');
+    this.timeBig = el('div', 'time-big', L);
+    this.timeSl = el('input', 'slider', L); Object.assign(this.timeSl, { type: 'range', min: 0, max: 1439, step: 5 });
+    this.timeSl.oninput = () => { this.app.setTime({ hour: this.timeSl.value / 60 }); this._refreshTime(); };
+    const qrow = el('div', 'seg', L);
+    for (const [h, n] of [[6, 'Morgen'], [8, 'Berufsverkehr'], [12.5, 'Mittag'], [17, 'Feierabend'], [20.8, 'Dämmerung'], [23.5, 'Nacht']]) {
+      const b = el('button', 'segb', qrow, n); b.onclick = () => { this.app.setTime({ hour: h }); this._refreshTime(); };
+    }
+    el('h3', '', L, 'Wochentag');
+    this.dayRow = el('div', 'seg days', L);
+    this.dayBtns = WEEKDAYS.map((d, i) => { const b = el('button', 'segb', this.dayRow, d.slice(0, 2)); b.title = d; b.onclick = () => { this.app.setTime({ weekday: i }); this._refreshTime(); }; return b; });
+    el('h3', '', L, 'Datum (Sonnenstand & Jahreszeit)');
+    const drow = el('div', 'search-row', L);
+    this.dateIn = el('input', 'search', drow); this.dateIn.type = 'date';
+    this.dateIn.onchange = () => { if (this.dateIn.value) { this.app.setTime({ date: this.dateIn.value }); this._refreshTime(); } };
+    const nowB = el('button', 'btn', drow, 'Jetzt (echte Zeit)'); nowB.onclick = () => { this.app.setTime({ now: true }); this._refreshTime(); };
+    el('h3', '', L, 'Zeitraffer');
+    this.speedRow = el('div', 'seg', L);
+    this.speedBtns = [[0, 'Angehalten'], [1, 'Echtzeit'], [10, '×10'], [60, '×60'], [600, '×600']].map(([s, n]) => {
+      const b = el('button', 'segb', this.speedRow, n); b.onclick = () => { this.app.setTime({ timeScale: s }); this._refreshTime(); }; b.dataset.s = s; return b;
+    });
+    el('h3', '', L, 'Wetter');
+    this.wxRow = el('div', 'seg', L);
+    this.wxBtns = [['klar', 'Klar'], ['leicht', 'Leicht bewölkt'], ['bewoelkt', 'Bewölkt'], ['dunst', 'Dunst']].map(([k, n]) => {
+      const b = el('button', 'segb', this.wxRow, n); b.onclick = () => { this.app.setWeather(k); this._refreshTime(); }; b.dataset.k = k; return b;
+    });
+
+    el('h3', '', R, 'Verkehr');
+    const trow = el('div', 'toggle-row', R);
+    this.trafficBtn = el('button', 'toggle', trow);
+    this.trafficBtn.onclick = () => { this.app.setTraffic({ enabled: !this.app.traffic.enabled }); this._refreshTime(); };
+    el('span', 'muted', trow, 'Taste T schaltet den Verkehr jederzeit an/aus');
+    el('label', 'lbl', R, 'Verkehrsdichte');
+    this.densSl = el('input', 'slider', R); Object.assign(this.densSl, { type: 'range', min: 0.1, max: 2.5, step: 0.05 });
+    this.densSl.oninput = () => { this.app.setTraffic({ density: +this.densSl.value }); this._refreshTime(); };
+    el('label', 'lbl', R, 'Max. Fahrzeuge gleichzeitig');
+    this.maxSl = el('input', 'slider', R); Object.assign(this.maxSl, { type: 'range', min: 20, max: 220, step: 10 });
+    this.maxSl.oninput = () => { this.app.setTraffic({ max: +this.maxSl.value }); this._refreshTime(); };
+    this.trafficInfo = el('div', 'traffic-info', R);
+  }
+
+  _refreshTime() {
+    const t = this.app.timeInfo();
+    const h = Math.floor(t.hour), m = Math.round((t.hour - h) * 60) % 60;
+    this.timeBig.innerHTML = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')} <small>${WEEKDAYS[t.weekday]}, ${t.dateText}${t.tzText ? ' · ' + t.tzText : ''}</small>`;
+    this.timeSl.value = Math.round(t.hour * 60);
+    this.dayBtns.forEach((b, i) => b.classList.toggle('on', i === t.weekday));
+    this.dateIn.value = t.dateISO;
+    this.speedBtns.forEach(b => b.classList.toggle('on', +b.dataset.s === t.timeScale));
+    this.wxBtns.forEach(b => b.classList.toggle('on', b.dataset.k === this.app.weather));
+    const tr = this.app.traffic;
+    this.trafficBtn.textContent = tr.enabled ? 'Verkehr: AN' : 'Verkehr: AUS';
+    this.trafficBtn.classList.toggle('on', tr.enabled);
+    this.densSl.value = tr.density; this.maxSl.value = tr.maxVehicles;
+    const f = this.app.trafficFactors();
+    const pct = (x) => Math.round(x * 100) + ' %';
+    let txt = `<div><span>Pkw-Aufkommen jetzt</span><b>${pct(f.car)}</b></div><div><span>Lkw-Aufkommen jetzt</span><b>${pct(f.truck)}</b></div>`;
+    txt += `<div><span>Dichte</span><b>×${fmt(tr.density, 2)}</b></div><div><span>Max. Fahrzeuge</span><b>${tr.maxVehicles}</b></div>`;
+    const notes = [];
+    if (f.sundayBan) notes.push('Sonntagsfahrverbot: kaum Lkw auf den Autobahnen (ab 22 Uhr wieder mehr).');
+    if (t.weekday === 5) notes.push('Samstag: weniger Lkw, Freizeitverkehr ab dem Vormittag.');
+    if (t.weekday === 4) notes.push('Freitag: starker Nachmittags- und Heimreiseverkehr.');
+    if (t.weekday < 5 && ((t.hour > 6.5 && t.hour < 9) || (t.hour > 16 && t.hour < 18.5))) notes.push('Berufsverkehr: hohe Dichte in Städten und auf Autobahnen.');
+    if (t.hour < 5 || t.hour > 22.5) notes.push('Nachts: wenig Pkw, Lkw-Anteil auf Autobahnen relativ hoch.');
+    notes.push('In Städten fahren deutlich mehr Fahrzeuge als auf dem Land.');
+    txt += '<ul>' + notes.map(n => `<li>${esc(n)}</li>`).join('') + '</ul>';
+    this.trafficInfo.innerHTML = txt;
+  }
+
+  // ---------------- Einstellungen
+  _buildSettings() {
+    const p = this.panes.settings;
+    const S = this.app.settings;
+    const L = el('div', 'col', p), R = el('div', 'col', p);
+    const seg = (parent, title, key, opts, after) => {
+      el('h3', '', parent, title);
+      const row = el('div', 'seg', parent);
+      const btns = opts.map(([v, n]) => { const b = el('button', 'segb', row, n); b.onclick = () => { this.app.applySettings({ [key]: v }); upd(); if (after) after(v); }; b.dataset.v = JSON.stringify(v); return b; });
+      const upd = () => btns.forEach(b => b.classList.toggle('on', b.dataset.v === JSON.stringify(this.app.settings[key])));
+      upd(); this._upd.push(upd);
+    };
+    const chk = (parent, title, key, hint) => {
+      const row = el('label', 'chk', parent);
+      const i = el('input', '', row); i.type = 'checkbox';
+      el('span', '', row, title + (hint ? `<small>${hint}</small>` : ''));
+      i.onchange = () => this.app.applySettings({ [key]: i.checked });
+      this._upd.push(() => { i.checked = !!this.app.settings[key]; });
+    };
+    const slider = (parent, title, key, min, max, step, show) => {
+      const lab = el('label', 'lbl', parent, title);
+      const i = el('input', 'slider', parent); Object.assign(i, { type: 'range', min, max, step });
+      const upd = () => { i.value = this.app.settings[key]; lab.textContent = `${title}: ${show(this.app.settings[key])}`; };
+      i.oninput = () => { this.app.applySettings({ [key]: +i.value }); upd(); };
+      upd(); this._upd.push(upd);
+    };
+    this._upd = [];
+    seg(L, 'Grafikqualität', 'quality', [['low', 'Niedrig'], ['medium', 'Mittel'], ['high', 'Hoch'], ['ultra', 'Ultra']]);
+    seg(L, 'Sichtweite (Kacheln)', 'radius', [[1, 'Nah (≈ 2 km)'], [2, 'Mittel (≈ 4 km)'], [3, 'Weit (≈ 6 km)']]);
+    slider(L, 'Auflösung', 'renderScale', 0.5, 1, 0.05, v => Math.round(v * 100) + ' %');
+    slider(L, 'Sichtfeld', 'fov', 50, 85, 1, v => v + '°');
+    chk(L, 'Schatten', 'shadows');
+    chk(L, 'Bäume', 'trees');
+    chk(L, 'HUD anzeigen', 'hud', 'Taste O');
+    seg(L, 'Einheit', 'units', [['kmh', 'km/h'], ['mph', 'mph']]);
+    seg(R, 'Getriebe', 'gearbox', [['auto', 'Automatik'], ['manual', 'Manuell (E/Q)']]);
+    chk(R, 'Traktionskontrolle (TC)', 'tc', 'Taste J');
+    chk(R, 'Stabilitätskontrolle (ESP)', 'esc');
+    chk(R, 'Leitplanken auf Autobahnen', 'rails', 'Man kann die Autobahn nicht seitlich verlassen');
+    chk(R, 'Kollision mit Gebäuden', 'collide');
+    slider(R, 'Lautstärke', 'volume', 0, 1, 0.05, v => Math.round(v * 100) + ' %');
+    el('p', 'note', R, 'Tipp: Bei ruckelnder Darstellung Qualität „Niedrig“, Sichtweite „Nah“ und Auflösung 70 % wählen.');
+  }
+
+  refreshSettings() { if (this._upd) for (const f of this._upd) f(); }
+
+  // ---------------- Steuerung
+  _buildKeys() {
+    const p = this.panes.keys;
+    const rows = [
+      ['W / ↑', 'Gas'], ['S / ↓', 'Bremse · im Stand halten = Rückwärtsgang'], ['A D / ← →', 'Lenken'], ['Leertaste', 'Handbremse'],
+      ['E / Shift', 'Hochschalten (manuell)'], ['Q / Strg', 'Herunterschalten (manuell)'], ['G', 'Automatik / manuell'],
+      ['C, 1–5', 'Kamera wechseln'], ['Maus ziehen / Mausrad', 'Umschauen / Zoom'], ['B', 'Nach hinten schauen'],
+      ['T', 'Verkehr an / aus'], ['M', 'Weltkarte – überallhin teleportieren'], ['R', 'Zurück auf die Straße'],
+      ['L', 'Licht'], ['H', 'Hupe'], ['J', 'Traktionskontrolle an/aus'], ['N', 'Zeitraffer umschalten'],
+      ['U', 'km/h ↔ mph'], ['K', 'Ton aus/an'], ['O', 'HUD ein/aus'], ['F', 'Vollbild'], ['Esc / P', 'Menü (Pause)'],
+    ];
+    const t = el('table', 'keys', p);
+    for (const [k, d] of rows) t.innerHTML += `<tr><td><kbd>${esc(k)}</kbd></td><td>${esc(d)}</td></tr>`;
+    el('p', 'note', p, 'Gamepad: RT Gas · LT Bremse · linker Stick lenken · A Handbremse · RB/LB schalten · Y Kamera · B zurücksetzen · Start Menü · Select Karte · rechter Stick umschauen.');
+  }
+}
+
+let mlPromise = null;
+function loadMapLibre() {
+  if (mlPromise) return mlPromise;
+  mlPromise = new Promise((resolve, reject) => {
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css';
+    document.head.appendChild(css);
+    const s = document.createElement('script'); s.src = 'https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js';
+    s.onload = () => resolve(); s.onerror = () => { mlPromise = null; reject(new Error('MapLibre nicht ladbar')); };
+    document.head.appendChild(s);
+  });
+  return mlPromise;
+}

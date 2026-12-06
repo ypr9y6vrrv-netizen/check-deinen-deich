@@ -65,7 +65,7 @@ Gamepads (Xbox-/PlayStation-Layout) werden ebenfalls unterstützt: RT Gas, LT Br
 ## Gut zu wissen
 
 - **Datenquellen:** Kartendaten © [OpenStreetMap-Mitwirkende](https://www.openstreetmap.org/copyright) (ODbL), Vektorkacheln von [OpenFreeMap](https://openfreemap.org) im OpenMapTiles-Schema, Höhendaten aus den [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (SRTM, GMTED u. a.), Ortssuche über [Photon](https://photon.komoot.io) bzw. Nominatim, Weltkarte mit MapLibre GL.
-- **Genauigkeit:** Leistung, Drehmoment, Drehzahlen, Gewicht, Maße, Getriebeart und Fahrleistungen sind Herstellerangaben (gerundet). Einzelne Getriebeübersetzungen und die genaue Form der Drehmomentkurven veröffentlichen die Hersteller meist nicht – hier sind es plausible Näherungen. Die Fahrzeugmodelle sind stilisiert.
+- **Genauigkeit:** Leistung, Drehmoment, Drehzahlen, Gewicht, Maße, Getriebeart und Fahrleistungen sind Herstellerangaben (gerundet). Einzelne Getriebeübersetzungen und die genaue Form der Drehmomentkurven veröffentlichen die Hersteller meist nicht – hier sind es plausible Näherungen. Die Hypercars sind nach Fotos und Herstellerbeschreibungen nachgebaut (Proportionen, Scheinwerfer- und Rückleuchten-Signatur, Lufteinlässe, Finnen, Flügel, Diffusor, Auspuff), bleiben aber vereinfachte Modelle ohne Herstellertexturen.
 - **Gebäude** werden aus den OSM-Grundrissen und -Höhen erzeugt (keine fotorealistischen Texturen). Wo OSM keine Höhe kennt, wird eine typische Höhe angenommen.
 - **Verkehr** fährt auf dem echten Straßennetz; die Mengen beruhen auf typischen Tagesgängen, nicht auf Live-Verkehrsdaten.
 - **Leistung:** Bei ruckelnder Darstellung im Menü unter „Einstellungen“ Qualität „Niedrig“, Sichtweite „Nah“ und eine geringere Auflösung wählen.
@@ -78,7 +78,11 @@ src/
   main.js              Hauptprogramm (Spielschleife, Teleport, Zeit, Verkehr, Kollisionen)
   vehicles/specs.js    Fahrzeugdatenbank mit technischen Daten
   vehicles/physics.js  Fahrdynamik (Motor, Turbo, Getriebe, Reifen, Aerodynamik, Assistenzsysteme)
-  vehicles/models.js   3D-Modelle (Hypercars, Lkw, Verkehrsfahrzeuge)
+  vehicles/models.js   3D-Modelle (Auswahl, Lkw, Verkehrsfahrzeuge)
+  vehicles/body.js     Karosserie-Generator (Querschnitte, Radläufe, Glas, Säulen), Räder
+  vehicles/hypercar.js Hypercar aus Karosserie, Detail-Baukasten und Rädern
+  vehicles/designs.js  Form und Details jedes Hypercars nach echtem Vorbild
+  vehicles/decal.js    Abziehbilder auf gewölbten Flächen, Flügelprofile, Finnen, Hutzen
   traffic/traffic.js   KI-Verkehr (Folgemodell, Spurwechsel, Tages-/Wochengang)
   world/               Kachel-Streaming, Straßengraph, Texturen
   worker/              Web Worker: Vektorkacheln dekodieren, Straßen/Brücken/Tunnel, Gelände, Gebäude

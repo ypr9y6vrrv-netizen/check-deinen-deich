@@ -1,0 +1,254 @@
+// Hypercars: Karosserie aus dem Generator, Proportionen und Details je Modell aus designs.js
+import * as THREE from 'three';
+import { mergeGeos } from '../world/assets.js';
+import { buildBody, prof, tireGeo, rimGeo } from './body.js';
+import { Projector, loft, extrudeSide, extrudeTop, extrudeFront, airfoil, rrect, ell, ring, smooth, stroke, arc, bez } from './decal.js';
+import { DESIGNS } from './designs.js';
+
+const C_PAINT = { c: [1, 1, 1] }, C_GLASS = { c: [0.02, 0.025, 0.03], glass: true }, C_BLACK = { c: [0.03, 0.03, 0.033] };
+const C_UNDER = { c: [0.03, 0.03, 0.03] }, C_WELL = { c: [0.012, 0.012, 0.012] }, C_CARBON = { c: [0.05, 0.05, 0.055] };
+
+const SHARED = {};
+function shared() {
+  if (SHARED.glass) return SHARED;
+  SHARED.glass = new THREE.MeshPhysicalMaterial({ color: 0x0b0f14, metalness: 0.1, roughness: 0.04, clearcoat: 1, envMapIntensity: 1.4 });
+  SHARED.wheel = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.8 });
+  SHARED.tire = new THREE.MeshStandardMaterial({ color: 0x161616, roughness: 0.92, metalness: 0 });
+  SHARED.vc = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.15 });
+  const deco = (m) => { m.polygonOffset = true; m.polygonOffsetFactor = -2; m.polygonOffsetUnits = -2; return m; };
+  SHARED.black = deco(new THREE.MeshPhysicalMaterial({ color: 0x050506, roughness: 0.16, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.05 }));
+  SHARED.matte = deco(new THREE.MeshStandardMaterial({ color: 0x08080a, roughness: 0.85, metalness: 0.1 }));
+  SHARED.mesh = deco(new THREE.MeshStandardMaterial({ color: 0x141518, roughness: 0.55, metalness: 0.5 }));
+  SHARED.carbon = deco(new THREE.MeshPhysicalMaterial({ color: 0x141518, roughness: 0.42, metalness: 0.3, clearcoat: 0.6, clearcoatRoughness: 0.2 }));
+  SHARED.chrome = deco(new THREE.MeshStandardMaterial({ color: 0xe2e4e8, roughness: 0.1, metalness: 1 }));
+  SHARED.metal = deco(new THREE.MeshStandardMaterial({ color: 0x9a9da2, roughness: 0.32, metalness: 0.95 }));
+  SHARED.dark = deco(new THREE.MeshStandardMaterial({ color: 0x2a2b2e, roughness: 0.5, metalness: 0.6 }));
+  SHARED.lens = deco(new THREE.MeshPhysicalMaterial({ color: 0xc8ced6, roughness: 0.12, metalness: 1, clearcoat: 1 }));
+  SHARED.redlens = deco(new THREE.MeshPhysicalMaterial({ color: 0x3a0405, roughness: 0.1, metalness: 0.2, clearcoat: 1 }));
+  SHARED.amber = deco(new THREE.MeshStandardMaterial({ color: 0x4a2200, emissive: 0xff7a00, emissiveIntensity: 0.25, roughness: 0.3 }));
+  SHARED.white = deco(new THREE.MeshStandardMaterial({ color: 0xe9e9e9, roughness: 0.5 }));
+  SHARED.inner = new THREE.MeshStandardMaterial({ color: 0x030303, roughness: 1, side: THREE.DoubleSide });
+  return SHARED;
+}
+
+function lightMat(color, intensity) {
+  const m = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: new THREE.Color(color), emissiveIntensity: intensity, roughness: 0.3 });
+  m.polygonOffset = true; m.polygonOffsetFactor = -3; m.polygonOffsetUnits = -3;
+  return m;
+}
+
+const pts2 = (a, s = 1) => a.map(([t, v]) => [t, v * s]);
+
+export function buildHypercar(spec) {
+  const S = shared();
+  const D = DESIGNS[spec.id] || DESIGNS.default;
+  const { L, W, H } = spec.dims;
+  const wb = spec.wheelbase;
+  const a = wb * (1 - spec.wf), b = wb * spec.wf;
+  const fo = D.fo ?? 0.46;
+  const ohF = (L - wb) * fo, ohR = (L - wb) * (1 - fo);
+  const zF = -(a + ohF), zR = b + ohR;
+  const zAt = (t) => zF + (zR - zF) * t;
+  const tAt = (z) => (z - zF) / (zR - zF);
+  const r = spec.tire.r;
+  const hw = W / 2;
+  const wheelW = D.wheelW ?? 0.32, xWheel = hw - (D.wheelIn ?? 0.19);
+  const tF = tAt(-a), tR = tAt(b);
+  const group = new THREE.Group();
+  group.name = spec.name;
+  const paintCol = new THREE.Color(spec.look.color);
+  const bodyMat = new THREE.MeshPhysicalMaterial({ color: paintCol, vertexColors: true, metalness: D.metallic ?? 0.55, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.2 });
+  const paintMat = new THREE.MeshPhysicalMaterial({ color: paintCol, metalness: D.metallic ?? 0.55, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.2 });
+  const accentMat = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(spec.look.accent), metalness: 0.5, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.08 });
+  for (const m of [paintMat, accentMat]) { m.polygonOffset = true; m.polygonOffsetFactor = -2; m.polygonOffsetUnits = -2; }
+  const head = lightMat('#ffffff', 2.5), tail = lightMat('#ff1010', 1.2);
+  const MATS = { ...S, paint: paintMat, accent: accentMat, head, tail };
+
+  // ---------- Karosserie
+  const clear = D.clear ?? 0.1;
+  const yb = prof(D.yb || [[0, clear + 0.09], [0.06, clear + 0.02], [0.15, clear], [0.8, clear], [0.9, clear + 0.07], [1, clear + 0.22]]);
+  const A0 = { z: -a, r, R: r + (D.archF ?? 0.055) }, A1 = { z: b, r, R: r + (D.archR ?? 0.065) };
+  const C = { paint: C_PAINT, glass: C_GLASS, under: C_UNDER, well: C_WELL, skirt: D.skirt === 'paint' ? C_PAINT : C_CARBON };
+  const col = (k) => k === 'black' ? C_BLACK : k === 'glass' ? C_GLASS : k === 'carbon' ? C_CARBON : C_PAINT;
+  if (D.colors) for (const k in D.colors) C[k] = col(D.colors[k]);
+  const G = D.gh;
+  const B = buildBody({
+    zF, zR, splitGlass: true,
+    axles: [A0, A1], xIn: xWheel - wheelW / 2 - 0.07,
+    yb,
+    wS: prof(pts2(D.plan || [[0, 0.8], [0.045, 0.93], [tF - 0.03, 0.99], [tF + 0.03, 1], [(tF + tR) / 2, 0.93], [tR, 1], [0.95, 0.965], [1, 0.885]], hw)),
+    yWide: () => D.yWide ?? r + 0.14,
+    yC: prof(D.top),
+    crown: typeof D.crown === 'object' ? prof(D.crown) : () => D.crown ?? 0.04 * H,
+    pods: [
+      { axle: A0, z: -a + (D.podF?.dz ?? 0), lz: D.podF?.lz ?? 0.72, x: xWheel + (D.podF?.dx ?? 0), w: D.podF?.w ?? 0.3, h: D.podF?.h ?? 0.04 },
+      { axle: A1, z: b + (D.podR?.dz ?? 0), lz: D.podR?.lz ?? 0.85, x: xWheel + (D.podR?.dx ?? 0), w: D.podR?.w ?? 0.34, h: D.podR?.h ?? 0.04 },
+      ...(typeof D.pods === 'function' ? D.pods({ a, b, zF, zR, zAt, tAt, xW: xWheel, hw, r }) : D.pods || []),
+    ],
+    rc: D.rc ?? 0.09, rcy: D.rcy ?? 0.07, tumble: D.tumble ?? 0.055, tuck: D.tuck ?? 0.05, skirt: D.skirtH ?? 0.1, lipT: 0.03, fenderMin: D.fenderMin ?? 0.05,
+    gh: {
+      ws: G.ws, roofA: G.roofA, roofB: G.roofB, rear: G.rear,
+      sideEnd: G.sideEnd ?? (G.roofB + (G.rear - G.roofB) * 0.3),
+      pillars: G.pillars,
+      bw: prof(pts2(G.bw, hw)), tw: prof(pts2(G.tw, hw)), yRoof: prof(G.roof),
+      crown: G.crown ?? 0.05, rc: G.rc ?? 0.1, rcy: G.rcy ?? 0.85, bulge: G.bulge ?? 0.02, wsPow: G.wsPow ?? 0.85, rwPow: G.rwPow ?? 1,
+    },
+    colors: C,
+    res: { n: 72, body: 15, arch: 16, gs: 4, gc: 4, gr: 6, ...(D.res || {}) },
+  });
+  const bodyMesh = new THREE.Mesh(B.geo, [bodyMat, S.glass]);
+  bodyMesh.castShadow = true; bodyMesh.receiveShadow = true;
+  group.add(bodyMesh);
+
+  // ---------- Detail-Baukasten
+  const P = new Projector([B.geo]);
+  const decals = {}, parts = {};
+  const put = (store, mat, g) => { (store[mat] || (store[mat] = [])).push(g); return g; };
+  const K = {
+    spec, D, L, W, H, hw, wb, a, b, zF, zR, r, xW: xWheel, wheelW, tF, tR, zAt, tAt, B, MATS, THREE,
+    rrect, ell, ring, smooth, stroke, arc, bez,
+    top: (x, z) => B.topY(Math.abs(x), tAt(z)),
+    roof: (z) => B.roofAt(tAt(z)),
+    side: (z, y) => B.sideAt(tAt(z), y),
+    yb: (z) => yb(tAt(z)),
+    hit: (view, u, v) => P.hit(view, u, v),
+    decal(view, shapes, mat, opts = {}) { const g = P.decal(view, shapes, opts); if (g.attributes.position.count) put(decals, mat, g); return g; },
+    // Projektion auf ein eigenes Bauteil (z. B. Licht auf einer Finne)
+    decalOn(geo, view, shapes, mat, opts = {}) { const g = new Projector([geo]).decal(view, shapes, opts); if (g.attributes.position.count) put(decals, mat, g); return g; },
+    add(geo, mat = 'paint') { if (!geo.attributes.normal) geo.computeVertexNormals(); return put(parts, mat, geo); },
+    box(w, h, d, x, y, z, mat = 'black', rot = {}) {
+      const g = new THREE.BoxGeometry(w, h, d);
+      if (rot.rx) g.rotateX(rot.rx); if (rot.rz) g.rotateZ(rot.rz); if (rot.ry) g.rotateY(rot.ry);
+      g.translate(x, y, z); return K.add(g, mat);
+    },
+    loft(sections, mat = 'paint', n = 18, caps = true) { return K.add(loft(sections, n, caps), mat); },
+    fin(pts, thick, x, mat = 'paint', bevel = 0.004, both = false) {
+      const g = extrudeSide(pts, thick, x, bevel); K.add(g, mat);
+      if (both) K.add(extrudeSide(pts, thick, -x, bevel), mat);
+      return g;
+    },
+    plate(pts, thick, y, mat = 'carbon') { return K.add(extrudeTop(pts, thick, y), mat); },
+    slab(pts, thick, z, mat = 'black') { return K.add(extrudeFront(pts, thick, z), mat); },
+    tube(points, rad, mat = 'chrome', seg = 40, radial = 8) {
+      const curve = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(p[0], p[1], p[2])));
+      return K.add(new THREE.TubeGeometry(curve, seg, rad, radial, false), mat);
+    },
+    cylZ(r0, len, x, y, z, mat = 'metal', seg = 18, open = true, r1 = r0) {
+      const g = new THREE.CylinderGeometry(r1, r0, len, seg, 1, open); g.rotateX(Math.PI / 2); g.translate(x, y, z); return K.add(g, mat);
+    },
+    // Endrohr: Rohr (rund/sechseckig/oval) mit dunklem Inneren; z = Austrittsebene
+    exhaust(x, y, z, rad, o = {}) {
+      const seg = o.shape === 'hex' ? 6 : o.shape === 'tri' ? 3 : 20, len = o.len ?? 0.16;
+      const sx = o.sx ?? 1, sy = o.sy ?? 1, rot = o.rot ?? (o.shape === 'hex' ? Math.PI / 6 : 0);
+      for (const xx of (o.mirror ? [x, -x] : [x])) {
+        const pipe = new THREE.CylinderGeometry(rad, rad, len, seg, 1, true); pipe.rotateY(rot); pipe.rotateX(Math.PI / 2); pipe.scale(sx, sy, 1); pipe.translate(xx, y, z - len / 2);
+        K.add(pipe, o.mat || 'metal');
+        const lip = new THREE.TorusGeometry(rad, Math.min(0.012, rad * 0.15), 6, seg); lip.rotateZ(rot); lip.scale(sx, sy, 1); lip.translate(xx, y, z);
+        K.add(lip, o.mat || 'metal');
+        const inner = new THREE.CircleGeometry(rad * 0.95, seg); inner.rotateY(Math.PI); inner.rotateZ(rot); inner.scale(sx, sy, 1); inner.translate(xx, y, z - 0.05);
+        K.add(inner, 'matte');
+      }
+    },
+    // Außenspiegel: Gehäuse (Tropfen) auf Arm; Lage am Türanfang
+    mirror(o) {
+      const z = o.z, y = o.y, x0 = o.x0 ?? K.side(z, y - 0.05) - 0.02, x1 = o.x;
+      for (const s of [1, -1]) {
+        const ln = o.len ?? 0.17, hh = o.h ?? 0.055, ww = o.w ?? 0.085;
+        K.loft([
+          { z: z - ln * 0.5, x: s * x1, y, w: ww * 0.35, h: hh * 0.45, p: 2.2 },
+          { z: z - ln * 0.28, x: s * x1, y, w: ww, h: hh, p: 2.4 },
+          { z: z + ln * 0.18, x: s * x1, y, w: ww, h: hh, p: 2.8 },
+          { z: z + ln * 0.24, x: s * x1, y, w: ww * 0.92, h: hh * 0.9, p: 3 },
+        ], o.mat || 'paint', 16);
+        // Spiegelglas (hinten)
+        const gl = new THREE.PlaneGeometry(ww * 1.7, hh * 1.6); gl.translate(s * x1, y, z + ln * 0.245); K.add(gl, 'lens');
+        // Arm
+        const armL = Math.abs(x1 - x0);
+        const arm = new THREE.BoxGeometry(armL + 0.03, o.armH ?? 0.022, o.armD ?? 0.05);
+        arm.translate(s * (x0 + x1) / 2, y - (o.armDrop ?? 0.035), z + (o.armDz ?? 0.02));
+        K.add(arm, o.armMat || o.mat || 'paint');
+      }
+    },
+    // Heckflügel (aktiv: fährt aus und stellt sich als Luftbremse auf)
+    wing(o) {
+      const wg = new THREE.Group();
+      const span = o.span, chord = o.chord;
+      const prof2 = airfoil(chord, o.thick ?? 0.1, o.camber ?? 0.05, 14, o.aoa ?? 0.08);
+      const mat = MATS[o.mat || 'carbon'];
+      const main = new THREE.Mesh(extrudeSide(prof2, span, 0, 0.004), mat);
+      main.castShadow = true; wg.add(main);
+      if (o.flap) {
+        const f2 = airfoil(chord * 0.45, 0.1, 0.06, 10, (o.aoa ?? 0.08) + 0.35).map(([zz, yy]) => [zz + chord * 0.68, yy + chord * 0.07]);
+        const fl = new THREE.Mesh(extrudeSide(f2, span * 0.98, 0, 0.003), mat); fl.castShadow = true; wg.add(fl);
+      }
+      if (o.end) {
+        const e = o.end;
+        const ep = [[-chord * 0.45, e.top ?? 0.05], [chord * (e.back ?? 0.9), e.top ?? 0.05], [chord * (e.back ?? 0.9), -(e.h ?? 0.2)], [-chord * 0.2, -(e.h ?? 0.2) * 0.75]];
+        for (const s of [1, -1]) { const m = new THREE.Mesh(extrudeSide(ep, 0.014, s * span / 2, 0.003), mat); m.castShadow = true; wg.add(m); }
+      }
+      if (o.mounts) for (const mnt of o.mounts) {
+        // Stütze von der Fahrzeugoberfläche bis unter den Flügel (lokal: Flügel bei y=0)
+        const xs = mnt.x, h = mnt.h, d = mnt.d ?? 0.16, tk = mnt.t ?? 0.025;
+        const sp = mnt.swan
+          ? [[-d * 0.2, 0.03], [d * 0.6, 0.03], [d * 0.55, -h * 0.4], [d * 0.9, -h], [-d * 0.4, -h], [-d * 0.1, -h * 0.4]]
+          : [[-d * 0.5, 0], [d * 0.5, 0], [d * 0.8, -h], [-d * 0.6, -h]];
+        for (const s of (xs ? [1, -1] : [0])) { const m = new THREE.Mesh(extrudeSide(sp, tk, s * xs, 0.003), MATS[mnt.mat || o.mat || 'carbon']); m.castShadow = true; wg.add(m); }
+      }
+      wg.position.set(0, o.y, o.z);
+      wg.userData.active = !!o.active;
+      wg.userData.baseY = o.y;
+      K.wingGroup = wg;
+      return wg;
+    },
+  };
+
+  // Standard-Teile: Kennzeichen, Unterboden-Splitter
+  if (D.details) D.details(K);
+
+  // ---------- Zusammenführen je Material
+  for (const [store, shadow] of [[decals, false], [parts, true]]) {
+    for (const k in store) {
+      const mat = k === 'paint' && store === parts ? paintMat : MATS[k];
+      if (!mat) continue;
+      const m = new THREE.Mesh(mergeGeos(store[k]), mat);
+      m.castShadow = shadow; m.receiveShadow = true;
+      group.add(m);
+    }
+  }
+  if (K.wingGroup) group.add(K.wingGroup);
+
+  // ---------- Räder
+  const WD = D.wheel || {};
+  const tire = tireGeo(r, wheelW, 36, WD.rimR || 0.7);
+  const rim = mergeGeos(rimGeo(r, wheelW, WD.spokes || 5, { color: WD.rim || spec.look.rim || '#c0c3c8', style: WD.style, rimR: WD.rimR, concave: WD.concave, inner: WD.inner, capColor: WD.cap }));
+  const ri = r * (WD.rimR || 0.7);
+  const calG = new THREE.BoxGeometry(0.05, r * 0.26, r * 0.42); calG.translate(wheelW * 0.5 * 0.38, ri * 0.74, -r * 0.12);
+  const calCol = new THREE.Color(WD.caliper || '#c21d1d');
+  { const n = calG.attributes.position.count, arr = new Float32Array(n * 3); for (let i = 0; i < n; i++) arr.set([calCol.r, calCol.g, calCol.b], i * 3); calG.setAttribute('color', new THREE.BufferAttribute(arr, 3)); }
+  const wheels = [];
+  for (const [z, s, front] of [[-a, 1, true], [-a, -1, true], [b, 1, false], [b, -1, false]]) {
+    const pivot = new THREE.Group();
+    pivot.position.set(s * xWheel, r, z);
+    const spin = new THREE.Group();
+    const tm = new THREE.Mesh(tire, S.tire), rm = new THREE.Mesh(rim, S.wheel);
+    tm.castShadow = true; rm.castShadow = true;
+    spin.add(tm); spin.add(rm);
+    if (!front && WD.rearCover) {
+      // Radabdeckung (aerodynamische Scheibe auf der hinteren Felge)
+      const cv = new THREE.CylinderGeometry(ri * 0.98, ri * 0.98, 0.012, 32); cv.rotateZ(Math.PI / 2); cv.translate(wheelW * 0.43, 0, 0);
+      const cm = new THREE.Mesh(cv, WD.rearCover === 'paint' ? paintMat : S.carbon); cm.castShadow = true; spin.add(cm);
+    }
+    if (s < 0) spin.scale.x = -1;
+    pivot.add(spin);
+    const cal = new THREE.Mesh(calG, S.vc); if (s < 0) cal.scale.x = -1;
+    pivot.add(cal);
+    group.add(pivot);
+    wheels.push({ pivot, spin, front, side: s });
+  }
+  // Scheinwerferlicht (nachts)
+  const spot = new THREE.SpotLight(0xfff4e0, 0, 140, 0.48, 0.45, 1.4);
+  spot.position.set(0, K.top(hw * 0.6, zF + 0.25) - 0.03, zF + 0.2);
+  spot.target.position.set(0, 0, zF - 30);
+  group.add(spot); group.add(spot.target);
+  return { group, wheels, wing: K.wingGroup || null, headMat: head, tailMat: tail, bodyMat, lights: { spot }, len: L, zF, zR, trailers: [] };
+}

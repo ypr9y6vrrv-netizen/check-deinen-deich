@@ -566,13 +566,15 @@ export class Vegetation {
   patchTerrain(mat) {
     const tex = this.detailTex, off = this.detailOff;
     mat.onBeforeCompile = (sh) => {
-      sh.uniforms.uDetail = { value: tex }; sh.uniforms.uDetOff = off;
+      sh.uniforms.uDetail = { value: tex }; sh.uniforms.uDetOff = off; sh.uniforms.uTime = this.U.uTime;
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec2 vDet;\nuniform vec2 uDetOff;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvDet = (modelMatrix * vec4(transformed, 1.0)).xz + uDetOff;');
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vDet;\nuniform sampler2D uDetail;')
+        .replace('#include <common>', '#include <common>\nvarying vec2 vDet;\nuniform sampler2D uDetail;\nuniform float uTime;')
         .replace('#include <map_fragment>', `#include <map_fragment>
+// Wasserflächen (im Bodenbild in fester Farbe gemalt) erkennen: spiegelnd, bewegte Wellen
+float wM = 1.0 - smoothstep(0.02, 0.06, distance(diffuseColor.rgb, vec3(0.0452, 0.1441, 0.2384)));
 {
   float dNear = 1.0 - smoothstep(25.0, 170.0, length(vViewPosition));
   float dFine = texture2D(uDetail, vDet * 0.25).r;
@@ -580,10 +582,28 @@ export class Vegetation {
   float dMac = texture2D(uDetail, vDet * 0.015625 + 0.37).b;
   float dVeg = clamp((diffuseColor.g - diffuseColor.b) * 6.0, 0.0, 1.0);
   float det = ((dFine - 0.5) * 0.55 * dNear + (dMid - 0.5) * 0.22 + (dMac - 0.5) * 0.32) * mix(0.3, 1.0, dVeg);
-  diffuseColor.rgb *= 1.0 + det;
+  diffuseColor.rgb *= 1.0 + det * (1.0 - wM);
+  float wTone = texture2D(uDetail, vDet * 0.004 + 0.11).b;
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.010, 0.030, 0.040) * (0.8 + 0.4 * wTone), wM);
+}`)
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+roughnessFactor = mix(roughnessFactor, 0.06, wM);`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+if (wM > 0.01) {
+  float wd = length(vViewPosition);
+  float amp = mix(2.2, 0.6, smoothstep(30.0, 600.0, wd));
+  vec2 u1 = vDet * 0.09 + vec2(uTime * 0.021, uTime * 0.013);
+  vec2 u2 = vDet * 0.037 + vec2(-uTime * 0.011, uTime * 0.017);
+  vec2 u3 = vDet * 0.21 + vec2(uTime * 0.035, -uTime * 0.02);
+  float e = 1.0 / 256.0;
+  float h0 = texture2D(uDetail, u1).r + texture2D(uDetail, u2).g + 0.5 * texture2D(uDetail, u3).r;
+  float hx = texture2D(uDetail, u1 + vec2(e, 0.0)).r + texture2D(uDetail, u2 + vec2(e, 0.0)).g + 0.5 * texture2D(uDetail, u3 + vec2(e, 0.0)).r;
+  float hz = texture2D(uDetail, u1 + vec2(0.0, e)).r + texture2D(uDetail, u2 + vec2(0.0, e)).g + 0.5 * texture2D(uDetail, u3 + vec2(0.0, e)).r;
+  vec3 nW = normalize(vec3(-(hx - h0) * amp, 1.0, -(hz - h0) * amp));
+  normal = normalize(mix(normal, normalize((viewMatrix * vec4(nW, 0.0)).xyz), wM));
 }`);
     };
-    mat.customProgramCacheKey = () => 'terrain-detail';
+    mat.customProgramCacheKey = () => 'terrain-detail-water';
   }
 
   // Kachel eingebaut: Billboards für alle Bäume/Büsche, Index für den Nahbereich

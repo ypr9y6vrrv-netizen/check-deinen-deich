@@ -459,6 +459,8 @@ class App {
       let n = 0;
       const shiftUp = inp.shiftUp, shiftDown = inp.shiftDown;
       while (this.acc >= PHYS_DT && n < 12) {
+        const pv = this._prev || (this._prev = {});
+        pv.x = car.x; pv.y = car.y; pv.z = car.z; pv.theta = car.theta; pv.pitch = car.pitch; pv.roll = car.roll; pv.ok = true;
         car.step(PHYS_DT, inp, W, opts);
         inp.shiftUp = false; inp.shiftDown = false;
         for (const ev of car.events) { this.audio.event(ev); if (ev.type === 'crash') this.rig.shake = Math.max(this.rig.shake, ev.v * 0.02); }
@@ -491,9 +493,20 @@ class App {
     }
     // Darstellung
     if (this.started) {
+      // Zwischen zwei Physikschritten interpolieren (gleichmäßige Bewegung bei jeder Bildrate)
+      const pv = this._prev, live = active && pv && pv.ok && Math.hypot(car.x - pv.x, car.z - pv.z) < 5;
+      let sx, sy, sz, st, sp, sr;
+      if (live) {
+        const al = Math.min(1, this.acc / PHYS_DT);
+        sx = car.x; sy = car.y; sz = car.z; st = car.theta; sp = car.pitch; sr = car.roll;
+        let dth = st - pv.theta; dth -= Math.round(dth / (2 * Math.PI)) * 2 * Math.PI;
+        car.x = pv.x + (sx - pv.x) * al; car.y = pv.y + (sy - pv.y) * al; car.z = pv.z + (sz - pv.z) * al;
+        car.theta = st - dth * (1 - al); car.pitch = pv.pitch + (sp - pv.pitch) * al; car.roll = pv.roll + (sr - pv.roll) * al;
+      }
       this._syncModel(dt);
       const mouse = this.input.takeMouse();
       if (this.camOverride) this.camOverride(this.camera, W.origin); else this.rig.update(dt, car, this.model, W, W.origin, mouse, inp.lookBack);
+      if (live) { car.x = sx; car.y = sy; car.z = sz; car.theta = st; car.pitch = sp; car.roll = sr; }
     } else {
       // Startbildschirm: langsam drehender Himmel
       this.camera.position.set(0, 2, 0);

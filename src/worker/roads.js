@@ -178,6 +178,29 @@ export function buildRoads(T, tx, ty, s, brun, lht, urban) {
     for (let i = 0; i < n; i++) e.h[i] = e.cd ? profileAt(e.info.chain, e.cd[i]) : e.hT[i];
   }
 
+  // 4a') Längsprofil glätten: DEM-Knicke (alle ~15–20 m) ergeben sonst Hüpfen und Zittern bei hohem Tempo
+  for (const e of edges) {
+    if (e.cd) continue;
+    const n = e.x.length;
+    if (n < 3) continue;
+    const d = new Float32Array(n);
+    for (let i = 1; i < n; i++) d[i] = d[i - 1] + Math.hypot(e.x[i] - e.x[i - 1], e.z[i] - e.z[i - 1]);
+    const L = d[n - 1];
+    const W = e.prof.rank >= 8 ? 70 : e.prof.rank >= 6 ? 45 : 30;
+    const src = Float32Array.from(e.h);
+    let lo = 0, hi = 0;
+    for (let i = 0; i < n; i++) {
+      while (d[lo] < d[i] - W) lo++;
+      while (hi < n - 1 && d[hi + 1] <= d[i] + W) hi++;
+      let sw = 0, sh = 0;
+      for (let j = lo; j <= hi; j++) { const w = 1 - Math.abs(d[j] - d[i]) / W; if (w > 0) { sw += w; sh += w * src[j]; } }
+      const sm = sw > 0 ? sh / sw : src[i];
+      // Endpunkte bleiben (Anschluss an Nachbarkanten), dazwischen weich überblenden
+      const f = Math.min(1, Math.min(d[i], L - d[i]) / Math.min(W, L / 2 || 1));
+      e.h[i] = src[i] + (sm - src[i]) * f;
+    }
+  }
+
   // 4b) Rampen: angehobene Brückenenden in die angrenzenden Straßen auslaufen lassen
   const adj = new Map();
   const addAdj = (key, e, atStart) => { let a = adj.get(key); if (!a) adj.set(key, a = []); a.push({ e, atStart }); };

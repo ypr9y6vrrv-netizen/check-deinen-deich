@@ -375,13 +375,13 @@ export class World {
       const okA = h <= yRef + 1.3, okB = bestH <= yRef + 1.3;
       if ((okA && (!okB || h > bestH)) || (!okA && !okB && h < bestH)) { bestH = h; bestE = e; bestLat = lat; bestSeg = seg; bestT = t; }
     };
-    let prefH = null, prefLat = 0, prefSeg = -1, prefT = 0;
+    let prefH = null, prefLat = 0, prefSeg = -1, prefT = 0, prefOver = Infinity;
     for (let q = 0; q < segs.length; q++) {
       const { e, i } = segs[q];
       const p = e.pts;
       const ax = p[i * 3], az = p[i * 3 + 2], bx = p[i * 3 + 3], bz = p[i * 3 + 5];
       const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
-      let t = l2 > 0 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      let t = l2 > 0 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0; const over = (t < 0 ? -t : t > 1 ? t - 1 : 0) * Math.sqrt(l2); t = t < 0 ? 0 : t > 1 ? 1 : t;
       const qx = ax + dx * t - x, qz = az + dz * t - z;
       const dist = Math.hypot(qx, qz);
       const hw = e.width / 2;
@@ -390,10 +390,10 @@ export class World {
       // Seite bestimmen (rechts positiv)
       const side = (dx * (z - az) - dz * (x - ax)) > 0 ? 1 : -1;
       consider(h, e, dist * side, i, t);
-      if (e === prefer && dist <= hw + 0.3 && (prefH === null || Math.abs(h - yRef) < Math.abs(prefH - yRef))) { prefH = h; prefLat = dist * side; prefSeg = i; prefT = t; }
+      if (e === prefer && dist <= hw + 0.3 && (prefH === null || over < prefOver - 0.01 || (over <= prefOver + 0.01 && Math.abs(h - yRef) < Math.abs(prefH - yRef)))) { prefH = h; prefLat = dist * side; prefSeg = i; prefT = t; prefOver = over; }
     }
     // Hysterese: auf der bisherigen Fahrbahn bleiben (verhindert Springen an Kreuzungen/Überlappungen)
-    if (prefH !== null && Math.abs(prefH - yRef) < 0.9) { out.h = prefH; out.edge = prefer; out.lateral = prefLat; out.seg = prefSeg; out.t = prefT; return out; }
+    if (prefH !== null && prefOver < 0.5 && Math.abs(prefH - yRef) < 0.9) { out.h = prefH; out.edge = prefer; out.lateral = prefLat; out.seg = prefSeg; out.t = prefT; return out; }
     // Gelände als Kandidat (in Tunneln liegt es über dem Fahrzeug)
     consider(th, null, 0, -1, 0);
     if (bestE && bestE.brunnel !== 'tunnel' && bestE.brunnel !== 'bridge' && bestH < th - 0.5 && yRef > th - 1) { bestH = th; bestE = null; }

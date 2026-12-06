@@ -11,6 +11,7 @@ import { Input } from './ui/input.js';
 import { CameraRig, CAM_MODES } from './ui/camera.js';
 import { HUD } from './ui/hud.js';
 import { Menu } from './ui/menu.js';
+import { QuickPanel } from './ui/quick.js';
 import { PRESETS } from './ui/places.js';
 import { tzOffsetHours, isLeftHandTraffic, RAD } from './shared/geo.js';
 import { laneOffset } from './shared/roadclasses.js';
@@ -79,6 +80,7 @@ class App {
     this.lastPlace = PRESETS[0];
     // Menü
     this.menu = new Menu(document.getElementById('menu'), this);
+    this.quick = new QuickPanel(this);
     this._bindInput();
     this.applySettings({}, true);
     addEventListener('resize', () => this._resize());
@@ -142,7 +144,8 @@ class App {
     I.on('menu', () => { if (this.menu.isOpen) this.closeMenu(); else this.openMenu(); });
     I.on('camera', () => { const m = this.rig.next(); this.toast('Kamera: ' + m.name); });
     for (let i = 1; i <= 5; i++) I.on('cam' + i, () => { const m = this.rig.set(i - 1); this.toast('Kamera: ' + m.name); });
-    I.on('traffic', () => { this.setTraffic({ enabled: !this.traffic.enabled }); });
+    I.on('traffic', () => { this.setTraffic({ enabled: !this.traffic.enabled }); if (this.quick.open) this.quick.refresh(); });
+    I.on('quick', () => this.quick.toggle());
     I.on('map', () => { if (!this.started) { this.menu.openMap(); return; } this.paused = true; this.input.enabled = false; this.audio.suspend(); this.menu.openMap(); });
     I.on('lights', () => { this.lightsMode = this.lightsMode === 'auto' ? 'on' : this.lightsMode === 'on' ? 'off' : 'auto'; this.toast('Licht: ' + { auto: 'Automatik', on: 'an', off: 'aus' }[this.lightsMode]); });
     I.on('reset', () => this.resetToRoad());
@@ -495,6 +498,7 @@ class App {
     this.lightsOn = lightsOn;
     this.tunnelLight.position.set(focus.x, focus.y + 4, focus.z);
     this.tunnelLight.intensity = this.tunnelF * 22;
+    { const vis = this.started && this.settings.hud && !this.menu.isOpen; this.quick.btn.style.display = vis ? '' : 'none'; if (!vis && this.quick.open) this.quick.toggle(false); }
     if (this.started && this.settings.hud && !this.menu.isOpen) {
       this.hud.update(car, {
         opts, lights: lightsOn, road: this.cache.road, place: this.cache.place, lat: this.cache.lat, lon: this.cache.lon,

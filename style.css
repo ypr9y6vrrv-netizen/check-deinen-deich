@@ -166,3 +166,15 @@ kbd { background: #222932; border: 1px solid #3a4450; border-bottom-width: 3px; 
   .hud-mini { width: 160px; height: 160px; }
 }
 .drive.map-start { background: #1f6feb; box-shadow: 0 4px 18px rgba(31, 111, 235, 0.35); font-size: 16px; margin-right: 10px; }
+.quick-btn { position: fixed; top: 132px; right: 20px; z-index: 6; background: rgba(10, 12, 16, 0.7); color: #fff; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 6px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+.quick-btn:hover { background: rgba(30, 34, 42, 0.85); }
+.quick { position: fixed; top: 170px; right: 20px; z-index: 7; width: 330px; background: rgba(10, 12, 16, 0.9); color: #fff; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 8px; padding: 12px 14px; backdrop-filter: blur(4px); }
+.quick-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.quick-x { background: none; border: 0; color: #aaa; font-size: 16px; cursor: pointer; }
+.quick-clock { font-size: 26px; font-weight: 700; margin: 2px 0 6px; }
+.quick-lbl { font-size: 12px; color: #9aa3ad; margin: 8px 0 4px; }
+.quick .slider { width: 100%; }
+.quick .seg { flex-wrap: wrap; }
+.quick { max-height: calc(100vh - 190px); overflow-y: auto; }
+.quick .segb { font-size: 13px; padding: 4px 9px; }
+.quick .seg { gap: 4px; }

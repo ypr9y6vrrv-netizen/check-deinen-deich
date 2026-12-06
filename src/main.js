@@ -226,6 +226,7 @@ class App {
     this.pending = { ...place, t0: performance.now() };
     if (place.car && place.car !== this.carId) this.toast('Tipp: Für diese Strecke passt der ' + carById(place.car).name + ' (Menü → Fahrzeug).');
     if (this.menu && this.menu.isOpen) this.closeMenu();
+    else if (this.started) { this.audio.start(); this.resumeFromMap(); }
     this.traffic.clear();
     this.hud.setLoading(true, 'Verbinde mit Kartenserver …', 0);
     await this.worldReady;

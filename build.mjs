@@ -29,3 +29,16 @@ if (watch) {
   await ctx.watch();
   console.log('Beobachte src/ …');
 }
+
+// Einzeldatei: alles (CSS, Spielcode, Worker) in weltfahrt.html – nur Doppelklick nötig
+import fs from 'node:fs';
+const html = fs.readFileSync('index.html', 'utf8');
+const css = fs.readFileSync('style.css', 'utf8');
+const js = fs.readFileSync('dist/game.js', 'utf8').replace(/<\/script/gi, '<\\/script');
+const single = html
+  .replace(/<link rel="preconnect"[^>]*>\s*/g, '')
+  .replace(/<link href="https:\/\/fonts[^>]*>\s*/g, '')
+  .replace('<link rel="stylesheet" href="style.css">', () => `<style>\n${css}\n</style>`)
+  .replace('<script src="dist/game.js"></script>', () => `<script>\n${js}\n</script>`);
+fs.writeFileSync('weltfahrt.html', single);
+console.log(`weltfahrt.html gebaut (${(single.length / 1048576).toFixed(2)} MB)`);

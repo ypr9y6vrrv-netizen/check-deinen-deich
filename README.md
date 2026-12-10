@@ -22,6 +22,20 @@ npm run build        # erzeugt dist/game.js
 npm run watch        # baut bei jeder Änderung neu
 ```
 
+**Offline-Fassung mit eingebautem Kartenausschnitt** (läuft ohne Internet; z. B. als claude.ai-Artefakt, das keine fremden Server erreichen darf):
+
+```bash
+npm run build
+node tools/artifact.mjs --map --single   # hinter einem HTTP-Proxy: NODE_USE_ENV_PROXY=1 node tools/artifact.mjs --map --single
+```
+
+Das Skript lädt einmalig rund 23 × 23 km Hamburg (Vektor- und Höhenkacheln, OSM-Zusatzdaten, Übersichtskarte, Straßenliste für die Suche) und schreibt:
+
+- `build/artifact/` – `index.html` plus Datendateien nebeneinander (so ist das Artefakt auf claude.ai aufgebaut);
+- mit `--single` zusätzlich `build/weltfahrt-hamburg.html` – **eine einzige, rund 20 MB große HTML-Datei**, die Spiel und Kartendaten enthält und per Doppelklick ohne Server und ohne Internet läuft.
+
+Suche, Karte und Startpunkte sind auf den Ausschnitt beschränkt. Mit `--no-osm` entfallen Einzelbäume, Hecken und Windräder (Overpass-Daten). Die große Datei liegt nicht im Repository (`build/` ist ignoriert), lässt sich aber mit dem Befehl oben jederzeit neu erzeugen.
+
 ## Funktionen
 
 - **Fahrzeuge mit echten Daten:** Bugatti Chiron Super Sport, Bugatti Tourbillon, Bugatti Veyron Super Sport, Koenigsegg Jesko Absolut, Rimac Nevera, Hennessey Venom F5, SSC Tuatara, Aston Martin Valkyrie, Mercedes-AMG ONE, McLaren P1, Ferrari LaFerrari, Porsche 918 Spyder, Pagani Huayra BC, Lamborghini Revuelto – dazu ein Mercedes-Benz Actros mit Sattelauflieger und ein Kenworth T909 Road Train mit drei Anhängern (≈ 110 t).
@@ -89,4 +103,7 @@ src/
   env/environment.js   Himmel, Sonne, Mond, Sterne, Nebel, Licht
   audio/audio.js       Motorsound (WebAudio)
   ui/                  HUD, Menüs, Kamera, Eingabe, Startorte
+  offline.js           Offline-Modus: Daten aus mitgelieferten Dateien oder aus einem in die Seite eingebetteten Paket
+tools/
+  artifact.mjs         baut die Offline-Fassung mit Kartenausschnitt (build/artifact/ und, mit --single, eine Einzeldatei)
 ```

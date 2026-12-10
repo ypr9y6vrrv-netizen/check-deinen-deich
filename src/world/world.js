@@ -4,6 +4,7 @@ import { TILE_M, lonLatToMerc, mercToLonLat, RAD } from '../shared/geo.js';
 import { RoadGraph } from './roadgraph.js';
 import { makeRoadAtlas, makeFacade, patchFacadeMaterial, makeLampGeometry, makeGlowTexture } from './assets.js';
 import { Vegetation } from './vegetation.js';
+import { OFFLINE, absPath, loadEmbeddedPack, getPack } from '../offline.js';
 
 /* global __WORKER_SOURCE__ */
 
@@ -79,7 +80,15 @@ export class World {
   }
 
   async init(params = {}) {
-    let tileUrl = params.tiles;
+    let tileUrl = params.tiles, demUrl = params.dem || DEFAULT_DEM, tileBounds = null, demBounds = null, pack = null;
+    if (OFFLINE) {
+      tileBounds = OFFLINE.tiles; demBounds = OFFLINE.dem;
+      if (OFFLINE.pack) {   // Einzeldatei: Daten stecken in der Seite selbst
+        await loadEmbeddedPack();
+        pack = getPack();
+        tileUrl = demUrl = 'paket';
+      } else { tileUrl = absPath(OFFLINE.tiles.url); demUrl = absPath(OFFLINE.dem.url); }
+    }
     if (!tileUrl) {
       const res = await fetch(params.tilejson || DEFAULT_TILEJSON);
       if (!res.ok) throw new Error('Kartenserver nicht erreichbar (HTTP ' + res.status + ')');
@@ -96,7 +105,7 @@ export class World {
       w.busy = 0;
       w.onmessage = (ev) => this._onWorker(w, ev.data);
       w.onerror = (e) => console.error('Worker-Fehler', e);
-      w.postMessage({ type: 'init', tileUrl, demUrl: params.dem || DEFAULT_DEM });
+      w.postMessage({ type: 'init', tileUrl, demUrl, tileBounds, demBounds, pack: pack && pack.blob, packIndex: pack && pack.index });
       this.workers.push(w);
     }
   }

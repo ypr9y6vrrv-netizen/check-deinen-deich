@@ -4,10 +4,15 @@ import mlCss from 'maplibre-gl/dist/maplibre-gl.css';
 // Menüs: Fahrzeugwahl mit technischen Daten, Ort (Suche/Karte/Vorschläge), Zeit & Verkehr, Einstellungen, Steuerung
 import { CARS, torqueAt } from '../vehicles/specs.js';
 import { PRESETS } from './places.js';
+import { OFFLINE, absPath, fetchData, inRegion, hasPack, packBlob } from '../offline.js';
 import { WEEKDAYS } from './hud.js';
 
 const el = (tag, cls, parent, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; if (parent) parent.appendChild(e); return e; };
 const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Für die Offline-Suche: Kleinbuchstaben, ohne Akzente, ß→ss, „Straße/Str.“ vereinheitlicht
+const normName = (s) => String(s).toLowerCase().replace(/ß/g, 'ss').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/strasse\b/g, 'str').replace(/str\./g, 'str').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+const KIND_BONUS = { Stadtteil: 40, Sehenswürdigkeit: 30, Flughafen: 40, Autobahn: 30, Hauptstraße: 25, Schnellstraße: 25, Straße: 15, Bahnhof: 10, Weg: -40, Zufahrt: -20 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
 const DRIVE = { AWD: 'Allrad', RWD: 'Hinterrad', FWD: 'Vorderrad' };
 const KIND = { ice: 'Verbrenner', hybrid: 'Hybrid', ev: 'Elektro', diesel: 'Diesel' };
@@ -32,6 +37,8 @@ export class Menu {
       b.onclick = () => this.show(id);
       this.tabBtns[id] = b;
     }
+    // Als claude.ai-Artefakt: Teilen, Kommentare und Anwesende des Betrachters im Menükopf (bleibt sonst unsichtbar)
+    if (OFFLINE) el('div', 'claude-tools', head, '<claude-people></claude-people><claude-comment></claude-comment><claude-share></claude-share>');
     const mapBtn = el('button', 'drive map-start', head, '🗺 Startort auf Karte wählen');
     mapBtn.onclick = () => this.openMap();
     this.driveBtn = el('button', 'drive', head, 'Losfahren ▶');
@@ -44,7 +51,7 @@ export class Menu {
     this._buildTime();
     this._buildSettings();
     this._buildKeys();
-    this.footer = el('div', 'menu-foot', root, 'Kartendaten © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap-Mitwirkende</a> · Kacheln: <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> / OpenMapTiles · Höhen: AWS Terrain Tiles (SRTM, GMTED u. a.) · Suche: Photon / Nominatim');
+    this.footer = el('div', 'menu-foot', root, (OFFLINE ? esc(OFFLINE.note) + ' · ' : '') + 'Kartendaten © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap-Mitwirkende</a> · Kacheln: <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> / OpenMapTiles · Höhen: AWS Terrain Tiles (SRTM, GMTED u. a.)' + (OFFLINE ? '' : ' · Suche: Photon / Nominatim'));
     this.show('car');
   }
 
@@ -181,8 +188,9 @@ export class Menu {
     const p = this.panes.place;
     const left = el('div', 'place-left', p);
     el('h3', '', left, 'Ort suchen');
+    if (OFFLINE) el('div', 'muted offline-note', left, `In dieser Fassung ist nur der Kartenausschnitt <b>${esc(OFFLINE.name)}</b> enthalten (${esc(OFFLINE.size)}). Die Suche findet Straßen und Orte darin.`);
     const row = el('div', 'search-row', left);
-    this.searchIn = el('input', 'search', row); this.searchIn.placeholder = 'z. B. Elbtunnel Hamburg, Stelvio, Alice Springs …';
+    this.searchIn = el('input', 'search', row); this.searchIn.placeholder = OFFLINE ? 'z. B. Jungfernstieg, Reeperbahn, Köhlbrandbrücke …' : 'z. B. Elbtunnel Hamburg, Stelvio, Alice Springs …';
     const sBtn = el('button', 'btn', row, 'Suchen');
     this.results = el('div', 'results', left);
     const go = () => this._search(this.searchIn.value.trim());
@@ -194,11 +202,12 @@ export class Menu {
     const cBtn = el('button', 'btn', crow, 'Hinspringen');
     cBtn.onclick = () => {
       const m = this.coordIn.value.replace(/[°NnEe]/g, '').split(/[ ,;]+/).filter(Boolean).map(Number);
-      if (m.length >= 2 && isFinite(m[0]) && isFinite(m[1]) && Math.abs(m[0]) <= 85 && Math.abs(m[1]) <= 180) this._teleport({ name: `${m[0].toFixed(4)}, ${m[1].toFixed(4)}`, lat: m[0], lon: m[1], road: 'any' });
+      if (m.length >= 2 && isFinite(m[0]) && isFinite(m[1]) && !inRegion(m[0], m[1])) this.app.toast('Diese Koordinaten liegen außerhalb des Kartenausschnitts ' + OFFLINE.name);
+      else if (m.length >= 2 && isFinite(m[0]) && isFinite(m[1]) && Math.abs(m[0]) <= 85 && Math.abs(m[1]) <= 180) this._teleport({ name: `${m[0].toFixed(4)}, ${m[1].toFixed(4)}`, lat: m[0], lon: m[1], road: 'any' });
       else this.app.toast('Bitte Koordinaten als „Breite, Länge“ eingeben');
     };
     const mrow = el('div', 'map-row', left);
-    const mBtn = el('button', 'btn big', mrow, '🗺  Weltkarte öffnen – Ort anklicken');
+    const mBtn = el('button', 'btn big', mrow, OFFLINE ? '🗺  Karte des Ausschnitts öffnen – Ort anklicken' : '🗺  Weltkarte öffnen – Ort anklicken');
     mBtn.onclick = () => this.openMap();
     this.posInfo = el('div', 'pos-info', left);
     el('h3', '', left, 'Startrichtung');
@@ -209,9 +218,9 @@ export class Menu {
       b.onclick = () => { this.headingSel = k; for (const x of hrow.children) x.classList.toggle('on', x === b); };
     }
     const right = el('div', 'place-right', p);
-    el('h3', '', right, 'Bekannte Strecken');
+    el('h3', '', right, OFFLINE ? 'Startpunkte im Ausschnitt' : 'Bekannte Strecken');
     const grid = el('div', 'preset-grid', right);
-    for (const pr of PRESETS) {
+    for (const pr of OFFLINE ? OFFLINE.presets : PRESETS) {
       const card = el('button', 'preset', grid);
       card.innerHTML = `<span class="rg">${esc(pr.region)}</span><b>${esc(pr.name)}</b><span>${esc(pr.desc)}</span>`;
       card.onclick = () => this._teleport(pr);
@@ -229,11 +238,37 @@ export class Menu {
     this.app.teleport(p);
   }
 
+  // Offline: Straßen und Orte des Ausschnitts (aus den Vektorkacheln vorab gesammelt)
+  async _searchOffline(q) {
+    if (!this.places) {
+      try { this.places = (await fetchData(OFFLINE.places)).map(([name, kind, lat, lon]) => ({ name, kind, lat, lon, key: normName(name) })); }
+      catch (e) { this.results.innerHTML = '<div class="muted">Ortsliste konnte nicht geladen werden.</div>'; return null; }
+    }
+    const words = normName(q).split(' ').filter(Boolean);
+    if (!words.length) return [];
+    const hits = [];
+    for (const p of this.places) {
+      let score = 0;
+      for (const w of words) {
+        const i = p.key.indexOf(w);
+        if (i < 0) { score = -1; break; }
+        score += i === 0 ? 3 : p.key[i - 1] === ' ' ? 2 : 1;
+      }
+      if (score > 0) hits.push({ p, score: score * 100 - p.key.length + (KIND_BONUS[p.kind.split(' ·')[0]] || 0) });
+    }
+    hits.sort((a, b) => b.score - a.score);
+    return hits.slice(0, 10).map(h => h.p);
+  }
+
   async _search(q) {
     if (!q) return;
     this.results.innerHTML = '<div class="muted">Suche …</div>';
     let items = [];
-    try {
+    if (OFFLINE) {
+      items = await this._searchOffline(q);
+      if (items === null) return;
+      if (!items.length) { this.results.innerHTML = `<div class="muted">Nichts gefunden – die Suche kennt nur Straßen und Orte im Ausschnitt ${esc(OFFLINE.name)}.</div>`; return; }
+    } else try {
       const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=8&lang=de`);
       if (!r.ok) throw new Error(r.status);
       const j = await r.json();
@@ -276,11 +311,25 @@ export class Menu {
       this.mapGo.textContent = this.app.started ? 'Hierhin teleportieren' : 'Hier losfahren ▶';
       if (!this.map) {
         const ml = maplibregl;
-        this.map = new ml.Map({ container: this.mapEl, style: 'https://tiles.openfreemap.org/styles/liberty', center: pos ? [pos.lon, pos.lat] : [9.9, 53.55], zoom: pos ? 12 : 4, attributionControl: { compact: true } });
+        if (OFFLINE) {
+          // Offline: vorab gerenderte Übersichtskarte des Ausschnitts als Bildquelle
+          const b = OFFLINE.map.bbox, c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+          const style = {
+            version: 8,
+            sources: { karte: { type: 'image', url: hasPack() ? URL.createObjectURL(packBlob(OFFLINE.map.url, 'image/webp')) : absPath(OFFLINE.map.url), coordinates: [[b[0], b[3]], [b[2], b[3]], [b[2], b[1]], [b[0], b[1]]] } },
+            layers: [{ id: 'grund', type: 'background', paint: { 'background-color': '#c9d3d6' } }, { id: 'karte', type: 'raster', source: 'karte', paint: { 'raster-fade-duration': 0 } }],
+          };
+          this.map = new ml.Map({
+            container: this.mapEl, style, center: pos ? [pos.lon, pos.lat] : c, zoom: 12.5, minZoom: 10.5, maxZoom: 16.5,
+            maxBounds: [[b[0] - 0.05, b[1] - 0.03], [b[2] + 0.05, b[3] + 0.03]],
+            attributionControl: { compact: true, customAttribution: '© OpenStreetMap-Mitwirkende · OpenFreeMap / OpenMapTiles' },
+          });
+        } else this.map = new ml.Map({ container: this.mapEl, style: 'https://tiles.openfreemap.org/styles/liberty', center: pos ? [pos.lon, pos.lat] : [9.9, 53.55], zoom: pos ? 12 : 4, attributionControl: { compact: true } });
         this.map.addControl(new ml.NavigationControl(), 'top-right');
         this.carMarker = new ml.Marker({ color: '#ff3b30' });
         this.pickMarker = new ml.Marker({ color: '#36c5ff' });
         this.map.on('click', (ev) => {
+          if (!inRegion(ev.lngLat.lat, ev.lngLat.lng)) { this.app.toast('Dieser Punkt liegt außerhalb des Kartenausschnitts'); return; }
           this.mapPick = { lat: ev.lngLat.lat, lon: ev.lngLat.lng, name: `${ev.lngLat.lat.toFixed(4)}, ${ev.lngLat.lng.toFixed(4)}` };
           this.pickMarker.setLngLat(ev.lngLat).addTo(this.map);
           this.mapGo.disabled = false;
@@ -288,7 +337,7 @@ export class Menu {
         this.map.on('dblclick', (ev) => { ev.preventDefault(); this.mapGo.onclick(); });
       } else {
         this.map.resize();
-        if (pos) this.map.jumpTo({ center: [pos.lon, pos.lat], zoom: Math.max(this.map.getZoom(), 11) });
+        if (pos) this.map.jumpTo({ center: [pos.lon, pos.lat], zoom: Math.max(this.map.getZoom(), OFFLINE ? 12.5 : 11) });
       }
       if (pos) this.carMarker.setLngLat([pos.lon, pos.lat]).addTo(this.map);
     } catch (e) {
@@ -402,7 +451,8 @@ export class Menu {
     slider(L, 'Sichtfeld', 'fov', 50, 85, 1, v => v + '°');
     chk(L, 'Schatten', 'shadows');
     chk(L, 'Bäume, Büsche und Gras', 'trees');
-    chk(L, 'Windräder, Einzelbäume und Hecken laden', 'osm', 'Zusatzdaten aus OpenStreetMap (Overpass-API)');
+    if (!OFFLINE || OFFLINE.osm) chk(L, 'Windräder, Einzelbäume und Hecken laden', 'osm', OFFLINE ? 'Zusatzdaten aus OpenStreetMap (im Ausschnitt enthalten)' : 'Zusatzdaten aus OpenStreetMap (Overpass-API)');
+    else el('div', 'muted', L, 'Windräder, Einzelbäume und Hecken (OpenStreetMap/Overpass) sind in dieser Offline-Fassung nicht enthalten.');
     chk(L, 'HUD anzeigen', 'hud', 'Taste O');
     seg(L, 'Einheit', 'units', [['kmh', 'km/h'], ['mph', 'mph']]);
     seg(R, 'Getriebe', 'gearbox', [['auto', 'Automatik'], ['manual', 'Manuell (E/Q)']]);

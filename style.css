@@ -65,6 +65,8 @@ button { font-family: inherit; cursor: pointer; }
 .tab.active { color: var(--txt); border-bottom-color: var(--acc); }
 .drive { background: var(--acc); color: #fff; border: 0; font-size: 22px; font-weight: 700; padding: 10px 26px; border-radius: 6px; letter-spacing: 1px; box-shadow: 0 4px 18px rgba(255, 59, 48, 0.35); }
 .drive:hover { filter: brightness(1.12); }
+.claude-tools { display: flex; align-items: center; gap: 8px; --claude-color: var(--txt); --claude-background: rgba(255, 255, 255, 0.08); --claude-radius: 6px; --claude-height: 40px; --claude-font-family: Rajdhani, system-ui, sans-serif; }
+.claude-tools:empty { display: none; }
 .menu-body { flex: 1; overflow: hidden; padding: 18px 28px; }
 .pane { height: 100%; overflow: auto; }
 .menu-foot { padding: 8px 28px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }

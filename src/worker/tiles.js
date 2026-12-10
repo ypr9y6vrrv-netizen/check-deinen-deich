@@ -2,15 +2,22 @@
 import { decodeTile } from './mvt.js';
 import { roadProfile } from '../shared/roadclasses.js';
 import { TILE_Z } from '../shared/geo.js';
+import { unwrapTile, packBlob, hasPack } from '../offline.js';
 
-let TILE_URL = null;
-export function setTileUrl(u) { TILE_URL = u; }
+let TILE_URL = null, BOUNDS = null;
+// bounds: nur diese Kacheln existieren (Offline-Ausschnitt), alles außerhalb gilt als leer
+export function setTileUrl(u, bounds) { TILE_URL = u; BOUNDS = bounds || null; }
 
-const WANTED = new Set(['transportation', 'transportation_name', 'building', 'water', 'waterway', 'landcover', 'landuse', 'park', 'aeroway', 'place']);
+export const WANTED = new Set(['transportation', 'transportation_name', 'building', 'water', 'waterway', 'landcover', 'landuse', 'park', 'aeroway', 'place']);
 const cache = new Map();
 const MAX = 90;
 
 async function fetchTile(x, y) {
+  if (BOUNDS && (x < BOUNDS.x0 || x > BOUNDS.x1 || y < BOUNDS.y0 || y > BOUNDS.y1)) return null;
+  if (hasPack()) {   // Einzeldatei: Kachel aus dem eingebetteten Paket
+    const pk = packBlob(`t/${x}_${y}`);
+    return pk ? unwrapTile(await pk.arrayBuffer()) : null;
+  }
   const url = TILE_URL.replace('{z}', TILE_Z).replace('{x}', x).replace('{y}', y);
   let lastErr;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -18,7 +25,7 @@ async function fetchTile(x, y) {
       const res = await fetch(url, { mode: 'cors' });
       if (res.status === 404 || res.status === 204) return null;
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      return await res.arrayBuffer();
+      return await unwrapTile(await res.arrayBuffer());
     } catch (e) {
       lastErr = e;
       await new Promise(r => setTimeout(r, 500 * (attempt + 1)));

@@ -2,6 +2,7 @@
 // eingetragene Einzelbäume, Baumreihen (Alleen), Hecken (Knicks) und Windkraftanlagen
 import { VT } from '../shared/veg.js';
 import { hash32 } from '../shared/geo.js';
+import { OFFLINE, fetchData } from '../offline.js';
 
 const ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
@@ -35,11 +36,15 @@ export class OsmExtra {
     this.queue = [];
     this.busy = false; this.pause = 0; this.timer = 0; this.fails = 0;
     this.gen = -1;
-    this.enabled = true;
+    // Offline-Ausschnitt: Zellen kommen aus mitgelieferten Dateien statt von der Overpass-API
+    this.offline = OFFLINE ? OFFLINE.osm || null : null;
+    this.available = !OFFLINE || !!this.offline;
+    this.files = new Map();
+    this.enabled = this.available;
     this.status = '';
   }
 
-  setEnabled(on) { this.enabled = on; }
+  setEnabled(on) { this.enabled = on && this.available; }
 
   update(dt, lon, lat) {
     if (!this.enabled || !isFinite(lon) || !isFinite(lat)) return;
@@ -78,10 +83,14 @@ export class OsmExtra {
       ? `[out:json][timeout:25];node["generator:source"="wind"](${bb});out qt;`
       : `[out:json][timeout:25];(node["natural"="tree"](${bb});way["natural"="tree_row"](${bb});way["barrier"="hedge"](${bb}););out geom qt;`;
     try {
-      const url = this.endpoints[this.ep % this.endpoints.length];
-      const res = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-      if (!res.ok) { const e = new Error('HTTP ' + res.status); e.status = res.status; throw e; }
-      const json = await res.json();
+      let json;
+      if (this.offline) json = await this._fromFile(job);
+      else {
+        const url = this.endpoints[this.ep % this.endpoints.length];
+        const res = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+        if (!res.ok) { const e = new Error('HTTP ' + res.status); e.status = res.status; throw e; }
+        json = await res.json();
+      }
       cell.state = 'done';
       cell.data = job.kind === 'w' ? this._parseWind(json) : this._parseNear(json);
       cell.kind = job.kind;
@@ -96,7 +105,29 @@ export class OsmExtra {
       if (this.fails >= 6) this.status = 'OSM-Zusatzdaten (Overpass) nicht erreichbar';
     }
     this.busy = false;
-    setTimeout(() => this._pump(), 1100);
+    setTimeout(() => this._pump(), this.offline ? 40 : 1100);
+  }
+
+  // Zelle aus den Offline-Dateien: Nahzellen sind in Gruppen zu je group×group Zellen gebündelt
+  async _fromFile(job) {
+    const O = this.offline, kind = job.key[0];
+    const [i, j] = job.key.slice(1).split('/').map(Number);
+    let file;
+    if (kind === 'w') file = O.wind;
+    else {
+      const g = Math.floor(i / O.group) + '_' + Math.floor(j / O.group);
+      if (!O.groups.includes(g)) return { elements: [] };
+      file = O.near.replace('{g}', g);
+    }
+    if (!file) return { elements: [] };
+    let p = this.files.get(file);
+    if (!p) {
+      p = fetchData(file);
+      p.catch(() => this.files.delete(file));
+      this.files.set(file, p);
+    }
+    const data = await p;
+    return data[i + '/' + j] || { elements: [] };
   }
 
   _parseWind(json) {

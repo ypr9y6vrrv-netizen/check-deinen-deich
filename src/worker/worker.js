@@ -3,6 +3,7 @@ import { setTileUrl, getTileData } from './tiles.js';
 import { setDemUrl, ensureDem } from './dem.js';
 import { TILE_M } from '../shared/geo.js';
 import { buildTile } from './build.js';
+import { setPack } from '../offline.js';
 
 const cancelled = new Set();
 let queue = Promise.resolve();
@@ -11,8 +12,9 @@ let active = 0;
 self.onmessage = (ev) => {
   const m = ev.data;
   if (m.type === 'init') {
-    setTileUrl(m.tileUrl);
-    setDemUrl(m.demUrl);
+    setPack(m.pack, m.packIndex);
+    setTileUrl(m.tileUrl, m.tileBounds);
+    setDemUrl(m.demUrl, m.demBounds);
     self.postMessage({ type: 'ready' });
   } else if (m.type === 'cancel') {
     cancelled.add(m.id);

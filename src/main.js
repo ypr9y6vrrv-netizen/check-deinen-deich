@@ -16,6 +16,7 @@ import { Signals } from './world/signals.js';
 import { Turbines } from './world/turbines.js';
 import { OsmExtra } from './world/osmextra.js';
 import { PRESETS } from './ui/places.js';
+import { OFFLINE, inRegion } from './offline.js';
 import { tzOffsetHours, isLeftHandTraffic, RAD } from './shared/geo.js';
 import { laneOffset } from './shared/roadclasses.js';
 
@@ -82,9 +83,12 @@ class App {
     const now = new Date();
     this.time = { y: now.getFullYear(), mo: now.getMonth(), d: now.getDate(), hour: params.has('hour') ? +params.get('hour') : 10.5, scale: 1 };
     // Fahrzeug
-    this.carId = params.get('car') || localStorage.getItem('weltfahrt.auto') || 'chiron-ss';
+    let saved = null;
+    try { saved = localStorage.getItem('weltfahrt.auto'); } catch (e) { void e; }   // Speicher kann gesperrt sein (z. B. in eingebetteten Seiten)
+    this.carId = params.get('car') || saved || 'chiron-ss';
     this._makeCar(carById(this.carId));
-    this.lastPlace = PRESETS[0];
+    this.lastPlace = OFFLINE ? OFFLINE.presets[0] : PRESETS[0];
+    this.edgeT = 0;
     // Menü
     this.menu = new Menu(document.getElementById('menu'), this);
     this.quick = new QuickPanel(this);
@@ -100,7 +104,8 @@ class App {
     if (params.has('lat') && params.has('lon')) {
       this.lastPlace = { name: 'Start', lat: +params.get('lat'), lon: +params.get('lon'), heading: params.has('heading') ? +params.get('heading') : undefined, road: params.get('road') || 'any' };
     } else if (params.has('preset')) {
-      this.lastPlace = PRESETS.find(p => p.id === params.get('preset')) || PRESETS[0];
+      const list = OFFLINE ? OFFLINE.presets : PRESETS;
+      this.lastPlace = list.find(p => p.id === params.get('preset')) || list[0];
     }
     if (params.has('autostart')) { this.menu.close(); this.paused = false; this.teleport(this.lastPlace); }
     else this.menu.open('car');
@@ -444,6 +449,14 @@ class App {
     if (this.started && !this.pending && !this.freeze && this.frame % 60 === 0) {
       const lat = this.cache.lat;
       if (Math.abs(Math.cos(lat * RAD) / W.s - 1) > 0.03) this._reloadRegion('Neue Region – lade Kartendaten …');
+    }
+    // Offline-Ausschnitt: Hinweis am Kartenrand (dahinter gibt es keine Straßen und Gebäude mehr)
+    if (OFFLINE && this.started && !this.pending && this.cache.lat) {
+      this.edgeT -= dt;
+      if (this.edgeT <= 0 && !inRegion(this.cache.lat, this.cache.lon, -0.004)) {
+        this.edgeT = 6;
+        this.toast(inRegion(this.cache.lat, this.cache.lon) ? 'Rand des Kartenausschnitts ' + OFFLINE.name + ' – dahinter endet die Karte' : 'Außerhalb des Kartenausschnitts – R setzt dich auf die nächste Straße, M öffnet die Karte');
+      }
     }
     if (this.freeze) {
       const prog = W.progress || { loaded: 0, total: 1 };

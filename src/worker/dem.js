@@ -1,8 +1,10 @@
 // Höhendaten: Terrarium-PNG-Kacheln (AWS Open Data "Terrain Tiles")
 import { EARTH_CIRC, DEM_Z } from '../shared/geo.js';
+import { DEM_PACK, packBlob, hasPack, maybeGunzip } from '../offline.js';
 
 export let DEM_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
-export function setDemUrl(u) { if (u) DEM_URL = u; }
+let BOUNDS = null;
+export function setDemUrl(u, bounds) { if (u) DEM_URL = u; BOUNDS = bounds || null; }
 
 const SIZE = 256;
 const PX_PER_M = Math.pow(2, DEM_Z) * SIZE / EARTH_CIRC;
@@ -11,7 +13,23 @@ const MAX_CACHE = 160;
 
 function key(x, y) { return x + '/' + y; }
 
+// Einzeldatei: Höhen liegen kompakt im Paket (siehe DEM_PACK in offline.js) statt als Terrarium-PNG
+async function fetchDemPack(x, y) {
+  const pk = packBlob(`d/${x}_${y}`);
+  if (!pk) return null;
+  const d = new Int16Array(await maybeGunzip(await pk.arrayBuffer()));
+  if (d.length !== SIZE * SIZE) return null;
+  const out = new Float32Array(SIZE * SIZE), q = new Int32Array(SIZE * SIZE), { scale, offset } = DEM_PACK;
+  for (let i = 0; i < q.length; i++) {
+    q[i] = i >= SIZE ? q[i - SIZE] + d[i] : (i ? q[i - 1] + d[i] : d[i]);
+    out[i] = q[i] / scale - offset;
+  }
+  return out;
+}
+
 async function fetchDem(x, y) {
+  if (BOUNDS && (x < BOUNDS.x0 || x > BOUNDS.x1 || y < BOUNDS.y0 || y > BOUNDS.y1)) return null;
+  if (hasPack()) return fetchDemPack(x, y).catch((e) => { console.warn('DEM-Fehler', x, y, e); return null; });
   const url = DEM_URL.replace('{z}', DEM_Z).replace('{x}', x).replace('{y}', y);
   for (let attempt = 0; attempt < 3; attempt++) {
     try {

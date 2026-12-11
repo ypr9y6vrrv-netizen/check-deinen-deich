@@ -1,0 +1,219 @@
+// Vegetation einer Kachel: Dichtekarten für Bäume, Büsche und Gras aus der OSM-Landbedeckung,
+// daraus die Standorte aller Bäume und Büsche (Wälder in echter Dichte, Parks, Gärten, Waldränder, Obstwiesen)
+import { classifyRings } from './mvt.js';
+import { hash32 } from '../shared/geo.js';
+import { VT, GRASS_S } from '../shared/veg.js';
+
+// [Bäume, Büsche, Gras] je Klasse, 0–255
+const LC = {
+  wood: [255, 34, 70], forest: [255, 34, 70],
+  scrub: [24, 235, 170], heath: [8, 130, 150], fell: [0, 25, 90], tundra: [0, 18, 80],
+  grassland: [3, 10, 235], grass: [3, 7, 225], meadow: [4, 9, 255], wet_meadow: [3, 30, 255], village_green: [12, 8, 215], recreation_ground: [12, 10, 200],
+  park: [42, 48, 215], garden: [36, 95, 190], allotments: [32, 120, 170], golf_course: [20, 22, 130], flowerbed: [0, 50, 120],
+  farmland: [0, 0, 95], farm: [0, 4, 95], orchard: [1, 0, 170], vineyard: [0, 0, 70], plant_nursery: [10, 70, 90],
+  wetland: [6, 70, 255], bog: [5, 55, 220], swamp: [95, 90, 200], marsh: [0, 22, 255], reedbed: [0, 0, 255], saltmarsh: [0, 6, 180], mangrove: [200, 70, 90],
+  tidalflat: [0, 0, 0], saltern: [0, 0, 0],
+  sand: [0, 4, 15], beach: [0, 0, 4], dune: [0, 28, 70],
+  rock: [0, 2, 10], bare_rock: [0, 2, 10], scree: [0, 3, 18], glacier: [0, 0, 0], ice: [0, 0, 0],
+};
+const RES = [17, 36, 115];
+const LU = {
+  residential: RES, suburb: RES, neighbourhood: RES, quarter: RES,
+  commercial: [3, 6, 30], retail: [3, 6, 25], industrial: [4, 8, 45], railway: [2, 10, 60], garages: [0, 0, 8], bus_station: [0, 0, 5],
+  cemetery: [72, 62, 170], school: [14, 20, 115], university: [18, 24, 115], college: [14, 20, 115], kindergarten: [14, 30, 105], hospital: [14, 20, 105], library: [8, 10, 60],
+  military: [4, 15, 160], quarry: [0, 4, 15], stadium: [0, 4, 30], pitch: [0, 0, 0], playground: [12, 20, 70], track: [0, 0, 0], theme_park: [14, 30, 100], zoo: [30, 50, 120], dam: [0, 0, 30],
+};
+const BASE = { temperate: [2, 5, 200], arid: [1, 6, 70], outback: [3, 12, 80], desert: [0, 1, 6], arctic: [0, 0, 25] };
+const GRASS_F = { temperate: 1, arid: 0.55, outback: 0.6, desert: 0.25, arctic: 0.35 };
+
+const rgb = (a) => `rgb(${a[0]},${a[1]},${a[2]})`;
+
+function pathPolys(ctx, polys) {
+  ctx.beginPath();
+  for (const p of polys) for (const ring of [p.outer, ...p.holes]) {
+    ctx.moveTo(ring[0], ring[1]);
+    for (let i = 2; i < ring.length; i += 2) ctx.lineTo(ring[i], ring[i + 1]);
+    ctx.closePath();
+  }
+}
+function pathLines(ctx, parts) {
+  ctx.beginPath();
+  for (const part of parts) {
+    ctx.moveTo(part[0], part[1]);
+    for (let i = 2; i < part.length; i += 2) ctx.lineTo(part[i], part[i + 1]);
+  }
+}
+function inRing(r, x, y) {
+  let c = false;
+  for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+    const yi = r[i + 1], yj = r[j + 1];
+    if ((yi > y) !== (yj > y) && x < (r[j] - r[i]) * (y - yi) / (yj - yi) + r[i]) c = !c;
+  }
+  return c;
+}
+function inPoly(p, x, y) {
+  if (!inRing(p.outer, x, y)) return false;
+  for (const h of p.holes) if (inRing(h, x, y)) return false;
+  return true;
+}
+// weiches Wertrauschen (für zusammenhängende Bestände: Nadel-/Laubwald)
+function vnoise(x, z, seed) {
+  const ix = Math.floor(x), iz = Math.floor(z), fx = x - ix, fz = z - iz;
+  const sx = fx * fx * (3 - 2 * fx), sz = fz * fz * (3 - 2 * fz);
+  const a = hash32(ix, iz, seed), b = hash32(ix + 1, iz, seed), c = hash32(ix, iz + 1, seed), d = hash32(ix + 1, iz + 1, seed);
+  return (a * (1 - sx) + b * sx) * (1 - sz) + (c * (1 - sx) + d * sx) * sz;
+}
+
+// c: { tileM, biome, lat, wx0, wz0, hAt(lx,lz), rnd, maxTrees, streetTrees }
+export function buildVegetation(T, E, k, c) {
+  const S = GRASS_S, N = S * S;
+  const cv = new OffscreenCanvas(S, S);
+  const g = cv.getContext('2d', { willReadFrequently: true });
+  const biome = c.biome || 'temperate';
+  g.fillStyle = rgb(BASE[biome] || BASE.temperate);
+  g.fillRect(0, 0, S, S);
+  g.setTransform(S / E, 0, 0, S / E, 0, 0);
+  const mU = 1 / k;
+  const L = T.layers;
+  const fill = (f, d) => { const polys = classifyRings(f.geom); if (!polys.length) return null; pathPolys(g, polys); g.fillStyle = rgb(d); g.fill('evenodd'); return polys; };
+  if (L.landuse) for (const f of L.landuse.features) { if (f.type === 3 && f.geom) { const d = LU[f.props.class]; if (d) fill(f, d); } }
+  const orchards = [];
+  if (L.landcover) for (const f of L.landcover.features) {
+    if (f.type !== 3 || !f.geom) continue;
+    const p = f.props, d = LC[p.subclass] || LC[p.class];
+    if (!d) continue;
+    const polys = fill(f, d);
+    if (polys && p.subclass === 'orchard') orchards.push(polys);
+  }
+  if (L.park) for (const f of L.park.features) { if (f.type === 3 && f.geom && (f.props.class === 'park' || f.props.class === 'garden')) fill(f, LC.park); }
+
+  // Aussparungen: Straßen, Bahn, Gebäude, Wasser (Gras darf bis an den Rand, Bäume nicht)
+  g.globalCompositeOperation = 'multiply';
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  const GRASS_ONLY = 'rgb(0,0,255)', NONE = 'rgb(0,0,0)';
+  for (const r of T.roads) {
+    if (r.brunnel === 'tunnel') continue;
+    const w = r.prof ? r.prof.width : (r.props.class === 'path' ? 1.6 : 3);
+    pathLines(g, r.parts);
+    g.strokeStyle = GRASS_ONLY; g.lineWidth = (w + (r.prof ? 7 : 3.5)) * mU; g.stroke();
+    if (r.brunnel === 'bridge') continue;
+    g.strokeStyle = NONE; g.lineWidth = (w + 0.9) * mU; g.stroke();
+  }
+  for (const rl of T.rails) {
+    pathLines(g, rl.parts);
+    g.strokeStyle = GRASS_ONLY; g.lineWidth = 11 * mU; g.stroke();
+    if (rl.props.brunnel === 'bridge') continue;
+    g.strokeStyle = NONE; g.lineWidth = 4.5 * mU; g.stroke();
+  }
+  if (L.building) for (const f of L.building.features) {
+    if (f.type !== 3 || !f.geom) continue;
+    pathPolys(g, classifyRings(f.geom));
+    g.strokeStyle = GRASS_ONLY; g.lineWidth = 7 * mU; g.stroke();
+    g.fillStyle = NONE; g.fill('evenodd');
+    g.strokeStyle = NONE; g.lineWidth = 1.6 * mU; g.stroke();
+  }
+  if (L.water) for (const f of L.water.features) {
+    if (f.type !== 3 || !f.geom || f.props.brunnel === 'tunnel') continue;
+    pathPolys(g, classifyRings(f.geom)); g.fillStyle = NONE; g.fill('evenodd');
+    g.strokeStyle = 'rgb(255,255,0)'; g.lineWidth = 1.5 * mU; g.stroke();
+  }
+  if (L.waterway) for (const f of L.waterway.features) {
+    if (f.type !== 2 || !f.geom || f.props.brunnel === 'tunnel') continue;
+    const cl = f.props.class, w = cl === 'river' ? 14 : cl === 'canal' ? 10 : cl === 'stream' ? 3 : 1.6;
+    pathLines(g, f.geom); g.strokeStyle = NONE; g.lineWidth = w * mU; g.stroke();
+  }
+  if (L.aeroway) for (const f of L.aeroway.features) {
+    if (!f.geom) continue;
+    if (f.type === 3) { pathPolys(g, classifyRings(f.geom)); g.fillStyle = f.props.class === 'aerodrome' ? GRASS_ONLY : NONE; g.fill('evenodd'); }
+    else if (f.type === 2) { pathLines(g, f.geom); g.strokeStyle = NONE; g.lineWidth = (f.props.class === 'runway' ? 60 : 30) * mU; g.stroke(); }
+  }
+  const img = g.getImageData(0, 0, S, S).data;
+  const tree = new Uint8Array(N), bush = new Uint8Array(N), grass = new Uint8Array(N);
+  const gf = GRASS_F[biome] || 1;
+  for (let i = 0; i < N; i++) { tree[i] = img[i * 4]; bush[i] = img[i * 4 + 1]; grass[i] = Math.round(img[i * 4 + 2] * gf); }
+  // Waldmantel: Büsche an Waldrändern (innen dicht, außen lockerer)
+  for (let y = 2; y < S - 2; y++) for (let x = 2; x < S - 2; x++) {
+    const i = y * S + x, t = tree[i];
+    const nMin = Math.min(tree[i - 2], tree[i + 2], tree[i - 2 * S], tree[i + 2 * S]);
+    const nMax = Math.max(tree[i - 2], tree[i + 2], tree[i - 2 * S], tree[i + 2 * S]);
+    if (t >= 150 && nMin < 40 && grass[i] > 0) bush[i] = Math.max(bush[i], 190);
+    else if (t < 40 && nMax >= 150 && bush[i] > 0) bush[i] = Math.max(bush[i], 110);
+  }
+
+  const TWm = c.tileM, ppm = S / TWm, pixA = (TWm / S) ** 2;
+  const at = (arr, lx, lz) => arr[Math.min(S - 1, Math.max(0, Math.floor(lz * ppm))) * S + Math.min(S - 1, Math.max(0, Math.floor(lx * ppm)))];
+  const rnd = c.rnd, hAt = c.hAt;
+  const out = [];
+  const maxTrees = c.maxTrees || 20000;
+  // Bäume: gejittertes Raster, Dichte aus der Karte; bei Überschreitung des Budgets weiter auseinander und etwas größer
+  let sumT = 0, sumB = 0;
+  for (let i = 0; i < N; i++) { sumT += tree[i]; sumB += bush[i]; }
+  const A_T = 50, A_B = 15;
+  const aT = A_T * Math.max(1, sumT / 255 * pixA / A_T / maxTrees);
+  const growT = Math.min(1.25, Math.sqrt(aT / A_T));
+  const lat = Math.abs(c.lat || 50);
+  const conShare = biome === 'arctic' ? 0.9 : biome !== 'temperate' ? 0.25 : lat > 58 ? 0.78 : lat > 50 ? 0.45 : lat > 44 ? 0.32 : 0.25;
+  const warm = biome !== 'temperate' && biome !== 'arctic';
+  let st = Math.sqrt(aT), n = Math.ceil(TWm / st), count = 0;
+  for (let j = 0; j < n && count < maxTrees; j++) for (let i = 0; i < n; i++) {
+    const lx = (i + rnd()) * st, lz = (j + rnd()) * st, r0 = rnd();
+    if (lx >= TWm || lz >= TWm) continue;
+    const d = at(tree, lx, lz);
+    if (d === 0 || r0 * 255 >= d) continue;
+    const wx = c.wx0 + lx, wz = c.wz0 + lz, r = rnd();
+    let type, h;
+    if (d >= 150) {
+      if (vnoise(wx / 420, wz / 420, 11) < conShare) {
+        type = vnoise(wx / 650, wz / 650, 23) < 0.58 ? (r < 0.88 ? VT.SPRUCE : r < 0.95 ? VT.BIRCH : VT.BROAD) : (r < 0.86 ? VT.PINE : r < 0.94 ? VT.BIRCH : VT.SPRUCE);
+      } else {
+        type = r < 0.6 ? VT.BROAD : r < 0.8 ? VT.OAK : r < 0.91 ? VT.BIRCH : VT.SPRUCE;
+      }
+      h = (type === VT.SPRUCE ? 22 : type === VT.PINE ? 20 : type === VT.BIRCH ? 16 : 20) * (0.75 + rnd() * 0.45);
+    } else {
+      type = r < 0.48 ? VT.BROAD : r < 0.7 ? VT.OAK : r < 0.81 ? VT.BIRCH : r < 0.91 ? VT.SPRUCE : VT.POPLAR;
+      h = (type === VT.POPLAR ? 21 : type === VT.SPRUCE ? 13 : 12) * (0.68 + rnd() * 0.5);
+    }
+    if (warm && (type === VT.SPRUCE || type === VT.BIRCH)) type = VT.PINE;
+    out.push(lx, hAt(lx, lz) - 0.3, lz, h * growT, type);
+    count++;
+  }
+  // Büsche
+  const maxBush = Math.round(maxTrees * 0.6);
+  const aB = A_B * Math.max(1, sumB / 255 * pixA / A_B / maxBush);
+  st = Math.sqrt(aB); n = Math.ceil(TWm / st); count = 0;
+  for (let j = 0; j < n && count < maxBush; j++) for (let i = 0; i < n; i++) {
+    const lx = (i + rnd()) * st, lz = (j + rnd()) * st, r0 = rnd();
+    if (lx >= TWm || lz >= TWm) continue;
+    const d = at(bush, lx, lz);
+    if (d === 0 || r0 * 255 >= d) continue;
+    out.push(lx, hAt(lx, lz) - 0.15, lz, 1.1 + rnd() * rnd() * 2.6, VT.BUSH);
+    count++;
+  }
+  // Obstwiesen/Plantagen: Reihen entlang der längsten Kante
+  for (const polys of orchards) for (const p of polys) {
+    const o = p.outer;
+    let best = 0, ax = 1, ay = 0;
+    for (let i = 0; i < o.length; i += 2) {
+      const j = (i + 2) % o.length, dx = o[j] - o[i], dy = o[j + 1] - o[i + 1], l = dx * dx + dy * dy;
+      if (l > best) { best = l; const q = Math.sqrt(l); ax = dx / q; ay = dy / q; }
+    }
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (let i = 0; i < o.length; i += 2) { const u = o[i] * ax + o[i + 1] * ay, v = -o[i] * ay + o[i + 1] * ax; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
+    const du = 5 * mU, dv = 7 * mU;
+    if ((u1 - u0) / du * (v1 - v0) / dv > 6000) continue;
+    for (let v = v0 + dv / 2; v < v1; v += dv) for (let u = u0 + du / 2; u < u1; u += du) {
+      const x = u * ax - v * ay, y = u * ay + v * ax;
+      if (!inPoly(p, x, y)) continue;
+      const lx = x * k, lz = y * k;
+      if (lx < 0 || lz < 0 || lx >= TWm || lz >= TWm || at(tree, lx, lz) === 0 || rnd() < 0.06) continue;
+      out.push(lx, hAt(lx, lz) - 0.2, lz, 4.2 + rnd() * 2.2, VT.FRUIT);
+    }
+  }
+  // Straßenbäume (aus dem Straßenbau; Typ + 8 = entfällt, wenn OSM echte Baumstandorte liefert)
+  const stt = c.streetTrees;
+  if (stt) for (let i = 0; i < stt.length; i += 5) {
+    const r = rnd();
+    out.push(stt[i], Math.max(stt[i + 1] - 0.1, hAt(stt[i], stt[i + 2])), stt[i + 2], 7.5 + stt[i + 3] * 7, 8 + (r < 0.7 ? VT.BROAD : r < 0.9 ? VT.OAK : VT.BIRCH));
+  }
+  return { veg: new Float32Array(out), grass };
+}

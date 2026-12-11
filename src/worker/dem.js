@@ -1,0 +1,112 @@
+// Höhendaten: Terrarium-PNG-Kacheln (AWS Open Data "Terrain Tiles")
+import { EARTH_CIRC, DEM_Z } from '../shared/geo.js';
+import { DEM_PACK, packBlob, hasPack, maybeGunzip } from '../offline.js';
+
+export let DEM_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+let BOUNDS = null;
+export function setDemUrl(u, bounds) { if (u) DEM_URL = u; BOUNDS = bounds || null; }
+
+const SIZE = 256;
+const PX_PER_M = Math.pow(2, DEM_Z) * SIZE / EARTH_CIRC;
+const cache = new Map();   // key -> { data: Float32Array | null, promise }
+const MAX_CACHE = 160;
+
+function key(x, y) { return x + '/' + y; }
+
+// Einzeldatei: Höhen liegen kompakt im Paket (siehe DEM_PACK in offline.js) statt als Terrarium-PNG
+async function fetchDemPack(x, y) {
+  const pk = packBlob(`d/${x}_${y}`);
+  if (!pk) return null;
+  const d = new Int16Array(await maybeGunzip(await pk.arrayBuffer()));
+  if (d.length !== SIZE * SIZE) return null;
+  const out = new Float32Array(SIZE * SIZE), q = new Int32Array(SIZE * SIZE), { scale, offset } = DEM_PACK;
+  for (let i = 0; i < q.length; i++) {
+    q[i] = i >= SIZE ? q[i - SIZE] + d[i] : (i ? q[i - 1] + d[i] : d[i]);
+    out[i] = q[i] / scale - offset;
+  }
+  return out;
+}
+
+async function fetchDem(x, y) {
+  if (BOUNDS && (x < BOUNDS.x0 || x > BOUNDS.x1 || y < BOUNDS.y0 || y > BOUNDS.y1)) return null;
+  if (hasPack()) return fetchDemPack(x, y).catch((e) => { console.warn('DEM-Fehler', x, y, e); return null; });
+  const url = DEM_URL.replace('{z}', DEM_Z).replace('{x}', x).replace('{y}', y);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(url, { mode: 'cors' });
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const blob = await res.blob();
+      const bmp = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+      const cv = new OffscreenCanvas(SIZE, SIZE);
+      const ctx = cv.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(bmp, 0, 0);
+      bmp.close && bmp.close();
+      const px = ctx.getImageData(0, 0, SIZE, SIZE).data;
+      const out = new Float32Array(SIZE * SIZE);
+      for (let i = 0, j = 0; i < out.length; i++, j += 4) {
+        let h = px[j] * 256 + px[j + 1] + px[j + 2] / 256 - 32768;
+        // Meeresboden (Bathymetrie) abschneiden: Wasser liegt auf Meereshöhe
+        if (h < -3) h = -3;
+        out[i] = h;
+      }
+      return out;
+    } catch (e) {
+      if (attempt === 2) { console.warn('DEM-Fehler', url, e); return null; }
+      await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
+    }
+  }
+  return null;
+}
+
+export function loadDemTile(x, y) {
+  const k = key(x, y);
+  let e = cache.get(k);
+  if (e) { cache.delete(k); cache.set(k, e); return e.promise; }
+  e = { data: null, promise: null };
+  e.promise = fetchDem(x, y).then(d => { e.data = d; return d; });
+  cache.set(k, e);
+  if (cache.size > MAX_CACHE) {
+    for (const [kk, ee] of cache) { if (ee.data !== null || cache.size > MAX_CACHE * 1.5) { cache.delete(kk); } if (cache.size <= MAX_CACHE) break; }
+  }
+  return e.promise;
+}
+
+// Sicherstellen, dass alle Höhenkacheln für eine Mercator-Bounding-Box geladen sind
+export async function ensureDem(mx0, my0, mx1, my1) {
+  const n = Math.pow(2, DEM_Z);
+  const x0 = Math.floor((mx0 * PX_PER_M - 2) / SIZE), x1 = Math.floor((mx1 * PX_PER_M + 2) / SIZE);
+  const y0 = Math.max(0, Math.floor((my0 * PX_PER_M - 2) / SIZE)), y1 = Math.min(n - 1, Math.floor((my1 * PX_PER_M + 2) / SIZE));
+  const ps = [];
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) ps.push(loadDemTile(((x % n) + n) % n, y));
+  await Promise.all(ps);
+}
+
+function pix(gi, gj) {
+  const n = Math.pow(2, DEM_Z);
+  let tx = Math.floor(gi / SIZE), ty = Math.floor(gj / SIZE);
+  const li = gi - tx * SIZE, lj = gj - ty * SIZE;
+  tx = ((tx % n) + n) % n;
+  if (ty < 0) ty = 0; if (ty >= n) ty = n - 1;
+  const e = cache.get(key(tx, ty));
+  if (!e || !e.data) return NaN;
+  return e.data[lj * SIZE + li];
+}
+
+let lastValid = 0;
+// Bilineare Höhe an einer Mercator-Position
+export function demHeight(mx, my) {
+  const fx = mx * PX_PER_M - 0.5, fy = my * PX_PER_M - 0.5;
+  const i = Math.floor(fx), j = Math.floor(fy);
+  const tx = fx - i, ty = fy - j;
+  let h00 = pix(i, j), h10 = pix(i + 1, j), h01 = pix(i, j + 1), h11 = pix(i + 1, j + 1);
+  if (h00 !== h00 || h10 !== h10 || h01 !== h01 || h11 !== h11) {
+    // fehlende Daten: vorhandene Nachbarn verwenden
+    const arr = [h00, h10, h01, h11].filter(v => v === v);
+    const fb = arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : lastValid;
+    if (h00 !== h00) h00 = fb; if (h10 !== h10) h10 = fb; if (h01 !== h01) h01 = fb; if (h11 !== h11) h11 = fb;
+  }
+  const h = (h00 * (1 - tx) + h10 * tx) * (1 - ty) + (h01 * (1 - tx) + h11 * tx) * ty;
+  lastValid = h;
+  return h;
+}

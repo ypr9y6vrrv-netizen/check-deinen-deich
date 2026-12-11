@@ -1,0 +1,858 @@
+// Vegetation: Bäume und Büsche – in der Nähe als 3D-Modelle, in der Ferne als Billboards (stufenlos überblendet,
+// in großer Entfernung ausgedünnt) –, Grasbüschel rund um die Kamera und eine feine Detailstruktur für den Boden
+import * as THREE from 'three';
+import { VT, VT_COUNT, VT_ASPECT, GRASS_S } from '../shared/veg.js';
+import { hash32 } from '../shared/geo.js';
+
+// Rauschen in Bildschirmkoordinaten für die Überblendung (3D-Modell ↔ Billboard)
+const DITHER = 'fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))';
+const CELL = 64;      // Raster des Nahbereich-Index (m)
+const GC = 8;         // Kantenlänge eines Gras-Chunks (m)
+
+const LEAF = [74, 104, 44], DARKC = [38, 66, 40], PINEC = [60, 88, 50], BIRCHC = [108, 138, 58], OAKC = [66, 92, 40], FRUITC = [86, 118, 50], BUSHC = [70, 100, 44], POPC = [70, 104, 46];
+const BARK = [88, 72, 58], BARK2 = [108, 84, 62], PBARK = [112, 86, 70], WBARK = [214, 210, 200];
+
+// ---------------------------------------------------------------- Texturen
+function makeAtlas(renderer) {
+  const C = 256, S = C * 4;
+  const cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const g = cv.getContext('2d');
+  let seed = 12345;
+  const R = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const P = (i, u, v) => [(i % 4) * C + (u + 0.5) * C, Math.floor(i / 4) * C + (1 - v) * C];
+  const col = (c, f, a = 1) => `rgba(${Math.round(Math.min(255, c[0] * f))},${Math.round(Math.min(255, c[1] * f))},${Math.round(Math.min(255, c[2] * f))},${a})`;
+  const inCell = (i, fn) => { g.save(); g.beginPath(); g.rect((i % 4) * C, Math.floor(i / 4) * C, C, C); g.clip(); fn(); g.restore(); };
+  const trunk = (i, v0, v1, w0, w1, c, bend = 0) => {
+    const [ax, ay] = P(i, -w0, v0), [bx, by] = P(i, w0, v0), [cx, cy] = P(i, w1 + bend, v1), [dx, dy] = P(i, -w1 + bend, v1);
+    const grd = g.createLinearGradient(ax, 0, bx, 0);
+    grd.addColorStop(0, col(c, 0.62)); grd.addColorStop(0.4, col(c, 1.08)); grd.addColorStop(1, col(c, 0.55));
+    g.fillStyle = grd; g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.lineTo(cx, cy); g.lineTo(dx, dy); g.closePath(); g.fill();
+  };
+  const branch = (i, u0, v0, u1, v1, w, c) => { const [ax, ay] = P(i, u0, v0), [bx, by] = P(i, u1, v1); g.strokeStyle = col(c, 0.8); g.lineWidth = w; g.lineCap = 'round'; g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke(); };
+  // Laubbüschel: kugelige Klumpen, oben heller (Licht), unten und innen dunkler
+  const ellipse = (cx, cy, rx, ry, n, r0, r1) => {
+    const pts = [];
+    for (let j = 0; j < n; j++) {
+      const a = R() * 6.283, d = Math.sqrt(R()), rr = r0 + R() * (r1 - r0);
+      let u = cx + Math.cos(a) * d * rx, v = cy + Math.sin(a) * d * ry;
+      u = Math.max(-0.5 + rr, Math.min(0.5 - rr, u)); v = Math.min(1 - rr, v);
+      pts.push([u, v, rr, 0.62 + 0.5 * (v - (cy - ry)) / (2 * ry) + (R() - 0.5) * 0.22 - d * 0.08]);
+    }
+    return pts;
+  };
+  const clumps = (i, pts, base, rough = 1) => {
+    pts.sort((a, b) => a[1] - b[1]);
+    // unsichtbarer Farbsaum (verhindert dunkle Ränder in den Mipmaps)
+    for (const [u, v, r] of pts) { const [x, y] = P(i, u, v); g.fillStyle = col(base, 0.8, 0.1); g.beginPath(); g.arc(x, y, r * C * 1.3, 0, 6.283); g.fill(); }
+    for (const [u, v, r, l] of pts) {
+      const [x, y] = P(i, u, v), rr = r * C;
+      const grd = g.createRadialGradient(x - rr * 0.3, y - rr * 0.38, rr * 0.08, x, y, rr);
+      grd.addColorStop(0, col(base, l * 1.28)); grd.addColorStop(0.55, col(base, l)); grd.addColorStop(1, col(base, l * 0.6));
+      g.fillStyle = grd; g.beginPath();
+      for (let j = 0; j <= 11; j++) {
+        const a = j / 11 * 6.283, q = rr * (0.8 + R() * 0.32 * rough);
+        if (j) g.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); else g.moveTo(x + Math.cos(a) * q, y + Math.sin(a) * q);
+      }
+      g.closePath(); g.fill();
+    }
+  };
+  const speckle = (i, v0, v1, base, n, s = 2.2) => {
+    g.save(); g.globalCompositeOperation = 'source-atop';
+    for (let j = 0; j < n; j++) {
+      const [x, y] = P(i, R() - 0.5, v0 + R() * (v1 - v0));
+      g.fillStyle = col(base, R() < 0.55 ? 0.5 : 1.35, 0.5);
+      g.fillRect(x, y, s * (0.6 + R()), s * (0.6 + R()));
+    }
+    g.restore();
+  };
+  const holes = (i, v0, v1, n, r = 3) => {
+    g.save(); g.globalCompositeOperation = 'destination-out';
+    for (let j = 0; j < n; j++) { const [x, y] = P(i, (R() - 0.5) * 0.85, v0 + R() * (v1 - v0)); g.beginPath(); g.arc(x, y, r * (0.5 + R()), 0, 6.283); g.fill(); }
+    g.restore();
+  };
+
+  // 0 Laubbaum (Buche/Linde/Ahorn)
+  inCell(0, () => {
+    trunk(0, 0, 0.5, 0.05, 0.028, BARK);
+    branch(0, 0, 0.42, -0.2, 0.62, 5, BARK); branch(0, 0, 0.45, 0.22, 0.66, 5, BARK);
+    clumps(0, ellipse(0, 0.63, 0.38, 0.33, 95, 0.07, 0.13), LEAF);
+    speckle(0, 0.25, 1, LEAF, 900); holes(0, 0.35, 0.95, 14, 3);
+  });
+  // 1 Fichte/Tanne: hängende Astetagen
+  inCell(1, () => {
+    trunk(1, 0, 0.25, 0.06, 0.035, BARK);
+    const tiers = 24;
+    for (let t = 0; t < tiers; t++) {
+      const v = 0.06 + t / tiers * 0.9, w = 0.47 * Math.pow(1 - (v - 0.04) / 0.97, 0.92) + 0.03 + (R() - 0.5) * 0.04;
+      const l = 0.72 + 0.4 * t / tiers + (R() - 0.5) * 0.14;
+      const [tx, ty] = P(1, 0, v + 0.075), [rx, ry] = P(1, w, v - 0.03), [lx, ly] = P(1, -w, v - 0.03);
+      const grd = g.createLinearGradient(0, ty, 0, ry); grd.addColorStop(0, col(DARKC, l * 1.25)); grd.addColorStop(1, col(DARKC, l * 0.7));
+      g.fillStyle = grd; g.beginPath(); g.moveTo(tx, ty); g.lineTo(rx, ry);
+      for (let q = 1; q < 8; q++) { const [bx, by] = P(1, w - q / 8 * 2 * w, v - 0.012 - R() * 0.02); g.lineTo(bx, by); }
+      g.lineTo(lx, ly); g.closePath(); g.fill();
+    }
+    speckle(1, 0.05, 1, DARKC, 500);
+  });
+  // 2 Kiefer: langer, rötlicher Stamm, flache Krone
+  inCell(2, () => {
+    trunk(2, 0, 0.84, 0.045, 0.024, PBARK, 0.02);
+    branch(2, 0.01, 0.7, -0.22, 0.8, 4, PBARK); branch(2, 0.015, 0.76, 0.2, 0.86, 4, PBARK);
+    clumps(2, [...ellipse(-0.14, 0.8, 0.22, 0.09, 26, 0.06, 0.11), ...ellipse(0.16, 0.87, 0.2, 0.08, 22, 0.06, 0.1), ...ellipse(0.02, 0.7, 0.16, 0.06, 12, 0.05, 0.08)], PINEC);
+    speckle(2, 0.6, 1, PINEC, 450);
+  });
+  // 3 Birke: weißer Stamm, lockere, helle Krone
+  inCell(3, () => {
+    trunk(3, 0, 0.94, 0.04, 0.014, WBARK, 0.03);
+    g.fillStyle = 'rgba(40,36,34,0.85)';
+    for (let j = 0; j < 22; j++) { const v = R() * 0.9, [x, y] = P(3, (R() - 0.5) * 0.05 + v * 0.03, v); g.fillRect(x - 5, y, 6 + R() * 6, 2); }
+    clumps(3, ellipse(0.02, 0.64, 0.36, 0.33, 120, 0.035, 0.08), BIRCHC, 1.4);
+    speckle(3, 0.3, 1, BIRCHC, 700); holes(3, 0.35, 0.97, 45, 4);
+  });
+  // 4 Pappel: säulenförmig
+  inCell(4, () => {
+    trunk(4, 0, 0.22, 0.09, 0.05, BARK);
+    clumps(4, ellipse(0, 0.56, 0.34, 0.42, 90, 0.08, 0.15), POPC);
+    speckle(4, 0.1, 1, POPC, 700);
+  });
+  // 5 Busch
+  inCell(5, () => {
+    clumps(5, ellipse(0, 0.4, 0.38, 0.36, 80, 0.08, 0.15), BUSHC);
+    speckle(5, 0, 0.95, BUSHC, 800); holes(5, 0.2, 0.85, 10, 3);
+  });
+  // 6 Eiche: kräftiger Stamm, breite, unregelmäßige Krone
+  inCell(6, () => {
+    trunk(6, 0, 0.42, 0.06, 0.04, [82, 70, 58]);
+    branch(6, 0, 0.38, -0.3, 0.55, 7, BARK); branch(6, 0, 0.4, 0.28, 0.6, 7, BARK); branch(6, 0, 0.42, 0.05, 0.7, 6, BARK);
+    clumps(6, [...ellipse(-0.2, 0.6, 0.2, 0.17, 35, 0.07, 0.12), ...ellipse(0.2, 0.62, 0.2, 0.18, 35, 0.07, 0.12), ...ellipse(0, 0.76, 0.26, 0.15, 40, 0.07, 0.12)], OAKC, 1.2);
+    speckle(6, 0.3, 1, OAKC, 800); holes(6, 0.4, 0.95, 16, 4);
+  });
+  // 7 Obstbaum
+  inCell(7, () => {
+    trunk(7, 0, 0.4, 0.07, 0.045, BARK2);
+    branch(7, 0, 0.36, -0.25, 0.55, 6, BARK2); branch(7, 0, 0.36, 0.25, 0.55, 6, BARK2);
+    clumps(7, ellipse(0, 0.66, 0.38, 0.28, 80, 0.07, 0.12), FRUITC);
+    speckle(7, 0.3, 1, FRUITC, 700); holes(7, 0.4, 0.95, 14, 3);
+  });
+  // 8–11 Grasbüschel (normal, dicht, mit Blüten, trocken)
+  const tuft = (i, n, base, h0, h1, flowers) => {
+    g.fillStyle = col(base, 0.7, 0.08); g.fillRect((i % 4) * C, Math.floor(i / 4) * C + C * 0.15, C, C * 0.85);
+    for (let j = 0; j < n; j++) {
+      const x0 = (R() - 0.5) * 0.4, h = h0 + R() * (h1 - h0);
+      const lean = Math.max(-0.45 - x0, Math.min(0.45 - x0, (R() - 0.5) * 0.6 + x0 * 0.8));
+      const [ax, ay] = P(i, x0, 0), [bx, by] = P(i, x0 + lean, h), [cx, cy] = P(i, x0 + lean * 0.3, h * 0.6);
+      const w = 2.2 + R() * 3.2, l = 0.55 + R() * 0.75;
+      const grd = g.createLinearGradient(0, ay, 0, by); grd.addColorStop(0, col(base, l * 0.55)); grd.addColorStop(1, col(base, l * 1.15));
+      g.fillStyle = grd; g.beginPath(); g.moveTo(ax - w / 2, ay); g.quadraticCurveTo(cx - w / 4, cy, bx, by); g.quadraticCurveTo(cx + w / 4, cy, ax + w / 2, ay); g.closePath(); g.fill();
+      if (flowers && R() < 0.35) {
+        const fc = R() < 0.5 ? '#f4f1e6' : R() < 0.6 ? '#f2d33c' : '#b07ad8';
+        g.fillStyle = fc; g.beginPath(); g.arc(bx, by, 3 + R() * 3, 0, 6.283); g.fill();
+      }
+    }
+  };
+  inCell(8, () => tuft(8, 90, [100, 136, 58], 0.45, 0.98, false));
+  inCell(9, () => tuft(9, 120, [88, 122, 52], 0.3, 0.75, false));
+  inCell(10, () => tuft(10, 80, [96, 130, 56], 0.4, 0.95, true));
+  inCell(11, () => tuft(11, 90, [150, 140, 84], 0.5, 1.0, false));
+  // 12 Blattbüschel, 14 Birkenlaub (Karten der 3D-Kronen)
+  const cluster = (i, n, l0, l1, base, spread) => {
+    const [x0, y0] = P(i, -0.5, 1);
+    g.fillStyle = col(base, 0.75, 0.1); g.beginPath(); g.arc(x0 + C / 2, y0 + C / 2, C * 0.47, 0, 6.283); g.fill();
+    for (let j = 0; j < n; j++) {
+      const a = R() * 6.283, d = Math.pow(R(), 0.7) * spread;
+      const x = x0 + C / 2 + Math.cos(a) * d * C, y = y0 + C / 2 + Math.sin(a) * d * C;
+      const L = (l0 + R() * (l1 - l0)) * C, rot = a + (R() - 0.5) * 1.4;
+      const sh = 0.6 + 0.55 * (1 - (y - y0) / C) + (R() - 0.5) * 0.3;
+      g.save(); g.translate(x, y); g.rotate(rot);
+      const grd = g.createLinearGradient(-L / 2, 0, L / 2, 0); grd.addColorStop(0, col(base, sh * 0.8)); grd.addColorStop(1, col(base, sh * 1.15));
+      g.fillStyle = grd; g.beginPath(); g.ellipse(0, 0, L / 2, L * 0.24, 0, 0, 6.283); g.fill();
+      g.restore();
+    }
+  };
+  inCell(12, () => cluster(12, 170, 0.07, 0.12, LEAF, 0.4));
+  inCell(14, () => cluster(14, 200, 0.045, 0.075, BIRCHC, 0.42));
+  // 13 Nadelzweig (waagerecht, Stamm links)
+  inCell(13, () => {
+    const [x0, y0] = P(13, -0.5, 1);
+    g.fillStyle = col(DARKC, 0.9, 0.1); g.beginPath(); g.ellipse(x0 + C / 2, y0 + C / 2, C * 0.48, C * 0.3, 0, 0, 6.283); g.fill();
+    const stemY = (t) => y0 + C * (0.5 + 0.06 * t * t);
+    for (let side = -1; side <= 1; side += 2) for (let j = 0; j < 260; j++) {
+      const t = R(), x = x0 + C * (0.03 + t * 0.94), y = stemY(t), len = C * (0.3 - 0.22 * t) * (0.5 + R() * 0.6);
+      const a = side * (0.6 + R() * 0.7) + 0.25, ex = x + Math.cos(a) * len * 0.45, ey = y + Math.sin(a) * len;
+      const sh = 0.7 + R() * 0.55 + (side < 0 ? 0.2 : -0.1);
+      g.strokeStyle = col(DARKC, sh * 1.3); g.lineWidth = 2 + R() * 1.5; g.beginPath(); g.moveTo(x, y); g.lineTo(ex, ey); g.stroke();
+    }
+    g.strokeStyle = col(BARK, 0.9); g.lineWidth = 4; g.beginPath(); g.moveTo(x0 + C * 0.02, stemY(0)); for (let t = 0; t <= 1; t += 0.1) g.lineTo(x0 + C * (0.03 + t * 0.94), stemY(t)); g.stroke();
+  });
+  // 15 links Rinde (hell, wird eingefärbt), rechts Vollfläche
+  inCell(15, () => {
+    const [x0, y0] = P(15, -0.5, 1);
+    g.fillStyle = '#b4b0aa'; g.fillRect(x0 + 4, y0 + 2, C / 2 - 8, C - 4);
+    for (let j = 0; j < 300; j++) { const x = x0 + 4 + R() * (C / 2 - 8), y = y0 + R() * C; g.fillStyle = R() < 0.6 ? 'rgba(60,52,46,0.55)' : 'rgba(235,230,222,0.5)'; g.fillRect(x, y, 1.5 + R() * 3, 6 + R() * 30); }
+    g.fillStyle = '#d0d0d0'; g.fillRect(x0 + C / 2 + 4, y0 + 4, C / 2 - 8, C - 8);
+  });
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  return t;
+}
+
+// Bodendetail: R = feine Grasstruktur (4 m Periode), B = großflächige Variation (64 m)
+function makeDetailTex(renderer) {
+  const S = 256, d = new Uint8Array(S * S * 4);
+  const vn = (x, y, f, seed) => {
+    const fx = x / S * f, fy = y / S * f, ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy;
+    const h = (a, b) => hash32(((a % f) + f) % f, ((b % f) + f) % f, seed);
+    const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+    return (h(ix, iy) * (1 - sx) + h(ix + 1, iy) * sx) * (1 - sy) + (h(ix, iy + 1) * (1 - sx) + h(ix + 1, iy + 1) * sx) * sy;
+  };
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const i = (y * S + x) * 4;
+    const fine = vn(x, y, 32, 1) * 0.35 + vn(x, y, 64, 2) * 0.25 + hash32(x, y, 3) * 0.4;
+    const mac = vn(x, y, 4, 4) * 0.55 + vn(x, y, 8, 5) * 0.3 + vn(x, y, 16, 6) * 0.15;
+    d[i] = Math.round(fine * 255); d[i + 1] = Math.round(vn(x, y, 16, 7) * 255); d[i + 2] = Math.round(mac * 255); d[i + 3] = 255;
+  }
+  const t = new THREE.DataTexture(d, S, S, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
+  t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  t.needsUpdate = true;
+  return t;
+}
+
+// ---------------------------------------------------------------- 3D-Modelle (Höhe 1, Skalierung = Baumhöhe)
+// UV-Bereiche im Atlas: Blattbüschel (12), Nadelzweig (13), Birkenlaub (14), Rinde/Vollfläche (15)
+const UVC = (c, inset = 0.004) => { const u0 = (c % 4) / 4, v0 = (3 - Math.floor(c / 4)) / 4; return [u0 + inset, v0 + inset, u0 + 0.25 - inset, v0 + 0.25 - inset]; };
+const UV_BARK = [0.755, 0.005, 0.868, 0.245], UV_SOLID = [0.885, 0.01, 0.99, 0.24];
+function srgbToLin(c) { return c.map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); }
+
+class GeoBuilder {
+  constructor() { this.p = []; this.n = []; this.c = []; this.uv = []; this.i = []; }
+  v(x, y, z, nx, ny, nz, r, g, b, u, w) { this.p.push(x, y, z); this.n.push(nx, ny, nz); this.c.push(r, g, b); this.uv.push(u, w); return this.p.length / 3 - 1; }
+  geo() {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
+    g.setIndex(this.i);
+    g.computeBoundingSphere();
+    return g;
+  }
+  // Stamm/Ast als Kegelstumpf (Rinde)
+  stem(x0, y0, z0, x1, y1, z1, r0, r1, col, seg = 6) {
+    const lc = srgbToLin(col), ax = x1 - x0, ay = y1 - y0, az = z1 - z0, L = Math.hypot(ax, ay, az);
+    const d = [ax / L, ay / L, az / L];
+    let t1 = Math.abs(d[1]) < 0.9 ? [d[2], 0, -d[0]] : [1, 0, 0];
+    let l = Math.hypot(...t1); t1 = t1.map(q => q / l);
+    const t2 = [d[1] * t1[2] - d[2] * t1[1], d[2] * t1[0] - d[0] * t1[2], d[0] * t1[1] - d[1] * t1[0]];
+    const [u0, v0, u1, v1] = UV_BARK, b = this.p.length / 3;
+    for (let s = 0; s <= seg; s++) {
+      const a = s / seg * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+      const nx = t1[0] * ca + t2[0] * sa, ny = t1[1] * ca + t2[1] * sa, nz = t1[2] * ca + t2[2] * sa;
+      const u = u0 + (u1 - u0) * s / seg;
+      this.v(x0 + nx * r0, y0 + ny * r0, z0 + nz * r0, nx, ny, nz, lc[0] * 0.75, lc[1] * 0.75, lc[2] * 0.75, u, v0);
+      this.v(x1 + nx * r1, y1 + ny * r1, z1 + nz * r1, nx, ny, nz, lc[0], lc[1], lc[2], u, v1);
+    }
+    for (let s = 0; s < seg; s++) { const a = b + s * 2; this.i.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+  }
+  // dunkles, geschlossenes Innenvolumen der Krone (damit sie nicht durchsichtig wirkt)
+  core(cx, cy, cz, rx, ry, rz, col, f = 0.55) {
+    const g = new THREE.IcosahedronGeometry(1, 0), p = g.attributes.position, lc = srgbToLin(col), b = this.p.length / 3;
+    const [u0, v0, u1, v1] = UV_SOLID, um = (u0 + u1) / 2, vm = (v0 + v1) / 2;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = (0.6 + 0.4 * (y + 1) / 2) * f;
+      this.v(cx + x * rx, cy + y * ry, cz + z * rz, x, y * 0.8 + 0.3, z, lc[0] * k, lc[1] * k, lc[2] * k, um, vm);
+    }
+    for (let i = 0; i < p.count; i++) this.i.push(b + i);
+    g.dispose();
+  }
+  // Viereck mit Textur aus dem Atlas, Normale = Beleuchtungsrichtung (kugelig um die Krone)
+  card(c, t1, t2, nrm, uv, col) {
+    const b = this.p.length / 3, [u0, v0, u1, v1] = uv;
+    const P = [[-1, -1, u0, v0], [1, -1, u1, v0], [1, 1, u1, v1], [-1, 1, u0, v1]];
+    for (const [a, q, u, w] of P) this.v(c[0] + t1[0] * a + t2[0] * q, c[1] + t1[1] * a + t2[1] * q, c[2] + t1[2] * a + t2[2] * q, nrm[0], nrm[1], nrm[2], col[0], col[1], col[2], u, w);
+    this.i.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  }
+  // Laubkrone aus Blattbüschel-Karten, gleichmäßig auf einem Ellipsoid verteilt
+  foliage(cx, cy, cz, rx, ry, rz, n, size, cell, col, seed, lo = 0.35) {
+    const lc = srgbToLin(col), uv = UVC(cell);
+    for (let k = 0; k < n; k++) {
+      const t = (k + 0.5) / n, phi = Math.acos(1 - 2 * t * (1 - lo * 0.5)), th = k * 2.39996 + seed * 1.7;
+      const dx = Math.sin(phi) * Math.cos(th), dy = Math.cos(phi), dz = Math.sin(phi) * Math.sin(th);
+      const h1 = hash32(k, seed, 1), h2 = hash32(k, seed, 2), h3 = hash32(k, seed, 3);
+      const rr = 0.68 + h1 * 0.3;
+      const c = [cx + dx * rx * rr, cy + dy * ry * rr, cz + dz * rz * rr];
+      // Ausrichtung: nach außen gewandt, zufällig verkippt
+      let nx = dx + (h2 - 0.5) * 1.1, ny = dy * 0.7 + 0.35 + (h3 - 0.5) * 0.8, nz = dz + (hash32(k, seed, 4) - 0.5) * 1.1;
+      let l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+      let a1 = [nz, 0, -nx]; l = Math.hypot(a1[0], a1[2]) || 1; a1 = [a1[0] / l, 0, a1[2] / l];
+      const a2 = [ny * a1[2] - nz * a1[1], nz * a1[0] - nx * a1[2], nx * a1[1] - ny * a1[0]];
+      const rot = hash32(k, seed, 5) * 6.283, cr = Math.cos(rot), sr = Math.sin(rot);
+      const s = size * (0.8 + hash32(k, seed, 6) * 0.45) / 2;
+      const t1 = [(a1[0] * cr + a2[0] * sr) * s, (a1[1] * cr + a2[1] * sr) * s, (a1[2] * cr + a2[2] * sr) * s];
+      const t2 = [(-a1[0] * sr + a2[0] * cr) * s, (-a1[1] * sr + a2[1] * cr) * s, (-a1[2] * sr + a2[2] * cr) * s];
+      const ln = Math.hypot(dx, dy * 0.8 + 0.3, dz);
+      const ao = (0.55 + 0.45 * (dy + 1) / 2) * (0.75 + 0.25 * rr) * (0.9 + h3 * 0.2);
+      this.card(c, t1, t2, [dx / ln, (dy * 0.8 + 0.3) / ln, dz / ln], uv, [lc[0] * ao, lc[1] * ao, lc[2] * ao]);
+    }
+  }
+  // Fichtenetage: Zweige radial vom Stamm, hängend
+  tier(y, r, droop, n, col, seed, cell = 13) {
+    const lc = srgbToLin(col), uv = UVC(cell);
+    for (let j = 0; j < n; j++) {
+      const a = j / n * 6.283 + seed * 0.77 + hash32(j, seed, 9) * 0.5, ca = Math.cos(a), sa = Math.sin(a);
+      const len = r * (0.85 + hash32(j, seed, 3) * 0.3), dr = droop * (0.8 + hash32(j, seed, 4) * 0.4);
+      // Längsachse: vom Stamm nach außen und unten, Querachse waagerecht
+      let lx = ca, ly = -dr / len, lz = sa; const ll = Math.hypot(lx, ly, lz); lx /= ll; ly /= ll; lz /= ll;
+      const w = len * 0.42;
+      const c = [ca * len * 0.5, y - dr * 0.5, sa * len * 0.5];
+      const t1 = [lx * len * 0.5, ly * len * 0.5, lz * len * 0.5], t2 = [-sa * w, 0.05 * w, ca * w];
+      const nl = Math.hypot(ca * 0.5, 0.85, sa * 0.5), ao = 0.7 + 0.3 * hash32(j, seed, 5);
+      this.card(c, t1, t2, [ca * 0.5 / nl, 0.85 / nl, sa * 0.5 / nl], uv, [lc[0] * ao, lc[1] * ao, lc[2] * ao]);
+    }
+  }
+}
+
+const W1 = [255, 255, 255];
+function makeTreeGeos() {
+  const G = [];
+  let b = new GeoBuilder();
+  // Laubbaum
+  b.stem(0, 0, 0, 0.01, 0.55, 0, 0.028, 0.014, BARK);
+  b.stem(0, 0.4, 0, -0.14, 0.62, 0.06, 0.012, 0.005, BARK); b.stem(0, 0.42, 0, 0.13, 0.64, -0.05, 0.012, 0.005, BARK);
+  for (const [x, y, z, r, s] of [[0, 0.63, 0, 0.27, 1], [0.15, 0.53, 0.07, 0.17, 2], [-0.13, 0.55, -0.1, 0.17, 3], [0.02, 0.79, -0.04, 0.16, 4]]) {
+    b.core(x, y, z, r * 0.62, r * 0.55, r * 0.62, LEAF);
+    b.foliage(x, y, z, r, r * 0.9, r, Math.round(10 + r * 60), r * 0.95, 12, W1, s);
+  }
+  G[VT.BROAD] = b.geo();
+  // Fichte
+  b = new GeoBuilder();
+  b.stem(0, 0, 0, 0, 0.97, 0, 0.018, 0.004, BARK);
+  b.core(0, 0.52, 0, 0.1, 0.4, 0.1, DARKC, 0.45);
+  for (let t = 0; t < 11; t++) {
+    const y = 0.16 + t * 0.077, r = 0.215 * Math.pow(1 - (y - 0.1) / 0.92, 0.95) + 0.02;
+    b.tier(y, r, r * 0.45, Math.max(5, Math.round(9 - t * 0.35)), W1, t + 1);
+  }
+  b.tier(0.97, 0.05, 0.05, 4, W1, 31);
+  G[VT.SPRUCE] = b.geo();
+  // Kiefer
+  b = new GeoBuilder();
+  b.stem(0, 0, 0, 0.03, 0.88, 0, 0.022, 0.01, PBARK);
+  b.stem(0.02, 0.66, 0, -0.14, 0.78, 0.04, 0.008, 0.004, PBARK); b.stem(0.025, 0.72, 0, 0.13, 0.85, -0.04, 0.008, 0.004, PBARK);
+  for (const [x, y, z, r, s] of [[-0.1, 0.79, 0.03, 0.15, 5], [0.11, 0.86, -0.05, 0.14, 6], [0.02, 0.93, 0.06, 0.11, 7], [-0.01, 0.7, -0.08, 0.11, 8]]) {
+    b.core(x, y, z, r * 0.6, r * 0.3, r * 0.6, PINEC, 0.5);
+    b.foliage(x, y, z, r, r * 0.5, r, 14, r * 0.85, 13, W1, s, 0.6);
+  }
+  G[VT.PINE] = b.geo();
+  // Birke
+  b = new GeoBuilder();
+  b.stem(0, 0, 0, 0.025, 0.94, 0, 0.016, 0.005, WBARK);
+  for (const [x, y, z, r, ry, s] of [[0.01, 0.63, 0, 0.17, 0.24, 9], [0.08, 0.77, 0.05, 0.12, 0.15, 10], [-0.07, 0.5, -0.05, 0.12, 0.13, 11]]) {
+    b.core(x, y, z, r * 0.5, ry * 0.5, r * 0.5, BIRCHC, 0.5);
+    b.foliage(x, y, z, r, ry, r, Math.round(12 + r * 70), r * 0.8, 14, W1, s);
+  }
+  G[VT.BIRCH] = b.geo();
+  // Pappel
+  b = new GeoBuilder();
+  b.stem(0, 0, 0, 0, 0.6, 0, 0.022, 0.01, BARK);
+  b.core(0, 0.56, 0, 0.09, 0.36, 0.09, POPC);
+  b.foliage(0, 0.56, 0, 0.13, 0.43, 0.13, 34, 0.12, 12, W1, 12);
+  b.foliage(0.02, 0.84, 0.02, 0.08, 0.16, 0.08, 10, 0.09, 12, W1, 13);
+  G[VT.POPLAR] = b.geo();
+  // Busch
+  b = new GeoBuilder();
+  for (const [x, y, z, rx, ry, s] of [[0, 0.46, 0, 0.52, 0.5, 14], [0.36, 0.34, 0.2, 0.36, 0.34, 15], [-0.32, 0.36, -0.16, 0.38, 0.36, 16]]) {
+    b.core(x, y * 0.9, z, rx * 0.65, ry * 0.6, rx * 0.65, BUSHC);
+    b.foliage(x, y, z, rx, ry, rx, Math.round(8 + rx * 22), rx * 0.95, 12, W1, s, 0.6);
+  }
+  G[VT.BUSH] = b.geo();
+  // Eiche
+  b = new GeoBuilder();
+  b.stem(0, 0, 0, 0, 0.46, 0, 0.042, 0.026, [82, 70, 58]);
+  b.stem(0, 0.36, 0, -0.24, 0.55, -0.08, 0.018, 0.008, BARK); b.stem(0, 0.38, 0, 0.24, 0.53, 0.1, 0.018, 0.008, BARK);
+  for (const [x, y, z, r, ry, s] of [[0, 0.62, 0, 0.3, 0.21, 17], [0.23, 0.53, 0.12, 0.2, 0.15, 18], [-0.21, 0.56, -0.12, 0.21, 0.16, 19], [0.05, 0.76, -0.08, 0.2, 0.13, 20], [-0.1, 0.5, 0.2, 0.18, 0.13, 21]]) {
+    b.core(x, y, z, r * 0.62, ry * 0.6, r * 0.62, OAKC);
+    b.foliage(x, y, z, r, ry, r, Math.round(8 + r * 50), r * 0.85, 12, [236, 236, 224], s);
+  }
+  G[VT.OAK] = b.geo();
+  // Obstbaum
+  b = new GeoBuilder();
+  b.stem(0, 0, 0, 0, 0.42, 0, 0.05, 0.032, BARK2);
+  b.stem(0, 0.35, 0, -0.22, 0.56, 0.05, 0.02, 0.01, BARK2); b.stem(0, 0.35, 0, 0.2, 0.58, -0.06, 0.02, 0.01, BARK2);
+  for (const [x, y, z, r, ry, s] of [[0, 0.65, 0, 0.42, 0.29, 22], [0.2, 0.56, 0.1, 0.25, 0.19, 23]]) {
+    b.core(x, y, z, r * 0.6, ry * 0.6, r * 0.6, FRUITC);
+    b.foliage(x, y, z, r, ry, r, Math.round(10 + r * 45), r * 0.75, 12, [255, 255, 236], s);
+  }
+  G[VT.FRUIT] = b.geo();
+  return G;
+}
+
+function grassGeo() {
+  const pos = [], uv = [], nor = [], idx = [];
+  for (let q = 0; q < 3; q++) {
+    const a = q * Math.PI / 3, c = Math.cos(a) * 0.5, s = Math.sin(a) * 0.5, b = pos.length / 3;
+    pos.push(-c, 0, -s, c, 0, s, c, 1, s, -c, 1, -s);
+    uv.push(0, 0, 1, 0, 1, 1, 0, 1);
+    for (let k = 0; k < 4; k++) nor.push(0, 1, 0);
+    idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
+}
+
+// ---------------------------------------------------------------- Materialien
+function billboardMaterial(atlas, U) {
+  const m = new THREE.MeshStandardMaterial({ map: atlas, roughness: 0.92, metalness: 0, alphaTest: 0.42, side: THREE.DoubleSide });
+  m.alphaToCoverage = true;
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, { uNear: U.uNear, uNearB: U.uNearB, uFadeW: U.uFadeW, uThin: U.uThin, uTime: U.uTime });
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>
+attribute vec4 iPos;
+attribute vec4 iDat;
+uniform float uNear, uNearB, uFadeW, uThin, uTime;
+varying float vFade;
+varying vec3 vTint;
+const float ASP[8] = float[8](${VT_ASPECT.map(f => f.toFixed(3)).join(', ')});`)
+      .replace('#include <uv_vertex>', `#include <uv_vertex>
+int bbT = int(iDat.x + 0.5);
+vec3 bbTo = (cameraPosition - modelMatrix[3].xyz) - iPos.xyz;
+float bbD = length(bbTo.xz);
+vFade = clamp((bbD - (bbT == 5 ? uNearB : uNear)) / uFadeW, 0.0, 1.0);
+float bbKeep = clamp(pow(uThin / max(bbD, 1.0), 1.5), 0.25, 1.0);
+float bbGrow = min(inversesqrt(bbKeep), 1.6);
+bool bbHide = vFade <= 0.0 || iDat.y > bbKeep;
+vec2 bbDir = normalize(bbTo.xz + vec2(1e-4, 0.0));
+vec3 bbRight = vec3(bbDir.y, 0.0, -bbDir.x);
+float bbH = iPos.w * bbGrow;
+float bbW = bbH * ASP[bbT];
+vTint = iDat.z * (iDat.w > 0.0 ? mix(vec3(1.0), vec3(1.12, 1.04, 0.72), iDat.w) : mix(vec3(1.0), vec3(0.88, 0.98, 1.06), -iDat.w));
+#ifdef USE_MAP
+vMapUv = vec2((float(bbT % 4) + uv.x) * 0.25, (3.0 - float(bbT / 4) + uv.y) * 0.25);
+#endif`)
+      .replace('#include <beginnormal_vertex>', `vec3 objectNormal = normalize(vec3(bbDir.x, 0.0, bbDir.y) * 0.8 + bbRight * position.x * 1.1 + vec3(0.0, position.y * 0.9 - 0.15, 0.0));`)
+      .replace('#include <begin_vertex>', `vec3 transformed = iPos.xyz;
+if (!bbHide) {
+  transformed += bbRight * (position.x * bbW) + vec3(0.0, position.y * bbH, 0.0);
+  transformed.xz += vec2(0.7, 0.4) * sin(uTime * 1.2 + iPos.x * 0.2 + iPos.z * 0.15) * 0.012 * position.y * position.y * bbH;
+}`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying float vFade;
+varying vec3 vTint;`)
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+if (${DITHER} >= vFade) discard;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+diffuseColor.rgb *= vTint;`);
+  };
+  m.customProgramCacheKey = () => 'veg-billboard';
+  return m;
+}
+
+function treeMaterial(atlas, U, bush) {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, map: atlas, roughness: 0.9, metalness: 0, alphaTest: 0.5, side: THREE.DoubleSide });
+  m.alphaToCoverage = true;
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, { uNear: bush ? U.uNearB : U.uNear, uFadeW: U.uFadeW, uTime: U.uTime });
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>
+uniform float uNear, uFadeW, uTime;
+varying float vFade;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+#ifdef USE_INSTANCING
+vec4 vgO = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+vFade = clamp((length(vgO.xz - cameraPosition.xz) - uNear) / uFadeW, 0.0, 1.0);
+float vgW = sin(uTime * 1.3 + vgO.x * 0.21 + vgO.z * 0.17) + 0.5 * sin(uTime * 2.3 + vgO.z * 0.29);
+transformed.xz += vec2(0.8, 0.5) * vgW * ${bush ? '0.006' : '0.012'} * transformed.y * transformed.y;
+#else
+vFade = 0.0;
+#endif`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying float vFade;`)
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+if (${DITHER} < vFade) discard;`)
+      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+normal *= faceDirection;`);
+  };
+  m.customProgramCacheKey = () => bush ? 'veg-3d-bush' : 'veg-3d-tree';
+  return m;
+}
+
+function grassMaterial(atlas, U) {
+  const m = new THREE.MeshStandardMaterial({ map: atlas, roughness: 1, metalness: 0, alphaTest: 0.45, side: THREE.DoubleSide });
+  m.alphaToCoverage = true;
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, { uTime: U.uTime, uGrassR: U.uGrassR });
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>
+attribute float iVar;
+uniform float uTime, uGrassR;`)
+      .replace('#include <uv_vertex>', `#include <uv_vertex>
+#ifdef USE_MAP
+float gCell = 8.0 + iVar;
+vMapUv = vec2((mod(gCell, 4.0) + uv.x) * 0.25, (3.0 - floor(gCell / 4.0) + uv.y) * 0.25);
+#endif`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+#ifdef USE_INSTANCING
+vec4 gO = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+float gS = 1.0 - smoothstep(uGrassR * 0.6, uGrassR, length(gO.xz - cameraPosition.xz));
+transformed *= gS;
+transformed.x += (sin(uTime * 2.2 + gO.x * 0.35 + gO.z * 0.27) * 0.5 + sin(uTime * 3.7 + gO.x * 0.8) * 0.2) * 0.14 * uv.y * gS;
+#endif`);
+  };
+  m.customProgramCacheKey = () => 'veg-grass';
+  return m;
+}
+
+// ---------------------------------------------------------------- Verwaltung
+function tintOf(type, h1, h2, arid) {
+  const b = (type === VT.SPRUCE || type === VT.PINE ? 0.84 : 0.8) + h1 * 0.36;
+  let hue = (h2 - 0.5) * (type === VT.SPRUCE ? 0.3 : 0.75);
+  if (arid) hue = Math.min(1, hue * 0.6 + 0.55);
+  return [b, hue];
+}
+
+export class Vegetation {
+  constructor(world) {
+    this.world = world;
+    const r = world.renderer;
+    this.U = {
+      uNear: { value: 100 }, uNearB: { value: 55 }, uFadeW: { value: 14 }, uThin: { value: 1200 },
+      uTime: { value: 0 }, uGrassR: { value: 40 },
+    };
+    this.atlas = makeAtlas(r);
+    this.detailTex = makeDetailTex(r);
+    this.detailOff = { value: new THREE.Vector2() };
+    this.geos = makeTreeGeos();
+    this.bbMat = billboardMaterial(this.atlas, this.U);
+    this.treeMat = treeMaterial(this.atlas, this.U, false);
+    this.bushMat = treeMaterial(this.atlas, this.U, true);
+    this.near = new Array(VT_COUNT).fill(null);
+    this.nearGroup = new THREE.Group(); this.nearGroup.name = 'veg-near';
+    world.root.add(this.nearGroup);
+    this.builtO = { x: 0, z: 0 };
+    this.last = null; this.dirty = true;
+    this.shadows = true;
+    // Gras
+    this.grassMat = grassMaterial(this.atlas, this.U);
+    this.grassGeo = grassGeo();
+    this.grass = null; this.grassCap = 0; this.grassR = 0;
+    this.grassCache = new Map(); this.grassKey = ''; this.grassO = { x: 0, z: 0 }; this.grassRetry = 0;
+    this._list = [];
+    this.extras = new Map();
+  }
+
+  configure(q) {
+    const nearR = q.trees === false ? 0 : (q.nearR || 100);
+    this.U.uNear.value = nearR; this.U.uNearB.value = nearR * 0.55;
+    const gr = q.trees === false ? 0 : (q.grassR || 0);
+    if (gr !== this.grassR) { this.grassR = gr; this.U.uGrassR.value = gr; this.grassKey = ''; }
+  }
+
+  setShadows(on) { this.shadows = on; for (const m of this.near) if (m) m.castShadow = on; }
+
+  setOrigin(o) {
+    this.detailOff.value.set(((o.x % 64) + 64) % 64, ((o.z % 64) + 64) % 64);
+  }
+
+  reset() { this.grassCache.clear(); this.grassKey = ''; this.dirty = true; this.extras.clear(); }
+
+  // Bodenmaterial einer Kachel um feine Struktur ergänzen (nah: Grashalme, fern: großflächige Variation)
+  patchTerrain(mat) {
+    const tex = this.detailTex, off = this.detailOff;
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uDetail = { value: tex }; sh.uniforms.uDetOff = off; sh.uniforms.uTime = this.U.uTime;
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vDet;\nuniform vec2 uDetOff;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvDet = (modelMatrix * vec4(transformed, 1.0)).xz + uDetOff;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vDet;\nuniform sampler2D uDetail;\nuniform float uTime;')
+        .replace('#include <map_fragment>', `#include <map_fragment>
+// Wasserflächen (im Bodenbild in fester Farbe gemalt) erkennen: spiegelnd, bewegte Wellen
+float wM = 1.0 - smoothstep(0.02, 0.06, distance(diffuseColor.rgb, vec3(0.0452, 0.1441, 0.2384)));
+{
+  float dNear = 1.0 - smoothstep(25.0, 170.0, length(vViewPosition));
+  float dFine = texture2D(uDetail, vDet * 0.25).r;
+  float dMid = texture2D(uDetail, vDet * 0.0625 + 0.31).g;
+  float dMac = texture2D(uDetail, vDet * 0.015625 + 0.37).b;
+  float dVeg = clamp((diffuseColor.g - diffuseColor.b) * 6.0, 0.0, 1.0);
+  float det = ((dFine - 0.5) * 0.55 * dNear + (dMid - 0.5) * 0.22 + (dMac - 0.5) * 0.32) * mix(0.3, 1.0, dVeg);
+  diffuseColor.rgb *= 1.0 + det * (1.0 - wM);
+  float wTone = texture2D(uDetail, vDet * 0.004 + 0.11).b;
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.010, 0.030, 0.040) * (0.8 + 0.4 * wTone), wM);
+}`)
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+roughnessFactor = mix(roughnessFactor, 0.06, wM);`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+if (wM > 0.01) {
+  float wd = length(vViewPosition);
+  float amp = mix(2.2, 0.6, smoothstep(30.0, 600.0, wd));
+  vec2 u1 = vDet * 0.09 + vec2(uTime * 0.021, uTime * 0.013);
+  vec2 u2 = vDet * 0.037 + vec2(-uTime * 0.011, uTime * 0.017);
+  vec2 u3 = vDet * 0.21 + vec2(uTime * 0.035, -uTime * 0.02);
+  float e = 1.0 / 256.0;
+  float h0 = texture2D(uDetail, u1).r + texture2D(uDetail, u2).g + 0.5 * texture2D(uDetail, u3).r;
+  float hx = texture2D(uDetail, u1 + vec2(e, 0.0)).r + texture2D(uDetail, u2 + vec2(e, 0.0)).g + 0.5 * texture2D(uDetail, u3 + vec2(e, 0.0)).r;
+  float hz = texture2D(uDetail, u1 + vec2(0.0, e)).r + texture2D(uDetail, u2 + vec2(0.0, e)).g + 0.5 * texture2D(uDetail, u3 + vec2(0.0, e)).r;
+  vec3 nW = normalize(vec3(-(hx - h0) * amp, 1.0, -(hz - h0) * amp));
+  normal = normalize(mix(normal, normalize((viewMatrix * vec4(nW, 0.0)).xyz), wM));
+}`);
+    };
+    mat.customProgramCacheKey = () => 'terrain-detail-water';
+  }
+
+  // Kachel eingebaut: Billboards für alle Bäume/Büsche, Index für den Nahbereich
+  addTile(tile, d, group) {
+    tile.grass = d.grass || null;
+    tile.vegBase = d.veg && d.veg.length ? d.veg : null;
+    tile.vegGroup = group;
+    tile.vegArid = d.biome !== 'temperate' && d.biome !== 'arctic';
+    this._buildTile(tile);
+  }
+
+  // Zusätzliche Bäume/Hecken aus OSM (Overpass): je Kachel gesammelt, Einbau sobald die Kachel da ist
+  addExtras(items) {
+    const W = this.world, TW = W.tileW, touched = new Set();
+    for (const it of items) {
+      const tx = Math.floor(it.x / TW), ty = Math.floor(it.z / TW), key = W.tileKey(tx, ty);
+      let e = this.extras.get(key);
+      if (!e) this.extras.set(key, e = []);
+      if (e.length > 90000) continue;
+      e.push(it.x - tx * TW, it.z - ty * TW, it.h, it.type + (it.mapped ? 16 : 0));
+      touched.add(key);
+    }
+    for (const key of touched) { const t = W.tiles.get(key); if (t && t.state === 'ready' && t.vegGroup) this._buildTile(t); }
+  }
+
+  _buildTile(tile) {
+    this.dirty = true; this.grassRetry = 0;
+    if (tile.vegMesh) { tile.vegGroup.remove(tile.vegMesh); tile.vegMesh.geometry.dispose(); tile.vegMesh = null; }
+    const base = tile.vegBase, ex = this.extras.get(tile.key), W = this.world;
+    let mapped = 0;
+    if (ex) for (let i = 3; i < ex.length; i += 4) if (ex[i] >= 16) mapped++;
+    const nb = base ? base.length / 5 : 0, ne = ex ? ex.length / 4 : 0;
+    const v = new Float32Array((nb + ne) * 5);
+    let o = 0;
+    for (let i = 0; i < nb; i++) {
+      let type = base[i * 5 + 4];
+      if (type >= 8) { if (mapped >= 20) continue; type -= 8; }
+      v[o] = base[i * 5]; v[o + 1] = base[i * 5 + 1]; v[o + 2] = base[i * 5 + 2]; v[o + 3] = base[i * 5 + 3]; v[o + 4] = type; o += 5;
+    }
+    for (let i = 0; i < ne; i++) {
+      const lx = ex[i * 4], lz = ex[i * 4 + 1];
+      v[o] = lx; v[o + 1] = W.heightInTile(tile, lx, lz) - 0.2; v[o + 2] = lz; v[o + 3] = ex[i * 4 + 2]; v[o + 4] = ex[i * 4 + 3] % 16; o += 5;
+    }
+    tile.veg = o ? v.subarray(0, o) : null; tile.vegIdx = null; tile.vegDat = null;
+    if (!o) return;
+    const n = o / 5;
+    const iPos = new Float32Array(n * 4), iDat = new Float32Array(n * 4);
+    let ySum = 0;
+    for (let i = 0; i < n; i++) {
+      const o = i * 5, type = v[o + 4];
+      iPos[i * 4] = v[o]; iPos[i * 4 + 1] = v[o + 1]; iPos[i * 4 + 2] = v[o + 2]; iPos[i * 4 + 3] = v[o + 3];
+      const [b, hue] = tintOf(type, hash32(i, tile.x, 11), hash32(i, tile.y, 13), tile.vegArid);
+      iDat[i * 4] = type; iDat[i * 4 + 1] = hash32(i, tile.x, tile.y); iDat[i * 4 + 2] = b; iDat[i * 4 + 3] = hue;
+      ySum += v[o + 1];
+    }
+    tile.vegDat = iDat;
+    const geo = new THREE.InstancedBufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, -0.5, 1, 0], 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+    geo.setIndex([0, 1, 2, 0, 2, 3]);
+    geo.setAttribute('iPos', new THREE.InstancedBufferAttribute(iPos, 4));
+    geo.setAttribute('iDat', new THREE.InstancedBufferAttribute(iDat, 4));
+    geo.instanceCount = n;
+    const TW = this.world.tileW;
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(TW / 2, ySum / n, TW / 2), TW * 0.72 + 60);
+    const m = new THREE.Mesh(geo, this.bbMat);
+    m.name = 'veg-bb'; m.castShadow = false; m.receiveShadow = false;
+    tile.vegGroup.add(m);
+    tile.vegMesh = m;
+    // Index nach Rasterzellen (für die schnelle Auswahl der nahen Bäume)
+    const Gn = Math.ceil(TW / CELL), cnt = new Uint32Array(Gn * Gn + 1);
+    const cellOf = (i) => Math.min(Gn - 1, Math.max(0, Math.floor(v[i * 5 + 2] / CELL))) * Gn + Math.min(Gn - 1, Math.max(0, Math.floor(v[i * 5] / CELL)));
+    for (let i = 0; i < n; i++) cnt[cellOf(i) + 1]++;
+    for (let c = 0; c < Gn * Gn; c++) cnt[c + 1] += cnt[c];
+    const fill = cnt.slice(0, Gn * Gn), order = new Uint32Array(n);
+    for (let i = 0; i < n; i++) order[fill[cellOf(i)]++] = i;
+    tile.vegIdx = { G: Gn, start: cnt, order };
+  }
+
+  removeTile(tile) {
+    tile.veg = null; tile.vegBase = null; tile.vegIdx = null; tile.vegMesh = null; tile.vegDat = null; tile.grass = null; tile.vegGroup = null;
+    this.dirty = true;
+  }
+
+  update(dt, cam, origin) {
+    this.U.uTime.value += dt;
+    this.configure(this.world.settings.quality);
+    const ax = cam.x + origin.x, az = cam.z + origin.z;
+    if (this.dirty || !this.last || Math.hypot(ax - this.last.x, az - this.last.z) > 12) this._rebuildNear(ax, az, origin);
+    this.nearGroup.position.set(this.builtO.x - origin.x, 0, this.builtO.z - origin.z);
+    this._updateGrass(dt, ax, az, origin);
+  }
+
+  _rebuildNear(ax, az, origin) {
+    this.dirty = false; this.last = { x: ax, z: az };
+    const W = this.world, TW = W.tileW, fw = this.U.uFadeW.value;
+    const near = this.U.uNear.value;
+    const Rt = near > 0 ? near + fw + 16 : 0, Rb = near > 0 ? this.U.uNearB.value + fw + 16 : 0;
+    const counts = new Array(VT_COUNT).fill(0), list = this._list;
+    list.length = 0;
+    if (Rt > 0) for (const t of W.tiles.values()) {
+      if (t.state !== 'ready' || !t.veg || !t.vegIdx) continue;
+      const lx = ax - t.ox, lz = az - t.oz;
+      if (lx < -Rt || lz < -Rt || lx > TW + Rt || lz > TW + Rt) continue;
+      const { G, start, order } = t.vegIdx, v = t.veg;
+      const c0 = Math.max(0, Math.floor((lx - Rt) / CELL)), c1 = Math.min(G - 1, Math.floor((lx + Rt) / CELL));
+      const r0 = Math.max(0, Math.floor((lz - Rt) / CELL)), r1 = Math.min(G - 1, Math.floor((lz + Rt) / CELL));
+      for (let cz = r0; cz <= r1; cz++) for (let cx = c0; cx <= c1; cx++) {
+        const c = cz * G + cx;
+        for (let k = start[c]; k < start[c + 1]; k++) {
+          const i = order[k], o = i * 5, type = v[o + 4], dx = v[o] - lx, dz = v[o + 2] - lz, r = type === VT.BUSH ? Rb : Rt;
+          if (dx * dx + dz * dz > r * r) continue;
+          list.push(t, i); counts[type]++;
+        }
+      }
+    }
+    for (let ty = 0; ty < VT_COUNT; ty++) {
+      let m = this.near[ty];
+      if (!m || m.instanceMatrix.count < counts[ty]) {
+        if (m) { this.nearGroup.remove(m); m.dispose(); }
+        const cap = Math.max(64, Math.ceil(counts[ty] * 1.4));
+        m = new THREE.InstancedMesh(this.geos[ty], ty === VT.BUSH ? this.bushMat : this.treeMat, cap);
+        m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+        m.instanceColor.setUsage(THREE.DynamicDrawUsage);
+        m.castShadow = this.shadows; m.receiveShadow = true; m.frustumCulled = false;
+        m.name = 'veg-near-' + ty;
+        this.nearGroup.add(m); this.near[ty] = m;
+      }
+      m.count = 0;
+    }
+    const bo = this.builtO = { x: origin.x, z: origin.z };
+    for (let j = 0; j < list.length; j += 2) {
+      const t = list[j], i = list[j + 1], v = t.veg, o = i * 5, type = v[o + 4];
+      const m = this.near[type], k = m.count++;
+      const h = v[o + 3], hs = hash32(i, t.x, t.y), a = hs * 43.98, w = h * (0.88 + 0.24 * hash32(i, 5, t.x));
+      const c = Math.cos(a), s = Math.sin(a), e = m.instanceMatrix.array, q = k * 16;
+      e[q] = c * w; e[q + 1] = 0; e[q + 2] = -s * w; e[q + 3] = 0;
+      e[q + 4] = 0; e[q + 5] = h; e[q + 6] = 0; e[q + 7] = 0;
+      e[q + 8] = s * w; e[q + 9] = 0; e[q + 10] = c * w; e[q + 11] = 0;
+      e[q + 12] = v[o] + t.ox - bo.x; e[q + 13] = v[o + 1]; e[q + 14] = v[o + 2] + t.oz - bo.z; e[q + 15] = 1;
+      const dd = t.vegDat, b = dd[i * 4 + 2], hue = dd[i * 4 + 3], ca = m.instanceColor.array;
+      if (hue > 0) { ca[k * 3] = b * (1 + 0.12 * hue); ca[k * 3 + 1] = b * (1 + 0.04 * hue); ca[k * 3 + 2] = b * (1 - 0.28 * hue); }
+      else { ca[k * 3] = b * (1 + 0.12 * hue); ca[k * 3 + 1] = b * (1 + 0.02 * hue); ca[k * 3 + 2] = b * (1 - 0.06 * hue); }
+    }
+    for (const m of this.near) if (m) { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; }
+  }
+
+  // ------------------------------------------------------------ Gras
+  _grassMesh(cap) {
+    if (this.grass && this.grassCap >= cap) return this.grass;
+    if (this.grass) { this.world.root.remove(this.grass); this.grass.dispose(); }
+    const geo = this.grassGeo.clone();
+    geo.setAttribute('iVar', new THREE.InstancedBufferAttribute(new Float32Array(cap), 1));
+    geo.attributes.iVar.setUsage(THREE.DynamicDrawUsage);
+    const m = new THREE.InstancedMesh(geo, this.grassMat, cap);
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+    m.frustumCulled = false; m.castShadow = false; m.receiveShadow = true; m.name = 'veg-grass';
+    this.world.root.add(m);
+    this.grass = m; this.grassCap = cap;
+    return m;
+  }
+
+  _onRoad(t, x, z) {
+    const list = t.segGrid && t.segGrid.get(x - t.ox, z - t.oz);
+    if (!list) return false;
+    for (const { e, i } of list) {
+      if (e.brunnel === 'bridge' || e.brunnel === 'tunnel') continue;
+      const p = e.pts, ax = p[i * 3], az = p[i * 3 + 2], bx = p[i * 3 + 3], bz = p[i * 3 + 5];
+      const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;
+      const u = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
+      const ex = ax + dx * u - x, ez = az + dz * u - z, hw = e.width / 2 + 0.7;
+      if (ex * ex + ez * ez < hw * hw) return true;
+    }
+    return false;
+  }
+
+  _chunk(cx, cz) {
+    const key = cx * 1e8 + cz;
+    let c = this.grassCache.get(key);
+    if (c) return c;
+    const W = this.world, x0 = cx * GC, z0 = cz * GC;
+    const t0 = W.tileAt(x0 + GC / 2, z0 + GC / 2);
+    if (!t0) return null;
+    const S = GRASS_S, TW = W.tileW, ppm = S / TW, n = 9, sp = GC / n;
+    const arr = [];
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const h1 = hash32(cx * 31 + i, cz * 17 + j, 99), h2 = hash32(cx * 13 + i, cz * 7 + j, 5), h3 = hash32(i + cx * 101, j + cz * 103, 3);
+      const x = x0 + (i + h1) * sp, z = z0 + (j + h2) * sp;
+      const t = (x >= t0.ox && x < t0.ox + TW && z >= t0.oz && z < t0.oz + TW) ? t0 : W.tileAt(x, z);
+      if (!t || !t.grass) continue;
+      const d = t.grass[Math.min(S - 1, Math.floor((z - t.oz) * ppm)) * S + Math.min(S - 1, Math.floor((x - t.ox) * ppm))];
+      if (d === 0 || h3 * 255 >= d) continue;
+      if (this._onRoad(t, x, z)) continue;
+      const y = W.terrainAt(x, z);
+      if (y == null) continue;
+      const h4 = hash32(i * 7 + cx, j * 11 + cz, 42);
+      const dry = t.biome !== 'temperate' && t.biome !== 'arctic';
+      const variant = dry ? (h4 < 0.6 ? 3 : 0) : (d > 200 && h4 < 0.08 ? 2 : h4 < 0.55 ? 0 : h4 < 0.985 ? 1 : 3);
+      arr.push(x - x0, y - 0.05, z - z0, 0.75 + h2 * 0.6, h1 * 6.283, variant, h4);
+    }
+    c = new Float32Array(arr);
+    this.grassCache.set(key, c);
+    return c;
+  }
+
+  _updateGrass(dt, ax, az, origin) {
+    const R = this.grassR;
+    if (R <= 0) { if (this.grass) this.grass.visible = false; return; }
+    const cx = Math.floor(ax / GC), cz = Math.floor(az / GC), key = cx + ',' + cz;
+    this.grassRetry -= dt;
+    if (key !== this.grassKey || (this.grassMissing && this.grassRetry <= 0)) {
+      this.grassKey = key; this.grassMissing = false; this.grassRetry = 0.5;
+      const cap = Math.ceil(Math.PI * (R + GC) * (R + GC) * 1.15);
+      const m = this._grassMesh(cap);
+      m.visible = true;
+      const bo = this.grassO = { x: origin.x, z: origin.z };
+      const e = m.instanceMatrix.array, ca = m.instanceColor.array, iv = m.geometry.attributes.iVar.array;
+      const r = Math.ceil(R / GC) + 1;
+      let k = 0;
+      for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
+        const mx = (cx + dx + 0.5) * GC - ax, mz = (cz + dz + 0.5) * GC - az;
+        if (mx * mx + mz * mz > (R + GC) * (R + GC)) continue;
+        const c = this._chunk(cx + dx, cz + dz);
+        if (!c) { this.grassMissing = true; continue; }
+        const bx = (cx + dx) * GC - bo.x, bz = (cz + dz) * GC - bo.z;
+        for (let q = 0; q < c.length && k < cap; q += 7) {
+          const s = c[q + 3], a = c[q + 4], co = Math.cos(a), si = Math.sin(a), w = s * 1.15, h = s * (c[q + 5] === 3 ? 0.85 : 0.6), o = k * 16;
+          e[o] = co * w; e[o + 1] = 0; e[o + 2] = -si * w; e[o + 3] = 0;
+          e[o + 4] = 0; e[o + 5] = h; e[o + 6] = 0; e[o + 7] = 0;
+          e[o + 8] = si * w; e[o + 9] = 0; e[o + 10] = co * w; e[o + 11] = 0;
+          e[o + 12] = bx + c[q]; e[o + 13] = c[q + 1]; e[o + 14] = bz + c[q + 2]; e[o + 15] = 1;
+          iv[k] = c[q + 5];
+          const tv = c[q + 6], b = 0.85 + tv * 0.3;
+          ca[k * 3] = b * (1 + 0.1 * tv); ca[k * 3 + 1] = b; ca[k * 3 + 2] = b * (0.95 - 0.1 * tv);
+          k++;
+        }
+      }
+      m.count = k;
+      m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; m.geometry.attributes.iVar.needsUpdate = true;
+      // Speicher begrenzen
+      if (this.grassCache.size > 3000) {
+        for (const kk of this.grassCache.keys()) {
+          const kx = Math.round(kk / 1e8), kz = kk - kx * 1e8;
+          if (Math.abs(kx - cx) * GC > R * 3 || Math.abs(kz - cz) * GC > R * 3) this.grassCache.delete(kk);
+        }
+      }
+    }
+    if (this.grass) this.grass.position.set(this.grassO.x - origin.x, 0, this.grassO.z - origin.z);
+  }
+}

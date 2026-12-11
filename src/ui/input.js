@@ -2,7 +2,7 @@
 const ACTIONS = {
   KeyC: 'camera', KeyT: 'traffic', KeyM: 'map', KeyL: 'lights', KeyR: 'reset', Escape: 'menu', KeyP: 'menu',
   KeyF: 'fullscreen', KeyG: 'gearbox', KeyK: 'mute', KeyJ: 'tc', KeyU: 'units', KeyO: 'hud', KeyN: 'timeFast', KeyB: 'look', KeyZ: 'quick', KeyX: 'esc', KeyI: 'abs', KeyV: 'limit', KeyY: 'quick',
-  Digit1: 'cam1', Digit2: 'cam2', Digit3: 'cam3', Digit4: 'cam4', Digit5: 'cam5',
+  Digit1: 'cam1', Digit2: 'cam2', Digit3: 'cam3', Digit4: 'cam4', Digit5: 'cam5', Tab: 'navi', Backquote: 'naviRepeat',
 };
 
 export class Input {
@@ -35,13 +35,13 @@ export class Input {
   _down(e) {
     const tag = e.target && e.target.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') { if (e.code === 'Escape') e.target.blur(); return; }
-    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) e.preventDefault();
     if (e.repeat) return;
     this.keys.add(e.code);
     if (e.code === 'KeyE' || e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'PageUp') this._shiftUpQ = true;
     if (e.code === 'KeyQ' || e.code === 'ControlLeft' || e.code === 'ControlRight' || e.code === 'PageDown') this._shiftDownQ = true;
     const a = ACTIONS[e.code];
-    if (a) { if (a === 'menu' || this.enabled) this._emit(a); }
+    if (a) { if (a === 'menu' || a === 'navi' || this.enabled) this._emit(a); }
   }
 
   poll(dt) {

@@ -6,6 +6,8 @@ import { CARS, torqueAt } from '../vehicles/specs.js';
 import { PRESETS } from './places.js';
 import { OFFLINE, absPath, fetchData, inRegion, hasPack, packBlob } from '../offline.js';
 import { WEEKDAYS } from './hud.js';
+import { fmtDist, fmtDur } from '../navi/icons.js';
+import { mercToLonLat } from '../shared/geo.js';
 
 const el = (tag, cls, parent, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; if (parent) parent.appendChild(e); return e; };
 const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -18,7 +20,7 @@ const DRIVE = { AWD: 'Allrad', RWD: 'Hinterrad', FWD: 'Vorderrad' };
 const KIND = { ice: 'Verbrenner', hybrid: 'Hybrid', ev: 'Elektro', diesel: 'Diesel' };
 
 const TABS = [
-  ['car', 'Fahrzeug'], ['place', 'Ort'], ['time', 'Zeit & Verkehr'], ['settings', 'Einstellungen'], ['keys', 'Steuerung'],
+  ['car', 'Fahrzeug'], ['place', 'Ort'], ['navi', 'Navi'], ['time', 'Zeit & Verkehr'], ['settings', 'Einstellungen'], ['keys', 'Steuerung'],
 ];
 
 export class Menu {
@@ -48,6 +50,7 @@ export class Menu {
     for (const [id] of TABS) this.panes[id] = el('div', 'pane pane-' + id, this.body);
     this._buildCar();
     this._buildPlace();
+    this._buildNavi();
     this._buildTime();
     this._buildSettings();
     this._buildKeys();
@@ -60,6 +63,7 @@ export class Menu {
     for (const k in this.panes) { this.panes[k].style.display = k === id ? '' : 'none'; this.tabBtns[k].classList.toggle('active', k === id); }
     if (id === 'time') this._refreshTime();
     if (id === 'place') this._refreshPlace();
+    if (id === 'navi') this._refreshNavi();
     if (id === 'car') this._renderCarDetail(this.selCar);
   }
 
@@ -242,7 +246,7 @@ export class Menu {
   async _searchOffline(q) {
     if (!this.places) {
       try { this.places = (await fetchData(OFFLINE.places)).map(([name, kind, lat, lon]) => ({ name, kind, lat, lon, key: normName(name) })); }
-      catch (e) { this.results.innerHTML = '<div class="muted">Ortsliste konnte nicht geladen werden.</div>'; return null; }
+      catch (e) { return null; }
     }
     const words = normName(q).split(' ').filter(Boolean);
     if (!words.length) return [];
@@ -260,15 +264,16 @@ export class Menu {
     return hits.slice(0, 10).map(h => h.p);
   }
 
-  async _search(q) {
-    if (!q) return;
-    this.results.innerHTML = '<div class="muted">Suche …</div>';
+  // Ortssuche: liefert Trefferliste oder wirft eine Fehlermeldung (Text)
+  async _query(q, out) {
     let items = [];
     if (OFFLINE) {
-      items = await this._searchOffline(q);
-      if (items === null) return;
-      if (!items.length) { this.results.innerHTML = `<div class="muted">Nichts gefunden – die Suche kennt nur Straßen und Orte im Ausschnitt ${esc(OFFLINE.name)}.</div>`; return; }
-    } else try {
+      items = await this._searchOffline(q, out);
+      if (items === null) throw new Error('Ortsliste konnte nicht geladen werden.');
+      if (!items.length) throw new Error(`Nichts gefunden – die Suche kennt nur Straßen und Orte im Ausschnitt ${OFFLINE.name}.`);
+      return items;
+    }
+    try {
       const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=8&lang=de`);
       if (!r.ok) throw new Error(r.status);
       const j = await r.json();
@@ -282,30 +287,179 @@ export class Menu {
         const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&accept-language=de&q=${encodeURIComponent(q)}`);
         const j = await r.json();
         items = j.map(x => ({ name: x.display_name, lat: +x.lat, lon: +x.lon, kind: x.type }));
-      } catch (e2) { this.results.innerHTML = '<div class="muted">Suche nicht erreichbar. Bitte Karte oder Koordinaten verwenden.</div>'; return; }
+      } catch (e2) { throw new Error('Suche nicht erreichbar. Bitte Karte oder Koordinaten verwenden.'); }
     }
-    if (!items.length) { this.results.innerHTML = '<div class="muted">Nichts gefunden.</div>'; return; }
+    if (!items.length) throw new Error('Nichts gefunden.');
+    return items;
+  }
+
+  async _search(q) {
+    if (!q) return;
+    this.results.innerHTML = '<div class="muted">Suche …</div>';
+    let items;
+    try { items = await this._query(q, this.results); } catch (e) { this.results.innerHTML = `<div class="muted">${esc(e.message)}</div>`; return; }
     this.results.innerHTML = '';
     for (const it of items) {
-      const b = el('button', 'result', this.results, `<b>${esc(it.name)}</b><span>${esc(it.kind || '')} · ${it.lat.toFixed(4)}, ${it.lon.toFixed(4)}</span>`);
+      const row = el('div', 'result-row', this.results);
+      const b = el('button', 'result', row, `<b>${esc(it.name)}</b><span>${esc(it.kind || '')} · ${it.lat.toFixed(4)}, ${it.lon.toFixed(4)}</span>`);
       b.onclick = () => this._teleport({ name: it.name, lat: it.lat, lon: it.lon, road: 'any' });
+      const nb = el('button', 'btn small navi-pick', row, '➜ Navi');
+      nb.title = 'Als Navi-Ziel setzen (Route vom aktuellen Standort)';
+      nb.onclick = () => this._naviTo(it);
     }
   }
 
+  // ---------------- Navi
+  _buildNavi() {
+    const p = this.panes.navi;
+    const N = this.app.navi;
+    const left = el('div', 'place-left', p);
+    el('h3', '', left, 'Ziel suchen');
+    if (OFFLINE) el('div', 'muted offline-note', left, `Ziele sind nur im Kartenausschnitt <b>${esc(OFFLINE.name)}</b> möglich.`);
+    const row = el('div', 'search-row', left);
+    this.naviIn = el('input', 'search', row);
+    this.naviIn.placeholder = OFFLINE ? 'z. B. Elbphilharmonie, Altona, Hafenstraße …' : 'z. B. Brandenburger Tor, Hamburg Hauptbahnhof, Nürburgring …';
+    const sBtn = el('button', 'btn', row, 'Suchen');
+    this.naviRes = el('div', 'results', left);
+    const go = async () => {
+      const q = this.naviIn.value.trim();
+      if (!q) return;
+      this.naviRes.innerHTML = '<div class="muted">Suche …</div>';
+      let items;
+      try { items = await this._query(q); } catch (e) { this.naviRes.innerHTML = `<div class="muted">${esc(e.message)}</div>`; return; }
+      this.naviRes.innerHTML = '';
+      for (const it of items) {
+        const b = el('button', 'result', this.naviRes, `<b>${esc(it.name)}</b><span>${esc(it.kind || '')} · ${it.lat.toFixed(4)}, ${it.lon.toFixed(4)} · Route starten ➜</span>`);
+        b.onclick = () => this._naviTo(it);
+      }
+    };
+    sBtn.onclick = go;
+    this.naviIn.onkeydown = (e) => { if (e.key === 'Enter') go(); };
+    const mrow = el('div', 'map-row', left);
+    const mb = el('button', 'btn big', mrow, '🗺  Ziel auf der Karte wählen');
+    mb.onclick = () => this.openMap('navi');
+    el('h3', '', left, 'Letzte Ziele');
+    this.naviRecent = el('div', 'results', left);
+    const right = el('div', 'place-right', p);
+    el('h3', '', right, 'Route');
+    this.naviStatus = el('div', 'navi-status', right);
+    el('h3', '', right, 'Optionen');
+    const chk = (key, title, hint) => {
+      const r = el('label', 'chk', right);
+      const i = el('input', '', r); i.type = 'checkbox';
+      el('span', '', r, title + (hint ? `<small>${hint}</small>` : ''));
+      i.onchange = () => N.setOption(key, i.checked);
+      (this._naviChk || (this._naviChk = [])).push(() => { i.checked = !!N.cfg[key]; });
+    };
+    chk('voice', 'Sprachansagen', 'Deutsche Stimme des Browsers · Taste ^ wiederholt die Ansage');
+    chk('ribbon', 'Route auf der Straße anzeigen', 'Leuchtendes Band mit Pfeilen vor dem Auto');
+    chk('avoidMotorways', 'Autobahnen meiden');
+    el('p', 'note', right, 'Die Route wird direkt aus den OpenStreetMap-Kartendaten berechnet (Einbahnstraßen und Abbiegen inklusive). Nah am Auto wird mit allen Straßen gerechnet, weiter weg mit den Hauptstraßen; unterwegs wird laufend verfeinert. Weicht man ab, wird automatisch neu berechnet. Taste Tab öffnet dieses Menü.');
+    N.onChange = () => { if (this.isOpen && this.tab === 'navi') this._refreshNavi(); };
+  }
+
+  _naviTo(it, fromMap) {
+    const ok = this.app.navi.setDestination({ name: it.name, lat: it.lat, lon: it.lon });
+    if (!ok) return;
+    if (this.app.started) {
+      if (this.isOpen) this.app.closeMenu();
+      else if (fromMap) this.app.resumeFromMap();
+    } else if (this.isOpen) this.show('navi');
+    else this.app.openMenu('navi');
+  }
+
+  _refreshNavi() {
+    const N = this.app.navi;
+    for (const f of this._naviChk || []) f();
+    const st = this.naviStatus;
+    st.innerHTML = '';
+    if (!N.dest) el('div', 'muted', st, 'Kein Ziel gesetzt. Suche links ein Ziel, wähle es auf der Karte oder nimm ein letztes Ziel.');
+    else {
+      el('div', 'nv-dest', st, '<b>' + esc(N.dest.name) + '</b>');
+      const info = N.hudInfo(this.app.time.hour, this.app.time.scale);
+      if (N.R && info && info.next) {
+        const h = Math.floor(info.eta), m = Math.floor((info.eta - h) * 60);
+        el('div', 'nv-sum', st, `${fmtDist(info.remain)} · ${fmtDur(info.time)} · Ankunft ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}` + (N.R.via && N.R.via.length ? ` · über ${esc(N.R.via.join(', '))}` : ''));
+        const list = el('ol', 'nv-steps', st);
+        const R = N.R;
+        let k = 0;
+        if (N.turnAround) { el('li', '', list, '<span>jetzt</span>Bitte wenden'); k++; }
+        for (let i = N.mi; i < R.man.length && k < 14; i++, k++) {
+          const mm = R.man[i];
+          el('li', '', list, `<span>${fmtDist(Math.max(0, mm.d - N.pd))}</span>${esc(mm.text)}`);
+        }
+      } else el('div', 'muted' + (N.status === 'error' ? ' err' : ''), st, esc(info ? info.msg : N.msg));
+      const brow = el('div', 'seg', st);
+      const stop = el('button', 'segb', brow, 'Route beenden');
+      stop.onclick = () => N.cancel();
+      if (N.status === 'error' || N.status === 'active') {
+        const again = el('button', 'segb', brow, 'Neu berechnen');
+        again.onclick = () => { N.setDestination({ ...N.dest }); };
+      }
+    }
+    this.naviRecent.innerHTML = '';
+    if (!N.cfg.recent.length) el('div', 'muted', this.naviRecent, 'Noch keine Ziele.');
+    N.cfg.recent.forEach((r, i) => {
+      const row = el('div', 'result-row', this.naviRecent);
+      const b = el('button', 'result', row, `<b>${esc(r.name)}</b><span>${r.lat.toFixed(4)}, ${r.lon.toFixed(4)} · Route starten ➜</span>`);
+      b.onclick = () => this._naviTo(r);
+      const x = el('button', 'btn small', row, '✕');
+      x.title = 'Aus der Liste entfernen';
+      x.onclick = () => N.removeRecent(i);
+    });
+  }
+
+  // Aktive Route als Linie auf der Weltkarte
+  _drawRouteOnMap() {
+    const map = this.map, R = this.app.navi.R;
+    if (!map) return;
+    const apply = () => {
+      const coords = [];
+      if (R) {
+        const n = R.pts.length / 2, step = Math.max(1, Math.floor(n / 3000));
+        for (let i = 0; i < n; i += step) { const ll = mercToLonLat(R.pts[i * 2], R.pts[i * 2 + 1]); coords.push([ll.lon, ll.lat]); }
+        const ll = mercToLonLat(R.pts[n * 2 - 2], R.pts[n * 2 - 1]); coords.push([ll.lon, ll.lat]);
+      }
+      const data = { type: 'Feature', geometry: { type: 'LineString', coordinates: coords.length > 1 ? coords : [[0, 0], [0, 0]] }, properties: {} };
+      if (map.getSource('navi-route')) map.getSource('navi-route').setData(data);
+      else {
+        map.addSource('navi-route', { type: 'geojson', data });
+        map.addLayer({ id: 'navi-route-casing', type: 'line', source: 'navi-route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0b3a66', 'line-width': 9 } });
+        map.addLayer({ id: 'navi-route', type: 'line', source: 'navi-route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#3fb5ff', 'line-width': 5 } });
+      }
+      map.setLayoutProperty('navi-route', 'visibility', R ? 'visible' : 'none');
+      map.setLayoutProperty('navi-route-casing', 'visibility', R ? 'visible' : 'none');
+      if (!this.destMarker) {   // Zielfahne (eigenes Element, unterscheidet sich von der roten Wagenmarkierung)
+        const flag = document.createElement('div');
+        flag.className = 'map-flag'; flag.title = 'Navi-Ziel';
+        this.destMarker = new maplibregl.Marker({ element: flag, anchor: 'bottom-left' });
+      }
+      const D = this.app.navi.dest;
+      if (D) this.destMarker.setLngLat([D.lon, D.lat]).addTo(map); else this.destMarker.remove();
+    };
+    try { if (map.isStyleLoaded()) apply(); else map.once('load', apply); } catch (e) { void e; }
+  }
+
   // Weltkarte (MapLibre GL, wird bei Bedarf nachgeladen)
-  async openMap() {
+  async openMap(mode) {
     if (!this.mapModal) {
       const m = this.mapModal = el('div', 'map-modal', document.body);
       const bar = el('div', 'map-bar', m);
-      el('span', 'map-title', bar, 'Klicke auf eine Straße, um dorthin zu springen');
+      this.mapTitle = el('span', 'map-title', bar, 'Klicke auf eine Straße, um dorthin zu springen');
       this.mapGo = el('button', 'btn primary', bar, 'Hierhin teleportieren');
       this.mapGo.disabled = true;
+      this.mapNavi = el('button', 'btn', bar, '➜ Als Navi-Ziel');
+      this.mapNavi.disabled = true;
+      this.mapNavi.onclick = () => { if (this.mapPick) { m.style.display = 'none'; this._naviTo(this.mapPick, true); } };
       const close = el('button', 'btn', bar, 'Schließen');
       close.onclick = () => { m.style.display = 'none'; if (!this.isOpen) this.app.resumeFromMap(); };
       this.mapEl = el('div', 'map-canvas', m);
       this.mapGo.onclick = () => { if (this.mapPick) { m.style.display = 'none'; this._teleport({ ...this.mapPick, road: 'any' }); } };
     }
     this.mapModal.style.display = '';
+    this.mapTitle.textContent = mode === 'navi' ? 'Klicke auf dein Ziel und wähle „Als Navi-Ziel“' : 'Klicke auf eine Straße, um dorthin zu springen (oder setze sie als Navi-Ziel)';
+    this.mapNavi.classList.toggle('primary', mode === 'navi');
+    this.mapGo.classList.toggle('primary', mode !== 'navi');
     const pos = this.app.position();
     try {
       this.mapGo.textContent = this.app.started ? 'Hierhin teleportieren' : 'Hier losfahren ▶';
@@ -332,7 +486,7 @@ export class Menu {
           if (!inRegion(ev.lngLat.lat, ev.lngLat.lng)) { this.app.toast('Dieser Punkt liegt außerhalb des Kartenausschnitts'); return; }
           this.mapPick = { lat: ev.lngLat.lat, lon: ev.lngLat.lng, name: `${ev.lngLat.lat.toFixed(4)}, ${ev.lngLat.lng.toFixed(4)}` };
           this.pickMarker.setLngLat(ev.lngLat).addTo(this.map);
-          this.mapGo.disabled = false;
+          this.mapGo.disabled = false; this.mapNavi.disabled = false;
         });
         this.map.on('dblclick', (ev) => { ev.preventDefault(); this.mapGo.onclick(); });
       } else {
@@ -340,6 +494,7 @@ export class Menu {
         if (pos) this.map.jumpTo({ center: [pos.lon, pos.lat], zoom: Math.max(this.map.getZoom(), OFFLINE ? 12.5 : 11) });
       }
       if (pos) this.carMarker.setLngLat([pos.lon, pos.lat]).addTo(this.map);
+      this._drawRouteOnMap();
     } catch (e) {
       this.mapEl.innerHTML = '<div class="map-err">Die Karte konnte nicht geladen werden (keine Internetverbindung zu openfreemap.org?).<br>Bitte die Ortssuche oder Koordinaten im Menü verwenden.</div>';
     }
@@ -475,6 +630,7 @@ export class Menu {
       ['E / Shift', 'Hochschalten (manuell)'], ['Q / Strg', 'Herunterschalten (manuell)'], ['G', 'Automatik / manuell'],
       ['C, 1–5', 'Kamera wechseln'], ['Maus ziehen / Mausrad', 'Umschauen / Zoom'], ['B', 'Nach hinten schauen'],
       ['T', 'Verkehr an / aus'], ['M', 'Weltkarte – überallhin teleportieren'], ['R', 'Zurück auf die Straße'],
+      ['Tab', 'Navi: Ziel eingeben, Route, Wegbeschreibung'], ['^', 'Navi-Ansage wiederholen'],
       ['L', 'Licht'], ['H', 'Hupe'], ['J', 'Traktionskontrolle (TC) an/aus'], ['X', 'ESP an/aus'], ['I', 'ABS an/aus'], ['V', 'Geschwindigkeitsbegrenzer (LIM) setzen/aus'], ['G', 'Getriebe Automatik/manuell'], ['Z', 'Schnellmenü Zeit & Verkehr'], ['N', 'Zeitraffer umschalten'],
       ['U', 'km/h ↔ mph'], ['K', 'Ton aus/an'], ['O', 'HUD ein/aus'], ['F', 'Vollbild'], ['Esc / P', 'Menü (Pause)'],
     ];

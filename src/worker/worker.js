@@ -4,6 +4,7 @@ import { setDemUrl, ensureDem } from './dem.js';
 import { TILE_M } from '../shared/geo.js';
 import { buildTile } from './build.js';
 import { setPack } from '../offline.js';
+import { handleRouteMessage } from '../navi/router.js';
 
 const cancelled = new Set();
 let queue = Promise.resolve();
@@ -16,6 +17,8 @@ self.onmessage = (ev) => {
     setTileUrl(m.tileUrl, m.tileBounds);
     setDemUrl(m.demUrl, m.demBounds);
     self.postMessage({ type: 'ready' });
+  } else if (m.type === 'route') {
+    handleRouteMessage(m, (msg, transfer) => self.postMessage(msg, transfer || []));
   } else if (m.type === 'cancel') {
     cancelled.add(m.id);
   } else if (m.type === 'build') {

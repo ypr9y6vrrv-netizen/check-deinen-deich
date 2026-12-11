@@ -46,6 +46,7 @@ Suche, Karte und Startpunkte sind auf den Ausschnitt beschränkt. Mit `--no-osm`
 - **Die echte Welt:** Straßen, Gebäude (mit echten Höhen), Wasser, Wald, Felder, Orte und Straßennamen aus OpenStreetMap; Gelände aus echten Höhendaten; Brücken, Tunnel, Leitplanken, Straßenlaternen; Links- oder Rechtsverkehr je nach Land. Die Welt wird beim Fahren nachgeladen – du kannst also ohne Unterbrechung von Hamburg bis Italien fahren.
 - **Verkehr:** viele Fahrzeuge in Städten, wenige auf dem Land; auf Autobahnen je nach Wochentag und Uhrzeit mehr oder weniger Pkw und Lkw (Berufsverkehr, Freitagnachmittag, Samstag, Sonntagsfahrverbot für Lkw in Europa). Der Verkehr lässt sich **jederzeit mit `T` ein- und ausschalten** (oder im Menü), Dichte und maximale Anzahl sind einstellbar.
 - **Zeit & Wetter:** Uhrzeit, Wochentag und Datum im Menü einstellbar (Ortszeit am Fahrzeug), Zeitraffer, echter Sonnen- und Mondstand, Sterne, Nacht mit beleuchteten Fenstern und Scheinwerfern, vier Wetterstufen.
+- **Navi:** Ziel suchen (Taste `Tab` oder Menü → „Navi“), auf der Karte anklicken oder bei Suchergebnissen „➜ Navi“ wählen. Die Route wird direkt aus den OpenStreetMap-Daten der Vektorkacheln berechnet – mit Einbahnstraßen, Abbiegekosten, Autobahnauf- und -abfahrten und Kreisverkehren. Anzeige oben mit Pfeil, Entfernung, Straßenname, „Dann“-Hinweis, Restweg, Fahrzeit und Ankunftszeit; die Route leuchtet als Band mit Pfeilen auf der Fahrbahn und erscheint auf der Minikarte und der Weltkarte. Sprachansagen auf Deutsch („In 300 Metern rechts abbiegen auf …“, Taste `^` wiederholt). Wer abweicht oder wendet, bekommt automatisch eine neue Route; beginnt sie hinter dem Auto, heißt es „Bitte wenden“. Nah am Auto wird mit dem vollständigen Straßennetz gerechnet, weiter entfernt mit den Hauptstraßen; unterwegs wird laufend verfeinert. Reichweite bis 1000 km Luftlinie, z. B. Hamburg → Berlin (≈ 290 km über die A 24) oder Hamburg → München.
 - **Startort auf der Karte wählen:** Im Startmenü „🗺 Startort auf Karte wählen“ – Punkt anklicken, „Hier losfahren“.
 - **Teleport:** Ortssuche (z. B. „Elbtunnel Hamburg“), Koordinaten, anklickbare Weltkarte (Taste `M`, jederzeit) und bekannte Strecken (Elbtunnel/A7, Brenner, Nordschleife, Monaco, Stilfser Joch, Transfăgărășan, Big Sur, Las Vegas, New York, Tokio, Dubai, Outback/Stuart Highway u. a.).
 
@@ -63,7 +64,9 @@ Suche, Karte und Startpunkte sind auf den Ausschnitt beschränkt. Mit `--no-osm`
 | Maus ziehen / Mausrad | Umschauen / Zoom |
 | B | Nach hinten schauen |
 | T | Verkehr an / aus |
-| M | Weltkarte – überallhin teleportieren |
+| Tab | Navi: Ziel eingeben, Route, Wegbeschreibung |
+| ^ | Navi-Ansage wiederholen |
+| M | Weltkarte – überallhin teleportieren (oder Navi-Ziel setzen) |
 | R | Zurück auf die Straße |
 | L | Licht (Automatik / an / aus) |
 | H | Hupe |
@@ -83,6 +86,7 @@ Gamepads (Xbox-/PlayStation-Layout) werden ebenfalls unterstützt: RT Gas, LT Br
 - **Genauigkeit:** Leistung, Drehmoment, Drehzahlen, Gewicht, Maße, Getriebeart und Fahrleistungen sind Herstellerangaben (gerundet). Einzelne Getriebeübersetzungen und die genaue Form der Drehmomentkurven veröffentlichen die Hersteller meist nicht – hier sind es plausible Näherungen. Die Hypercars sind nach Fotos und Herstellerbeschreibungen nachgebaut (Proportionen, Scheinwerfer- und Rückleuchten-Signatur, Lufteinlässe, Finnen, Flügel, Diffusor, Auspuff), bleiben aber vereinfachte Modelle ohne Herstellertexturen.
 - **Gebäude** werden aus den OSM-Grundrissen und -Höhen erzeugt (keine fotorealistischen Texturen). Wo OSM keine Höhe kennt, wird eine typische Höhe angenommen.
 - **Verkehr** fährt auf dem echten Straßennetz; die Mengen beruhen auf typischen Tagesgängen, nicht auf Live-Verkehrsdaten.
+- **Navi:** Fahrzeiten beruhen auf typischen Geschwindigkeiten je Straßenklasse (Stadt/Land), nicht auf Live-Verkehr oder Tempolimits. Die gröberen Kartenstufen enthalten keine Abbiegeverbote; fern vom Auto ist die Route deshalb eine Näherung und wird beim Näherkommen fein nachgerechnet. In der Offline-Fassung sind Ziele nur innerhalb des Kartenausschnitts möglich.
 - **Leistung:** Bei ruckelnder Darstellung im Menü unter „Einstellungen“ Qualität „Niedrig“, Sichtweite „Nah“ und eine geringere Auflösung wählen.
 - **Eigene Kartenserver** lassen sich per URL-Parameter setzen: `?tiles=https://…/{z}/{x}/{y}.pbf` (OpenMapTiles-Schema, Zoomstufe 14), `?tilejson=…`, `?dem=…` (Terrarium-PNG). Weitere Parameter: `?lat=…&lon=…&heading=…` (Startpunkt), `?preset=elbtunnel`, `?car=nevera`, `?hour=21.5`, `?autostart=1`.
 
@@ -100,6 +104,13 @@ src/
   vehicles/decal.js    Abziehbilder auf gewölbten Flächen, Flügelprofile, Finnen, Hutzen
   vehicles/textures.js Prozedurale Texturen (Wabengitter, Carbon, Kennzeichen, Kontaktschatten, Lichthof)
   traffic/traffic.js   KI-Verkehr (Folgemodell, Spurwechsel, Tages-/Wochengang)
+  navi/graph.js        Navi: Straßengraph aus einer Vektorkachel beliebiger Zoomstufe
+  navi/astar.js        Navi: Graph zusammensetzen, Einrasten, kantenbasiertes A* mit Einbahn und Abbiegekosten
+  navi/guidance.js     Navi: Routengeometrie, Straßennamen, Fahranweisungen auf Deutsch
+  navi/router.js       Navi im Worker: Kachelauswahl je Entfernung (z9–z14), Laden, Suche
+  navi/navi.js         Navi im Spiel: Ziel, Fortschritt, Ansagen, Neuberechnung
+  navi/ribbon.js       Navi: Routenband auf der Fahrbahn und Zielsäule
+  navi/icons.js        Navi: Pfeilsymbole, Entfernungen und Zeiten als Text
   world/               Kachel-Streaming, Straßengraph, Texturen
   worker/              Web Worker: Vektorkacheln dekodieren, Straßen/Brücken/Tunnel, Gelände, Gebäude
   env/environment.js   Himmel, Sonne, Mond, Sterne, Nebel, Licht

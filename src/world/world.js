@@ -99,13 +99,16 @@ export class World {
     const src = typeof __WORKER_SOURCE__ !== 'undefined' ? __WORKER_SOURCE__ : null;
     if (!src) throw new Error('Worker-Code fehlt (bitte mit "npm run build" bauen)');
     const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+    // Für weitere Worker (Navi) aufheben
+    this.workerUrl = url;
+    this.workerInit = { type: 'init', tileUrl, demUrl, tileBounds, demBounds, pack: pack && pack.blob, packIndex: pack && pack.index };
     const n = Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 1));
     for (let i = 0; i < n; i++) {
       const w = new Worker(url);
       w.busy = 0;
       w.onmessage = (ev) => this._onWorker(w, ev.data);
       w.onerror = (e) => console.error('Worker-Fehler', e);
-      w.postMessage({ type: 'init', tileUrl, demUrl, tileBounds, demBounds, pack: pack && pack.blob, packIndex: pack && pack.index });
+      w.postMessage(this.workerInit);
       this.workers.push(w);
     }
   }

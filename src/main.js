@@ -15,6 +15,7 @@ import { QuickPanel } from './ui/quick.js';
 import { Signals } from './world/signals.js';
 import { Turbines } from './world/turbines.js';
 import { OsmExtra } from './world/osmextra.js';
+import { Navi } from './navi/navi.js';
 import { PRESETS } from './ui/places.js';
 import { OFFLINE, inRegion } from './offline.js';
 import { tzOffsetHours, isLeftHandTraffic, RAD } from './shared/geo.js';
@@ -64,6 +65,7 @@ class App {
     this.rig = new CameraRig(this.camera);
     this.rig.baseFov = this.settings.fov;
     this.hud = new HUD(document.getElementById('hud'));
+    this.navi = new Navi(this);
     this.audio = new CarAudio();
     this.tunnelLight = new THREE.PointLight(0xffe6c0, 0, 45, 1.4);
     this.scene.add(this.tunnelLight);
@@ -159,6 +161,8 @@ class App {
     for (let i = 1; i <= 5; i++) I.on('cam' + i, () => { const m = this.rig.set(i - 1); this.toast('Kamera: ' + m.name); });
     I.on('traffic', () => { this.setTraffic({ enabled: !this.traffic.enabled }); if (this.quick.open) this.quick.refresh(); });
     I.on('quick', () => this.quick.toggle());
+    I.on('navi', () => { if (this.menu.isOpen) { if (this.menu.tab === 'navi') this.closeMenu(); else this.menu.show('navi'); } else this.openMenu('navi'); });
+    I.on('naviRepeat', () => this.navi.repeat());
     I.on('map', () => { if (!this.started) { this.menu.openMap(); return; } this.paused = true; this.input.enabled = false; this.audio.suspend(); this.menu.openMap(); });
     I.on('lights', () => { this.lightsMode = this.lightsMode === 'auto' ? 'on' : this.lightsMode === 'on' ? 'off' : 'auto'; this.toast('Licht: ' + { auto: 'Automatik', on: 'an', off: 'aus' }[this.lightsMode]); });
     I.on('reset', () => this.resetToRoad());
@@ -497,6 +501,7 @@ class App {
       this.signals.update(dt, car.x, car.z, W.origin, this.traffic.lht);
       P.traffic = P.traffic * 0.9 + (performance.now() - tC) * 0.1;
       this._trafficCollisions();
+      this.navi.update(dt);
       this.audio.horn(inp.horn);
       this.audio.update(dt, car, { tunnel: this.tunnelF > 0.5 });
       // Ursprung nachführen (Gleitkommagenauigkeit)
@@ -556,9 +561,11 @@ class App {
         hour: this.time.hour, weekday: this._weekday(), dateText: this.timeInfo().dateText, timeScale: this.time.scale,
         trafficOn: this.traffic.enabled, trafficCount: this.traffic.vehicles.length, fps: this.fps, world: W, traffic: this.traffic,
         surfaceText: car.surface === 'grass' ? 'Gelände' : car.surface === 'gravel' ? 'Schotter' : '',
+        navi: this.navi.hudInfo(this.time.hour, this.time.scale), naviMap: this.navi.mapData(),
       });
     }
     if (this.started) W.veg.update(dt, this.camera.position, W.origin);
+    this.navi.renderUpdate(dt);
     const tR = performance.now();
     this.renderer.render(this.scene, this.camera);
     P.render = P.render * 0.9 + (performance.now() - tR) * 0.1;

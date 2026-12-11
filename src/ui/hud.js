@@ -1,4 +1,5 @@
-// Head-up-Display: Drehzahlmesser, Tacho, Gang, Ladedruck, Assistenzsysteme, Minikarte, Ort/Straße, Uhr
+// Head-up-Display: Drehzahlmesser, Tacho, Gang, Ladedruck, Assistenzsysteme, Minikarte, Ort/Straße, Uhr, Navi
+import { drawManeuver, fmtDist, fmtDur } from '../navi/icons.js';
 const WEEKDAYS = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
 const LAMP_TIPS = { tc: 'Traktionskontrolle – Taste J', esc: 'ESP (Schleuderschutz) – Taste X', abs: 'ABS – Taste I', lights: 'Licht: Automatik/an/aus – Taste L', mode: 'Getriebe Automatik/manuell – Taste G', limit: 'Geschwindigkeitsbegrenzer – Taste V' };
 
@@ -41,10 +42,23 @@ export class HUD {
     this.loadText = el('div', 'txt', this.load);
     this.loadBar = el('div', 'bar', this.load);
     this.loadFill = el('div', 'fill', this.loadBar);
+    // Navi-Anzeige
+    this.navi = el('div', 'hud-navi', root);
+    this.navi.style.display = 'none';
+    const nm = el('div', 'nv-main', this.navi);
+    this.nvIcon = el('canvas', 'nv-icon', nm); this.nvIcon.width = this.nvIcon.height = 128;
+    const nt = el('div', 'nv-txt', nm);
+    this.nvDist = el('div', 'nv-dist', nt);
+    this.nvInstr = el('div', 'nv-instr', nt);
+    this.nvThen = el('div', 'nv-then', nm);
+    el('span', '', this.nvThen, 'Dann');
+    this.nvThenIcon = el('canvas', '', this.nvThen); this.nvThenIcon.width = this.nvThenIcon.height = 64;
+    this.nvFoot = el('div', 'nv-foot', this.navi);
+    this.nvKey = '';
     // Meldungen
     this.toasts = el('div', 'hud-toasts', root);
     // Kamera-/Hilfe-Hinweis
-    this.hint = el('div', 'hud-hint', root, 'Esc: Menü · M: Karte/Teleport · T: Verkehr an/aus · C: Kamera · R: Zurück auf die Straße');
+    this.hint = el('div', 'hud-hint', root, 'Esc: Menü · Tab: Navi · M: Karte/Teleport · T: Verkehr an/aus · C: Kamera · R: Zurück auf die Straße');
     setTimeout(() => this.hint.classList.add('fade'), 12000);
     this.frame = 0;
     this.lastSpec = null;
@@ -71,6 +85,7 @@ export class HUD {
     if (spec !== this.lastSpec) { this.lastSpec = spec; this.carName.textContent = spec.maker + ' ' + spec.name; }
     this._drawTacho(car, info);
     if (this.frame % 2 === 0) this._drawMini(car, info);
+    if (this.frame % 3 === 0) this._updateNavi(info.navi, info);
     if (this.frame % 10 === 0) {
       const L = this.lampEls;
       L.tc.classList.toggle('on', car.tcActive); L.tc.classList.toggle('off', !info.opts.tc);
@@ -101,6 +116,38 @@ export class HUD {
       this.clockTraffic.classList.toggle('off', !info.trafficOn);
       this.clockFps.textContent = `${info.fps} FPS`;
     }
+  }
+
+  _updateNavi(n, info) {
+    const on = !!n;
+    if (on !== this._naviOn) { this._naviOn = on; this.navi.style.display = on ? '' : 'none'; this.root.classList.toggle('navi-on', on); }
+    if (!on) return;
+    const busy = n.status === 'routing' || n.status === 'waiting' || n.status === 'error' || !n.next;
+    this.navi.classList.toggle('busy', busy);
+    this.navi.classList.toggle('err', n.status === 'error');
+    if (busy) {
+      const key = 'b' + n.status;
+      if (this.nvKey !== key) { this.nvKey = key; drawManeuver(this.nvIcon.getContext('2d'), { type: n.status === 'error' ? 'uturn' : 'straight' }, 128, n.status === 'error' ? '#ff8b82' : '#9fd8ff'); }
+      this.nvDist.textContent = n.status === 'error' ? 'Keine Route' : 'Navi';
+      this.nvInstr.textContent = n.msg || '';
+      this.nvThen.style.display = 'none';
+      this.nvFoot.textContent = 'Ziel: ' + n.dest + (n.status === 'error' ? ' · Tab: Navi-Menü' : '');
+      return;
+    }
+    const m = n.next;
+    const key = [m.type, m.mod, m.side, m.exit, m.d].join('|');
+    if (this.nvKey !== key) { this.nvKey = key; drawManeuver(this.nvIcon.getContext('2d'), m, 128, '#ffffff'); }
+    this.nvDist.textContent = n.status === 'arrived' ? 'Ziel erreicht' : (n.distText || fmtDist(n.dist));
+    this.nvInstr.textContent = n.status === 'arrived' ? n.dest : m.text;
+    if (n.then && n.status !== 'arrived') {
+      this.nvThen.style.display = '';
+      const tk = [n.then.type, n.then.mod, n.then.side, n.then.exit].join('|');
+      if (this._thenKey !== tk) { this._thenKey = tk; drawManeuver(this.nvThenIcon.getContext('2d'), n.then, 64, '#ffffff'); }
+    } else this.nvThen.style.display = 'none';
+    if (n.status === 'arrived') { this.nvFoot.textContent = 'Navigation endet gleich'; return; }
+    const h = Math.floor(n.eta), mi = Math.floor((n.eta - h) * 60);
+    this.nvFoot.textContent = `${fmtDist(n.remain)} · ${fmtDur(n.time)} · Ankunft ${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}` + (n.rerouting ? ' · Neuberechnung …' : '');
+    void info;
   }
 
   _drawTacho(car, info) {
@@ -203,6 +250,26 @@ export class HUD {
         void mx; void mz;
       }
       c.stroke();
+    }
+    // Navi-Route
+    const nr = info.naviMap;
+    if (nr) {
+      const lim = nr.pd + range * 1.6;
+      c.beginPath();
+      let started = false;
+      for (let i = Math.max(0, nr.i0 + 1); i < nr.n && nr.cum[i] <= lim + 200; i++) {
+        const [x, y] = X(nr.wx[i], nr.wz[i]);
+        if (!started) { const [x0, y0] = X(car.x, car.z); c.moveTo(x0, y0); started = true; }
+        c.lineTo(x, y);
+      }
+      c.lineWidth = 15; c.strokeStyle = 'rgba(10,40,70,0.85)'; c.stroke();
+      c.lineWidth = 9; c.strokeStyle = '#3fb5ff'; c.stroke();
+      // Ziel
+      const [fx, fy] = X(nr.wx[nr.n - 1], nr.wz[nr.n - 1]);
+      if (fx > -20 && fy > -20 && fx < S + 20 && fy < S + 20) {
+        c.beginPath(); c.arc(fx, fy, 13, 0, Math.PI * 2); c.fillStyle = '#fff'; c.fill();
+        c.beginPath(); c.arc(fx, fy, 8, 0, Math.PI * 2); c.fillStyle = '#e8344a'; c.fill();
+      }
     }
     // Verkehr
     if (traffic && traffic.enabled) {

@@ -7,6 +7,7 @@ import { unwrapTile, packBlob, hasPack } from '../offline.js';
 let TILE_URL = null, BOUNDS = null;
 // bounds: nur diese Kacheln existieren (Offline-Ausschnitt), alles außerhalb gilt als leer
 export function setTileUrl(u, bounds) { TILE_URL = u; BOUNDS = bounds || null; }
+export const tileSource = () => ({ url: TILE_URL, bounds: BOUNDS });
 
 export const WANTED = new Set(['transportation', 'transportation_name', 'building', 'water', 'waterway', 'landcover', 'landuse', 'park', 'aeroway', 'place']);
 const cache = new Map();

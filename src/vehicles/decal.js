@@ -92,7 +92,10 @@ export class Projector {
   decal(view, shapes, opts = {}) {
     const off = opts.off ?? 0.004, maxLen = opts.maxLen ?? 0.05;
     const mirror = opts.mirror ?? (view === 'side' || view === 'top');
-    const pos = [], nor = [];
+    const pos = [], nor = [], uvs = [];
+    // Texturkoordinaten: Bildkoordinaten in Metern, oder auf ein Rechteck [u0, v0, w, h] normiert
+    const R = opts.uvRect;
+    const uvOf = (q) => R ? [(q[0] - R[0]) / R[2], (q[1] - R[1]) / R[3]] : [q[0], q[1]];
     const cache = new Map();
     const proj = (q) => {
       const key = q[0].toFixed(5) + ',' + q[1].toFixed(5);
@@ -114,7 +117,7 @@ export class Projector {
           const fx = ay * bz - az * by, fy = az * bx - ax * bz, fz = ax * by - ay * bx;
           const nx = h[0].n[0] + h[1].n[0] + h[2].n[0], ny = h[0].n[1] + h[1].n[1] + h[2].n[1], nz = h[0].n[2] + h[1].n[2] + h[2].n[2];
           const order = fx * nx + fy * ny + fz * nz >= 0 ? [0, 1, 2] : [0, 2, 1];
-          for (const k of order) { pos.push(...v[k]); nor.push(...h[k].n); }
+          for (const k of order) { pos.push(...v[k]); nor.push(...h[k].n); uvs.push(...uvOf(tr[k])); }
         }
       }
     }
@@ -122,12 +125,13 @@ export class Projector {
       const n = pos.length;
       for (let i = 0; i < n; i += 9) {
         // gespiegelt: x negieren, Reihenfolge umkehren
-        for (const k of [0, 2, 1]) { pos.push(-pos[i + k * 3], pos[i + k * 3 + 1], pos[i + k * 3 + 2]); nor.push(-nor[i + k * 3], nor[i + k * 3 + 1], nor[i + k * 3 + 2]); }
+        for (const k of [0, 2, 1]) { pos.push(-pos[i + k * 3], pos[i + k * 3 + 1], pos[i + k * 3 + 2]); nor.push(-nor[i + k * 3], nor[i + k * 3 + 1], nor[i + k * 3 + 2]); uvs.push(uvs[(i / 3 + k) * 2], uvs[(i / 3 + k) * 2 + 1]); }
       }
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     return g;
   }
 }

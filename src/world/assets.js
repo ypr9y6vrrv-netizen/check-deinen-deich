@@ -200,12 +200,15 @@ export function mergeGeos(geos) {
   const prepared = geos.map(g => { const ng = g.index ? g : g; return ng; });
   for (const g of prepared) { total += g.attributes.position.count; idxTotal += g.index ? g.index.count : g.attributes.position.count; }
   const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), col = new Float32Array(total * 3);
+  // Texturkoordinaten nur, wenn mindestens ein Teil welche hat (fehlende = 0)
+  const uv = prepared.some(g => g.attributes.uv) ? new Float32Array(total * 2) : null;
   const idx = new Uint32Array(idxTotal);
   let vo = 0, io = 0;
   for (const g of prepared) {
     const n = g.attributes.position.count;
     pos.set(g.attributes.position.array, vo * 3);
     nor.set(g.attributes.normal.array, vo * 3);
+    if (uv && g.attributes.uv && g.attributes.uv.itemSize === 2) uv.set(g.attributes.uv.array, vo * 2);
     if (g.attributes.color) col.set(g.attributes.color.array, vo * 3); else col.fill(1, vo * 3, (vo + n) * 3);
     if (g.index) { for (let i = 0; i < g.index.count; i++) idx[io++] = g.index.array[i] + vo; }
     else { for (let i = 0; i < n; i++) idx[io++] = vo + i; }
@@ -215,6 +218,7 @@ export function mergeGeos(geos) {
   out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  if (uv) out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   out.setIndex(new THREE.BufferAttribute(idx, 1));
   out.computeBoundingSphere();
   return out;

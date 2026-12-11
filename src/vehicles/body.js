@@ -4,20 +4,59 @@
 // und Kanten (Radlaufenden) werden über doppelte Ringe scharf gehalten.
 import * as THREE from 'three';
 
-// Glatte Interpolation durch Stützpunkte [[t, v], ...]
+// Glatte Interpolation durch Stützpunkte [[t, v], ...]: monotone kubische Hermite-Kurve (Fritsch-Carlson).
+// Stetige Steigung über die Stützpunkte hinweg (keine Plateaus an jedem Punkt, die als Wellen in den
+// Spiegelungen sichtbar würden), ohne Überschwingen zwischen den Punkten.
 export function prof(points) {
+  const n = points.length;
+  if (n === 1) return () => points[0][1];
+  const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
+  const d = [], m = new Array(n).fill(0);
+  for (let i = 0; i < n - 1; i++) { const h = xs[i + 1] - xs[i]; d.push(h > 1e-9 ? (ys[i + 1] - ys[i]) / h : 0); }
+  m[0] = d[0]; m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
+    const a = m[i] / d[i], b = m[i + 1] / d[i], s = a * a + b * b;
+    if (s > 9) { const k = 3 / Math.sqrt(s); m[i] = k * a * d[i]; m[i + 1] = k * b * d[i]; }
+  }
   return (t) => {
-    if (t <= points[0][0]) return points[0][1];
-    for (let i = 1; i < points.length; i++) {
-      if (t <= points[i][0]) {
-        const a = points[i - 1], b = points[i];
-        const x = (t - a[0]) / Math.max(1e-9, b[0] - a[0]);
-        const s = x * x * (3 - 2 * x);
-        return a[1] + (b[1] - a[1]) * s;
-      }
-    }
-    return points[points.length - 1][1];
+    if (t <= xs[0]) return ys[0];
+    if (t >= xs[n - 1]) return ys[n - 1];
+    let i = 1;
+    while (i < n - 1 && t > xs[i]) i++;
+    const h = xs[i] - xs[i - 1];
+    if (h < 1e-9) return ys[i];
+    const u = (t - xs[i - 1]) / h, u2 = u * u, u3 = u2 * u;
+    return (2 * u3 - 3 * u2 + 1) * ys[i - 1] + (u3 - 2 * u2 + u) * h * m[i - 1] + (3 * u2 - 2 * u3) * ys[i] + (u3 - u2) * h * m[i];
   };
+}
+
+// Normalen von Punkten an derselben Stelle mitteln, wenn sie weniger als maxDeg auseinanderliegen:
+// doppelte Ringe (scharfe Farbgrenzen) bekommen so keine sichtbare Schattierungskante, echte Kanten bleiben.
+export function weldNormals(g, maxDeg = 40) {
+  const pos = g.attributes.position.array, nor = g.attributes.normal.array, n = pos.length / 3;
+  const cos = Math.cos(maxDeg * Math.PI / 180), q = 1e5;
+  const buckets = new Map();
+  for (let i = 0; i < n; i++) {
+    const key = Math.round(pos[i * 3] * q) + ',' + Math.round(pos[i * 3 + 1] * q) + ',' + Math.round(pos[i * 3 + 2] * q);
+    const b = buckets.get(key);
+    if (b) b.push(i); else buckets.set(key, [i]);
+  }
+  const src = nor.slice();
+  for (const b of buckets.values()) {
+    if (b.length < 2) continue;
+    for (const i of b) {
+      let x = 0, y = 0, z = 0;
+      for (const j of b) {
+        const dt = src[i * 3] * src[j * 3] + src[i * 3 + 1] * src[j * 3 + 1] + src[i * 3 + 2] * src[j * 3 + 2];
+        if (dt >= cos) { x += src[j * 3]; y += src[j * 3 + 1]; z += src[j * 3 + 2]; }
+      }
+      const l = Math.hypot(x, y, z) || 1;
+      nor[i * 3] = x / l; nor[i * 3 + 1] = y / l; nor[i * 3 + 2] = z / l;
+    }
+  }
+  g.attributes.normal.needsUpdate = true;
 }
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -282,6 +321,7 @@ export function buildBody(P) {
   g.setIndex(body.concat(glass));
   if (P.splitGlass) { g.addGroup(0, body.length, 0); g.addGroup(body.length, glass.length, 1); }
   g.computeVertexNormals();
+  if (res.weld !== false) weldNormals(g, res.weldDeg ?? 40);
   g.computeBoundingSphere();
 
   // Hilfen zum Platzieren von Anbauteilen auf der Oberfläche
@@ -338,26 +378,59 @@ export function mergeTinted(geos) {
   return out;
 }
 
-// Reifen als Drehkörper (Achse X, Mitte 0): Flanken, runde Schultern, Lauffläche
-export function tireGeo(r, w, segs = 32, rimR = 0.7) {
-  const ri = r * rimR, hw = w / 2, sh = Math.min(0.045, w * 0.16, (r - ri) * 0.4);
-  const pts = [];
-  pts.push([ri * 1.02, -hw * 0.82]);
-  pts.push([ri + (r - ri) * 0.4, -hw * 0.99]);
-  pts.push([r - sh, -hw]);
-  for (let i = 1; i < 4; i++) { const a = i / 4 * Math.PI / 2; pts.push([r - sh + sh * Math.sin(a), -hw + sh - sh * Math.cos(a)]); }
-  pts.push([r, -hw + sh]);
-  pts.push([r, hw - sh]);
-  for (let i = 1; i < 4; i++) { const a = i / 4 * Math.PI / 2; pts.push([r - sh + sh * Math.cos(a), hw - sh + sh * Math.sin(a)]); }
-  pts.push([r - sh, hw]);
-  pts.push([ri + (r - ri) * 0.4, hw * 0.99]);
-  pts.push([ri * 1.02, hw * 0.82]);
+// Reifen als Drehkörper (Achse X, Mitte 0): Wulst mit Felgenschutzkante, gewölbte Flanke, runde Schultern,
+// Lauffläche mit Längsrillen (opts.grooves)
+export function tireGeo(r, w, segs = 32, rimR = 0.7, opts = {}) {
+  const ri = r * rimR, hw = w / 2, sh = Math.min(0.045, w * 0.16, (r - ri) * 0.4), H = r - ri;
+  const side = [[ri * 1.0, 0.84], [ri + H * 0.1, 0.95], [ri + H * 0.2, 0.955], [ri + H * 0.5, 1.0], [ri + H * 0.78, 0.985]];
+  const half = [];
+  for (const [rad, f] of side) half.push([rad, -hw * f]);
+  half.push([r - sh, -hw * 0.97]);
+  for (let i = 1; i < 4; i++) { const a = i / 4 * Math.PI / 2; half.push([r - sh + sh * Math.sin(a), -hw * 0.97 + sh - sh * Math.cos(a)]); }
+  // Lauffläche (leicht gewölbt) mit Rillen
+  const n = opts.grooves || 0, gd = Math.min(0.009, H * 0.08), gw = Math.min(0.007, w * 0.025);
+  const tread = [[r * 0.997, -hw * 0.97 + sh]];
+  for (let k = 0; k < n; k++) {
+    const gx = -hw * 0.62 + (hw * 1.24) * (n === 1 ? 0.5 : k / (n - 1));
+    tread.push([r, gx - gw], [r - gd, gx - gw * 0.6], [r - gd, gx + gw * 0.6], [r, gx + gw]);
+  }
+  tread.push([r * 0.997, hw * 0.97 - sh]);
+  const pts = [...half, ...tread, ...half.slice().reverse().map(([a, b]) => [a, -b])];
   const g = new THREE.LatheGeometry(pts.map(([a, b]) => new THREE.Vector2(a, b)), segs);
   g.rotateZ(-Math.PI / 2);
   return g;
 }
 
-// Felge: Felgenbett, Horn, Speichen (konkav), Nabe; Bremsscheibe dahinter. Außenseite = +x
+// Speiche mit gefastem Querschnitt (Vorderfläche scharfkantig, Seiten weich), radial von rad0 bis rad1
+function spokeGeo(rad0, rad1, w0, w1, depth, xAt, steps = 6) {
+  const pos = [], idx = [];
+  // Querschnitt (x = Achse, t = quer): Seite links, Vorderfläche, Seite rechts, Rückseite – je Streifen eigene Punkte
+  const strips = [
+    [[-1, -0.85], [-0.35, -1], [0, -0.72]],
+    [[0, -0.72], [0, 0.72]],
+    [[0, 0.72], [-0.35, 1], [-1, 0.85]],
+    [[-1, 0.85], [-1, -0.85]],
+  ];
+  for (const st of strips) {
+    const base = pos.length / 3, m = st.length;
+    for (let s = 0; s <= steps; s++) {
+      const u = s / steps, rad = rad0 + (rad1 - rad0) * u, wid = (w0 + (w1 - w0) * u) / 2, xc = xAt(rad);
+      for (const [fx, ft] of st) pos.push(xc + fx * depth, rad, ft * wid);
+    }
+    for (let s = 0; s < steps; s++) for (let k = 0; k + 1 < m; k++) {
+      const a = base + s * m + k, b = a + 1, c = a + m, d = c + 1;
+      idx.push(a, c, b, b, c, d);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+// Felge: Felgenbett, Horn, Speichen (konkav, gefast), Nabe mit Radmuttern; Bremsscheibe dahinter (opts.disc).
+// Außenseite = +x
 export function rimGeo(r, w, spokes, opts = {}) {
   const ri = r * (opts.rimR || 0.7), hw = w / 2, segs = opts.segs || 28;
   const rimC = new THREE.Color(opts.color || '#c0c3c8'), darkC = new THREE.Color(opts.inner || '#2a2b2e'), discC = new THREE.Color('#6b6d70');
@@ -375,16 +448,21 @@ export function rimGeo(r, w, spokes, opts = {}) {
   // Speichen
   const conc = opts.concave ?? 0.05;
   const xAt = (rad) => hw * 0.86 - conc * (1 - rad / ri) - 0.01;
+  const fine = opts.fine !== false && opts.detail;
   const spoke = (ang, w0, w1, depth) => {
-    const g = new THREE.BoxGeometry(depth, 1, 1);
-    const p = g.attributes.position;
-    for (let i = 0; i < p.count; i++) {
-      const u = p.getY(i) + 0.5; // 0 Nabe, 1 Horn
-      const rad = r * 0.17 + (ri * 0.9 - r * 0.17) * u;
-      const wid = w0 + (w1 - w0) * u;
-      p.setXYZ(i, xAt(rad) + p.getX(i), rad, p.getZ(i) * wid);
+    let g;
+    if (fine) g = spokeGeo(r * 0.17, ri * 0.92, w0, w1, depth, xAt);
+    else {
+      g = new THREE.BoxGeometry(depth, 1, 1);
+      const p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const u = p.getY(i) + 0.5; // 0 Nabe, 1 Horn
+        const rad = r * 0.17 + (ri * 0.9 - r * 0.17) * u;
+        const wid = w0 + (w1 - w0) * u;
+        p.setXYZ(i, xAt(rad) + p.getX(i), rad, p.getZ(i) * wid);
+      }
+      g.computeVertexNormals();
     }
-    g.computeVertexNormals();
     g.rotateX(ang);
     return col(g, rimC);
   };
@@ -397,12 +475,81 @@ export function rimGeo(r, w, spokes, opts = {}) {
     else parts.push(spoke(a, r * 0.09, r * 0.085, 0.035));
   }
   // Nabe
-  const hub = new THREE.CylinderGeometry(r * 0.2, r * 0.22, 0.05, 16); hub.rotateZ(Math.PI / 2); hub.translate(xAt(r * 0.2) + 0.005, 0, 0);
+  const hub = new THREE.CylinderGeometry(r * 0.2, r * 0.22, 0.05, fine ? 32 : 16); hub.rotateZ(Math.PI / 2); hub.translate(xAt(r * 0.2) + 0.005, 0, 0);
   parts.push(col(hub, rimC));
-  const cap = new THREE.CylinderGeometry(r * 0.07, r * 0.07, 0.02, 12); cap.rotateZ(Math.PI / 2); cap.translate(xAt(r * 0.2) + 0.035, 0, 0);
+  const cap = new THREE.CylinderGeometry(r * 0.07, r * 0.07, 0.02, fine ? 24 : 12); cap.rotateZ(Math.PI / 2); cap.translate(xAt(r * 0.2) + 0.035, 0, 0);
   parts.push(col(cap, new THREE.Color(opts.capColor || '#1a1a1c')));
-  // Bremsscheibe
-  const disc = new THREE.CylinderGeometry(ri * 0.86, ri * 0.86, 0.028, segs); disc.rotateZ(Math.PI / 2); disc.translate(hw * 0.1, 0, 0);
-  parts.push(col(disc, discC));
+  if (fine) {
+    const nutC = new THREE.Color(opts.nut || '#b9bcc1'), xN = xAt(r * 0.2) + 0.036;
+    if (opts.lock) {
+      // Zentralverschluss: große Sechskantmutter um die Kappe
+      const nut = new THREE.CylinderGeometry(r * 0.105, r * 0.105, 0.022, 6); nut.rotateZ(Math.PI / 2); nut.translate(xN - 0.004, 0, 0);
+      parts.push(col(nut, nutC));
+    } else {
+      for (let i = 0; i < 5; i++) {
+        const a = i / 5 * Math.PI * 2 + Math.PI / 5, nut = new THREE.CylinderGeometry(r * 0.024, r * 0.024, 0.02, 6);
+        nut.rotateZ(Math.PI / 2); nut.translate(xN - 0.006, Math.cos(a) * r * 0.125, Math.sin(a) * r * 0.125);
+        parts.push(col(nut, nutC));
+      }
+    }
+  }
+  // Bremsscheibe (einfach; Hypercars bauen ihre eigene, siehe discGeo)
+  if (opts.disc !== false) {
+    const disc = new THREE.CylinderGeometry(ri * 0.86, ri * 0.86, 0.028, segs); disc.rotateZ(Math.PI / 2); disc.translate(hw * 0.1, 0, 0);
+    parts.push(col(disc, discC));
+  }
   return parts;
+}
+
+// Kreis als Polygon (gegen den Uhrzeigersinn)
+function circlePts(cx, cy, rad, n, rot = 0) {
+  const p = [];
+  for (let i = 0; i < n; i++) { const a = rot + i / n * Math.PI * 2; p.push(new THREE.Vector2(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad)); }
+  return p;
+}
+
+// Gelochte, innenbelüftete Bremsscheibe (Keramik-Optik) mit Bremstopf; Achse X, Scheibenmitte bei x
+export function discGeo(rOut, rIn, thick, x, opts = {}) {
+  const parts = [];
+  const col = (g, hex) => { const c = new THREE.Color(hex), n = g.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; } g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; };
+  const outer = circlePts(0, 0, rOut, 72), inner = circlePts(0, 0, rIn, 48).reverse();
+  const holes = [new THREE.Path(inner)];
+  const rows = [0.3, 0.52, 0.74];
+  rows.forEach((f, k) => {
+    const rad = rIn + (rOut - rIn) * f, cnt = Math.max(12, Math.round(Math.PI * 2 * rad / (opts.pitch || 0.034)));
+    for (let i = 0; i < cnt; i++) {
+      const a = (i + k / 3) / cnt * Math.PI * 2;
+      holes.push(new THREE.Path(circlePts(Math.cos(a) * rad, Math.sin(a) * rad, opts.hole || 0.0042, 6).reverse()));
+    }
+  });
+  const shape = new THREE.Shape(outer); shape.holes = holes;
+  const face = new THREE.ShapeGeometry(shape, 1);
+  const front = face.clone(); front.rotateY(Math.PI / 2); front.translate(x + thick / 2, 0, 0);
+  const back = face.clone(); back.rotateY(-Math.PI / 2); back.translate(x - thick / 2, 0, 0);
+  parts.push(col(front, opts.color || '#34363a'), col(back, opts.color || '#34363a'));
+  // Außenrand mit Kühlkanälen (dunkle Streifen)
+  const band = new THREE.CylinderGeometry(rOut, rOut, thick, 72, 1, true); band.rotateZ(Math.PI / 2); band.translate(x, 0, 0);
+  parts.push(col(band, '#202124'));
+  // Bremstopf: Ring nach außen versetzt, dazu der Mantel
+  const hatX = x + thick / 2 + (opts.hat ?? 0.03);
+  const hatFace = new THREE.RingGeometry(opts.hub || rIn * 0.45, rIn * 1.02, 40, 1); hatFace.rotateY(Math.PI / 2); hatFace.translate(hatX, 0, 0);
+  const hatWall = new THREE.CylinderGeometry(rIn * 1.02, rIn * 1.02, hatX - x, 40, 1, true); hatWall.rotateZ(Math.PI / 2); hatWall.translate((hatX + x) / 2, 0, 0);
+  parts.push(col(hatFace, opts.hatColor || '#55585d'), col(hatWall, opts.hatColor || '#55585d'));
+  return parts;
+}
+
+// Bremssattel als gerundeter Bogenblock über dem Scheibenrand; Mitte des Bogens bei Winkel ang (0 = oben, + = hinten)
+export function caliperGeo(rDisc, x0, x1, ang = 0.5, span = 0.62, opts = {}) {
+  const R0 = rDisc - (opts.pad ?? 0.05), R1 = rDisc + (opts.over ?? 0.022);
+  const a0 = -span / 2, a1 = span / 2, n = 14, pts = [];
+  // Form in (u, v) = (-z, y) um den Bogenmittelpunkt oben (Winkel 0 = +y)
+  for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n; pts.push(new THREE.Vector2(-Math.sin(a) * R1, Math.cos(a) * R1)); }
+  for (let i = n; i >= 0; i--) { const a = a0 + (a1 - a0) * i / n; pts.push(new THREE.Vector2(-Math.sin(a) * R0, Math.cos(a) * R0)); }
+  const bv = Math.min(0.009, (x1 - x0) * 0.2);
+  const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts), { depth: Math.max(0.005, x1 - x0 - 2 * bv), bevelEnabled: true, bevelThickness: bv, bevelSize: bv, bevelSegments: 2, curveSegments: 1 });
+  // Extrusion (+z) -> +x, Form-u (-z) -> z: Drehung um y um +90°
+  g.rotateY(Math.PI / 2);
+  g.translate(x0 + bv, 0, 0);
+  g.rotateX(ang);
+  return g;
 }

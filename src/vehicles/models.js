@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { mergeGeos } from '../world/assets.js';
 import { buildBody, prof, roundBox, mergeTinted, tireGeo, rimGeo } from './body.js';
 import { buildHypercar } from './hypercar.js';
+import { contactShadowMesh } from './textures.js';
 
 function box(w, h, d, x, y, z, color, rx = 0) {
   const g = new THREE.BoxGeometry(w, h, d);
@@ -154,6 +155,8 @@ function buildTruck(spec) {
     pivot.add(spin); parent.add(pivot); list.push({ pivot, spin, front, side: s });
   };
   for (const [z, front] of axles) for (const s of [1, -1]) mkWheel(group, s * (hw - 0.22), z, s, front, wheels);
+  const cs = contactShadowMesh(W, zFront, b + 1.3, axles.flatMap(([z]) => [[hw - 0.22, z, 0.3], [-(hw - 0.22), z, 0.3]]));
+  if (cs) group.add(cs);
   // Anhänger (eigene Gruppen, Position wird aus der Physik gesetzt)
   const trailers = [];
   for (const t of spec.truck.trailers) {
@@ -187,6 +190,8 @@ function buildTruck(spec) {
     const tw = [];
     const axZ = t.dolly ? [z0 - t.dolly + 0.2, z0 - t.dolly + 1.5, -0.65, 0.65] : [-1.3, 0, 1.3];
     for (const z of axZ) for (const s of [1, -1]) mkWheel(tg, s * (hw - 0.22), z, s, false, tw);
+    const tcs = contactShadowMesh(W, z0 - (t.dolly ? t.dolly : 0), z1, axZ.flatMap(z => [[hw - 0.22, z, 0.3], [-(hw - 0.22), z, 0.3]]));
+    if (tcs) tg.add(tcs);
     const rl = new THREE.Mesh(mergeGeos([box(0.3, 0.12, 0.05, hw * 0.8, 1.2, z1 + 0.04, '#f00'), box(0.3, 0.12, 0.05, -hw * 0.8, 1.2, z1 + 0.04, '#f00')]), tail);
     tg.add(rl);
     trailers.push({ group: tg, wheels: tw });

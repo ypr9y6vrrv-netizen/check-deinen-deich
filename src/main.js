@@ -546,6 +546,7 @@ class App {
     // Licht
     const lightsOn = this.lightsMode === 'on' || (this.lightsMode === 'auto' && (envInfo.night > 0.25 || this.tunnelF > 0.3));
     this.lightsOn = lightsOn;
+    this._darkF = Math.max(envInfo.night, this.tunnelF);
     this.tunnelLight.position.set(focus.x, focus.y + 4, focus.z);
     this.tunnelLight.intensity = this.tunnelF * 22;
     { const vis = this.started && this.settings.hud && !this.menu.isOpen; this.quick.btn.style.display = vis ? '' : 'none'; if (!vis && this.quick.open) this.quick.toggle(false); }
@@ -585,6 +586,15 @@ class App {
     const braking = (car.brake > 0.05 && Math.abs(car.u) > 0.3) || this.input.state.handbrake;
     if (M.tailMat) M.tailMat.emissiveIntensity = braking ? 7 : this.lightsOn ? 1.8 : 0.4;
     if (M.headMat) M.headMat.emissiveIntensity = this.lightsOn ? 5 : 0.8;
+    if (M.syncGlow) M.syncGlow(this._darkF ?? 0);
+    // Bewegungsunschärfe der Felgen nach Raddrehzahl (ab ~25 km/h, voll ab ~70 km/h)
+    if (M.setWheelBlur) {
+      const d = car.wheelRot - (this._lastWheelRot ?? car.wheelRot);
+      this._lastWheelRot = car.wheelRot;
+      const w = dt > 0 && Math.abs(d) < 60 ? Math.abs(d) / dt : 0;
+      this._wheelOmega = (this._wheelOmega || 0) + (w - (this._wheelOmega || 0)) * Math.min(1, dt * 8);
+      M.setWheelBlur(Math.max(0, Math.min(1, (this._wheelOmega - 18) / 34)));
+    }
     if (M.lights && M.lights.spot) M.lights.spot.intensity = this.lightsOn ? 320 : 0;
     // Anhänger
     for (let i = 0; i < M.trailers.length; i++) {

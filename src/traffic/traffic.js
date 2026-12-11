@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { laneOffset } from '../shared/roadclasses.js';
 import { buildTrafficTypes, trafficMaterial } from '../vehicles/models.js';
+import { contactShadowParts } from '../vehicles/textures.js';
 import { makeGlowTexture } from '../world/assets.js';
 
 // Tagesgang (Anteil des Spitzenverkehrs) je Stunde
@@ -63,7 +64,16 @@ export class Traffic {
       const l = new THREE.InstancedMesh(t.lights, lightMat, this.cap);
       l.instanceMatrix.setUsage(THREE.DynamicDrawUsage); l.count = 0; l.frustumCulled = false;
       this.group.add(l);
-      return { body: m, far: mf, lights: l, free: Array.from({ length: this.cap }, (_, i) => this.cap - 1 - i), used: 0, usedFar: 0 };
+      // Kontaktschatten unter jedem Fahrzeug (Radflecken nur bei Pkw, Achsen aus Länge geschätzt)
+      const wz = t.L / 2 - 0.97, wx = t.W / 2 - 0.2;
+      const csp = contactShadowParts(t.W, -t.L / 2, t.L / 2, t.truck ? [] : [[wx, -wz, 0.22], [-wx, -wz, 0.22], [wx, wz, 0.22], [-wx, wz, 0.22]]);
+      let cs = null;
+      if (csp) {
+        cs = new THREE.InstancedMesh(csp.geo, csp.mat, this.cap);
+        cs.instanceMatrix.setUsage(THREE.DynamicDrawUsage); cs.count = 0; cs.frustumCulled = false; cs.renderOrder = 1;
+        this.group.add(cs);
+      }
+      return { body: m, far: mf, lights: l, shadow: cs, free: Array.from({ length: this.cap }, (_, i) => this.cap - 1 - i), used: 0, usedFar: 0 };
     });
     // Leuchtpunkte (Scheinwerfer/Rückleuchten) für die Nacht
     const glow = makeGlowTexture();
@@ -218,7 +228,7 @@ export class Traffic {
     const W = this.world;
     if (!this.enabled) {
       if (this.vehicles.length) this.clear();
-      for (const M of this.meshes) { M.body.count = 0; M.far.count = 0; M.lights.count = 0; }
+      for (const M of this.meshes) { M.body.count = 0; M.far.count = 0; M.lights.count = 0; if (M.shadow) M.shadow.count = 0; }
       this.headPts.geometry.setDrawRange(0, 0); this.tailPts.geometry.setDrawRange(0, 0);
       return;
     }
@@ -421,6 +431,7 @@ export class Traffic {
       if ((v.x - px) * (v.x - px) + (v.z - pz) * (v.z - pz) > lod2) { M.far.setMatrixAt(M.usedFar, m4); M.far.setColorAt(M.usedFar, v.color); M.usedFar++; }
       else { M.body.setMatrixAt(M.used - M.usedFar, m4); M.body.setColorAt(M.used - M.usedFar, v.color); }
       M.lights.setMatrixAt(M.used, m4);
+      if (M.shadow) M.shadow.setMatrixAt(M.used, m4);
       M.used++;
       if (night && nh < this.cap) {
         const t = v.type, hw = t.W * 0.32;
@@ -436,6 +447,7 @@ export class Traffic {
     for (const M of this.meshes) {
       M.body.count = M.used - M.usedFar; M.far.count = M.usedFar; M.lights.count = M.used;
       M.body.instanceMatrix.needsUpdate = true; M.far.instanceMatrix.needsUpdate = true; M.lights.instanceMatrix.needsUpdate = true;
+      if (M.shadow) { M.shadow.count = M.used; M.shadow.instanceMatrix.needsUpdate = true; }
       if (M.body.instanceColor) M.body.instanceColor.needsUpdate = true;
       if (M.far.instanceColor) M.far.instanceColor.needsUpdate = true;
     }

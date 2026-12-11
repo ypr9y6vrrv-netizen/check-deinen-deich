@@ -5,6 +5,37 @@ import { sunPosition, moonPosition } from '../shared/geo.js';
 
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
+// Boden der Umgebungs-Map: Scheibe aus Ringen unter der Kamera; Deckkraft nach Winkel unter dem Horizont
+const GROUND_ALBEDO = new THREE.Color(0.135, 0.13, 0.12);
+const GROUND_RINGS = [[90, 1], [25, 1], [10, 1], [5, 0.97], [2.5, 0.85], [1.2, 0.6], [0.5, 0.3], [0.12, 0]];
+function makeGroundDisc() {
+  const h = 10, seg = 48, pos = [], col = [], idx = [];
+  for (const [deg, a] of GROUND_RINGS) {
+    const r = deg >= 90 ? 0 : h / Math.tan(deg * Math.PI / 180);
+    for (let i = 0; i < seg; i++) {
+      const t = i / seg * Math.PI * 2;
+      pos.push(Math.cos(t) * r, -h, Math.sin(t) * r);
+      col.push(0, 0, 0, a);
+    }
+  }
+  for (let k = 0; k + 1 < GROUND_RINGS.length; k++) for (let i = 0; i < seg; i++) {
+    const a = k * seg + i, b = k * seg + (i + 1) % seg, c = a + seg, e = b + seg;
+    idx.push(a, b, c, b, e, c);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+  g.setIndex(idx);
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide }));
+  m.frustumCulled = false;
+  return m;
+}
+function setGroundColor(mesh, c) {
+  const a = mesh.geometry.attributes.color;
+  for (let i = 0; i < a.count; i++) a.setXYZ(i, c.r, c.g, c.b);
+  a.needsUpdate = true;
+}
+
 export class Environment {
   constructor(renderer, scene) {
     this.renderer = renderer;
@@ -53,6 +84,10 @@ export class Environment {
     this.envSky = new Sky(); this.envSky.scale.setScalar(1000);
     this.envSky.material.uniforms.showSunDisc.value = 0;
     this.envScene.add(this.envSky);
+    // Boden in den Reflexionen: ohne ihn spiegelt die untere Hälfte den Himmel (Autos wirken blass und
+    // schwebend, Radhäuser und Unterseiten zu hell). Zum Horizont hin wird er durchsichtig (Dunst).
+    this.envGround = makeGroundDisc();
+    this.envScene.add(this.envGround);
     this.envRT = null;
     this.lastEnvSun = new THREE.Vector3(0, -2, 0);
     this.nightF = 0;
@@ -128,10 +163,19 @@ export class Environment {
       const eu = this.envSky.material.uniforms;
       for (const k of ['turbidity', 'rayleigh', 'mieCoefficient', 'mieDirectionalG', 'cloudCoverage', 'cloudDensity', 'cloudElevation', 'time']) if (eu[k] && u[k]) eu[k].value = u[k].value;
       eu.sunPosition.value.copy(d);
+      // Bodenhelligkeit wie bei einer Fläche mit ~13 % Albedo unter Sonne, Himmels- und Mondlicht;
+      // geteilt durch die Umgebungsstärke, damit sie nach der Skalierung stimmt
+      // (ohne Tunnel-Abdunklung, die Map bleibt bis zur nächsten Neuberechnung bestehen)
+      const envI = 0.15 + 0.45 * day;
+      const sunOpen = 3.2 * day * (1 - cloud * 0.55), hemiOpen = 1.05 + 0.15 * day + cloud * 0.25 * day;
+      const irr = new THREE.Color().copy(sunCol).multiplyScalar(sunOpen * Math.max(0, d.y))
+        .add(new THREE.Color().copy(this.hemi.color).multiplyScalar(hemiOpen))
+        .add(new THREE.Color(0x9db4ff).multiplyScalar(this.moon.intensity * Math.max(0, md.y)));
+      setGroundColor(this.envGround, irr.multiply(GROUND_ALBEDO).multiplyScalar(1 / (Math.PI * envI)));
       const old = this.envRT;
       this.envRT = this.pmrem.fromScene(this.envScene, 0, 0.1, 5000);
       this.scene.environment = this.envRT.texture;
-      this.scene.environmentIntensity = 0.15 + 0.45 * day;
+      this.scene.environmentIntensity = envI;
       if (old) old.dispose();
     }
     return { altDeg, night: this.nightF, day };

@@ -16,10 +16,10 @@ function slots(x0, x1, z0, z1, n, gapF = 0.45, along = 'z') {
   return out;
 }
 
-// Kennzeichen hinten (weiß mit dunklem Schriftband)
+// Kennzeichen hinten (EU-Schild als Textur) mit dunklem Halter
 function plate(K, y, z = 'rear', w = 0.52, h = 0.11) {
-  K.decal(z, [K.rrect(0, y, w, h, 0.01)], 'white', { off: 0.01, mirror: false });
-  K.decal(z, [K.rrect(0, y, w * 0.8, h * 0.42, 0.004)], 'matte', { off: 0.013, mirror: false });
+  K.decal(z, [K.rrect(0, y, w + 0.024, h + 0.024, 0.012)], 'black', { off: 0.007, mirror: false });
+  K.decal(z, [K.rrect(0, y, w, h, 0.008)], 'plate', { off: 0.011, mirror: false, uvRect: [-w / 2, y - h / 2, w, h] });
 }
 
 // Diffusor: der Unterboden steigt zum Heck hin an (Karosserie-yb), darunter senkrechte Finnen,
@@ -40,10 +40,20 @@ function diffuser(K, xs, len = 0.75, mat = 'carbon', rise = 0.35, t = 0.014) {
   K.fin(ramp, x1 - x0 + 0.12, (x0 + x1) / 2, 'matte', 0);
 }
 
-// Frontsplitter (Draufsicht-Platte)
-function splitter(K, w, out = 0.04, depth = 0.3, y = null, mat = 'carbon') {
+// Frontsplitter (Draufsicht-Platte): Vorderkante folgt dem Stoßfänger in geringem Abstand
+function splitter(K, w, out = 0.04, depth = 0.3, y = null, mat = 'lowCarbon') {
   const yy = y ?? K.yb(K.zF + 0.05) - 0.035;
-  K.plate([[-w, K.zF + depth], [w, K.zF + depth], [w * 0.96, K.zF - out], [-w * 0.96, K.zF - out]], 0.018, yy, mat);
+  const yHit = K.yb(K.zF + 0.05) + 0.02, n = 16, front = [];
+  let last = K.zF;
+  for (let i = 0; i <= n; i++) {
+    const x = -w + 2 * w * i / n, h = K.hit('front', x * 0.985, yHit);
+    if (h) last = h.p[2];
+    const edge = Math.abs(x) / w;
+    front.push([x * (1 - 0.04 * edge ** 4), last - out * 0.75 * (1 - 0.6 * edge ** 3)]);
+  }
+  const zBack = K.zF + depth;
+  const pts = [[-w * 0.96, zBack], [w * 0.96, zBack], ...front.reverse()];
+  K.plate(pts, 0.016, yy, mat);
 }
 
 // Seitliche Türfuge
@@ -453,7 +463,7 @@ DESIGNS.valkyrie = {
     crown: 0.07, rc: 0.12, rcy: 0.9,
   },
   colors: { rearWin: 'paint' },
-  wheel: { spokes: 10, style: 'many', rim: '#2f3134', caliper: '#c0c3c8' },
+  wheel: { spokes: 10, style: 'many', rim: '#2f3134', caliper: '#c0c3c8', lock: true },
   details(K) {
     const { zF, zR, hw } = K;
     // Front: Kanaleinlässe zwischen Kiel und Kotflügeln, winzige Scheinwerfer, Splitter
@@ -638,7 +648,7 @@ DESIGNS['918'] = {
     crown: 0.05, rc: 0.1,
   },
   colors: { roof: 'black', rail: 'black', rearWin: 'paint' },
-  wheel: { spokes: 5, style: 'twin', rim: '#c3c6ca', caliper: '#a6ff00' },
+  wheel: { spokes: 5, style: 'twin', rim: '#c3c6ca', caliper: '#a6ff00', lock: true },
   details(K) {
     const { zF, zR, hw } = K;
     vent(K, 'front', K.smooth([[-0.32, 0.16], [0.32, 0.16], [0.38, 0.24], [0.32, 0.34], [-0.32, 0.34], [-0.38, 0.24]], 2));
@@ -692,7 +702,7 @@ DESIGNS['huayra-bc'] = {
     crown: 0.06, rc: 0.12, rcy: 0.9,
   },
   colors: { rearWin: 'glass' },
-  wheel: { spokes: 14, style: 'many', rim: '#b5b8bd', caliper: '#1a3f73' },
+  wheel: { spokes: 14, style: 'many', rim: '#b5b8bd', caliper: '#1a3f73', lock: true },
   details(K) {
     const { zF, zR, hw } = K;
     vent(K, 'front', K.smooth([[-0.3, 0.16], [0.3, 0.16], [0.36, 0.24], [0.3, 0.33], [-0.3, 0.33], [-0.36, 0.24]], 2));

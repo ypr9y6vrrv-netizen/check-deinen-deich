@@ -38,7 +38,7 @@ export class SavePane {
     const frow = el('div', 'seg', left);
     const exBtn = el('button', 'segb', frow, '⬇ Exportieren');
     exBtn.title = 'Alle Spielstände und den aktuellen Stand als JSON-Datei herunterladen';
-    exBtn.onclick = () => { try { const n = S.exportFile(); this.app.toast('Datei erstellt: ' + n); } catch (e) { this.app.toast('Export nicht möglich'); } };
+    exBtn.onclick = () => { S.exportFile().then(n => this.app.toast('Datei gespeichert: ' + n), e => this.app.toast(e.message || 'Export nicht möglich')); };
     const imBtn = el('button', 'segb', frow, '⬆ Importieren');
     const file = el('input', '', left); file.type = 'file'; file.accept = '.json,application/json'; file.style.display = 'none';
     imBtn.onclick = () => file.click();

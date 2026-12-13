@@ -43,6 +43,9 @@ export class SaveGame {
     this.timer = 0;
     this.lastAuto = 0;
     this.available = lsSet('weltfahrt.test', '1');
+    // Im claude.ai-Artefakt laufen Downloads nur über die Fähigkeit „downloads“ (vorab holen, damit der Klick sie direkt nutzt)
+    this.dl = null;
+    if (typeof window !== 'undefined' && window.claude && typeof window.claude.use === 'function') window.claude.use('downloads').then(d => { this.dl = d; }, () => {});
     const flush = () => { if (document.visibilityState === 'hidden') this.autosave(); };
     document.addEventListener('visibilitychange', flush);
     addEventListener('pagehide', () => this.autosave());
@@ -167,17 +170,25 @@ export class SaveGame {
   }
 
   // ------------------------------------------------------------ Datei
+  // Liefert den Dateinamen (Promise); im Artefakt über claude.ai (mit Bestätigung durch den Betrachter)
   exportFile() {
     const data = { app: 'weltfahrt', typ: 'spielstaende', v: 1, erstellt: new Date().toISOString(), aktuell: this.snapshot() || this.loadAuto(), plaetze: this.slots() };
-    const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
+    const text = JSON.stringify(data, null, 1);
     const d = new Date(), p2 = (n) => String(n).padStart(2, '0');
     const name = `weltfahrt-spielstand-${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}.json`;
+    if (this.dl) {
+      return this.dl.save({ filename: name, data: text }).then(() => name, (e) => {
+        throw new Error(e && e.code === 'declined' ? 'Export abgebrochen' : e && e.code === 'rate_limited' ? 'Bitte kurz warten und noch einmal versuchen' : 'Export ist hier nicht möglich');
+      });
+    }
+    if (typeof window !== 'undefined' && window.claude && window.claude.use) return Promise.reject(new Error('Export ist in dieser Ansicht nicht möglich'));
+    const blob = new Blob([text], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url; link.download = name;
     document.body.appendChild(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
-    return name;
+    return Promise.resolve(name);
   }
 
   // Liefert { added, current } oder wirft eine Fehlermeldung

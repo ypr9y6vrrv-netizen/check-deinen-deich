@@ -5,6 +5,8 @@ import { isTailnetIp } from '../src/battle/protocol.js';
 const isV4 = (a) => (a.family === 'IPv4' || a.family === 4) && !a.internal;
 // Adapter, die meist kein „normales“ Heimnetz sind (virtuelle Maschinen, Container, VPN)
 const VIRTUAL = /docker|^br-|veth|virbr|vbox|virtualbox|vmnet|vmware|vethernet|hyper-v|wsl|zerotier|^zt|utun|^wg|tun|tap/i;
+// Standard-Netze virtueller Adapter (VirtualBox Host-Only, docker-machine, altes Docker für Windows) – der Adaptername verrät sie unter Windows oft nicht
+const VIRTUAL_NETS = /^(192\.168\.56\.|192\.168\.99\.|10\.0\.75\.)/;
 
 // IPv4-Adressen im Heimnetz, die wahrscheinlichste zuerst (WLAN/LAN vor VPN-, Docker- und VM-Adaptern)
 export function lanAddrs(ifaces = os.networkInterfaces()) {
@@ -13,7 +15,7 @@ export function lanAddrs(ifaces = os.networkInterfaces()) {
     for (const a of list || []) {
       if (!isV4(a) || a.address.startsWith('169.254.') || isTailnetIp(a.address)) continue;
       const ip = a.address;
-      const r = (VIRTUAL.test(name) ? 10 : 0) + (ip.startsWith('192.168.') ? 0 : ip.startsWith('10.') ? 1 : /^172\.(1[6-9]|2\d|3[01])\./.test(ip) ? 2 : 3);
+      const r = (VIRTUAL.test(name) || VIRTUAL_NETS.test(ip) ? 10 : 0) + (ip.startsWith('192.168.') ? 0 : ip.startsWith('10.') ? 1 : /^172\.(1[6-9]|2\d|3[01])\./.test(ip) ? 2 : 3);
       out.push([r, ip]);
     }
   }

@@ -23,7 +23,7 @@ async function copyText(text) {
     return ok;
   } catch (e) { return false; }
 }
-const PH_TEXT = { lobby: 'Lobby', grid: 'Startaufstellung', go: 'Rennen läuft', res: 'Ergebnis' };
+const PH_TEXT = { lobby: 'Lobby', grid: 'Startaufstellung', go: 'Rennen läuft', res: 'Ergebnis', free: 'Open World läuft' };
 
 export class BattleUI {
   constructor(B) {
@@ -38,9 +38,9 @@ export class BattleUI {
     exit.title = 'Zurück zur freien Fahrt (dein Spielstand dort bleibt erhalten)';
     exit.onclick = () => B.exit();
     const body = el('div', 'bt-body', root);
-    this.views = {};
-    for (const v of ['connect', 'lobby', 'race', 'results']) this.views[v] = el('div', 'bt-view bt-' + v, body);
-    this._buildConnect(); this._buildLobby(); this._buildRace(); this._buildResults();
+    this.views = {}; this._chatBoxes = [];
+    for (const v of ['connect', 'lobby', 'race', 'results', 'free']) this.views[v] = el('div', 'bt-view bt-' + v, body);
+    this._buildConnect(); this._buildLobby(); this._buildRace(); this._buildResults(); this._buildFree();
     // Anzeige im Spiel
     this.hudEl = el('div', 'bt-hud', document.body);
     this.hudEl.style.display = 'none';
@@ -176,6 +176,8 @@ export class BattleUI {
     this.phaseEl = el('div', 'bt-phase', rc);
     this.setupView = el('div', 'bt-setupview', rc);
     this.setupEdit = el('div', 'bt-setup', rc);
+    this.modeRow = el('div', 'seg', this.setupEdit);
+    this.modeBtns = [['race', '🏁 Rennen'], ['free', '🌍 Open World']].map(([k, n]) => { const b = el('button', 'segb', this.modeRow, n); b.dataset.k = k; b.onclick = () => B.setMode(k); return b; });
     const row = (label) => { const r = el('label', 'bt-row', this.setupEdit); el('span', '', r, label); return r; };
     this.startSel = el('select', 'bt-sel', row('Start'));
     this.startSel.onchange = () => {
@@ -226,17 +228,98 @@ export class BattleUI {
     this.colChk = chk('Zusammenstöße zwischen Spielern', 'col');
     this.routeInfo = el('div', 'bt-routeinfo', rc);
     this.startBtn = el('button', 'btn big primary', rc, '🏁 Rennen starten');
-    this.startBtn.onclick = () => B.startRace();
+    this.startBtn.onclick = () => (B.room && B.room.set.mode === 'free' ? B.startFree() : B.startRace());
     this.standEl = el('div', 'bt-stand', rc);
-    // Chat
-    const cc = el('div', 'bt-card bt-chatcard', cols);
+    this._buildChat(cols, 'lobby');
+  }
+
+  // Chat-Kasten (Lobby und Open-World-Menü haben je einen)
+  _buildChat(parent, view) {
+    const B = this.B;
+    const cc = el('div', 'bt-card bt-chatcard', parent);
     el('h3', '', cc, 'Chat');
-    this.chatEl = el('div', 'bt-chat', cc);
+    this._chatBoxes.push({ view, el: el('div', 'bt-chat', cc), n: -1, last: null });
     const cr = el('div', 'search-row', cc);
-    this.chatIn = el('input', 'search', cr); this.chatIn.placeholder = 'Nachricht …'; this.chatIn.maxLength = 200;
+    const inp = el('input', 'search', cr); inp.placeholder = 'Nachricht …'; inp.maxLength = 200;
     const send = el('button', 'btn', cr, 'Senden');
-    const doSend = () => { B.sendChat(this.chatIn.value); this.chatIn.value = ''; };
-    send.onclick = doSend; this.chatIn.onkeydown = (e) => { if (e.key === 'Enter') doSend(); };
+    const doSend = () => { B.sendChat(inp.value); inp.value = ''; };
+    send.onclick = doSend; inp.onkeydown = (e) => { if (e.key === 'Enter') doSend(); };
+  }
+
+  // ------------------------------------------------------------ Open World (Esc im Spiel)
+  _buildFree() {
+    const B = this.B, v = this.views.free;
+    const cols = el('div', 'bt-cols bt-freecols', v);
+    const fc = el('div', 'bt-card', cols);
+    el('h3', '', fc, '🌍 Open World');
+    this.freeInfo = el('div', 'bt-routeinfo', fc);
+    this.freeList = el('div', 'bt-friends', fc);
+    const act = el('div', 'bt-actions', fc);
+    el('button', 'btn big primary', act, '▶ Weiterfahren').onclick = () => B.resume();
+    this.gatherBtn = el('button', 'btn', act, '📍 Alle zu mir holen (Gastgeber)');
+    this.gatherBtn.title = 'Setzt einen Treffpunkt an deinem Standort: Alle anderen springen zu dir';
+    this.gatherBtn.onclick = () => { B.resume(); B.gather(); };
+    this.freeEndBtn = el('button', 'btn', act, 'Open World beenden (Gastgeber)');
+    this.freeEndBtn.title = 'Zurück in die Lobby – für alle';
+    this.freeEndBtn.onclick = () => B.endFree();
+    const dc = el('div', 'bt-card', cols);
+    el('h3', '', dc, '🧭 Entdeckte Orte');
+    this.findInfo = el('div', 'bt-routeinfo', dc);
+    this.findList = el('div', 'bt-finds', dc);
+    this._buildChat(cols, 'free');
+  }
+
+  // Pfeil für die Richtung eines Freundes relativ zur eigenen Fahrtrichtung (0° = geradeaus)
+  _arrow(rel) { return rel == null ? '' : '↑↗→↘↓↙←↖'[Math.round(rel / 45) % 8]; }
+
+  _refreshFree() {
+    const B = this.B, a = this.app;
+    const st = B.discoverStats();
+    this.freeInfo.textContent = `Du bist hier: ${a.cache.place || '…'} · Esc oder „Weiterfahren“ geht zurück ins Spiel.`;
+    this.gatherBtn.style.display = this.freeEndBtn.style.display = B.isHost ? '' : 'none';
+    // Freunde: Zeilen nur neu bauen, wenn sich die Teilnehmer ändern (sonst gehen Klicks verloren), sonst nur die Werte
+    const fr = B.friends();
+    const key = fr.map(f => f.u + f.n + f.c + f.car).join('|');
+    if (this._freeKey !== key) {
+      this._freeKey = key; this._freeRows = new Map();
+      this.freeList.replaceChildren();
+      if (!fr.length) el('div', 'muted', this.freeList, 'Gerade ist niemand sonst in der Welt – die Freunde kommen nach, sobald sie den Open World geladen haben.');
+      for (const f of fr) {
+        const row = el('div', 'bt-friend', this.freeList);
+        const dot = el('span', 'bt-dot', row); dot.style.background = f.c;
+        const main = el('div', 'bt-fmain', row);
+        el('b', '', main, (f.host ? '★ ' : '') + f.n);
+        const sub = el('span', 'muted', main);
+        const dist = el('span', 'bt-fdist', row);
+        const go = el('button', 'btn small', row, 'Hinfahren ➜');
+        go.title = `Zu ${f.n} springen`;
+        go.onclick = () => B.jumpToFriend(f.u);
+        this._freeRows.set(f.u, { sub, dist });
+      }
+    }
+    for (const f of fr) {
+      const r = this._freeRows.get(f.u);
+      if (!r) continue;
+      const car = carById(f.car);
+      r.sub.textContent = `${car.maker} ${car.name}${f.pl ? ' · ' + f.pl : ''}${f.nf ? ` · ${f.nf} Entdeckungen` : ''}`;
+      r.dist.textContent = f.d == null ? '…' : `${this._arrow(f.rel)} ${fmtDist(f.d)}`;
+    }
+    // Entdeckungen
+    this.findInfo.textContent = `Gemeinsam: ${st.group} · du: ${st.mine} in dieser Runde (${st.total} insgesamt)`;
+    const list = B.sharedList();
+    const fk = list.length + ':' + (list[0] ? list[0].name : '');
+    if (this._findKey !== fk) {
+      this._findKey = fk;
+      this.findList.replaceChildren();
+      if (!list.length) el('div', 'muted', this.findList, 'Noch nichts entdeckt. Fahr in Orte, Stadtteile und Dörfer, die du noch nicht kennst – jeder neue Ort erscheint hier für alle.');
+      for (const d of list.slice(0, 60)) {
+        const row = el('div', 'bt-find', this.findList);
+        const dot = el('span', 'bt-dot', row); dot.style.background = d.c;
+        el('b', '', row, d.name);
+        el('span', 'muted', row, d.me ? 'du' : d.n);
+      }
+    }
+    this.refreshChat();
   }
 
   _copyInvite() {
@@ -329,6 +412,7 @@ export class BattleUI {
     for (const s of [this.carSel1, this.carSel2]) s.value = a.carId;
     if (this.view === 'connect') this._refreshConnect();
     if (this.view === 'lobby') this._refreshLobby();
+    if (this.view === 'free') this._refreshFree();
     if (this.view === 'race') this._fillTable(this.raceTable, B.standings(), true);
     if (this.view === 'race') {
       const S = B.room && B.room.set;
@@ -380,22 +464,24 @@ export class BattleUI {
     this.readyBtn.classList.toggle('primary', !!(me && me.p.rd));
     // Strecke
     const ph = R ? R.ph : 'lobby';
-    this.phaseEl.textContent = !R ? 'Warte auf den Gastgeber …' : ph === 'lobby' ? (B.isHost ? 'Du bist Gastgeber: Strecke wählen und starten.' : 'Der Gastgeber wählt die Strecke …')
-      : ph === 'res' ? 'Ergebnis' : R.grid.includes(B.u) ? PH_TEXT[ph] : `${PH_TEXT[ph]} – du fährst beim nächsten Rennen mit.`;
+    const free = !!(S && S.mode === 'free');
+    this.phaseEl.textContent = !R ? 'Warte auf den Gastgeber …'
+      : ph === 'lobby' ? (B.isHost ? (free ? 'Du bist Gastgeber: Startort wählen und die Open World starten.' : 'Du bist Gastgeber: Strecke wählen und starten.') : (free ? 'Der Gastgeber richtet die Open World ein …' : 'Der Gastgeber wählt die Strecke …'))
+        : ph === 'res' ? 'Ergebnis' : ph === 'free' ? 'Die Open World läuft – du bist dabei (Esc im Spiel öffnet das Menü).' : R.grid.includes(B.u) ? PH_TEXT[ph] : `${PH_TEXT[ph]} – du fährst beim nächsten Rennen mit.`;
     const host = B.isHost && ph === 'lobby';
     this.setupEdit.style.display = host ? '' : 'none';
     this.setupView.style.display = host ? 'none' : '';
     if (S) {
       if (host) this._fillSetup(S);
-      else this.setupView.textContent = `Start: ${S.sn || '?'}\nZiel: ${S.dk && S.dk.startsWith('rand:') ? (S.d ? 'Zufallsziel' : 'Zufällig') : S.dn || '?'}\nUhrzeit: ${(TIMES.find(t => t[0] === S.h) || [0, S.h + ' Uhr'])[1]} · ${(WEATHER.find(w => w[0] === S.w) || [0, ''])[1]} · Verkehr ${S.tr ? 'an' : 'aus'} · Zusammenstöße ${S.col ? 'an' : 'aus'}`;
-      this.routeInfo.textContent = S.calc ? 'Strecke wird berechnet …' : S.err ? '⚠ ' + S.err : S.len ? `Strecke: ${fmtDist(S.len)} auf der Straße (Luftlinie ${fmtDist(S.d && S.s ? airDist(S.s, S.d) : 0)}) · Navi-Fahrzeit ca. ${fmtDur(S.dur)}` : '';
+      else this.setupView.textContent = `${free ? 'Open World ab' : 'Start'}: ${S.sn || '?'}\n${free ? '' : `Ziel: ${S.dk && S.dk.startsWith('rand:') ? (S.d ? 'Zufallsziel' : 'Zufällig') : S.dn || '?'}\n`}Uhrzeit: ${(TIMES.find(t => t[0] === S.h) || [0, S.h + ' Uhr'])[1]} · ${(WEATHER.find(w => w[0] === S.w) || [0, ''])[1]} · Verkehr ${S.tr ? 'an' : 'aus'} · Zusammenstöße ${S.col ? 'an' : 'aus'}`;
+      this.routeInfo.textContent = free ? 'Alle fahren frei durch die Welt, sehen sich gegenseitig, springen zu Freunden und entdecken gemeinsam neue Orte.' : S.calc ? 'Strecke wird berechnet …' : S.err ? '⚠ ' + S.err : S.len ? `Strecke: ${fmtDist(S.len)} auf der Straße (Luftlinie ${fmtDist(S.d && S.s ? airDist(S.s, S.d) : 0)}) · Navi-Fahrzeit ca. ${fmtDur(S.dur)}` : '';
       const offs = B.peers.filter(p => Array.isArray(p.p.off)).map(p => p.p);
-      if (host && offs.length && !OFFLINE) this.routeInfo.textContent += ` · Achtung: ${offs.map(q => q.n).join(', ')} spielt mit der Offline-Fassung – Start und Ziel müssen im Kartenausschnitt Hamburg liegen.`;
+      if (host && offs.length && !OFFLINE) this.routeInfo.textContent += ` · Achtung: ${offs.map(q => q.n).join(', ')} spielt mit der Offline-Fassung – ${free ? 'der Startort muss' : 'Start und Ziel müssen'} im Kartenausschnitt Hamburg liegen.`;
     }
     const n = B.peers.length, ready = B.peers.filter(p => p.p.rd).length;
     this.startBtn.style.display = host ? '' : 'none';
-    this.startBtn.disabled = !S || !S.len || !!S.calc;
-    this.startBtn.textContent = `🏁 Rennen starten (${n} Fahrer${n > 1 ? `, ${ready} bereit` : ''})`;
+    this.startBtn.disabled = free ? !S.s : !S || !S.len || !!S.calc;
+    this.startBtn.textContent = free ? `🌍 Open World starten (${n} Fahrer)` : `🏁 Rennen starten (${n} Fahrer${n > 1 ? `, ${ready} bereit` : ''})`;
     // Laufendes Rennen (für Zuschauer)
     if (R && (ph === 'go' || ph === 'grid')) this._fillTable(this.standEl, B.standings(), true, true);
     else this.standEl.replaceChildren();
@@ -403,6 +489,10 @@ export class BattleUI {
   }
 
   _fillSetup(S) {
+    const free = S.mode === 'free';
+    for (const b of this.modeBtns) b.classList.toggle('on', b.dataset.k === (free ? 'free' : 'race'));
+    this.destSel.parentNode.style.display = free ? 'none' : '';
+    if (free) this.searchBox.style.display = 'none';
     const sp = startPlaces();
     if (!this.startSel.options.length) {
       sp.forEach((p, i) => opt(this.startSel, String(i), p.name));
@@ -458,18 +548,20 @@ export class BattleUI {
   }
 
   refreshChat() {
-    if (!this.chatEl || !this.isOpen || this.view !== 'lobby') return;
-    const B = this.B;
-    if (this._chatN === B.chat.length && this._chatLast === B.chat[B.chat.length - 1]) return;
-    this._chatN = B.chat.length; this._chatLast = B.chat[B.chat.length - 1];
-    this.chatEl.replaceChildren();
-    if (!B.chat.length) el('div', 'muted', this.chatEl, 'Noch keine Nachrichten.');
-    for (const m of B.chat.slice(-40)) {
-      const row = el('div', 'bt-msg', this.chatEl);
-      const n = el('b', '', row, m.n + ': '); n.style.color = m.c;
-      row.appendChild(document.createTextNode(m.m));
+    if (!this.isOpen) return;
+    const B = this.B, last = B.chat[B.chat.length - 1];
+    for (const box of this._chatBoxes) {
+      if (box.view !== this.view || (box.n === B.chat.length && box.last === last)) continue;
+      box.n = B.chat.length; box.last = last;
+      box.el.replaceChildren();
+      if (!B.chat.length) el('div', 'muted', box.el, 'Noch keine Nachrichten.');
+      for (const m of B.chat.slice(-40)) {
+        const row = el('div', 'bt-msg', box.el);
+        const n = el('b', '', row, m.n + ': '); n.style.color = m.c;
+        row.appendChild(document.createTextNode(m.m));
+      }
+      box.el.scrollTop = box.el.scrollHeight;
     }
-    this.chatEl.scrollTop = this.chatEl.scrollHeight;
   }
 
   // ------------------------------------------------------------ Anzeige im Spiel
@@ -488,6 +580,19 @@ export class BattleUI {
     const show = B.active && R.phase !== 'idle' && a.started && !this.isOpen && a.settings.hud;
     this.hudEl.style.display = show ? '' : 'none';
     if (!show) return;
+    if (R.phase === 'free') {
+      const st = B.discoverStats();
+      this.hTime.textContent = '🌍 Open World';
+      this.hPos.textContent = `🧭 ${st.group} gemeinsam · du ${st.mine}`;
+      this.hBoard.replaceChildren();
+      B.friends().slice(0, 8).forEach((f) => {
+        const d = el('div', 'bt-brow', this.hBoard);
+        const dot = el('span', 'bt-dot', d); dot.style.background = f.c;
+        el('span', 'bt-bname', d, f.n);
+        el('span', 'bt-val', d, f.d == null ? '…' : `${this._arrow(f.rel)} ${fmtDist(f.d)}`);
+      });
+      return;
+    }
     const rows = B.standings();
     const myIdx = rows.findIndex(r => r.me);
     if (R.phase === 'grid') this.hTime.textContent = R.placed ? 'Warte auf alle Fahrer …' : 'Lade Startaufstellung …';

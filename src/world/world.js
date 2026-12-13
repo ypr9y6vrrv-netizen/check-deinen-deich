@@ -469,19 +469,22 @@ export class World {
     return best;
   }
 
-  placeName(x, z) {
-    let best = null, bestScore = Infinity;
+  // Nächster benannter Ort (Stadt, Stadtteil, Dorf …) – größere Orte zählen mit Vorrang – samt Klasse und echter Entfernung
+  placeNear(x, z) {
+    let best = null, bestScore = Infinity, bestD = 0;
     const rankW = { city: 0.25, town: 0.45, village: 0.8, suburb: 0.6, quarter: 0.9, hamlet: 1.2, neighbourhood: 1.1, isolated_dwelling: 2 };
     for (const t of this.tiles.values()) {
       if (t.state !== 'ready' || !t.places) continue;
       for (const p of t.places) {
         const w = rankW[p.cls]; if (w === undefined) continue;
-        const d = Math.hypot(t.ox + p.x - x, t.oz + p.z - z) * w;
-        if (d < bestScore) { bestScore = d; best = p; }
+        const dd = Math.hypot(t.ox + p.x - x, t.oz + p.z - z);
+        if (dd * w < bestScore) { bestScore = dd * w; best = p; bestD = dd; }
       }
     }
-    return best ? best.name : '';
+    return best ? { name: best.name, cls: best.cls, d: bestD } : null;
   }
+
+  placeName(x, z) { const p = this.placeNear(x, z); return p ? p.name : ''; }
 
   roadName(x, z) {
     const t = this.tileAt(x, z);

@@ -62,6 +62,15 @@ Für Freunde **ohne** Tailscale gibt es `npm run server:funnel` (oder `--funnel`
 
 **Im claude.ai-Artefakt** braucht es keinen eigenen Server: Dort verbindet „claude.ai-Raum“ alle, die das Artefakt gerade geöffnet haben (dazu muss es mit den Freunden geteilt sein; Verbindungen zu eigenen Servern lässt claude.ai im Artefakt nicht zu).
 
+**Open World (gemeinsam die Welt entdecken):** In der Lobby stellt der Gastgeber oben bei den Einstellungen von „🏁 Rennen“ auf „🌍 Open World“ um, wählt Startort, Uhrzeit, Wetter und Verkehr und startet. Danach fahren alle frei in derselben Welt – ohne Ziel und ohne Countdown – und sehen die Autos der anderen mit Namensschild und auf der Minikarte. Wer später dazukommt, startet direkt neben einem Freund. Mit **Esc** öffnet sich das Open-World-Menü (das Spiel läuft für die anderen weiter):
+
+- **Freunde:** Entfernung, Richtung (Pfeil relativ zu deiner Fahrtrichtung), aktueller Ort und Zahl der Entdeckungen; „Hinfahren ➜“ springt neben den Freund.
+- **Alle zu mir holen:** Der Gastgeber setzt einen Treffpunkt an seinem Standort, alle anderen springen dorthin.
+- **Entdeckte Orte:** Fährst du in die Nähe eines Orts (Stadt, Stadtteil, Dorf …), den du noch nicht kennst, erscheint „🧭 Neuer Ort entdeckt“. Die Orte jeder Runde sehen alle gemeinsam mit dem Namen des Entdeckers; welche Orte du insgesamt schon entdeckt hast, merkt sich das Spiel im Browser.
+- **Chat** und **„Open World beenden“** (Gastgeber, zurück in die Lobby).
+
+Während der Fahrt zeigt die Anzeige links oben die Freunde mit Entfernung und die Zahl der gemeinsamen Entdeckungen. Für Open World gelten dieselben Wege wie beim Rennen (WLAN, Tailscale, Tunnel, claude.ai-Raum).
+
 Ablauf eines Rennens: Lobby → Startaufstellung (alle laden die Welt am Start) → Countdown 3-2-1-LOS → Rennen (jeder fährt seinen eigenen Weg, das Navi schlägt einen vor) → Ergebnis nach Zielzeit; wer zwei Minuten nach dem Sieger noch nicht da ist, wird als „nicht im Ziel“ gewertet. Gastgeber ist, wer am längsten im Raum ist – verlässt er ihn, übernimmt der Nächste. Esc öffnet im Rennen das Battle-Menü (Rangliste, Aufgeben); „✕ Battle beenden“ bringt dich zurück an deinen Platz in der freien Fahrt.
 
 ## Funktionen

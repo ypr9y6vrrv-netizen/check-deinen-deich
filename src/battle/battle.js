@@ -14,7 +14,12 @@ import { OFFLINE, inRegion } from '../offline.js';
 import { startPlaces, fmtTime, escHtml } from './common.js';
 
 const STORE = 'weltfahrt.battle.v1';
-const PHASES = ['lobby', 'grid', 'go', 'res'];
+const FOUND_STORE = 'weltfahrt.found.v1';   // Orte, die du schon entdeckt hast (Open World)
+const PHASES = ['lobby', 'grid', 'go', 'res', 'free'];
+// Ein Ort gilt als entdeckt, wenn du näher als dieser Radius (m) an ihm bist – je nach Ortsart
+const FIND_R = { city: 3500, town: 1800, suburb: 1200, quarter: 800, village: 900, hamlet: 450, neighbourhood: 500, isolated_dwelling: 250 };
+const MAX_FOUND = 3000, MAX_DL = 24;
+const compass = (dx, dz) => (Math.atan2(dx, -dz) * 180 / Math.PI + 360) % 360;   // 0 = Norden, wie bei den Startorten
 const num = (v, lo, hi, d) => (typeof v === 'number' && isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
 const rid8 = () => Math.random().toString(36).slice(2, 10);
 
@@ -29,7 +34,10 @@ function cleanRoom(R) {
     t: num(R.t, 0, 1e14, 0), ft: num(R.ft, 0, 1e14, 0),
     grid: Array.isArray(R.grid) ? R.grid.filter(x => typeof x === 'string').slice(0, 16).map(x => x.slice(0, 16)) : [],
     res: Array.isArray(R.res) ? R.res.slice(0, 16).filter(Array.isArray).map(r => [String(r[0]).slice(0, 16), cleanText(r[1], 16), cleanColor(r[2]), String(r[3] || '').slice(0, 24), num(r[4], -1, 1e9, 0)]) : [],
+    meet: R.meet && typeof R.meet === 'object' && isFinite(R.meet.lat) && isFinite(R.meet.lon)
+      ? { i: Math.round(num(R.meet.i, 0, 1e9, 0)), lat: num(R.meet.lat, -85, 85, 0), lon: num(R.meet.lon, -180, 180, 0), hd: num(R.meet.hd, 0, 360, 0), nm: cleanText(R.meet.nm, 40) } : null,
     set: {
+      mode: S.mode === 'free' ? 'free' : 'race',
       s: ll(S.s), sn: cleanText(S.sn, 60), road: ['motorway', 'trunk', 'primary', 'any', 'raceway'].includes(S.road) ? S.road : 'any',
       d: ll(S.d), dn: cleanText(S.dn, 60), dk: cleanText(S.dk, 24),
       len: num(S.len, 0, 2e6, 0), dur: num(S.dur, 0, 1e6, 0), h: num(S.h, 0, 24, 13),
@@ -56,6 +64,10 @@ export class Battle {
     this.finCache = new Map(); // u → letzter Stand im Rennen (bleibt, auch wenn jemand geht)
     this.sendT = 0; this.hostT = 0; this.uiT = 0; this.planSeq = 0;
     this.ui = new BattleUI(this);
+    this.found = this._loadFound();   // Open World: persönlich entdeckte Orte (bleiben gespeichert)
+    this.sessionFound = [];           // in dieser Open-World-Runde von dir entdeckt (wird mit den Freunden geteilt)
+    this.shared = new Map();          // Name → { u, n, c }: gemeinsam entdeckt in dieser Runde
+    this.lastMeet = 0; this.findT = 0; this.lastPl = ''; this.syncAt = 0; this.sessionN = 0;
     this.detected = null;
     this.netInfo = null;   // vom eigenen Battle-Server: { lan, ts, port, public, tunnel, via }
     this.artifactNs = null;
@@ -67,6 +79,10 @@ export class Battle {
     try { c = JSON.parse(localStorage.getItem(STORE) || '{}') || {}; } catch (e) { void e; }
     return { name: cleanText(c.name, 16), color: cleanColor(c.color || COLORS[Math.floor(Math.random() * COLORS.length)]), server: cleanText(c.server, 200) };
   }
+  _loadFound() {
+    try { const a = JSON.parse(localStorage.getItem(FOUND_STORE) || '[]'); return new Set(Array.isArray(a) ? a.filter(x => typeof x === 'string').slice(-MAX_FOUND) : []); } catch (e) { return new Set(); }
+  }
+  _saveFound() { try { localStorage.setItem(FOUND_STORE, JSON.stringify([...this.found].slice(-MAX_FOUND))); } catch (e) { void e; } }
   saveCfg() { try { localStorage.setItem(STORE, JSON.stringify(this.cfg)); } catch (e) { void e; } }
 
   // ------------------------------------------------------------ Modus betreten / verlassen
@@ -149,7 +165,7 @@ export class Battle {
   // Overlay ein/aus (Esc im Battle-Modus)
   toggleOverlay() {
     if (this.ui.isOpen) { if (this.app.started && this.link && this.race.phase !== 'idle') { this.ui.close(); this._pause(false); } }
-    else { this._pause(true); this.ui.open(this.race.phase !== 'idle' ? 'race' : this.link ? 'lobby' : 'connect'); }
+    else { this._pause(true); this.ui.open(this.race.phase === 'free' ? 'free' : this.race.phase !== 'idle' ? 'race' : this.link ? 'lobby' : 'connect'); }
   }
 
   resume() { this.ui.close(); this._pause(false); }
@@ -186,7 +202,7 @@ export class Battle {
     await link.join(code, this._presence());
     if (create) { this.room = { rid: 0, ph: 'lobby', t: Date.now(), ft: 0, grid: [], res: [], set: this._defaultSetup() }; this.isHost = true; this._publishRoom(); this.planRoute(); }
     this._onPeers();
-    this.ui.open('lobby');
+    if (this.race.phase !== 'free') this.ui.open('lobby');
     this.app.toast(create ? 'Raum ' + code.toUpperCase() + ' erstellt – lade Freunde ein' : 'Raum ' + code.toUpperCase() + ' beigetreten');
   }
 
@@ -239,6 +255,7 @@ export class Battle {
     for (const [u, n] of now) if (!this.known.has(u) && u !== this.u && this.known.size) this.app.toast(`${escHtml(n)} ist beigetreten`);
     for (const [u, n] of this.known) if (!now.has(u)) this.app.toast(`${escHtml(n)} hat den Raum verlassen`);
     this.known = now;
+    this._syncShared();
     for (const p of this.peers) {
       const c = p.p.chat && typeof p.p.chat === 'object' && typeof p.p.chat.m === 'string' ? p.p.chat : null;
       if (!this.chatSeen.has(p.p.u)) this.chatSeen.set(p.p.u, p.me || !c ? null : c.i);   // ältere Nachricht beim Beitritt nicht wiederholen
@@ -262,7 +279,7 @@ export class Battle {
   // ------------------------------------------------------------ Gastgeber: Strecke einrichten
   _defaultSetup() {
     const st = startPlaces()[0];
-    return { s: [st.lat, st.lon, st.heading || 0], sn: st.name, road: st.road || 'any', d: null, dn: '', dk: 'rand:5000', len: 0, dur: 0, h: 13, w: 'leicht', tr: 0, col: 1, calc: 0, err: '' };
+    return { mode: 'race', s: [st.lat, st.lon, st.heading || 0], sn: st.name, road: st.road || 'any', d: null, dn: '', dk: 'rand:5000', len: 0, dur: 0, h: 13, w: 'leicht', tr: 0, col: 1, calc: 0, err: '' };
   }
 
   setSetup(part, replan) {
@@ -316,6 +333,163 @@ export class Battle {
 
   backToLobby() { if (this.isHost && this.room) this._setRoom({ ph: 'lobby', t: Date.now() }); }
   endRaceNow() { if (this.isHost && this.room && this.room.ph === 'go') this._setRoom({ ph: 'res', t: Date.now(), res: this._results() }); }
+
+  // ------------------------------------------------------------ Open World: alle fahren frei und entdecken gemeinsam Orte
+  setMode(mode) {
+    if (!this.isHost || !this.room || this.room.ph !== 'lobby') return;
+    this.setSetup({ mode: mode === 'free' ? 'free' : 'race' });
+    if (mode !== 'free' && !this.room.set.len && !this.room.set.calc) this.planRoute();
+  }
+
+  startFree() {
+    if (!this.isHost || !this.room || this.room.ph !== 'lobby' || !this.room.set.s) return;
+    this._setRoom({ rid: this.room.rid + 1, ph: 'free', t: Date.now(), ft: 0, grid: [], res: [], meet: null });
+  }
+
+  endFree() { if (this.isHost && this.room && this.room.ph === 'free') this._setRoom({ ph: 'lobby', t: Date.now() }); }
+
+  // Treffpunkt: alle springen zum Standort des Gastgebers
+  gather() {
+    const a = this.app;
+    if (!this.isHost || this.race.phase !== 'free' || !a.started || a.pending) return;
+    const ll = a.world.toLonLat(a.car.x, a.car.z);
+    const i = (this.room.meet ? this.room.meet.i : 0) + 1;
+    this.lastMeet = i;
+    this._setRoom({ meet: { i, lat: ll.lat, lon: ll.lon, hd: compass(a.car.fx, a.car.fz), nm: a.cache.place || 'Treffpunkt' } });
+    a.toast('📍 Treffpunkt gesetzt – deine Freunde springen zu dir');
+  }
+
+  _slot() { return Math.max(0, [...this.peers].sort((x, y) => x.order - y.order).findIndex(p => p.me)); }
+
+  // Position eines Freundes in der Welt (aus seinem Zustand): { name, lat, lon, hd } – mit u ein bestimmter, sonst der erste in der Welt
+  _friendPos(u) {
+    const a = this.app, s = a.world.s || 1;
+    const cand = this.peers.filter(p => !p.me && this._valid(p) && this.room && p.p.rid === this.room.rid && (!u || p.p.u === u) && Array.isArray(p.p.s)).sort((x, y) => x.order - y.order);
+    for (const p of cand) {
+      const st = p.p.s.map(Number);
+      if (!st.slice(0, 4).every(isFinite) || Math.abs(st[0]) > 4.2e7 || Math.abs(st[1]) > 4.2e7) continue;
+      const ll = a.world.toLonLat(st[0] * s, st[1] * s);
+      if (!isFinite(ll.lat) || !isFinite(ll.lon)) continue;
+      return { name: cleanText(p.p.n, 16) || 'Freund', lat: ll.lat, lon: ll.lon, hd: (Math.atan2(Math.cos(st[3]), Math.sin(st[3])) * 180 / Math.PI + 360) % 360 };
+    }
+    return null;
+  }
+
+  _prepareFree(R) {
+    const a = this.app, S = R.set;
+    this.hold = false;
+    this.shared.clear(); this.sessionFound = []; this.sessionN = 0;
+    this.lastMeet = R.meet ? R.meet.i : 0; this.lastPl = ''; this.findT = 1;
+    this.syncAt = performance.now() + 2500;   // was die Freunde schon entdeckt haben, erscheint ohne Meldungen
+    if (!S.s || (OFFLINE && !inRegion(S.s[0], S.s[1]))) {
+      this.race = { phase: 'idle', rid: R.rid };
+      a.toast(S.s ? 'Der Startort liegt außerhalb deines Kartenausschnitts ' + OFFLINE.name + ' – du fährst in dieser Runde nicht mit' : 'Kein Startort gewählt');
+      return;
+    }
+    this.race = { phase: 'free', rid: R.rid, placed: false, off: { slot: this._slot() } };
+    this.setPresence({ rid: R.rid, ld: null, fin: null, dnf: null, rem: null, s: null, dl: [], pl: null });
+    a.setTime({ hour: (((S.h + (Date.now() - R.t) / 3.6e6) % 24) + 24) % 24, timeScale: 1 });
+    a.setWeather(S.w);
+    a.traffic.enabled = !!S.tr; a.traffic.spawnTimer = 0;
+    a.lightsMode = 'auto';
+    a.navi.cancel(true);
+    this.ui.close(); this._pause(false);
+    // Wer später dazukommt, startet neben einem Freund; alle anderen am Startort des Gastgebers
+    const ref = this._friendPos();
+    if (ref && !(OFFLINE && !inRegion(ref.lat, ref.lon))) { this.race.off = { back: 10, side: 0 }; a.teleport({ name: ref.name, lat: ref.lat, lon: ref.lon, heading: ref.hd, road: 'any' }); }
+    else a.teleport({ name: S.sn, lat: S.s[0], lon: S.s[1], heading: S.s[2], road: S.road || 'any' });
+    a.toast('🌍 Open World – mit Esc öffnest du das Menü (Freunde, Entdeckungen, Chat)', 7000);
+  }
+
+  // Nach dem Laden der Welt: ein Stück hinter bzw. neben das Ziel setzen, damit sich die Autos nicht überlappen
+  _placeFree() {
+    const a = this.app, c = a.car, o = this.race.off || {};
+    let back = o.back || 0, side = o.side || 0;
+    if (o.slot !== undefined) { back = 9 * Math.floor(o.slot / 2); side = o.slot % 2 ? (a.traffic.lht ? 3.2 : -3.2) : 0; }
+    this.race.placed = true;
+    if (!back && !side) return;
+    const fx = c.fx, fz = c.fz, rx = -fz, rz = fx;
+    const x = c.x - fx * back + rx * side, z = c.z - fz * back + rz * side;
+    const g = a.world.groundAt(x, z, c.y + 4, {});
+    c.reset(x, z, g.known ? g.h : c.y, c.theta);
+    a._syncModel(0); a.rig.snap();
+  }
+
+  // Zu einem Punkt der Welt springen (Freund, Treffpunkt)
+  _goTo(t, off) {
+    const a = this.app;
+    if (OFFLINE && !inRegion(t.lat, t.lon)) { a.toast(`${escHtml(t.name)} ist außerhalb deines Kartenausschnitts ${OFFLINE.name}`); return false; }
+    this.race.placed = false; this.race.off = off || { back: 10, side: 0 };
+    this.resume();
+    a.teleport({ name: t.name, lat: t.lat, lon: t.lon, heading: t.hd, road: 'any' });
+    return true;
+  }
+
+  jumpToFriend(u) {
+    if (this.race.phase !== 'free') return;
+    const t = this._friendPos(u);
+    if (!t) { this.app.toast('Diesen Freund finde ich gerade nicht'); return; }
+    if (this._goTo(t)) this.app.toast(`🚗 Du bist bei ${escHtml(t.name)}`);
+  }
+
+  // Die anderen in der Welt: Entfernung, Richtung relativ zu deiner Fahrtrichtung (0° = geradeaus), Ort, Zahl der Entdeckungen
+  friends() {
+    const a = this.app, c = a.car, s = a.world.s, out = [];
+    const first = [...this.peers].sort((x, y) => x.order - y.order)[0];
+    for (const p of this.peers) {
+      if (p.me || !this._valid(p) || !this.room || p.p.rid !== this.room.rid) continue;
+      const e = this.remote.cars.get(p.p.u), st = Array.isArray(p.p.s) ? p.p.s : null;
+      let x = NaN, z = NaN;
+      if (e && e.pose) { x = e.pose.x; z = e.pose.z; }
+      else if (st && isFinite(st[0]) && isFinite(st[1]) && s) { x = st[0] * s; z = st[1] * s; }
+      const known = isFinite(x) && isFinite(z) && a.started;
+      out.push({
+        u: p.p.u, n: cleanText(p.p.n, 16) || 'Spieler', c: cleanColor(p.p.c), car: String(p.p.car || ''), host: p === first,
+        d: known ? Math.hypot(x - c.x, z - c.z) : null,
+        rel: known ? (compass(x - c.x, z - c.z) - compass(c.fx, c.fz) + 360) % 360 : null,
+        pl: cleanText(p.p.pl, 24), nf: Array.isArray(p.p.dl) ? Math.min(p.p.dl.length, MAX_DL) : 0,
+      });
+    }
+    return out.sort((x, y) => (x.d ?? 1e12) - (y.d ?? 1e12));
+  }
+
+  sharedList() { return [...this.shared].reverse().map(([name, v]) => ({ name, n: v.n, c: v.c, me: v.u === this.u })); }
+  discoverStats() { return { group: this.shared.size, mine: this.sessionN || 0, total: this.found.size }; }
+
+  // Jede Sekunde: aktuellen Ort melden, neuen Ort entdecken
+  _checkFind() {
+    const a = this.app, c = a.car;
+    const place = cleanText(a.cache.place, 24);
+    if (place !== this.lastPl) { this.lastPl = place; this.setPresence({ pl: place || null }); }
+    const p = a.world.placeNear(c.x, c.z);
+    const name = p ? cleanText(p.name, 24) : '';
+    if (name && p.d <= (FIND_R[p.cls] || 400) && !this.found.has(name)) this._discover(name);
+  }
+
+  _discover(name) {
+    this.found.add(name); this._saveFound();
+    this.sessionFound.push(name); this.sessionN = (this.sessionN || 0) + 1;
+    if (this.sessionFound.length > MAX_DL) this.sessionFound.shift();
+    this.setPresence({ dl: [...this.sessionFound] });
+    this.shared.set(name, { u: this.u, n: this.cfg.name, c: this.cfg.color });
+    this.app.toast(`🧭 Neuer Ort entdeckt: <b>${escHtml(name)}</b> (${this.found.size} insgesamt)`, 5000);
+    this.ui.refresh();
+  }
+
+  // Entdeckungen der Freunde einsammeln (jeder veröffentlicht seine Liste der Runde)
+  _syncShared() {
+    if (this.race.phase !== 'free') return;
+    const quiet = performance.now() < this.syncAt;
+    for (const p of this.peers) {
+      if (!this._valid(p) || !Array.isArray(p.p.dl)) continue;
+      for (const raw of p.p.dl.slice(0, MAX_DL)) {
+        const name = cleanText(raw, 24);
+        if (!name || this.shared.has(name) || this.shared.size >= 500) continue;
+        this.shared.set(name, { u: p.p.u, n: cleanText(p.p.n, 16) || 'Spieler', c: cleanColor(p.p.c) });
+        if (!p.me && !quiet) this.app.toast(`🧭 <b>${escHtml(cleanText(p.p.n, 16))}</b> hat <b>${escHtml(name)}</b> entdeckt`, 4500);
+      }
+    }
+  }
 
   _hostTick() {
     const R = this.room;
@@ -374,6 +548,7 @@ export class Battle {
     if (R.ph === 'lobby') { if (this.race.phase !== 'idle') this._endRace(); if (this.active) { this._pause(true); this.ui.open('lobby'); } }
     else if (R.ph === 'grid') { if (mine && this.race.rid !== R.rid) this._prepare(R); else if (!mine) this.ui.open('lobby'); }
     else if (R.ph === 'go') { if (mine && this.race.rid !== R.rid) this._prepare(R); }
+    else if (R.ph === 'free') { if (this.race.phase !== 'free' || this.race.rid !== R.rid) this._prepareFree(R); }
     else if (R.ph === 'res') {
       if (this.race.phase !== 'idle') {
         if (this.race.phase !== 'done' && this.race.rid === R.rid) this.setPresence({ dnf: 1 });
@@ -421,7 +596,7 @@ export class Battle {
     this.hold = false;
     this.race = { phase: 'idle', rid: this.race.rid };
     this.app.navi.cancel(true);
-    this.setPresence({ s: null, rem: null });
+    this.setPresence({ s: null, rem: null, pl: null, dl: null });
     this.ui.countdown(null);
   }
 
@@ -463,6 +638,15 @@ export class Battle {
     const R = this.race;
     // Startaufstellung, sobald die Welt am Start geladen ist
     if (R.phase === 'grid' && !R.placed && a.started && !a.pending && !a.freeze) this._placeOnGrid();
+    if (R.phase === 'free' && a.started && !a.pending && !a.freeze) {
+      if (!R.placed) this._placeFree();
+      const m = this.room && this.room.rid === R.rid ? this.room.meet : null;
+      if (m && m.i > this.lastMeet) {   // der Gastgeber hat einen Treffpunkt gesetzt
+        this.lastMeet = m.i;
+        if (!this.isHost) { const slot = this._slot(); this._goTo({ name: m.nm || 'Treffpunkt', lat: m.lat, lon: m.lon, hd: m.hd }, { slot }); a.toast('📍 Treffpunkt: ' + escHtml(m.nm || 'beim Gastgeber')); }
+      }
+      if (R.placed && (this.findT -= dt) <= 0) { this.findT = 1; this._checkFind(); }
+    }
     if (R.phase === 'grid' && R.placed && this.room && this.room.ph === 'go' && this.room.rid === R.rid) { R.phase = 'count'; R.countEnd = now + 3000; }
     if (R.phase === 'count') {
       const left = (R.countEnd - now) / 1000;
@@ -493,10 +677,11 @@ export class Battle {
     if (R.phase !== 'idle') for (const p of this.peers) if (!p.me && p.p.rid === R.rid && p.p.s) list.push(p.p);
     this.remote.sync(list);
     this.remote.update(dt);
-    if ((R.phase === 'race' || R.phase === 'done') && R.set && R.set.col && a.started) {
+    const colOn = R.phase === 'free' ? !!(this.room && this.room.set.col) : !!(R.set && R.set.col);
+    if ((R.phase === 'race' || R.phase === 'done' || R.phase === 'free') && colOn && a.started) {
       for (const h of this.remote.collide(a.car)) if (h.v > 1.5) { a.audio.event({ type: 'crash', v: h.v }); a.rig.shake = Math.max(a.rig.shake, h.v * 0.02); }
     }
-    if ((this.uiT -= dt) <= 0) { this.uiT = 0.1; this.ui.hud(); }
+    if ((this.uiT -= dt) <= 0) { this.uiT = 0.1; this.ui.hud(); if (R.phase === 'free' && this.ui.isOpen && this.ui.view === 'free') this.ui.refresh(); }
   }
 
   _airTo() {

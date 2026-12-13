@@ -41,13 +41,19 @@ Suche, Karte und Startpunkte sind auf den Ausschnitt beschränkt. Mit `--no-osm`
 Einer startet den Battle-Server (Node.js ≥ 18, keine weiteren Pakete nötig):
 
 ```bash
-npm run build        # einmalig, falls dist/game.js fehlt
-npm run server       # oder: node server/battle-server.mjs --port 8090
+npm run build             # einmalig, falls dist/game.js fehlt
+npm run server            # Freunde im selben WLAN   (oder: node server/battle-server.mjs --port 8090)
+npm run server:internet   # zusätzlich über das Internet, mit eingebautem Tunnel (siehe unten)
 ```
 
 Der Server liefert das Spiel aus und zeigt die Adressen an, z. B. `http://192.168.1.20:8090/?battle`. Freunde im **selben WLAN** öffnen diese Adresse im Browser, landen direkt im Battle-Modus und können dem Raum per Code oder über „Offene Räume“ beitreten; der Einladungslink (`…/?battle=CODE`) füllt den Code schon aus. Man kann auch eine andere Fassung des Spiels nutzen und dort unter „Battle-Server“ die Adresse eintragen.
 
-**Über das Internet:** Port 8090 am Router auf den Rechner mit dem Server weiterleiten und die öffentliche Adresse weitergeben – oder ohne Router-Einstellungen einen Tunnel starten, z. B. `npx localtunnel --port 8090` oder `cloudflared tunnel --url http://localhost:8090`, und die angezeigte https-Adresse mit `/?battle` anhängen. Von einer https-Seite aus verlangen Browser eine verschlüsselte Verbindung (`wss://`) – die Tunnel liefern sie mit.
+**Über das Internet (eingebauter Tunnel):** Mit `npm run server:internet` (oder `node server/battle-server.mjs --tunnel`) startet der Server zusätzlich einen kostenlosen Cloudflare-„Quick Tunnel“ – ohne Konto und ohne Router-Einstellungen – und zeigt eine https-Adresse an, z. B. `https://wild-sun-river-cat.trycloudflare.com/?battle`. Im Spiel steht sie unter „Adressen für deine Freunde“, und „🔗 Einladung kopieren“ nimmt sie in den Einladungslink (dazu den WLAN-Link für Freunde im selben Netz). Gut zu wissen:
+
+- Beim ersten Start lädt der Server einmalig das offizielle Tunnelprogramm `cloudflared` von Cloudflares GitHub-Seite (einige zehn MB) nach `server/.bin/`. Ist `cloudflared` schon installiert (im PATH) oder per `CLOUDFLARED=/pfad/zu/cloudflared` angegeben, wird das genommen.
+- Die Adresse gilt, solange der Server läuft, und ist bei jedem Start neu. Wer sie kennt, kann mitspielen – also nur an Freunde weitergeben. Über den Tunnel erreichbar sind nur das Spiel und die Battle-Räume, keine anderen Dateien deines Rechners; Gäste aus dem Internet bekommen deine Heimnetz-Adressen nicht angezeigt. Cloudflare sieht Quick Tunnels zum Ausprobieren vor – für eine Runde mit Freunden reicht das.
+- Klappt der Tunnel nicht (z. B. Firmennetz oder Firewall), läuft der Server im Heimnetz weiter und zeigt die letzten Meldungen von cloudflared. Liegt eine eigene `~/.cloudflared/config.yml` vor, kann der Quick Tunnel streiken – dann die Datei vorübergehend umbenennen.
+- Ohne Tunnel geht es auch: Port 8090 am Router auf den Rechner mit dem Server weiterleiten und die öffentliche Adresse weitergeben. Von einer https-Seite aus verlangen Browser eine verschlüsselte Verbindung (`wss://`) – der Tunnel liefert sie mit.
 
 **Im claude.ai-Artefakt** braucht es keinen eigenen Server: Dort verbindet „claude.ai-Raum“ alle, die das Artefakt gerade geöffnet haben (dazu muss es mit den Freunden geteilt sein; Verbindungen zu eigenen Servern lässt claude.ai im Artefakt nicht zu).
 
@@ -153,4 +159,7 @@ src/
   offline.js           Offline-Modus: Daten aus mitgelieferten Dateien oder aus einem in die Seite eingebetteten Paket
 tools/
   artifact.mjs         baut die Offline-Fassung mit Kartenausschnitt (build/artifact/ und, mit --single, eine Einzeldatei)
+server/
+  battle-server.mjs    Battle-Server: liefert das Spiel aus, WebSocket-Räume, Adressen für Freunde (WLAN/Internet)
+  tunnel.mjs           Internet-Tunnel: cloudflared finden oder laden, Cloudflare-Quick-Tunnel starten und überwachen
 ```

@@ -37,6 +37,20 @@ export function detectServer() {
   return m && +m.content === PROTO ? location.host : null;
 }
 
+// Angaben des Battle-Servers, von dem die Seite kommt: Heimnetz-Adressen, Port und – mit eingebautem Tunnel –
+// die Internet-Adresse. Alles fremde Daten: nur geprüfte Werte übernehmen.
+export async function serverInfo() {
+  const r = await fetch('/battle-server.json', { cache: 'no-store' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const j = await r.json();
+  return {
+    lan: Array.isArray(j.lan) ? j.lan.filter(x => typeof x === 'string' && /^\d{1,3}(\.\d{1,3}){3}$/.test(x)).slice(0, 6) : [],
+    port: Number.isInteger(j.port) && j.port > 0 && j.port < 65536 ? j.port : 0,
+    public: typeof j.public === 'string' && /^https:\/\/[a-z0-9.-]+$/i.test(j.public) ? j.public : null,
+    tunnel: ['off', 'starting', 'up', 'failed'].includes(j.tunnel) ? j.tunnel : 'off',
+  };
+}
+
 class Base {
   constructor() { this.onChange = null; this.onStatus = null; this.rtt = 0; this._pend = false; }
   _changed() {

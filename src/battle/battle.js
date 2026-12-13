@@ -6,7 +6,7 @@
 // Jeder Spieler misst seine Zeit selbst ab seinem „LOS!“ und meldet sie bei der Zieldurchfahrt.
 // Gastgeber ist, wer am längsten im Raum ist; verlässt er ihn, übernimmt der Nächste mit dem letzten Stand.
 import { PROTO, makeCode, cleanCode, cleanText, cleanColor, COLORS } from './protocol.js';
-import { ServerLink, ArtifactLink, artifactRoom, detectServer } from './net.js';
+import { ServerLink, ArtifactLink, artifactRoom, detectServer, serverInfo } from './net.js';
 import { RemoteCars, packState } from './remote.js';
 import { BattleUI } from './ui.js';
 import { carById } from '../vehicles/specs.js';
@@ -57,6 +57,7 @@ export class Battle {
     this.sendT = 0; this.hostT = 0; this.uiT = 0; this.planSeq = 0;
     this.ui = new BattleUI(this);
     this.detected = null;
+    this.netInfo = null;   // vom eigenen Battle-Server: { lan, port, public, tunnel }
     this.artifactNs = null;
     if (typeof window !== 'undefined' && window.claude) artifactRoom().then(ns => { this.artifactNs = ns; if (this.active) this.ui.refresh(); });
   }
@@ -87,13 +88,37 @@ export class Battle {
       if (this.detected) this.cfg.server = this.detected;
       this.ui.refresh();
     }
+    if (this.detected) this._pollInfo();
     if (opts.join && !this.link) this.ui.prefillJoin(cleanCode(opts.join));
+  }
+
+  // Adressen für Freunde (Heimnetz, Internet-Tunnel) vom Server holen; solange der Tunnel startet, öfter nachsehen
+  async _pollInfo() {
+    clearTimeout(this._infoT);
+    if (!this.active || !this.detected) return;
+    try { this.netInfo = await serverInfo(); } catch (e) { void e; }
+    if (!this.active) return;
+    this.ui.refresh(true);
+    const st = this.netInfo && this.netInfo.tunnel;
+    if (st === 'starting' || st === 'up') this._infoT = setTimeout(() => this._pollInfo(), st === 'starting' ? 2500 : 30000);
+  }
+
+  // Links für Freunde (mit Raumcode oder nur zum Battle): net = über das Internet, lan = im selben WLAN
+  friendLinks(code) {
+    const N = this.netInfo, q = '/?battle' + (code ? '=' + code : '');
+    const out = { net: N && N.public ? N.public + q : null, lan: null };
+    if (!this.detected || typeof location === 'undefined') return out;
+    if (N && N.public && location.origin === N.public) return out;   // selbst über das Internet hier
+    if (!/^(localhost|127\.|\[::1\])/i.test(location.hostname)) out.lan = location.origin + q;   // schon über die Heimnetz-Adresse geöffnet
+    else if (N && N.lan.length) out.lan = `http://${N.lan[0]}:${N.port || location.port || 8090}${q}`;
+    return out;
   }
 
   exit() {
     const a = this.app;
     this._leaveRoom();
     this.active = false;
+    clearTimeout(this._infoT);
     this.ui.close();
     this.hold = false;
     a.navi.cancel(true);

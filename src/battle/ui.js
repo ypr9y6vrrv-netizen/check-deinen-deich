@@ -9,6 +9,20 @@ import { TIMES, WEATHER, DISTS, startPlaces, fmtTime, airDist } from './common.j
 const el = (tag, cls, parent, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; if (parent) parent.appendChild(e); return e; };
 const opt = (sel, value, text) => { const o = el('option', '', sel, text); o.value = value; return o; };
 const HYPER = CARS.filter(c => !c.truck);
+
+// In die Zwischenablage. Ohne sichere Verbindung (http im WLAN) gibt es navigator.clipboard nicht → Ersatzweg
+async function copyText(text) {
+  try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; } } catch (e) { void e; }
+  try {
+    const ta = el('textarea', '', document.body);
+    ta.value = text; ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch (e) { return false; }
+}
 const PH_TEXT = { lobby: 'Lobby', grid: 'Startaufstellung', go: 'Rennen läuft', res: 'Ergebnis' };
 
 export class BattleUI {
@@ -69,6 +83,7 @@ export class BattleUI {
     this.srvIn = el('input', 'search', this.srvBox); this.srvIn.placeholder = 'Adresse, z. B. 192.168.1.20:8090';
     this.srvIn.oninput = () => { B.cfg.server = this.srvIn.value.trim(); };
     this.srvHint = el('div', 'muted', this.srvBox);
+    this.addrEl = el('div', 'bt-addrs', this.srvBox);
     this.way = 'server';
     this.wayRow = el('div', 'seg', con);
     this.wayBtns = [['artifact', 'claude.ai-Raum'], ['server', 'Battle-Server']].map(([k, n]) => { const b = el('button', 'segb', this.wayRow, n); b.onclick = () => { this.way = k; this.refresh(true); }; b.dataset.k = k; return b; });
@@ -115,9 +130,9 @@ export class BattleUI {
       'Einer erstellt einen Raum, die anderen treten über „Offene Räume anzeigen“ oder den Code bei.',
       'Der Gastgeber wählt Start und Ziel, dann „Rennen starten“: Countdown, Navi zeigt den Weg – wer zuerst im Ziel ist, gewinnt. Jeder darf seinen eigenen Weg fahren.',
     ] : [
-      'Einer startet den Battle-Server: im Projektordner „npm run server“. Er zeigt die Adresse für die Freunde an (z. B. http://192.168.1.20:8090/?battle).',
-      'Alle öffnen diese Adresse im Browser (gleiches WLAN) – oder tragen sie oben als Server ein.',
-      'Einer erstellt einen Raum und schickt den Code oder Einladungslink, die anderen treten bei.',
+      'Einer startet den Battle-Server im Projektordner: „npm run server“ für Freunde im selben WLAN – oder „npm run server:internet“, dann können Freunde auch über das Internet mitfahren.',
+      'Die Adressen stehen im Server-Fenster und hier unter „Adressen für deine Freunde“. Die Freunde öffnen eine davon im Browser.',
+      'Einer erstellt einen Raum und schickt den Einladungslink („🔗 Einladung kopieren“), die anderen treten bei.',
       'Der Gastgeber wählt Start und Ziel, dann „Rennen starten“: Countdown, Navi zeigt den Weg – wer zuerst im Ziel ist, gewinnt. Jeder darf seinen eigenen Weg fahren.',
     ];
     if (this._helpWay === this.way) return;
@@ -125,7 +140,7 @@ export class BattleUI {
     this.helpOl.replaceChildren();
     for (const t of steps) el('li', '', this.helpOl, t);
     this.helpNote.textContent = art ? 'Im Artefakt lassen sich keine eigenen Server erreichen – dafür braucht es hier keinen.'
-      : 'Über das Internet: Port 8090 am Router weiterleiten oder einen Tunnel nutzen (z. B. „npx localtunnel --port 8090“ oder Cloudflare Tunnel) – Details in der README.';
+      : 'Über das Internet: „npm run server:internet“ startet einen kostenlosen Cloudflare-Tunnel (ohne Konto, ohne Router-Einstellungen). Seine https-Adresse gilt, solange der Server läuft, und ist bei jedem Start neu. Details in der README.';
   }
 
   _carSelect(parent) {
@@ -142,9 +157,10 @@ export class BattleUI {
     this.roomTitle = el('div', 'bt-roomtitle', top);
     this.inviteBtn = el('button', 'btn small', top, '🔗 Einladung kopieren');
     this.inviteBtn.onclick = () => this._copyInvite();
-    this.inviteInfo = el('span', 'muted', top);
+    this.inviteInfo = el('span', 'muted bt-invinfo', top);
     const leave = el('button', 'btn small', top, 'Raum verlassen');
     leave.onclick = () => B.leaveRoom();
+    this.lobbyAddr = el('div', 'bt-addrs bt-card', v);
     const cols = el('div', 'bt-cols', v);
     // Spieler
     const pc = el('div', 'bt-card', cols);
@@ -227,13 +243,45 @@ export class BattleUI {
     const B = this.B, code = B.code.toUpperCase();
     let text = `Weltfahrt-Battle: Raum ${code}`;
     if (B.link && B.link.kind === 'server') {
-      const host = B.link.label;
-      const url = (location.protocol === 'https:' ? 'https://' : 'http://') + host + '/?battle=' + B.code;
-      text = B.detected ? url : `${text} auf Server ${host} – ${url}`;
+      const L = B.friendLinks(B.code);
+      if (L.net) text += ` – über das Internet: ${L.net}` + (L.lan ? `\n(im selben WLAN geht auch: ${L.lan})` : '');
+      else if (L.lan) text += `: ${L.lan}`;
+      else {
+        const host = B.link.label;
+        text += ` auf Server ${host} – ${location.protocol === 'https:' ? 'https://' : 'http://'}${host}/?battle=${B.code}`;
+      }
     } else text += ' (im claude.ai-Artefakt „Battle“ öffnen und den Code eingeben)';
-    const done = () => { this.inviteInfo.textContent = 'Kopiert!'; setTimeout(() => { this.inviteInfo.textContent = ''; }, 2500); };
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => { this.inviteInfo.textContent = text; });
-    else this.inviteInfo.textContent = text;
+    copyText(text).then((ok) => {
+      this.inviteInfo.textContent = ok ? 'Kopiert!' : text;
+      if (ok) setTimeout(() => { this.inviteInfo.textContent = ''; }, 2500);
+    });
+  }
+
+  // „Adressen für deine Freunde“: WLAN- und Internet-Adresse, je mit Kopieren-Knopf
+  _renderAddrs(box, code) {
+    const B = this.B, N = B.netInfo;
+    if (!B.detected || !N) { box.style.display = 'none'; box.dataset.k = ''; return; }
+    const L = B.friendLinks(code);
+    const rows = [];
+    if (L.lan) rows.push(['Im selben WLAN', L.lan]);
+    else if (!(N.public && location.origin === N.public)) rows.push(['Im selben WLAN', null, 'keine Heimnetz-Adresse gefunden']);
+    rows.push(['Über das Internet', L.net, N.tunnel === 'starting' ? 'Tunnel startet … (beim allerersten Mal wird erst das Tunnelprogramm geladen)'
+      : N.tunnel === 'failed' ? 'Tunnel hat nicht geklappt – Meldung im Server-Fenster ansehen'
+        : 'aus – Server mit „npm run server:internet“ starten']);
+    box.style.display = '';
+    const key = JSON.stringify([code, rows]);
+    if (box.dataset.k === key) return;   // nur bei Änderung neu aufbauen (sonst gehen Klicks verloren)
+    box.dataset.k = key;
+    box.replaceChildren();
+    el('div', 'lbl', box, code ? 'Einladungslinks für deine Freunde' : 'Adressen für deine Freunde');
+    for (const [label, url, note] of rows) {
+      const r = el('div', 'bt-addr', box);
+      el('span', 'bt-addrk', r, label);
+      if (!url) { el('span', 'muted', r, note); continue; }
+      el('code', 'bt-addru', r, url);
+      const b = el('button', 'btn small', r, 'Kopieren');
+      b.onclick = () => copyText(url).then((ok) => { b.textContent = ok ? '✓ Kopiert' : 'Bitte markieren'; setTimeout(() => { b.textContent = 'Kopieren'; }, 2000); });
+    }
   }
 
   // ------------------------------------------------------------ Rennmenü (Esc im Rennen) und Ergebnis
@@ -302,11 +350,14 @@ export class BattleUI {
     this.srvHint.textContent = B.detected ? `Dieses Spiel läuft auf dem Battle-Server ${B.detected} – Adresse ist schon eingetragen.`
       : OFFLINE && window.claude ? 'Hinweis: Im claude.ai-Artefakt sind Verbindungen zu eigenen Servern gesperrt – dort den claude.ai-Raum nutzen.'
         : 'Adresse des Rechners, auf dem „npm run server“ läuft (Port 8090).';
+    this._renderAddrs(this.addrEl, '');
   }
 
   _refreshLobby() {
     const B = this.B, R = B.room, S = R && R.set;
     this.roomTitle.textContent = `Raum ${B.code.toUpperCase()}`;
+    if (B.link && B.link.kind === 'server') this._renderAddrs(this.lobbyAddr, B.code);
+    else this.lobbyAddr.style.display = 'none';
     // Spieler
     this.playersEl.replaceChildren();
     const sorted = [...B.peers].sort((x, y) => x.order - y.order);

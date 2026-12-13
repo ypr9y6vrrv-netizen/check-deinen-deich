@@ -1,5 +1,7 @@
 // Weltfahrt-Battle-Server: liefert das Spiel aus und verbindet Spieler über WebSocket zu Räumen.
-// Ohne Abhängigkeiten (nur Node.js ≥ 18): node server/battle-server.mjs [--port 8090] [--host 0.0.0.0]
+// Ohne Abhängigkeiten (nur Node.js ≥ 18): node server/battle-server.mjs [--port 8090] [--host 0.0.0.0] [--tunnel]
+// --tunnel (oder npm run server:internet): zusätzlich eine öffentliche https-Adresse über einen kostenlosen
+//          Cloudflare-Tunnel, damit Freunde auch außerhalb des eigenen WLANs mitspielen können.
 //
 // Der Server ist ein schlanker Verteiler: Jeder Spieler schickt seinen Zustand („Presence“, ein JSON-Objekt
 // mit Name, Auto, Position …) als Teil-Update; der Server führt ihn zusammen und verteilt ihn an alle im
@@ -11,12 +13,31 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { PROTO, DEFAULT_PORT, ROOM_RE, MAX_PRESENCE, MAX_PEERS, cleanText } from '../src/battle/protocol.js';
+import { findCloudflared, startTunnel } from './tunnel.mjs';
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : d; };
 const PORT = Number(arg('--port', process.env.PORT || DEFAULT_PORT));
 const HOST = arg('--host', process.env.HOST || '0.0.0.0');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const QUIET = process.argv.includes('--quiet');
+const TUNNEL = process.argv.includes('--tunnel') || process.env.TUNNEL === '1';
+let publicUrl = null;                       // https-Adresse des Tunnels, sobald bekannt
+let tunnelState = TUNNEL ? 'starting' : 'off';  // off | starting | up | failed
+// IPv4-Adressen im Heimnetz, die wahrscheinlichste zuerst (WLAN/LAN vor VPN-, Docker- und VM-Adaptern)
+const VIRTUAL = /docker|^br-|veth|virbr|vbox|virtualbox|vmnet|vmware|vethernet|hyper-v|wsl|tailscale|zerotier|^zt|utun|^wg|tun|tap/i;
+function lanAddrs() {
+  const out = [];
+  for (const [name, list] of Object.entries(os.networkInterfaces())) {
+    for (const a of list || []) {
+      if (a.family !== 'IPv4' && a.family !== 4) continue;
+      if (a.internal || a.address.startsWith('169.254.')) continue;
+      const ip = a.address;
+      const r = (VIRTUAL.test(name) ? 10 : 0) + (ip.startsWith('192.168.') ? 0 : ip.startsWith('10.') ? 1 : /^172\.(1[6-9]|2\d|3[01])\./.test(ip) ? 2 : 3);
+      out.push([r, ip]);
+    }
+  }
+  return out.sort((x, y) => x[0] - y[0]).map(x => x[1]);
+}
 const MAX_FRAME = 16 * 1024;        // größte Nachricht eines Spielers
 const MAX_CLIENTS = 500, MAX_ROOMS = 200;
 const RATE = 60, BURST = 120;       // Nachrichten je Sekunde je Spieler
@@ -36,7 +57,9 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname === '/battle-server.json') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
-    res.end(JSON.stringify({ name: 'Weltfahrt-Battle-Server', proto: PROTO, ws: '/ws', rooms: rooms.size, players: clients.size }));
+    // Wer über den Tunnel kommt (Cloudflare setzt diese Kopfzeilen), bekommt die Heimnetz-Adressen nicht zu sehen
+    const viaTunnel = !!(req.headers['cf-connecting-ip'] || req.headers['cf-ray'] || req.headers['x-forwarded-for']);
+    res.end(JSON.stringify({ name: 'Weltfahrt-Battle-Server', proto: PROTO, ws: '/ws', rooms: rooms.size, players: clients.size, port: PORT, lan: viaTunnel ? [] : lanAddrs(), public: publicUrl, tunnel: tunnelState }));
     return;
   }
   const f = FILES[url.pathname];
@@ -241,13 +264,46 @@ setInterval(() => {
 }, 20000).unref();
 
 server.listen(PORT, HOST, () => {
-  const lan = [];
-  for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) if (a.family === 'IPv4' && !a.internal) lan.push(a.address);
+  const lan = lanAddrs();
   console.log(`\nWeltfahrt-Battle-Server läuft (Port ${PORT})`);
   console.log(`  Auf diesem Rechner:   http://localhost:${PORT}/?battle`);
   for (const ip of lan) console.log(`  Im Heimnetz (WLAN):   http://${ip}:${PORT}/?battle`);
-  console.log('\nFreunde im selben Netz öffnen die Heimnetz-Adresse im Browser. Über das Internet: Port weiterleiten');
-  console.log('oder einen Tunnel nutzen (siehe README, Abschnitt „Battle“). Beenden mit Strg+C.\n');
+  if (TUNNEL) console.log('\nInternet-Tunnel wird gestartet … (Server beenden mit Strg+C)');
+  else console.log('\nFreunde im selben Netz öffnen die Heimnetz-Adresse im Browser. Für Freunde über das Internet den Server\nmit „npm run server:internet“ starten (eingebauter Tunnel). Beenden mit Strg+C.\n');
   if (!fs.existsSync(path.join(ROOT, 'dist/game.js'))) console.log('Hinweis: dist/game.js fehlt – bitte zuerst „npm run build“ ausführen.\n');
+  if (TUNNEL) openTunnel();
 });
-server.on('error', (e) => { console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} ist schon belegt – anderen wählen: --port 8091` : e.message); process.exit(1); });
+
+// ------------------------------------------------------------------ Tunnel ins Internet
+let tunnel = null, tunnelTries = 0;
+async function openTunnel() {
+  tunnelState = 'starting';
+  let exe;
+  try { exe = await findCloudflared(path.join(ROOT, 'server', '.bin'), (m) => console.log(m)); }
+  catch (e) { tunnelState = 'failed'; console.log(`\nTunnel nicht möglich: ${e.message}\nDer Server läuft im Heimnetz weiter.\n`); return; }
+  // cloudflared verbindet sich auf diesem Rechner mit dem Server (127.0.0.1 statt „localhost“, das manchmal IPv6 ist)
+  const local = HOST === '0.0.0.0' || HOST === '::' || HOST === '' ? '127.0.0.1' : HOST.includes(':') ? `[${HOST}]` : HOST;
+  tunnel = startTunnel(exe, `http://${local}:${PORT}`, {
+    onUrl(url) {
+      publicUrl = url; tunnelState = 'up'; tunnelTries = 0;
+      const line = '='.repeat(68);
+      console.log(`\n${line}\n  Für Freunde im Internet:   ${url}/?battle\n\n  Die Adresse gilt, solange der Server läuft (bei jedem Start eine neue).\n  Bis sie erreichbar ist, können ein paar Sekunden vergehen.\n${line}\n`);
+    },
+    onExit(why, out) {
+      const had = !!publicUrl;
+      publicUrl = null; tunnel = null;
+      if (++tunnelTries > 3) {
+        tunnelState = 'failed';
+        console.log(`\nTunnel ${why} – gebe auf, der Server läuft im Heimnetz weiter. Letzte Meldungen von cloudflared:\n${out.slice(-1500)}\n`);
+        return;
+      }
+      tunnelState = 'starting';
+      console.log(`\nTunnel ${why}${had ? ' – die Internet-Adresse gilt nicht mehr' : ''}. Neuer Versuch in 5 s …`);
+      setTimeout(openTunnel, 5000);
+    },
+  });
+}
+const stopTunnel = () => { if (tunnel) tunnel.stop(); tunnel = null; };
+process.on('exit', stopTunnel);
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { stopTunnel(); process.exit(0); });
+server.on('error', (e) => { console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} ist schon belegt – läuft der Server schon? Sonst einen anderen Port wählen, z. B. „npm run server -- --port ${PORT + 1}“.` : e.message); process.exit(1); });

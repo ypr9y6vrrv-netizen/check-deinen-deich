@@ -4,7 +4,7 @@
 // Schnittstelle: connect(), rooms(), join(code, presence), setPresence(patch), peers(), leave(),
 // onChange (bei jeder Änderung, höchstens einmal je Frame), onStatus(state, text), rtt (ms), kind
 // peers(): [{ id, order, me, p }] – p ist die Presence des Teilnehmers (fremde Daten, nur lesen)
-import { PROTO, DEFAULT_PORT } from './protocol.js';
+import { PROTO, DEFAULT_PORT, isTailnetIp } from './protocol.js';
 
 const raf = (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : setTimeout(fn, 16));
 
@@ -37,17 +37,24 @@ export function detectServer() {
   return m && +m.content === PROTO ? location.host : null;
 }
 
-// Angaben des Battle-Servers, von dem die Seite kommt: Heimnetz-Adressen, Port und – mit eingebautem Tunnel –
-// die Internet-Adresse. Alles fremde Daten: nur geprüfte Werte übernehmen.
+// Wie wurde diese Seite aufgerufen? Adresse des eigenen Rechners / Tailscale-Netz (100.64.0.0/10, *.ts.net)
+export const isLocalHost = (h) => /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/i.test(h);
+export const isTailnetHost = (h) => isTailnetIp(h) || /\.ts\.net$/i.test(h);
+
+// Angaben des Battle-Servers, von dem die Seite kommt: Adressen im Heimnetz und im Tailscale-Netz, Port und – mit
+// Tunnel/Funnel – die Internet-Adresse. Alles fremde Daten: nur geprüfte Werte übernehmen.
 export async function serverInfo() {
   const r = await fetch('/battle-server.json', { cache: 'no-store' });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   const j = await r.json();
+  const ips = (a, ok) => Array.isArray(a) ? a.filter(x => typeof x === 'string' && /^\d{1,3}(\.\d{1,3}){3}$/.test(x) && ok(x)).slice(0, 6) : [];
   return {
-    lan: Array.isArray(j.lan) ? j.lan.filter(x => typeof x === 'string' && /^\d{1,3}(\.\d{1,3}){3}$/.test(x)).slice(0, 6) : [],
+    lan: ips(j.lan, x => !isTailnetIp(x)),
+    ts: ips(j.ts, isTailnetIp),
     port: Number.isInteger(j.port) && j.port > 0 && j.port < 65536 ? j.port : 0,
     public: typeof j.public === 'string' && /^https:\/\/[a-z0-9.-]+$/i.test(j.public) ? j.public : null,
     tunnel: ['off', 'starting', 'up', 'failed'].includes(j.tunnel) ? j.tunnel : 'off',
+    via: j.via === 'cloudflare' || j.via === 'tailscale' ? j.via : null,
   };
 }
 

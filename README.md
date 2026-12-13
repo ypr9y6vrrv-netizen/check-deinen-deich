@@ -42,8 +42,9 @@ Einer startet den Battle-Server (Node.js ≥ 18, keine weiteren Pakete nötig):
 
 ```bash
 npm run build             # einmalig, falls dist/game.js fehlt
-npm run server            # Freunde im selben WLAN   (oder: node server/battle-server.mjs --port 8090)
-npm run server:internet   # zusätzlich über das Internet, mit eingebautem Tunnel (siehe unten)
+npm run server            # Freunde im selben WLAN oder Tailscale-Netz   (oder: node server/battle-server.mjs --port 8090)
+npm run server:internet   # zusätzlich über das Internet: Cloudflare-Tunnel (siehe unten)
+npm run server:funnel     # zusätzlich über das Internet: Tailscale Funnel (siehe unten)
 ```
 
 Der Server liefert das Spiel aus und zeigt die Adressen an, z. B. `http://192.168.1.20:8090/?battle`. Freunde im **selben WLAN** öffnen diese Adresse im Browser, landen direkt im Battle-Modus und können dem Raum per Code oder über „Offene Räume“ beitreten; der Einladungslink (`…/?battle=CODE`) füllt den Code schon aus. Man kann auch eine andere Fassung des Spiels nutzen und dort unter „Battle-Server“ die Adresse eintragen.
@@ -51,9 +52,13 @@ Der Server liefert das Spiel aus und zeigt die Adressen an, z. B. `http://192.16
 **Über das Internet (eingebauter Tunnel):** Mit `npm run server:internet` (oder `node server/battle-server.mjs --tunnel`) startet der Server zusätzlich einen kostenlosen Cloudflare-„Quick Tunnel“ – ohne Konto und ohne Router-Einstellungen – und zeigt eine https-Adresse an, z. B. `https://wild-sun-river-cat.trycloudflare.com/?battle`. Im Spiel steht sie unter „Adressen für deine Freunde“, und „🔗 Einladung kopieren“ nimmt sie in den Einladungslink (dazu den WLAN-Link für Freunde im selben Netz). Gut zu wissen:
 
 - Beim ersten Start lädt der Server einmalig das offizielle Tunnelprogramm `cloudflared` von Cloudflares GitHub-Seite (einige zehn MB) nach `server/.bin/`. Ist `cloudflared` schon installiert (im PATH) oder per `CLOUDFLARED=/pfad/zu/cloudflared` angegeben, wird das genommen.
-- Die Adresse gilt, solange der Server läuft, und ist bei jedem Start neu. Wer sie kennt, kann mitspielen – also nur an Freunde weitergeben. Über den Tunnel erreichbar sind nur das Spiel und die Battle-Räume, keine anderen Dateien deines Rechners; Gäste aus dem Internet bekommen deine Heimnetz-Adressen nicht angezeigt. Cloudflare sieht Quick Tunnels zum Ausprobieren vor – für eine Runde mit Freunden reicht das.
+- Die Adresse gilt, solange der Server läuft, und ist bei jedem Start neu. Wer sie kennt, kann mitspielen – also nur an Freunde weitergeben. Über den Tunnel erreichbar sind nur das Spiel und die Battle-Räume, keine anderen Dateien deines Rechners; Gäste aus dem Internet bekommen weder deine Heimnetz- noch deine Tailscale-Adresse angezeigt. Cloudflare sieht Quick Tunnels zum Ausprobieren vor – für eine Runde mit Freunden reicht das.
 - Klappt der Tunnel nicht (z. B. Firmennetz oder Firewall), läuft der Server im Heimnetz weiter und zeigt die letzten Meldungen von cloudflared. Liegt eine eigene `~/.cloudflared/config.yml` vor, kann der Quick Tunnel streiken – dann die Datei vorübergehend umbenennen.
 - Ohne Tunnel geht es auch: Port 8090 am Router auf den Rechner mit dem Server weiterleiten und die öffentliche Adresse weitergeben. Von einer https-Seite aus verlangen Browser eine verschlüsselte Verbindung (`wss://`) – der Tunnel liefert sie mit.
+
+**Mit Tailscale:** Hast du Tailscale auf dem Rechner mit dem Server, zeigt `npm run server` die Tailscale-Adresse (`100.x.y.z`) schon beim normalen Start an – im Terminal und im Spiel unter „Adressen für deine Freunde“ („Mit Tailscale“); sie landet auch im Einladungstext. Sie gilt nur für Geräte in deinem Tailscale-Netz: Freunde installieren Tailscale und werden entweder in dein Netz eingeladen (Admin-Konsole → Users) oder du teilst nur diesen Rechner mit ihnen (Admin-Konsole → Machines → Share; dafür brauchen sie ein eigenes Tailscale-Konto). Dafür ist die Verbindung privat und verschlüsselt, ganz ohne öffentliche Adresse.
+
+Für Freunde **ohne** Tailscale gibt es `npm run server:funnel` (oder `--funnel`): Tailscale stellt den Server dann als `https://rechnername.dein-tailnet.ts.net` ins Internet – ein öffentlicher Link wie beim Cloudflare-Tunnel, der sich aber nicht ändert und kein `cloudflared` braucht. Voraussetzungen: Tailscale ab Version 1.38.3 sowie MagicDNS, HTTPS-Zertifikate und Funnel in deinem Tailscale-Konto. Beim ersten Start zeigt Tailscale im Terminal einen Link zum Freischalten; nach dem Bestätigen geht es von selbst weiter. Unter Linux fehlt manchmal die Berechtigung – einmalig `sudo tailscale set --operator=$USER`. Die Freigabe endet mit dem Server (Strg+C); für Funnel gelten Bandbreitengrenzen von Tailscale. Das Programm wird im PATH und an den üblichen Orten gesucht, sonst mit `TAILSCALE=/pfad/zu/tailscale` angeben.
 
 **Im claude.ai-Artefakt** braucht es keinen eigenen Server: Dort verbindet „claude.ai-Raum“ alle, die das Artefakt gerade geöffnet haben (dazu muss es mit den Freunden geteilt sein; Verbindungen zu eigenen Servern lässt claude.ai im Artefakt nicht zu).
 
@@ -162,4 +167,6 @@ tools/
 server/
   battle-server.mjs    Battle-Server: liefert das Spiel aus, WebSocket-Räume, Adressen für Freunde (WLAN/Internet)
   tunnel.mjs           Internet-Tunnel: cloudflared finden oder laden, Cloudflare-Quick-Tunnel starten und überwachen
+  tailscale.mjs        Tailscale Funnel: tailscale finden, „tailscale funnel“ starten und überwachen
+  addresses.mjs        Adressen für Freunde (Heimnetz, Tailscale) und woher ein Besucher kommt (direkt, Tailscale, Tunnel)
 ```

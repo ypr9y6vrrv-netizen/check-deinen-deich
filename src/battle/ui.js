@@ -130,7 +130,7 @@ export class BattleUI {
       'Einer erstellt einen Raum, die anderen treten über „Offene Räume anzeigen“ oder den Code bei.',
       'Der Gastgeber wählt Start und Ziel, dann „Rennen starten“: Countdown, Navi zeigt den Weg – wer zuerst im Ziel ist, gewinnt. Jeder darf seinen eigenen Weg fahren.',
     ] : [
-      'Einer startet den Battle-Server im Projektordner: „npm run server“ für Freunde im selben WLAN – oder „npm run server:internet“, dann können Freunde auch über das Internet mitfahren.',
+      'Einer startet den Battle-Server im Projektordner: „npm run server“ (Freunde im selben WLAN oder Tailscale-Netz) – oder „npm run server:internet“ bzw. „npm run server:funnel“ für einen öffentlichen Link, den jeder öffnen kann.',
       'Die Adressen stehen im Server-Fenster und hier unter „Adressen für deine Freunde“. Die Freunde öffnen eine davon im Browser.',
       'Einer erstellt einen Raum und schickt den Einladungslink („🔗 Einladung kopieren“), die anderen treten bei.',
       'Der Gastgeber wählt Start und Ziel, dann „Rennen starten“: Countdown, Navi zeigt den Weg – wer zuerst im Ziel ist, gewinnt. Jeder darf seinen eigenen Weg fahren.',
@@ -140,7 +140,7 @@ export class BattleUI {
     this.helpOl.replaceChildren();
     for (const t of steps) el('li', '', this.helpOl, t);
     this.helpNote.textContent = art ? 'Im Artefakt lassen sich keine eigenen Server erreichen – dafür braucht es hier keinen.'
-      : 'Über das Internet: „npm run server:internet“ startet einen kostenlosen Cloudflare-Tunnel (ohne Konto, ohne Router-Einstellungen). Seine https-Adresse gilt, solange der Server läuft, und ist bei jedem Start neu. Details in der README.';
+      : 'Über das Internet: „npm run server:internet“ startet einen kostenlosen Cloudflare-Tunnel (ohne Konto, ohne Router-Einstellungen; die https-Adresse ist bei jedem Start neu). Wer Tailscale hat: „npm run server:funnel“ oder die Tailscale-Adresse für Freunde im selben Tailscale-Netz. Details in der README.';
   }
 
   _carSelect(parent) {
@@ -244,8 +244,8 @@ export class BattleUI {
     let text = `Weltfahrt-Battle: Raum ${code}`;
     if (B.link && B.link.kind === 'server') {
       const L = B.friendLinks(B.code);
-      if (L.net) text += ` – über das Internet: ${L.net}` + (L.lan ? `\n(im selben WLAN geht auch: ${L.lan})` : '');
-      else if (L.lan) text += `: ${L.lan}`;
+      const ways = [['Über das Internet', L.net], ['Mit Tailscale (im selben Tailscale-Netz)', L.ts], ['Im selben WLAN', L.lan]].filter(w => w[1]);
+      if (ways.length) text += ways.map(([k, u]) => `\n${k}: ${u}`).join('');
       else {
         const host = B.link.label;
         text += ` auf Server ${host} – ${location.protocol === 'https:' ? 'https://' : 'http://'}${host}/?battle=${B.code}`;
@@ -257,17 +257,21 @@ export class BattleUI {
     });
   }
 
-  // „Adressen für deine Freunde“: WLAN- und Internet-Adresse, je mit Kopieren-Knopf
+  // „Adressen für deine Freunde“: Internet-, Tailscale- und WLAN-Adresse, je mit Kopieren-Knopf
   _renderAddrs(box, code) {
     const B = this.B, N = B.netInfo;
     if (!B.detected || !N) { box.style.display = 'none'; box.dataset.k = ''; return; }
-    const L = B.friendLinks(code);
+    const L = B.friendLinks(code), mine = B.onServerHost;   // mine: Spiel läuft auf dem Rechner des Servers → Hinweise zum Einrichten
+    const via = N.via === 'tailscale' ? ' (Tailscale Funnel)' : N.via === 'cloudflare' ? ' (Cloudflare)' : '';
     const rows = [];
+    if (L.net) rows.push(['Über das Internet' + via, L.net]);
+    else if (N.tunnel === 'starting') rows.push(['Über das Internet' + via, null, 'startet … (beim allerersten Mal wird erst das Tunnelprogramm geladen)']);
+    else if (N.tunnel === 'failed') rows.push(['Über das Internet' + via, null, 'hat nicht geklappt – Meldung im Server-Fenster ansehen']);
+    else if (mine) rows.push(['Über das Internet', null, 'aus – Server mit „npm run server:internet“ (Cloudflare) oder „npm run server:funnel“ (Tailscale) starten']);
+    if (L.ts) rows.push(['Mit Tailscale (nur im selben Tailscale-Netz)', L.ts]);
     if (L.lan) rows.push(['Im selben WLAN', L.lan]);
-    else if (!(N.public && location.origin === N.public)) rows.push(['Im selben WLAN', null, 'keine Heimnetz-Adresse gefunden']);
-    rows.push(['Über das Internet', L.net, N.tunnel === 'starting' ? 'Tunnel startet … (beim allerersten Mal wird erst das Tunnelprogramm geladen)'
-      : N.tunnel === 'failed' ? 'Tunnel hat nicht geklappt – Meldung im Server-Fenster ansehen'
-        : 'aus – Server mit „npm run server:internet“ starten']);
+    else if (mine) rows.push(['Im selben WLAN', null, 'keine Heimnetz-Adresse gefunden']);
+    if (!rows.length) { box.style.display = 'none'; box.dataset.k = ''; return; }
     box.style.display = '';
     const key = JSON.stringify([code, rows]);
     if (box.dataset.k === key) return;   // nur bei Änderung neu aufbauen (sonst gehen Klicks verloren)

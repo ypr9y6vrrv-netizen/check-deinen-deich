@@ -7,7 +7,8 @@
     "watch": "node build.mjs --watch",
     "serve": "node serve.mjs 8080",
     "server": "node server/battle-server.mjs",
-    "server:internet": "node server/battle-server.mjs --tunnel"
+    "server:internet": "node server/battle-server.mjs --tunnel",
+    "server:funnel": "node server/battle-server.mjs --funnel"
   },
   "repository": {
     "type": "git",

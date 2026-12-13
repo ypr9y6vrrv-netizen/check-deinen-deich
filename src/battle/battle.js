@@ -6,7 +6,7 @@
 // Jeder Spieler misst seine Zeit selbst ab seinem „LOS!“ und meldet sie bei der Zieldurchfahrt.
 // Gastgeber ist, wer am längsten im Raum ist; verlässt er ihn, übernimmt der Nächste mit dem letzten Stand.
 import { PROTO, makeCode, cleanCode, cleanText, cleanColor, COLORS } from './protocol.js';
-import { ServerLink, ArtifactLink, artifactRoom, detectServer, serverInfo } from './net.js';
+import { ServerLink, ArtifactLink, artifactRoom, detectServer, serverInfo, isLocalHost, isTailnetHost } from './net.js';
 import { RemoteCars, packState } from './remote.js';
 import { BattleUI } from './ui.js';
 import { carById } from '../vehicles/specs.js';
@@ -57,7 +57,7 @@ export class Battle {
     this.sendT = 0; this.hostT = 0; this.uiT = 0; this.planSeq = 0;
     this.ui = new BattleUI(this);
     this.detected = null;
-    this.netInfo = null;   // vom eigenen Battle-Server: { lan, port, public, tunnel }
+    this.netInfo = null;   // vom eigenen Battle-Server: { lan, ts, port, public, tunnel, via }
     this.artifactNs = null;
     if (typeof window !== 'undefined' && window.claude) artifactRoom().then(ns => { this.artifactNs = ns; if (this.active) this.ui.refresh(); });
   }
@@ -103,14 +103,26 @@ export class Battle {
     if (st === 'starting' || st === 'up') this._infoT = setTimeout(() => this._pollInfo(), st === 'starting' ? 2500 : 30000);
   }
 
-  // Links für Freunde (mit Raumcode oder nur zum Battle): net = über das Internet, lan = im selben WLAN
+  // Ob dieses Spiel auf dem Rechner des Servers selbst läuft (dann kann der Spieler den Server auch anders starten)
+  get onServerHost() { return typeof location !== 'undefined' && isLocalHost(location.hostname); }
+
+  // Links für Freunde (mit Raumcode oder nur zum Battle): net = über das Internet (Tunnel/Funnel), ts = im Tailscale-Netz,
+  // lan = im selben WLAN. Die Adresse, über die man selbst gerade hier ist, ist der passende Link dieser Art.
   friendLinks(code) {
     const N = this.netInfo, q = '/?battle' + (code ? '=' + code : '');
-    const out = { net: N && N.public ? N.public + q : null, lan: null };
+    const out = { net: N && N.public ? N.public + q : null, ts: null, lan: null };
     if (!this.detected || typeof location === 'undefined') return out;
-    if (N && N.public && location.origin === N.public) return out;   // selbst über das Internet hier
-    if (!/^(localhost|127\.|\[::1\])/i.test(location.hostname)) out.lan = location.origin + q;   // schon über die Heimnetz-Adresse geöffnet
-    else if (N && N.lan.length) out.lan = `http://${N.lan[0]}:${N.port || location.port || 8090}${q}`;
+    const here = location.origin + q, host = location.hostname;
+    if (!isLocalHost(host)) {   // auf dem eigenen Rechner kommen die Adressen vom Server
+      if (location.protocol === 'https:') out.net = out.net || here;
+      else if (isTailnetHost(host)) out.ts = here;
+      else out.lan = here;
+    }
+    if (N) {
+      const port = N.port || location.port || 8090;
+      if (!out.lan && N.lan[0]) out.lan = `http://${N.lan[0]}:${port}${q}`;
+      if (!out.ts && N.ts[0]) out.ts = `http://${N.ts[0]}:${port}${q}`;
+    }
     return out;
   }
 

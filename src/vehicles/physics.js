@@ -388,10 +388,12 @@ export class Vehicle {
     // --- Begrenzungen: Tunnelwände, Brückengeländer, Leitplanken
     if (onRoad && world && !this.airborne) {
       const hw = onRoad.width / 2;
-      const wall = onRoad.brunnel === 'tunnel' || onRoad.brunnel === 'bridge' || (opts.rails && (onRoad.cls === 'motorway' || (onRoad.cls === 'trunk' && onRoad.oneway)) && !onRoad.ramp);
+      // hoch über dem Gelände (Rampe, Damm ohne Böschung): Begrenzung wie auf einer Brücke, sonst rutscht man hinunter
+      const raised = gnd.terrain !== null && gnd.terrain !== undefined && gnd.h - gnd.terrain > 1.2;
+      const wall = onRoad.brunnel === 'tunnel' || onRoad.brunnel === 'bridge' || raised || (opts.rails && (onRoad.cls === 'motorway' || (onRoad.cls === 'trunk' && onRoad.oneway)) && !onRoad.ramp);
       const lim = hw + (onRoad.brunnel === 'tunnel' ? 0.6 : 0.05) - s.dims.W * 0.5;
-      if (wall && Math.abs(gnd.lateral) > lim && !this._insideOther(world, gnd)) {
-        const p = onRoad.pts, i = gnd.seg;
+      if (wall && Math.abs(gnd.lateral) > lim && !this._insideOther(world, gnd, !onRoad.brunnel)) {
+        const p = onRoad.pts, i = Math.max(0, Math.min(onRoad.n - 2, gnd.seg));
         let tx = p[i * 3 + 3] - p[i * 3], tz = p[i * 3 + 5] - p[i * 3 + 2];
         const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
         const nx = -tz, nz = tx; // rechts
@@ -410,7 +412,7 @@ export class Vehicle {
       }
     }
     // Gebäude
-    if (world && opts.collide) {
+    if (world && opts.collide && !(this.onRoad && this.onRoad.brunnel === 'bridge')) {   // auf Brücken: Gebäude darunter/daneben stören nicht
       const rad = Math.min(s.dims.W * 0.55, 1.3);
       const fx = this.fx, fz = this.fz;
       const off = Math.max(0, s.dims.L / 2 - rad);
@@ -433,10 +435,14 @@ export class Vehicle {
     this._updateTrailers(dt);
   }
 
-  _insideOther(world, gnd) {
+  _insideOther(world, gnd, corner) {
     // Liegt der Punkt zusätzlich auf einer anderen Fahrbahn (Abzweig/Einmündung)?
+    // corner: auch die Innenseite eines Knicks derselben Straße zählt (Kurve darf geschnitten werden, wie an Einmündungen)
+    if (corner && this._innerCorner(gnd)) return true;
     const segs = world._segsNear(this.x, this.z, this._tmp || (this._tmp = []));
-    for (const { e, i } of segs) {
+    for (const { e, i, J } of segs) {
+      // Kreuzungsfläche: dort treffen sich mehrere Fahrbahnen – keine seitliche Begrenzung
+      if (J) { if (Math.hypot(this.x - J[0], this.z - J[1]) <= J[3] && Math.abs(J[2] - this.y) < 1.5) return true; continue; }
       if (e === gnd.edge) continue;
       const p = e.pts;
       const ax = p[i * 3], az = p[i * 3 + 2], bx = p[i * 3 + 3], bz = p[i * 3 + 5];
@@ -445,6 +451,32 @@ export class Vehicle {
       const d = Math.hypot(ax + dx * t - this.x, az + dz * t - this.z);
       const h = p[i * 3 + 1] + (p[i * 3 + 4] - p[i * 3 + 1]) * t;
       if (d < e.width / 2 + 0.3 && Math.abs(h - this.y) < 1.5) return true;
+    }
+    return false;
+  }
+
+  _innerCorner(gnd) {
+    const e = gnd.edge;
+    if (!e || e.n < 3) return false;
+    const p = e.pts, i = Math.max(0, Math.min(e.n - 2, gnd.seg));
+    const ax = p[i * 3], az = p[i * 3 + 2];
+    let tx = p[i * 3 + 3] - ax, tz = p[i * 3 + 5] - az;
+    const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
+    const side = tx * (this.z - az) - tz * (this.x - ax);
+    for (const j of [i - 1, i + 1]) {
+      if (j < 0 || j > e.n - 2) continue;
+      const cx = p[j * 3], cz = p[j * 3 + 2], dx = p[j * 3 + 3] - cx, dz = p[j * 3 + 5] - cz, l2 = dx * dx + dz * dz;
+      if (l2 < 0.01) continue;
+      const l = Math.sqrt(l2);
+      if ((tx * dx + tz * dz) / l > 0.9) continue;   // kaum Knick
+      // Innenseite: dort, wohin das Nachbarsegment abbiegt
+      const fx = j < i ? cx : cx + dx, fz = j < i ? cz : cz + dz;
+      if ((tx * (fz - az) - tz * (fx - ax)) * side <= 0) continue;
+      let t = ((this.x - cx) * dx + (this.z - cz) * dz) / l2; t = clamp(t, 0, 1);
+      if (Math.hypot(cx + dx * t - this.x, cz + dz * t - this.z) < e.width / 2 + 0.3) return true;
+      // nahe am Knickpunkt: echte Kurven sind innen runder als der Polygonzug
+      const vx = j < i ? ax : cx, vz = j < i ? az : cz;
+      if (Math.abs(gnd.lateral) < e.width / 2 + 0.3 && Math.hypot(this.x - vx, this.z - vz) < e.width / 2 + 3) return true;
     }
     return false;
   }

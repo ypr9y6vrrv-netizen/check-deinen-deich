@@ -300,8 +300,9 @@ export class World {
       }
     }
     // Kreuzungsflächen (für die Fahrbahnhöhe in den Ecken außerhalb der einzelnen Fahrbahnen)
+    const byData = new Map(tile.edges.map(e => [e.dataIndex, e]));   // sehr kurze Kanten fehlen in tile.edges: nicht über den Index gehen
     if (d.junctions) for (let q = 0; q + 5 <= d.junctions.length; q += 5) {
-      const jx = d.junctions[q], jz = d.junctions[q + 1], r = d.junctions[q + 3], e = tile.edges[d.junctions[q + 4]];
+      const jx = d.junctions[q], jz = d.junctions[q + 1], r = d.junctions[q + 3], e = byData.get(d.junctions[q + 4]);
       if (!e) continue;
       tile.segGrid.add(jx - r, jz - r, jx + r, jz + r, { J: [jx + tile.ox, jz + tile.oz, d.junctions[q + 2], r], e });
     }
@@ -317,6 +318,7 @@ export class World {
         tile.bGrid.add(x0, z0, x1, z1, { s0, s1, pts, y0: h[b * 2], y1: h[b * 2 + 1] });
       }
     }
+    this._markPassages(tile);
     for (const fn of this.listeners.tileAdded) fn(tile);
   }
 
@@ -387,10 +389,23 @@ export class World {
       if ((okA && (!okB || h > bestH)) || (!okA && !okB && h < bestH)) { bestH = h; bestE = e; bestLat = lat; bestSeg = seg; bestT = t; }
     };
     let prefH = null, prefLat = 0, prefSeg = -1, prefT = 0, prefOver = Infinity;
+    // Fahrbahn auf Höhe des Fahrzeugs (auch beim Übergang auf eine anschließende Kante, z. B. in einen Tunnel oder auf eine
+    // Brücke): hat Vorrang vor Gelände und vor Fahrbahnen anderer Ebenen. Anschlusskanten der bisherigen Fahrbahn bevorzugt.
+    const nA = prefer && prefer.nodeA, nB = prefer && prefer.nodeB;
+    let lvH = null, lvE = null, lvLat = 0, lvSeg = -1, lvT = 0, lvScore = Infinity;
+    const level = (h, e, lat, seg, t, edgeZone) => {
+      const dh = h - yRef;
+      const linked = e === prefer || (prefer && ((nA && (e.nodeA === nA || e.nodeB === nA)) || (nB && (e.nodeA === nB || e.nodeB === nB))));
+      if (dh > 0.9 || dh < (linked ? -1.4 : -0.9)) return;
+      const sc = Math.abs(dh) - (e === prefer ? 0.4 : linked ? 0.3 : 0) + (edgeZone ? 0.25 : 0);
+      if (sc < lvScore) { lvScore = sc; lvH = h; lvE = e; lvLat = lat; lvSeg = seg; lvT = t; }
+    };
     for (let q = 0; q < segs.length; q++) {
       const { e, i, J } = segs[q];
       if (J) {
-        if (Math.hypot(x - J[0], z - J[1]) <= J[3]) consider(J[2], e, 0, 0, 0);
+        const dj = Math.hypot(x - J[0], z - J[1]);
+        if (dj <= J[3]) { consider(J[2], e, 0, 0, 0); level(J[2], e, 0, 0, 0, false); }
+        else if (dj <= J[3] + 2 && J[2] - th > 1.5) level(J[2], e, 0, 0, 0, true);   // erhöhte Kreuzung: Ecken nicht ins Leere
         continue;
       }
       const p = e.pts;
@@ -400,15 +415,24 @@ export class World {
       const qx = ax + dx * t - x, qz = az + dz * t - z;
       const dist = Math.hypot(qx, qz);
       const hw = e.width / 2;
-      if (dist > hw + 0.6) continue;
+      // Hinter dem Ende einer Kante übernimmt die Anschlusskante: keine breite runde „Kappe“ über das Ende hinaus
+      // (sonst hält sie das Auto am Tunnelmund oder Brückenende auf der alten Höhe fest)
+      if (over > 1.5 || dist > hw + 2.2) continue;
       const h = p[i * 3 + 1] + (p[i * 3 + 4] - p[i * 3 + 1]) * t;
       // Seite bestimmen (rechts positiv)
       const side = (dx * (z - az) - dz * (x - ax)) > 0 ? 1 : -1;
+      if (dist > hw + 0.6) {
+        // knapp neben einer erhöhten Fahrbahn (Rampe, Brückenkopf, Kreuzungsecke): auf ihrer Höhe bleiben statt abzustürzen
+        if (h - th > 1.5) level(h, e, dist * side, i, t, true);
+        continue;
+      }
       consider(h, e, dist * side, i, t);
+      level(h, e, dist * side, i, t, over > 0.3 || dist > hw);
       if (e === prefer && dist <= hw + 0.3 && (prefH === null || over < prefOver - 0.01 || (over <= prefOver + 0.01 && Math.abs(h - yRef) < Math.abs(prefH - yRef)))) { prefH = h; prefLat = dist * side; prefSeg = i; prefT = t; prefOver = over; }
     }
     // Hysterese: auf der bisherigen Fahrbahn bleiben (verhindert Springen an Kreuzungen/Überlappungen)
     if (prefH !== null && prefOver < 0.5 && Math.abs(prefH - yRef) < 0.9) { out.h = prefH; out.edge = prefer; out.lateral = prefLat; out.seg = prefSeg; out.t = prefT; return out; }
+    if (lvE) { out.h = lvH; out.edge = lvE; out.lateral = lvLat; out.seg = lvSeg; out.t = lvT; return out; }
     // Gelände als Kandidat (in Tunneln liegt es über dem Fahrzeug)
     consider(th, null, 0, -1, 0);
     if (bestE && bestE.brunnel !== 'tunnel' && bestE.brunnel !== 'bridge' && bestH < th - 0.5 && yRef > th - 1) { bestH = th; bestE = null; }
@@ -439,6 +463,40 @@ export class World {
     return best;
   }
 
+  // Durchfahrten: Führt eine Straße (oder ein Tunnel) mitten durch ein Gebäude, darf das Auto dort hindurch.
+  // Je Gebäude die Fahrbahnstreifen merken, die es durchqueren (Streifen vorn und hinten verlängert: das Auto ragt vor).
+  _markPassages(tile) {
+    const inside = (b, x, z) => {
+      let c = false;
+      for (let i = b.s0, j = b.s1 - 1; i < b.s1; j = i++) {
+        const ax = b.pts[j * 2], az = b.pts[j * 2 + 1], bx = b.pts[i * 2], bz = b.pts[i * 2 + 1];
+        if (((az > z) !== (bz > z)) && (x < (bx - ax) * (z - az) / (bz - az) + ax)) c = !c;
+      }
+      return c;
+    };
+    for (const e of tile.edges) {
+      const hw = e.width / 2 + 1.2;
+      for (let i = 0; i < e.n - 1; i++) {
+        const ax = e.pts[i * 3] - tile.ox, az = e.pts[i * 3 + 2] - tile.oz, bx = e.pts[i * 3 + 3] - tile.ox, bz = e.pts[i * 3 + 5] - tile.oz;
+        const l = Math.hypot(bx - ax, bz - az);
+        if (l < 0.01) continue;
+        const ux = (bx - ax) / l, uz = (bz - az) / l;
+        let seg = null;
+        for (let d = 0; d <= l; d += 2.5) {
+          const x = ax + ux * d, z = az + uz * d;
+          const items = tile.bGrid.get(x, z);
+          if (!items) continue;
+          for (const b of items) {
+            if (!inside(b, x, z)) continue;
+            if (!seg) seg = { ax: ax - ux * 6, az: az - uz * 6, bx: bx + ux * 6, bz: bz + uz * 6, hw };
+            const t = b.tun || (b.tun = []);
+            if (!t.includes(seg)) t.push(seg);
+          }
+        }
+      }
+    }
+  }
+
   // Kreis-Kollision mit Gebäuden: liefert Schubvektor oder null
   collideBuildings(x, z, r, y) {
     const t = this.tileAt(x, z);
@@ -449,6 +507,7 @@ export class World {
     let best = null;
     for (const b of items) {
       if (y < b.y0 - 1 || y > b.y1 + 0.5) continue;
+      if (b.tun && b.tun.some(sg => { const dx = sg.bx - sg.ax, dz = sg.bz - sg.az, l2 = dx * dx + dz * dz; const t = Math.max(0, Math.min(1, l2 > 0 ? ((lx - sg.ax) * dx + (lz - sg.az) * dz) / l2 : 0)); return Math.hypot(sg.ax + dx * t - lx, sg.az + dz * t - lz) <= sg.hw; })) continue;   // Durchfahrt
       const { pts, s0, s1 } = b;
       let inside = false, minD = Infinity, nx = 0, nz = 0;
       for (let i = s0, j = s1 - 1; i < s1; j = i++) {

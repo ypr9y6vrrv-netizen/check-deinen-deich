@@ -99,6 +99,10 @@ export function buildVegetation(T, E, k, c) {
     if (r.brunnel === 'bridge') continue;
     g.strokeStyle = NONE; g.lineWidth = (w + 0.9) * mU; g.stroke();
   }
+  for (const st of c.shallowTunnels || []) {
+    g.beginPath(); g.moveTo(st.ax * mU, st.az * mU); g.lineTo(st.bx * mU, st.bz * mU);
+    g.strokeStyle = NONE; g.lineWidth = st.w * mU; g.stroke();
+  }
   for (const rl of T.rails) {
     pathLines(g, rl.parts);
     g.strokeStyle = GRASS_ONLY; g.lineWidth = 11 * mU; g.stroke();

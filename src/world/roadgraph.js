@@ -82,11 +82,11 @@ export class RoadGraph {
   }
   addTile(tile, edgesData, ox, oz) {
     const list = [];
-    for (const d of edgesData) {
+    edgesData.forEach((d, idx) => {
       const e = new Edge(d, tile, ox, oz);
-      if (e.len < 0.5) continue;
-      list.push(e);
-    }
+      e.dataIndex = idx;   // Platz in den Kachel-Daten (Kreuzungsflächen verweisen darauf)
+      if (e.len >= 0.5) list.push(e);
+    });
     for (const e of list) {
       e.nodeA = this._attach(e, true);
       e.nodeB = this._attach(e, false);

@@ -5,7 +5,7 @@ import { ensureDem, demHeight } from './dem.js';
 import { resolveBrunnels } from './brunnel.js';
 import { buildRoads, buildRoadMeshes, packEdges } from './roads.js';
 import { markRegion } from './roadlayout.js';
-import { buildTerrain, terrainMesh, gridHeight } from './terrain.js';
+import { buildTerrain, terrainMesh, gridHeight, TUBE_COVER } from './terrain.js';
 import { paintGround } from './ground.js';
 import { buildVegetation } from './vegetation.js';
 import { buildBuildings } from './buildings.js';
@@ -56,9 +56,18 @@ export async function buildTile(req) {
   // Vegetation (Wälder, Einzelbäume, Büsche, Obstwiesen, Straßenbäume) und Graskarte
   let veg = null, grass = null;
   if (opts.trees !== false) {
+    // Flache Tunnelabschnitte (Hang tiefer als die Tunneldecke, v. a. an den Portalen): dort nichts pflanzen,
+    // sonst ragen Gras und Büsche von oben in die Röhre
+    const shallowTunnels = [];
+    for (const e of edges) {
+      if (e.brunnel !== 'tunnel') continue;
+      for (let i = 0; i < e.x.length - 1; i++) {
+        if (Math.min(e.hT[i] - e.h[i], e.hT[i + 1] - e.h[i + 1]) < TUBE_COVER + 3) shallowTunnels.push({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], w: e.prof.width + 5 });
+      }
+    }
     const v = buildVegetation(T, E, k, {
       tileM: TILE_M * s, biome, lat: center.lat, wx0: mx0 * s, wz0: my0 * s, hAt, rnd,
-      maxTrees: opts.maxTrees || 16000, streetTrees: meshes.streetTrees,
+      maxTrees: opts.maxTrees || 16000, streetTrees: meshes.streetTrees, shallowTunnels,
     });
     veg = v.veg; grass = v.grass;
   }

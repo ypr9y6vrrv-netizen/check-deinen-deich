@@ -143,10 +143,16 @@ export function buildRoads(T, tx, ty, s, brun, lht, urban) {
     railsLocal.push({ x: xs, z: zs });
   }
   const raisedChains = new Set();
+  const atNode = new Map();
+  for (const e of edges) for (const k of [e.keyA, e.keyB]) { let a = atNode.get(k); if (!a) atNode.set(k, a = []); a.push(e); }
+  // Hängt an einem Ende der Kette eine andere Brücke oder ein Tunnel (oder liegt es am Kachelrand), bliebe dort beim Anheben
+  // eine Stufe – dann nicht anheben
+  const blocked = (c) => edges.some(f => f.info && f.info.chain === c && [[f.keyA, f.clipA], [f.keyB, f.clipB]].some(([k, clip]) =>
+    clip || (atNode.get(k) || []).some(o => o.brunnel && (!o.info || o.info.chain !== c))));
   for (const e of edges) {
     if (e.brunnel !== 'bridge' || !e.info) continue;
     const c = e.info.chain;
-    if (c.L > 320 || !c.portalA || !c.portalB) continue;
+    if (c.L > 320 || !c.portalA || !c.portalB || blocked(c)) continue;
     const inTile = (p) => { const u = p[0] - tx * E, v = p[1] - ty * E; return u > 0 && u < E && v > 0 && v < E; };
     if (!inTile(c.chain[0]) || !inTile(c.chain[c.chain.length - 1])) continue;
     const reqs = [];
@@ -167,12 +173,17 @@ export function buildRoads(T, tx, ty, s, brun, lht, urban) {
       }
     }
     if (!reqs.length) continue;
-    if (!c.profRaised) { c.prof = Float32Array.from(c.prof); c.profRaised = true; }
-    for (let i = 0; i < c.prof.length; i++) {
-      const d = i * c.step;
-      for (const q of reqs) c.prof[i] = Math.max(c.prof[i], q.h - 0.045 * Math.abs(d - q.d));
+    // Ketten sind für alle Kacheln gemeinsam: Anhebung nur auf einer Kopie für diese Kachel
+    let cr = c;
+    if (!c.profRaised) {
+      cr = { ...c, prof: Float32Array.from(c.prof), profRaised: true };
+      for (const pi of partInfo.values()) if (pi.chain === c) pi.chain = cr;
     }
-    raisedChains.add(c);
+    for (let i = 0; i < cr.prof.length; i++) {
+      const d = i * cr.step;
+      for (const q of reqs) cr.prof[i] = Math.max(cr.prof[i], q.h - 0.045 * Math.abs(d - q.d));
+    }
+    raisedChains.add(cr);
   }
 
   for (const e of edges) {
@@ -217,6 +228,14 @@ export function buildRoads(T, tx, ty, s, brun, lht, urban) {
     }
   }
   const G = 0.05;
+  // Feste Knoten: Kachelrand (die Nachbarkachel kennt die Rampe nicht) und Enden von Brücken/Tunneln (deren Höhe steht fest).
+  // Eine Rampe, die dort ankommt, wird so steil, dass sie die feste Höhe genau trifft – lieber steiler als eine Stufe.
+  const fixedH = new Map();
+  for (const e of edges) {
+    const n = e.x.length;
+    if (e.clipA || e.brunnel) fixedH.set(e.keyA, e.h[0]);
+    if (e.clipB || e.brunnel) fixedH.set(e.keyB, e.h[n - 1]);
+  }
   let guard = 0;
   while (queue.length && guard++ < 5000) {
     const key = queue.pop();
@@ -224,14 +243,19 @@ export function buildRoads(T, tx, ty, s, brun, lht, urban) {
     for (const { e, atStart } of adj.get(key) || []) {
       if (e.brunnel) continue;
       const n = e.x.length;
+      let Le = 0;
+      for (let q = 1; q < n; q++) Le += Math.hypot(e.x[q] - e.x[q - 1], e.z[q] - e.z[q - 1]);
+      const far = atStart ? e.keyB : e.keyA;
+      const hF = far !== key && fixedH.has(far) ? fixedH.get(far) : null;
+      const Gs = hF !== null && H > hF ? Math.max(G, (H - hF) / Math.max(Le, 0.5)) : G;
       let dist = 0;
       for (let q = 0; q < n; q++) {
         const i = atStart ? q : n - 1 - q;
         if (q > 0) { const j = atStart ? i - 1 : i + 1; dist += Math.hypot(e.x[i] - e.x[j], e.z[i] - e.z[j]); }
-        const target = H - G * dist;
+        const target = H - Gs * dist;
         if (target <= e.h[i] + 0.01) break;
         e.h[i] = target;
-        if (q === n - 1) {
+        if (q === n - 1 && hF === null) {
           const other = atStart ? e.keyB : e.keyA;
           if (!nodeH.has(other) || nodeH.get(other) < target - 0.05) { nodeH.set(other, target); queue.push(other); }
         }
@@ -250,6 +274,7 @@ const COL_WALK = [0.56, 0.55, 0.53];
 const COL_SHOULDER = [0.3, 0.36, 0.24];
 const COL_TUNNEL_WALL = [0.78, 0.77, 0.72];
 const COL_TUNNEL_CEIL = [0.30, 0.30, 0.31];
+const COL_TUNNEL_ROOF = [0.55, 0.55, 0.53];
 
 // Meshes für Fahrbahn, Markierungen, Kreuzungen, Bauwerke, Leitplanken, Lampen
 const DEFAULT_STYLE = (pr) => ({ type: 'beam', deckT: 1.6, piers: [], pylons: [], main: null, walk: pr.rank >= 4 && pr.rank <= 7, barrier: pr.cls === 'motorway' || pr.cls === 'trunk' });
@@ -401,6 +426,12 @@ export function buildRoadMeshes(edges, lht, urbanFactor, terrainFn, rnd, region 
         const a = struct.v(lx0, yi + H, lz0, 0, -1, 0, 0, 0, ...COL_TUNNEL_CEIL), b = struct.v(rx0, yi + H, rz0, 0, -1, 0, 0, 0, ...COL_TUNNEL_CEIL);
         const c = struct.v(rx1, yj + H, rz1, 0, -1, 0, 0, 0, ...COL_TUNNEL_CEIL), d = struct.v(lx1, yj + H, lz1, 0, -1, 0, 0, 0, ...COL_TUNNEL_CEIL);
         struct.i.push(a, b, c, a, c, d);
+        // flach überdeckt: Betondach auf der Röhre (sichtbar, wo das Gelände über der Röhre ausgeschnitten ist)
+        if (terrainFn && Math.min(terrainFn(G.x[i], G.z[i]) - G.h[i], terrainFn(G.x[j], G.z[j]) - G.h[j]) < 5.6 + 0.8 + 3) {
+          const ta = struct.v(lx0, yi + H + 0.02, lz0, 0, 1, 0, 0, 0, ...COL_TUNNEL_ROOF), tb = struct.v(rx0, yi + H + 0.02, rz0, 0, 1, 0, 0, 0, ...COL_TUNNEL_ROOF);
+          const tc = struct.v(rx1, yj + H + 0.02, rz1, 0, 1, 0, 0, 0, ...COL_TUNNEL_ROOF), td = struct.v(lx1, yj + H + 0.02, lz1, 0, 1, 0, 0, 0, ...COL_TUNNEL_ROOF);
+          struct.i.push(ta, tb, tc, ta, tc, td);
+        }
         // Lichtband
         const lo = 0.25;
         const la = lights.v(G.x[i] - rx[i] * lo - rx[i] * hw * 0.5, yi + H - 0.05, G.z[i] - rz[i] * lo - rz[i] * hw * 0.5, 0, -1, 0, 0, 0, 1, 0.93, 0.75);

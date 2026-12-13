@@ -27,58 +27,165 @@ function nearestOnLine(g, px, py) {
   return best;
 }
 
-async function extend(end, prev, tx, ty, E, brunnel, visited, depth) {
-  // end, prev: [gx, gy]
-  if (depth > 9) return { pts: [], portal: false };
-  const lu = end[0] - tx * E, lv = end[1] - ty * E;
-  const inside = lu >= 0 && lu <= E && lv >= 0 && lv <= E;
-  const ntx = inside ? tx : Math.floor(end[0] / E), nty = inside ? ty : Math.floor(end[1] / E);
-  let T;
-  try { T = await getTileData(ntx, nty); } catch (e) { return { pts: [], portal: false }; }
-  if (!T || T.extent !== E) return { pts: [], portal: false };
-  const dirx = end[0] - prev[0], diry = end[1] - prev[1];
-  const dl = Math.hypot(dirx, diry) || 1;
-  let best = null;
+const TOUCH2 = 2.25;   // (1,5 Kacheleinheiten)² – Teilstücke, die sich so nah kommen, gelten als verbunden
+
+// Alle Teilstücke derselben Art (Brücke/Tunnel), die den Punkt P berühren, als „Arme“ (Richtung vom Punkt weg).
+// Ein Teilstück, das durch P hindurchläuft (P liegt mitten darauf), ergibt zwei Arme, die zusammengehören.
+function armsAt(T, tx, ty, E, brunnel, P) {
+  const arms = [];
   for (let ri = 0; ri < T.roads.length; ri++) {
     const r = T.roads[ri];
     if (r.brunnel !== brunnel || !r.prof) continue;
     for (let pi = 0; pi < r.parts.length; pi++) {
-      const vk = ntx + '/' + nty + ':' + ri + ':' + pi;
-      if (visited.has(vk)) continue;
-      const g = partGlobal(r.parts[pi], ntx, nty, E);
-      const n = nearestOnLine(g, end[0], end[1]);
-      if (n.d2 > 2.25) continue;
-      // Richtung prüfen
-      const sx = g[n.seg * 2 + 2] - g[n.seg * 2], sy = g[n.seg * 2 + 3] - g[n.seg * 2 + 1];
-      const sl = Math.hypot(sx, sy) || 1;
-      const dot = (sx * dirx + sy * diry) / (sl * dl);
-      // Am Endpunkt eines Teilstücks ist die Richtung nicht aussagekräftig (Knick): Endpunkte bevorzugen
-      const atStart = n.seg === 0 && n.t < 0.01;
-      const atEnd = n.seg === g.length / 2 - 2 && n.t > 0.99;
-      let score = Math.abs(dot) + (atStart || atEnd ? 0.5 : 0) - Math.sqrt(n.d2) * 0.1;
-      if (r.prof.cls === undefined) score -= 1;
-      if (!best || score > best.score) best = { score, g, n, dot, vk, atStart, atEnd };
+      const g = partGlobal(r.parts[pi], tx, ty, E);
+      const npt = g.length / 2;
+      if (npt < 2) continue;
+      const key = tx + '/' + ty + ':' + ri + ':' + pi;
+      const d2s = (g[0] - P[0]) ** 2 + (g[1] - P[1]) ** 2, d2e = (g[npt * 2 - 2] - P[0]) ** 2 + (g[npt * 2 - 1] - P[1]) ** 2;
+      const dir = (ax, ay, bx, by) => { const l = Math.hypot(bx - ax, by - ay) || 1; return [(bx - ax) / l, (by - ay) / l]; };
+      if (d2s <= TOUCH2 || d2e <= TOUCH2) {
+        if (d2s <= TOUCH2) { const [dx, dy] = dir(g[0], g[1], g[2], g[3]); arms.push({ key, ri, pi, g, kind: 'start', dx, dy, pair: null }); }
+        if (d2e <= TOUCH2 && npt > 1) { const [dx, dy] = dir(g[npt * 2 - 2], g[npt * 2 - 1], g[npt * 2 - 4], g[npt * 2 - 3]); arms.push({ key, ri, pi, g, kind: 'end', dx, dy, pair: null }); }
+        continue;
+      }
+      const n = nearestOnLine(g, P[0], P[1]);
+      if (n.d2 > TOUCH2) continue;
+      const i = n.seg;
+      const [dx, dy] = dir(g[i * 2], g[i * 2 + 1], g[i * 2 + 2], g[i * 2 + 3]);
+      const a = { key, ri, pi, g, kind: 'mid', dx, dy, pair: null }, b = { key, ri, pi, g, kind: 'mid', dx: -dx, dy: -dy, pair: null };
+      a.pair = b; b.pair = a;
+      arms.push(a, b);
     }
   }
-  if (!best) return { pts: [], portal: true };
-  visited.add(best.vk);
-  const { g, n } = best;
+  // Geradeste Fortsetzungen paaren (gleiches Ergebnis, egal von welchem Arm aus man kommt)
+  const pairs = [];
+  for (let i = 0; i < arms.length; i++) for (let j = i + 1; j < arms.length; j++) {
+    const a = arms[i], b = arms[j];
+    if (a.pair || b.pair || a.key === b.key) continue;
+    const st = -(a.dx * b.dx + a.dy * b.dy);   // 1 = genau gegenüber
+    if (st > 0.5) pairs.push([st, a, b]);
+  }
+  pairs.sort((p, q) => q[0] - p[0] || (p[1].key + p[2].key < q[1].key + q[2].key ? -1 : 1));
+  for (const [, a, b] of pairs) if (!a.pair && !b.pair) { a.pair = b; b.pair = a; }
+  return arms;
+}
+
+// Kette am Ende „end“ fortsetzen. cur = { key, kind }: das Teilstück, auf dem man an end ankommt, und welches seiner Enden.
+// Ergebnis: weitere Punkte, ob die Kette dort ins Gelände übergeht (portal) oder an eine andere Brücke/einen Tunnel
+// anschließt (branch: deren Teilstück und Punkt – dort gilt deren Höhe).
+async function extend(end, prev, tx, ty, E, brunnel, visited, depth, cur) {
+  const none = (portal) => ({ pts: [], portal, branch: null });
+  if (depth > 12) return none(false);
+  const lu = end[0] - tx * E, lv = end[1] - ty * E;
+  const inside = lu >= 0 && lu <= E && lv >= 0 && lv <= E;
+  const ntx = inside ? tx : Math.floor(end[0] / E), nty = inside ? ty : Math.floor(end[1] / E);
+  let T;
+  try { T = await getTileData(ntx, nty); } catch (e) { return none(false); }
+  if (!T || T.extent !== E) return none(false);
+  // Ob „end“ ein echter Knoten ist, entscheidet die Kachel, in der er liegt (gleiches Ergebnis von beiden Seiten einer
+  // Kachelgrenze). Nur ein Punkt direkt auf dem Rand dieser Kachel ist ein bloßer Schnitt der Kachelgrenze.
+  const lu2 = end[0] - ntx * E, lv2 = end[1] - nty * E;
+  const clip = lu2 < 1 || lu2 > E - 1 || lv2 < 1 || lv2 > E - 1;
+  let take = null;   // { g, seg, forward, key, whole }
+  const pointBranch = (arms, me) => {
+    const others = arms.filter(a => a !== me && (!me || a.key !== me.key));
+    if (!others.length) return none(true);
+    // Abzweig: hier schließt diese Kette an eine durchgehende an – deren Höhe gilt
+    const thr = others.find(a => a.pair && a.pair !== me) || others[0];
+    return { pts: [], portal: false, branch: { tx: ntx, ty: nty, ri: thr.ri, pi: thr.pi, P: end } };
+  };
+  if (clip) {
+    // Fortsetzung desselben Straßenzugs in der Nachbarkachel (überlappt im Randstreifen)
+    const dirx = end[0] - prev[0], diry = end[1] - prev[1];
+    const dl = Math.hypot(dirx, diry) || 1;
+    let best = null;
+    for (let ri = 0; ri < T.roads.length; ri++) {
+      const r = T.roads[ri];
+      if (r.brunnel !== brunnel || !r.prof) continue;
+      for (let pi = 0; pi < r.parts.length; pi++) {
+        const vk = ntx + '/' + nty + ':' + ri + ':' + pi;
+        if (visited.has(vk)) continue;
+        const g = partGlobal(r.parts[pi], ntx, nty, E);
+        const n = nearestOnLine(g, end[0], end[1]);
+        if (n.d2 > TOUCH2) continue;
+        const sx = g[n.seg * 2 + 2] - g[n.seg * 2], sy = g[n.seg * 2 + 3] - g[n.seg * 2 + 1];
+        const dot = (sx * dirx + sy * diry) / ((Math.hypot(sx, sy) || 1) * dl);
+        if (Math.abs(dot) < 0.7) continue;
+        const score = Math.abs(dot) - Math.sqrt(n.d2) * 0.1;
+        if (!best || score > best.score) best = { score, g, n, dot, vk };
+      }
+    }
+    if (!best) return none(true);
+    const npt = best.g.length / 2;
+    const atStart = best.n.seg === 0 && best.n.t < 0.01, atEnd = best.n.seg === npt - 2 && best.n.t > 0.99;
+    take = { g: best.g, seg: best.n.seg, forward: atStart ? true : atEnd ? false : best.dot >= 0, key: best.vk };
+  } else {
+    // Echter Knoten (oder Ende eines Randstücks der Nachbarkachel, das hier mitten auf der Straße liegt)
+    const arms = armsAt(T, ntx, nty, E, brunnel, end);
+    let me;
+    if (ntx === tx && nty === ty) me = arms.find(a => a.key === cur.key && a.kind === cur.kind) || arms.find(a => a.key === cur.key && a.kind !== 'mid');
+    else {
+      // aus der Nachbarkachel hereingekommen: der eigene Straßenzug ist der Arm, der zurück in Ankunftsrichtung zeigt
+      const ux = end[0] - prev[0], uy = end[1] - prev[1], ul = Math.hypot(ux, uy) || 1;
+      let bd = 0.8;
+      for (const a of arms) { const d = -(a.dx * ux + a.dy * uy) / ul; if (d > bd) { bd = d; me = a; } }
+    }
+    if (!me) return pointBranch(arms, null);
+    if (me.kind === 'mid') {
+      // Punkt liegt mitten auf dem Straßenzug (Kachelschnitt): auf ihm weiter, in Richtung des Gegenarms
+      if (visited.has(me.key)) return none(false);
+      const g = me.g, n = nearestOnLine(g, end[0], end[1]);
+      const sx = g[n.seg * 2 + 2] - g[n.seg * 2], sy = g[n.seg * 2 + 3] - g[n.seg * 2 + 1];
+      take = { g, seg: n.seg, forward: sx * me.pair.dx + sy * me.pair.dy >= 0, key: me.key };
+    } else {
+      if (ntx !== tx || nty !== ty) visited.add(me.key);   // derselbe Straßenzug, in der Nachbarkachel abgelegt
+      if (!me.pair || me.pair.kind === 'mid') return pointBranch(arms, me);
+      const b = me.pair;
+      if (visited.has(b.key)) return none(false);
+      take = { g: b.g, seg: b.kind === 'start' ? 0 : b.g.length / 2 - 2, forward: b.kind === 'start', key: b.key, whole: true };
+    }
+  }
+  visited.add(take.key);
+  const { g } = take;
   const npt = g.length / 2;
-  let forward;
-  if (best.atStart) forward = true;
-  else if (best.atEnd) forward = false;
-  else forward = best.dot >= 0;
   const pts = [];
-  if (forward) { for (let i = n.seg + 1; i < npt; i++) pts.push([g[i * 2], g[i * 2 + 1]]); }
-  else { for (let i = n.seg; i >= 0; i--) pts.push([g[i * 2], g[i * 2 + 1]]); }
-  if (pts.length === 0) return { pts: [], portal: true };
+  if (take.whole) {
+    if (take.forward) { for (let i = 1; i < npt; i++) pts.push([g[i * 2], g[i * 2 + 1]]); }
+    else { for (let i = npt - 2; i >= 0; i--) pts.push([g[i * 2], g[i * 2 + 1]]); }
+  } else if (take.forward) { for (let i = take.seg + 1; i < npt; i++) pts.push([g[i * 2], g[i * 2 + 1]]); }
+  else { for (let i = take.seg; i >= 0; i--) pts.push([g[i * 2], g[i * 2 + 1]]); }
+  if (pts.length === 0) return none(true);
   const last = pts[pts.length - 1];
   const prevP = pts.length > 1 ? pts[pts.length - 2] : end;
-  const rec = await extend(last, prevP, ntx, nty, E, brunnel, visited, depth + 1);
-  return { pts: pts.concat(rec.pts), portal: rec.portal };
+  const rec = await extend(last, prevP, ntx, nty, E, brunnel, visited, depth + 1, { key: take.key, kind: take.forward ? 'end' : 'start' });
+  return { pts: pts.concat(rec.pts), portal: rec.portal, branch: rec.branch };
 }
 
 function smoothstep(a, b, x) { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+
+// Profil an die Kettenenden binden (dort exakt die Geländehöhe der Anschlussstraßen) und die Steigung auf G begrenzen –
+// ohne Stufe an den Enden. Zuerst in das von beiden Enden mit Steigung G erreichbare Band klemmen, dann glätten:
+// Brücken heben an (kleinste G-steile Kurve über dem Wunschprofil), Tunnel senken ab (größte darunter).
+// Lassen sich die Enden mit G gar nicht verbinden, geht es geradlinig von Ende zu Ende.
+function anchorProfile(prof, hA, hB, step, G, raise) {
+  const ns = prof.length, L = (ns - 1) * step;
+  if (Math.abs(hB - hA) > G * L) { for (let i = 0; i < ns; i++) prof[i] = hA + (hB - hA) * i / (ns - 1); return prof; }
+  for (let i = 0; i < ns; i++) {
+    const d = i * step;
+    const lo = Math.max(hA - G * d, hB - G * (L - d)), hi = Math.min(hA + G * d, hB + G * (L - d));
+    prof[i] = Math.max(lo, Math.min(hi, prof[i]));
+  }
+  const s = G * step;
+  if (raise) {
+    for (let i = 1; i < ns; i++) prof[i] = Math.max(prof[i], prof[i - 1] - s);
+    for (let i = ns - 2; i >= 0; i--) prof[i] = Math.max(prof[i], prof[i + 1] - s);
+  } else {
+    for (let i = 1; i < ns; i++) prof[i] = Math.min(prof[i], prof[i - 1] + s);
+    for (let i = ns - 2; i >= 0; i--) prof[i] = Math.min(prof[i], prof[i + 1] + s);
+  }
+  prof[0] = hA; prof[ns - 1] = hB;
+  return prof;
+}
 
 // ---------------------------------------------------------------- Wasser unter Brücken
 // Wasserflächen einer Kachel (je Kachel einmal aufbereitet): Art 1 = Fluss/Meer/Hafen/Kanal (schiffbar), 2 = See, 3 = Teich
@@ -202,16 +309,18 @@ function bridgeStyle(c, maxH) {
   return st;
 }
 
-async function buildChain(tx, ty, T, ri, pi, s) {
+async function buildChain(tx, ty, T, ri, pi, s, onMembers, stack) {
   const E = T.extent;
   const r = T.roads[ri];
   const g = partGlobal(r.parts[pi], tx, ty, E);
   const n = g.length / 2;
-  const visited = new Set([tx + '/' + ty + ':' + ri + ':' + pi]);
+  const selfKey = tx + '/' + ty + ':' + ri + ':' + pi;
+  const visited = new Set([selfKey]);
   const P = []; for (let i = 0; i < n; i++) P.push([g[i * 2], g[i * 2 + 1]]);
   if (n < 2) return null;
-  const fwd = await extend(P[n - 1], P[n - 2], tx, ty, E, r.brunnel, visited, 0);
-  const bwd = await extend(P[0], P[1], tx, ty, E, r.brunnel, visited, 0);
+  const fwd = await extend(P[n - 1], P[n - 2], tx, ty, E, r.brunnel, visited, 0, { key: selfKey, kind: 'end' });
+  const bwd = await extend(P[0], P[1], tx, ty, E, r.brunnel, visited, 0, { key: selfKey, kind: 'start' });
+  if (onMembers) onMembers([...visited]);
   let chain = bwd.pts.slice().reverse().concat(P, fwd.pts);
   // Doppelte Punkte entfernen
   const c2 = [chain[0]];
@@ -219,7 +328,8 @@ async function buildChain(tx, ty, T, ri, pi, s) {
   chain = c2;
   // Orientierung normieren, damit jede Kachel dieselbe Kette gleich berechnet
   const A = chain[0], B = chain[chain.length - 1];
-  if (A[0] > B[0] || (A[0] === B[0] && A[1] > B[1])) chain.reverse();
+  let endA = bwd, endB = fwd;
+  if (A[0] > B[0] || (A[0] === B[0] && A[1] > B[1])) { chain.reverse(); endA = fwd; endB = bwd; }
   const unitM = TILE_M / E * s;
   const cum = new Float64Array(chain.length);
   for (let i = 1; i < chain.length; i++) cum[i] = cum[i - 1] + Math.hypot(chain[i][0] - chain[i - 1][0], chain[i][1] - chain[i - 1][1]) * unitM;
@@ -244,7 +354,15 @@ async function buildChain(tx, ty, T, ri, pi, s) {
     pos[i * 2] = gx; pos[i * 2 + 1] = gy;
     terr[i] = demHeight(gx * mPerUnit, gy * mPerUnit);
   }
-  const hA = terr[0], hB = terr[ns - 1];
+  // Enden: im Gelände die Geländehöhe; an einem Abzweig die Höhe der durchgehenden Brücke bzw. des Tunnels dort
+  let hA = terr[0], hB = terr[ns - 1];
+  for (const [br, set] of [[endA.branch, (h) => { hA = h; }], [endB.branch, (h) => { hB = h; }]]) {
+    if (!br) continue;
+    const other = await getChain(br.tx, br.ty, br.ri, br.pi, s, stack);
+    if (!other) continue;
+    const at = chainDistance(other, br.P[0], br.P[1]);
+    if (at.d2 < TOUCH2 * 4) set(profileAt(other, at.d));
+  }
   const prof = new Float32Array(ns);
   const G = 0.05;
   let water = null;
@@ -266,9 +384,7 @@ async function buildChain(tx, ty, T, ri, pi, s) {
         prof[i] = Math.max(prof[i], Math.min(need, reach));
       }
     }
-    // Steigung begrenzen (nur anheben)
-    for (let i = 1; i < ns; i++) prof[i] = Math.max(prof[i], prof[i - 1] - G * step);
-    for (let i = ns - 2; i >= 0; i--) prof[i] = Math.max(prof[i], prof[i + 1] - G * step);
+    anchorProfile(prof, hA, hB, step, G, true);
   } else {
     const dip = Math.min(L * 0.03, 30);
     for (let i = 0; i < ns; i++) {
@@ -277,11 +393,9 @@ async function buildChain(tx, ty, T, ri, pi, s) {
       const clear = 7.5 * smoothstep(0, 70, dEnd);
       prof[i] = Math.min(hA + (hB - hA) * t - dip * Math.sin(Math.PI * t), terr[i] - clear);
     }
-    for (let i = 1; i < ns; i++) prof[i] = Math.min(prof[i], prof[i - 1] + G * step);
-    for (let i = ns - 2; i >= 0; i--) prof[i] = Math.min(prof[i], prof[i + 1] + G * step);
+    anchorProfile(prof, hA, hB, step, G, false);
   }
-  prof[0] = hA; prof[ns - 1] = hB;
-  const c = { chain, cum, L, step, prof, terr, pos, brunnel: r.brunnel, portalA: bwd.portal, portalB: fwd.portal, prof0: r.prof, water };
+  const c = { chain, cum, L, step, prof, terr, pos, brunnel: r.brunnel, portalA: endA.portal, portalB: endB.portal, prof0: r.prof, water, members: visited };
   c.prof = prof; c.profRoad = r.prof;
   if (r.brunnel === 'bridge') {
     let maxH = 0;
@@ -315,31 +429,44 @@ export function chainDistance(c, gx, gy) {
   return { d: bd, d2: best };
 }
 
+// Ketten je Arbeiter einmal berechnen und für alle Teilstücke merken (gleiche Höhen in allen Kacheln). Hängt eine Kette
+// über einen Abzweig von einer anderen ab, wird diese zuerst berechnet; Kreise (Abhängigkeit von sich selbst) brechen ab.
+let CHAIN_ID = 0;
+const chainReg = new Map();   // "tx/ty:ri:pi" → { id, p }
+function getChain(tx, ty, ri, pi, s, stack = new Set()) {
+  const key = tx + '/' + ty + ':' + ri + ':' + pi;
+  const reg = chainReg.get(key);
+  if (reg) return stack.has(reg.id) ? Promise.resolve(null) : reg.p;
+  const id = ++CHAIN_ID;
+  let resolve;
+  const entry = { id, p: new Promise(r => { resolve = r; }) };
+  chainReg.set(key, entry);
+  (async () => {
+    let c = null;
+    try {
+      const T = await getTileData(tx, ty);
+      c = await buildChain(tx, ty, T, ri, pi, s, (members) => { for (const m of members) if (!chainReg.has(m)) chainReg.set(m, entry); }, new Set([...stack, id]));
+    } catch (e) { console.warn('Kettenfehler', e); }
+    resolve(c);
+  })();
+  if (chainReg.size > 60000) chainReg.clear();   // Speicher begrenzen (wird bei Bedarf neu berechnet)
+  return entry.p;
+}
+
 // Alle Brücken/Tunnel einer Kachel auflösen: Map "ri:pi" -> Kette
 export async function resolveBrunnels(tx, ty, T, s) {
-  const E = T.extent;
   const result = new Map();
   const chains = [];
   for (let ri = 0; ri < T.roads.length; ri++) {
     const r = T.roads[ri];
     if (!r.brunnel || !r.prof) continue;
     for (let pi = 0; pi < r.parts.length; pi++) {
-      const key = ri + ':' + pi;
-      if (result.has(key)) continue;
-      // Gehört das Teilstück schon zu einer bekannten Kette?
-      const part = r.parts[pi];
-      const g0x = tx * E + part[0], g0y = ty * E + part[1];
-      const gnx = tx * E + part[part.length - 2], gny = ty * E + part[part.length - 1];
-      let found = null;
-      for (const c of chains) {
-        if (c.brunnel !== r.brunnel) continue;
-        if (chainDistance(c, g0x, g0y).d2 < 0.5 && chainDistance(c, gnx, gny).d2 < 0.5) { found = c; break; }
+      let c = await getChain(tx, ty, ri, pi, s);
+      // Gehört das Teilstück wirklich zu dieser Kette? (sonst eigene Kette, z. B. bei einem abweichenden Randstück)
+      if (c && !c.members.has(tx + '/' + ty + ':' + ri + ':' + pi)) {
+        try { c = await buildChain(tx, ty, T, ri, pi, s, null, new Set()); } catch (e) { c = null; }
       }
-      if (!found) {
-        try { found = await buildChain(tx, ty, T, ri, pi, s); } catch (e) { console.warn('Kettenfehler', e); found = null; }
-        if (found) chains.push(found);
-      }
-      if (found) result.set(key, found);
+      if (c) { result.set(ri + ':' + pi, c); if (!chains.includes(c)) chains.push(c); }
     }
   }
   return { map: result, chains };

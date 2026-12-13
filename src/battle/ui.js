@@ -1,0 +1,454 @@
+// Battle-Oberfläche: Verbinden, Lobby (Spieler, Strecke, Chat), Rennmenü, Ergebnis; dazu die Rennanzeige
+// im Spiel (Zeit, Platz, Rangliste) und der große Countdown. Fremde Texte immer als textContent.
+import { COLORS } from './protocol.js';
+import { CARS, carById } from '../vehicles/specs.js';
+import { fmtDist, fmtDur } from '../navi/icons.js';
+import { OFFLINE } from '../offline.js';
+import { TIMES, WEATHER, DISTS, startPlaces, fmtTime, airDist } from './common.js';
+
+const el = (tag, cls, parent, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; if (parent) parent.appendChild(e); return e; };
+const opt = (sel, value, text) => { const o = el('option', '', sel, text); o.value = value; return o; };
+const HYPER = CARS.filter(c => !c.truck);
+const PH_TEXT = { lobby: 'Lobby', grid: 'Startaufstellung', go: 'Rennen läuft', res: 'Ergebnis' };
+
+export class BattleUI {
+  constructor(B) {
+    this.B = B; this.app = B.app;
+    this.isOpen = false; this.view = null;
+    const root = this.root = el('div', 'battle', document.body);
+    root.style.display = 'none';
+    const head = el('div', 'bt-head', root);
+    el('div', 'logo', head).innerHTML = '<b>⚔ BATTLE</b><small>Rennen gegen Freunde – eigener Modus, getrennt von der freien Fahrt</small>';
+    this.status = el('div', 'bt-status', head);
+    const exit = el('button', 'btn', head, '✕ Battle beenden');
+    exit.title = 'Zurück zur freien Fahrt (dein Spielstand dort bleibt erhalten)';
+    exit.onclick = () => B.exit();
+    const body = el('div', 'bt-body', root);
+    this.views = {};
+    for (const v of ['connect', 'lobby', 'race', 'results']) this.views[v] = el('div', 'bt-view bt-' + v, body);
+    this._buildConnect(); this._buildLobby(); this._buildRace(); this._buildResults();
+    // Anzeige im Spiel
+    this.hudEl = el('div', 'bt-hud', document.body);
+    this.hudEl.style.display = 'none';
+    this.hTime = el('div', 'bt-time', this.hudEl);
+    this.hPos = el('div', 'bt-pos', this.hudEl);
+    this.hBoard = el('div', 'bt-board', this.hudEl);
+    this.countEl = el('div', 'bt-count', document.body);
+    this.countEl.style.display = 'none';
+  }
+
+  open(view) {
+    this.isOpen = true; this.root.style.display = '';
+    this.view = view;
+    for (const k in this.views) this.views[k].style.display = k === view ? '' : 'none';
+    this.refresh(true);
+  }
+  close() { this.isOpen = false; this.root.style.display = 'none'; }
+  error(msg) { this.errEl.textContent = msg || ''; }
+  prefillJoin(code) { if (code) { this.codeIn.value = code.toUpperCase(); this.error('Raumcode aus dem Einladungslink übernommen – Name eintragen und „Beitreten“ drücken.'); } }
+
+  // ------------------------------------------------------------ Verbinden
+  _buildConnect() {
+    const B = this.B, v = this.views.connect;
+    const me = el('div', 'bt-card', v);
+    el('h3', '', me, 'Dein Fahrer');
+    this.nameIn = el('input', 'search', me); this.nameIn.placeholder = 'Dein Name'; this.nameIn.maxLength = 16;
+    this.nameIn.oninput = () => B.setName(this.nameIn.value);
+    el('div', 'lbl', me, 'Farbe');
+    this.colRow = el('div', 'bt-colors', me);
+    for (const c of COLORS) { const b = el('button', 'bt-col', this.colRow); b.style.background = c; b.dataset.c = c; b.title = c; b.onclick = () => B.setColor(c); }
+    el('div', 'lbl', me, 'Auto');
+    this.carSel1 = this._carSelect(me);
+    const con = el('div', 'bt-card', v);
+    el('h3', '', con, 'Verbinden');
+    this.artBox = el('div', 'bt-way', con);
+    el('b', '', this.artBox, 'Über claude.ai');
+    el('div', 'muted', this.artBox, 'Alle, die dieses Artefakt gerade geöffnet haben, können mitfahren – kein eigener Server nötig.');
+    this.srvBox = el('div', 'bt-way', con);
+    el('b', '', this.srvBox, 'Battle-Server');
+    this.srvIn = el('input', 'search', this.srvBox); this.srvIn.placeholder = 'Adresse, z. B. 192.168.1.20:8090';
+    this.srvIn.oninput = () => { B.cfg.server = this.srvIn.value.trim(); };
+    this.srvHint = el('div', 'muted', this.srvBox);
+    this.way = 'server';
+    this.wayRow = el('div', 'seg', con);
+    this.wayBtns = [['artifact', 'claude.ai-Raum'], ['server', 'Battle-Server']].map(([k, n]) => { const b = el('button', 'segb', this.wayRow, n); b.onclick = () => { this.way = k; this.refresh(true); }; b.dataset.k = k; return b; });
+    const act = el('div', 'bt-actions', con);
+    const create = el('button', 'btn big primary', act, '＋ Neuen Raum erstellen');
+    const jrow = el('div', 'search-row', act);
+    this.codeIn = el('input', 'search', jrow); this.codeIn.placeholder = 'Raumcode'; this.codeIn.maxLength = 12;
+    const join = el('button', 'btn', jrow, 'Beitreten');
+    const list = el('button', 'btn small', act, '↻ Offene Räume anzeigen');
+    this.roomsEl = el('div', 'bt-rooms', con);
+    this.errEl = el('div', 'bt-err', con);
+    const busy = async (btn, fn) => {
+      if (btn.disabled) return;
+      btn.disabled = true; this.error('');
+      const t = btn.textContent; btn.textContent = 'Verbinde …';
+      try { await fn(); } catch (e) { this.error(e.message || String(e)); }
+      btn.disabled = false; btn.textContent = t;
+    };
+    create.onclick = () => busy(create, () => B.join(this.way, '', true));
+    join.onclick = () => busy(join, () => B.join(this.way, this.codeIn.value, false));
+    this.codeIn.onkeydown = (e) => { if (e.key === 'Enter') join.onclick(); };
+    list.onclick = () => busy(list, async () => {
+      const rooms = await B.listRooms(this.way);
+      this.roomsEl.replaceChildren();
+      if (!rooms.length) el('div', 'muted', this.roomsEl, 'Gerade keine offenen Räume.');
+      for (const r of rooms) {
+        const b = el('button', 'result', this.roomsEl);
+        el('b', '', b, `Raum ${String(r.room).toUpperCase()}`);
+        el('span', '', b, `${r.n} Spieler · Gastgeber: ${r.host || '?'} · ${PH_TEXT[r.ph] || 'Lobby'} – beitreten ➜`);
+        b.onclick = () => busy(b, () => B.join(this.way, r.room, false));
+      }
+    });
+    const help = el('div', 'bt-card bt-help', v);
+    el('h3', '', help, 'So geht’s');
+    this.helpOl = el('ol', '', help);
+    this.helpNote = el('p', 'note', help);
+  }
+
+  _help() {
+    const art = this.way === 'artifact';
+    const steps = art ? [
+      'Teile dieses Artefakt mit deinen Freunden (Menü oben: Teilen).',
+      'Alle öffnen es und klicken auf „⚔ Battle“ – wer es gerade offen hat, ist im selben claude.ai-Raum.',
+      'Einer erstellt einen Raum, die anderen treten über „Offene Räume anzeigen“ oder den Code bei.',
+      'Der Gastgeber wählt Start und Ziel, dann „Rennen starten“: Countdown, Navi zeigt den Weg – wer zuerst im Ziel ist, gewinnt. Jeder darf seinen eigenen Weg fahren.',
+    ] : [
+      'Einer startet den Battle-Server: im Projektordner „npm run server“. Er zeigt die Adresse für die Freunde an (z. B. http://192.168.1.20:8090/?battle).',
+      'Alle öffnen diese Adresse im Browser (gleiches WLAN) – oder tragen sie oben als Server ein.',
+      'Einer erstellt einen Raum und schickt den Code oder Einladungslink, die anderen treten bei.',
+      'Der Gastgeber wählt Start und Ziel, dann „Rennen starten“: Countdown, Navi zeigt den Weg – wer zuerst im Ziel ist, gewinnt. Jeder darf seinen eigenen Weg fahren.',
+    ];
+    if (this._helpWay === this.way) return;
+    this._helpWay = this.way;
+    this.helpOl.replaceChildren();
+    for (const t of steps) el('li', '', this.helpOl, t);
+    this.helpNote.textContent = art ? 'Im Artefakt lassen sich keine eigenen Server erreichen – dafür braucht es hier keinen.'
+      : 'Über das Internet: Port 8090 am Router weiterleiten oder einen Tunnel nutzen (z. B. „npx localtunnel --port 8090“ oder Cloudflare Tunnel) – Details in der README.';
+  }
+
+  _carSelect(parent) {
+    const sel = el('select', 'bt-sel', parent);
+    for (const c of HYPER) opt(sel, c.id, `${c.maker} ${c.name}`);
+    sel.onchange = () => { this.B.setCar(sel.value); this.refresh(true); };
+    return sel;
+  }
+
+  // ------------------------------------------------------------ Lobby
+  _buildLobby() {
+    const B = this.B, v = this.views.lobby;
+    const top = el('div', 'bt-lobbytop', v);
+    this.roomTitle = el('div', 'bt-roomtitle', top);
+    this.inviteBtn = el('button', 'btn small', top, '🔗 Einladung kopieren');
+    this.inviteBtn.onclick = () => this._copyInvite();
+    this.inviteInfo = el('span', 'muted', top);
+    const leave = el('button', 'btn small', top, 'Raum verlassen');
+    leave.onclick = () => B.leaveRoom();
+    const cols = el('div', 'bt-cols', v);
+    // Spieler
+    const pc = el('div', 'bt-card', cols);
+    el('h3', '', pc, 'Spieler');
+    this.playersEl = el('div', 'bt-players', pc);
+    const mine = el('div', 'bt-mine', pc);
+    this.carSel2 = this._carSelect(mine);
+    this.readyBtn = el('button', 'btn', mine, 'Bereit');
+    this.readyBtn.onclick = () => { const me = B.me(); B.setReady(!(me && me.p.rd)); };
+    // Strecke
+    const rc = el('div', 'bt-card', cols);
+    el('h3', '', rc, 'Rennen');
+    this.phaseEl = el('div', 'bt-phase', rc);
+    this.setupView = el('div', 'bt-setupview', rc);
+    this.setupEdit = el('div', 'bt-setup', rc);
+    const row = (label) => { const r = el('label', 'bt-row', this.setupEdit); el('span', '', r, label); return r; };
+    this.startSel = el('select', 'bt-sel', row('Start'));
+    this.startSel.onchange = () => {
+      const k = this.startSel.value;
+      if (k === 'host') {
+        const a = this.app, c = a.car;
+        if (!a.started) { this.app.toast('Erst losfahren, dann kann dein Standort der Start sein'); this.refresh(true); return; }
+        const ll = a.world.toLonLat(c.x, c.z);
+        B.setSetup({ s: [ll.lat, ll.lon, (Math.atan2(Math.cos(c.theta), Math.sin(c.theta)) * 180 / Math.PI + 360) % 360], sn: a.cache.place || 'Standort des Gastgebers', road: 'any' }, true);
+      } else {
+        const p = startPlaces()[+k];
+        if (p) B.setSetup({ s: [p.lat, p.lon, p.heading || 0], sn: p.name, road: p.road || 'any' }, true);
+      }
+    };
+    this.destSel = el('select', 'bt-sel', row('Ziel'));
+    this.destSel.onchange = () => {
+      const k = this.destSel.value;
+      this.searchBox.style.display = k === 'search' ? '' : 'none';
+      if (k.startsWith('rand:')) B.setSetup({ dk: k, d: null, dn: '' }, true);
+      else if (k.startsWith('p:')) { const p = startPlaces()[+k.slice(2)]; if (p) B.setSetup({ dk: k, d: [p.lat, p.lon, 0], dn: p.name }, true); }
+    };
+    this.searchBox = el('div', 'bt-search', this.setupEdit);
+    this.searchBox.style.display = 'none';
+    const sr = el('div', 'search-row', this.searchBox);
+    const sIn = el('input', 'search', sr); sIn.placeholder = OFFLINE ? 'Ziel im Ausschnitt suchen, z. B. Elbphilharmonie' : 'Ziel suchen, z. B. Hauptbahnhof';
+    const sBtn = el('button', 'btn', sr, 'Suchen');
+    const sRes = el('div', 'results', this.searchBox);
+    const go = async () => {
+      sRes.textContent = 'Suche …';
+      let items;
+      try { items = await this.app.menu._query(sIn.value.trim()); } catch (e) { sRes.textContent = e.message; return; }
+      sRes.replaceChildren();
+      for (const it of items.slice(0, 6)) {
+        const b = el('button', 'result', sRes);
+        el('b', '', b, it.name); el('span', '', b, `${it.lat.toFixed(4)}, ${it.lon.toFixed(4)} · als Ziel ➜`);
+        b.onclick = () => { B.setSetup({ dk: 'search', d: [it.lat, it.lon, 0], dn: String(it.name).split(', ').slice(0, 2).join(', ') }, true); sRes.replaceChildren(); };
+      }
+    };
+    sBtn.onclick = go; sIn.onkeydown = (e) => { if (e.key === 'Enter') go(); };
+    this.timeSel = el('select', 'bt-sel', row('Uhrzeit'));
+    for (const [h, n] of TIMES) opt(this.timeSel, String(h), n);
+    this.timeSel.onchange = () => B.setSetup({ h: +this.timeSel.value });
+    this.wxSel = el('select', 'bt-sel', row('Wetter'));
+    for (const [k, n] of WEATHER) opt(this.wxSel, k, n);
+    this.wxSel.onchange = () => B.setSetup({ w: this.wxSel.value });
+    const chk = (label, key) => { const r = el('label', 'chk', this.setupEdit); const i = el('input', '', r); i.type = 'checkbox'; el('span', '', r, label); i.onchange = () => B.setSetup({ [key]: i.checked ? 1 : 0 }); return i; };
+    this.trChk = chk('Verkehr (KI-Autos als Hindernisse)', 'tr');
+    this.colChk = chk('Zusammenstöße zwischen Spielern', 'col');
+    this.routeInfo = el('div', 'bt-routeinfo', rc);
+    this.startBtn = el('button', 'btn big primary', rc, '🏁 Rennen starten');
+    this.startBtn.onclick = () => B.startRace();
+    this.standEl = el('div', 'bt-stand', rc);
+    // Chat
+    const cc = el('div', 'bt-card bt-chatcard', cols);
+    el('h3', '', cc, 'Chat');
+    this.chatEl = el('div', 'bt-chat', cc);
+    const cr = el('div', 'search-row', cc);
+    this.chatIn = el('input', 'search', cr); this.chatIn.placeholder = 'Nachricht …'; this.chatIn.maxLength = 200;
+    const send = el('button', 'btn', cr, 'Senden');
+    const doSend = () => { B.sendChat(this.chatIn.value); this.chatIn.value = ''; };
+    send.onclick = doSend; this.chatIn.onkeydown = (e) => { if (e.key === 'Enter') doSend(); };
+  }
+
+  _copyInvite() {
+    const B = this.B, code = B.code.toUpperCase();
+    let text = `Weltfahrt-Battle: Raum ${code}`;
+    if (B.link && B.link.kind === 'server') {
+      const host = B.link.label;
+      const url = (location.protocol === 'https:' ? 'https://' : 'http://') + host + '/?battle=' + B.code;
+      text = B.detected ? url : `${text} auf Server ${host} – ${url}`;
+    } else text += ' (im claude.ai-Artefakt „Battle“ öffnen und den Code eingeben)';
+    const done = () => { this.inviteInfo.textContent = 'Kopiert!'; setTimeout(() => { this.inviteInfo.textContent = ''; }, 2500); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => { this.inviteInfo.textContent = text; });
+    else this.inviteInfo.textContent = text;
+  }
+
+  // ------------------------------------------------------------ Rennmenü (Esc im Rennen) und Ergebnis
+  _buildRace() {
+    const B = this.B, v = this.views.race;
+    const c = el('div', 'bt-card bt-center', v);
+    el('h3', '', c, 'Rennen');
+    this.raceInfo = el('div', 'bt-routeinfo', c);
+    this.raceTable = el('table', 'bt-table', c);
+    const act = el('div', 'bt-actions', c);
+    el('button', 'btn big primary', act, '▶ Weiterfahren').onclick = () => B.resume();
+    this.giveUpBtn = el('button', 'btn', act, 'Aufgeben');
+    this.giveUpBtn.onclick = () => { B.giveUp(); B.resume(); };
+    this.endBtn = el('button', 'btn', act, 'Rennen für alle beenden (Gastgeber)');
+    this.endBtn.onclick = () => B.endRaceNow();
+  }
+
+  _buildResults() {
+    const B = this.B, v = this.views.results;
+    const c = el('div', 'bt-card bt-center', v);
+    this.resTitle = el('h3', '', c, 'Ergebnis');
+    this.resInfo = el('div', 'bt-routeinfo', c);
+    this.resTable = el('table', 'bt-table', c);
+    this.resAct = el('div', 'bt-actions', c);
+    this.againBtn = el('button', 'btn big primary', this.resAct, '↻ Gleiche Strecke nochmal');
+    this.againBtn.onclick = () => B.startRace();
+    this.newBtn = el('button', 'btn', this.resAct, 'Neue Strecke wählen');
+    this.newBtn.onclick = () => B.backToLobby();
+    this.resWait = el('div', 'muted', c, 'Der Gastgeber wählt das nächste Rennen …');
+  }
+
+  // ------------------------------------------------------------ Aktualisieren
+  refresh(force) {
+    if (!this.isOpen) return;
+    const now = performance.now();
+    if (!force && now - (this._rT || 0) < 200) { if (!this._rPend) { this._rPend = true; setTimeout(() => { this._rPend = false; this.refresh(true); }, 220); } return; }
+    this._rT = now;
+    const B = this.B, a = this.app;
+    const L = B.link;
+    this.status.textContent = L ? `${L.kind === 'artifact' ? 'claude.ai-Raum' : 'Server ' + L.label} · ${L.state === 'reconnecting' ? 'verbinde neu …' : 'verbunden'}${L.rtt ? ' · Ping ' + L.rtt + ' ms' : ''}` : 'nicht verbunden';
+    for (const s of [this.carSel1, this.carSel2]) s.value = a.carId;
+    if (this.view === 'connect') this._refreshConnect();
+    if (this.view === 'lobby') this._refreshLobby();
+    if (this.view === 'race') this._fillTable(this.raceTable, B.standings(), true);
+    if (this.view === 'race') {
+      const S = B.room && B.room.set;
+      this.raceInfo.textContent = S ? `${S.sn} → ${S.dn || 'Ziel'} · ${fmtDist(S.len)} · deine Zeit: ${fmtTime(B.raceTime())}` : '';
+      this.endBtn.style.display = B.isHost ? '' : 'none';
+      this.giveUpBtn.style.display = B.race.phase === 'done' ? 'none' : '';
+    }
+    if (this.view === 'results') this._refreshResults();
+  }
+
+  _refreshConnect() {
+    const B = this.B;
+    if (document.activeElement !== this.nameIn) this.nameIn.value = B.cfg.name;
+    for (const b of this.colRow.children) b.classList.toggle('on', b.dataset.c === B.cfg.color);
+    const art = !!B.artifactNs;
+    if (art && !this._wayAuto) { this._wayAuto = true; this.way = 'artifact'; }   // im Artefakt zuerst den claude.ai-Raum anbieten
+    this.wayRow.style.display = art ? '' : 'none';
+    for (const b of this.wayBtns) b.classList.toggle('on', b.dataset.k === this.way);
+    this.artBox.style.display = this.way === 'artifact' ? '' : 'none';
+    this._help();
+    this.srvBox.style.display = this.way === 'server' ? '' : 'none';
+    if (document.activeElement !== this.srvIn) this.srvIn.value = B.cfg.server || '';
+    this.srvHint.textContent = B.detected ? `Dieses Spiel läuft auf dem Battle-Server ${B.detected} – Adresse ist schon eingetragen.`
+      : OFFLINE && window.claude ? 'Hinweis: Im claude.ai-Artefakt sind Verbindungen zu eigenen Servern gesperrt – dort den claude.ai-Raum nutzen.'
+        : 'Adresse des Rechners, auf dem „npm run server“ läuft (Port 8090).';
+  }
+
+  _refreshLobby() {
+    const B = this.B, R = B.room, S = R && R.set;
+    this.roomTitle.textContent = `Raum ${B.code.toUpperCase()}`;
+    // Spieler
+    this.playersEl.replaceChildren();
+    const sorted = [...B.peers].sort((x, y) => x.order - y.order);
+    sorted.forEach((p, i) => {
+      const q = p.p, row = el('div', 'bt-player' + (p.me ? ' me' : ''), this.playersEl);
+      const dot = el('span', 'bt-dot', row); dot.style.background = q.c;
+      const nm = el('span', 'bt-name', row, (q.n || 'Spieler') + (p.me ? ' (du)' : ''));
+      if (i === 0) nm.textContent = '★ ' + nm.textContent;
+      const car = carById(q.car);
+      el('span', 'bt-pcar', row, `${car.maker} ${car.name}`);
+      el('span', 'bt-ready' + (q.rd ? ' on' : ''), row, q.rd ? 'bereit' : '…');
+      if (Array.isArray(q.off) && !OFFLINE) el('span', 'bt-off', row, 'Offline-Fassung');
+    });
+    const me = B.me();
+    this.readyBtn.textContent = me && me.p.rd ? '✓ Bereit' : 'Bereit?';
+    this.readyBtn.classList.toggle('primary', !!(me && me.p.rd));
+    // Strecke
+    const ph = R ? R.ph : 'lobby';
+    this.phaseEl.textContent = !R ? 'Warte auf den Gastgeber …' : ph === 'lobby' ? (B.isHost ? 'Du bist Gastgeber: Strecke wählen und starten.' : 'Der Gastgeber wählt die Strecke …')
+      : ph === 'res' ? 'Ergebnis' : R.grid.includes(B.u) ? PH_TEXT[ph] : `${PH_TEXT[ph]} – du fährst beim nächsten Rennen mit.`;
+    const host = B.isHost && ph === 'lobby';
+    this.setupEdit.style.display = host ? '' : 'none';
+    this.setupView.style.display = host ? 'none' : '';
+    if (S) {
+      if (host) this._fillSetup(S);
+      else this.setupView.textContent = `Start: ${S.sn || '?'}\nZiel: ${S.dk && S.dk.startsWith('rand:') ? (S.d ? 'Zufallsziel' : 'Zufällig') : S.dn || '?'}\nUhrzeit: ${(TIMES.find(t => t[0] === S.h) || [0, S.h + ' Uhr'])[1]} · ${(WEATHER.find(w => w[0] === S.w) || [0, ''])[1]} · Verkehr ${S.tr ? 'an' : 'aus'} · Zusammenstöße ${S.col ? 'an' : 'aus'}`;
+      this.routeInfo.textContent = S.calc ? 'Strecke wird berechnet …' : S.err ? '⚠ ' + S.err : S.len ? `Strecke: ${fmtDist(S.len)} auf der Straße (Luftlinie ${fmtDist(S.d && S.s ? airDist(S.s, S.d) : 0)}) · Navi-Fahrzeit ca. ${fmtDur(S.dur)}` : '';
+      const offs = B.peers.filter(p => Array.isArray(p.p.off)).map(p => p.p);
+      if (host && offs.length && !OFFLINE) this.routeInfo.textContent += ` · Achtung: ${offs.map(q => q.n).join(', ')} spielt mit der Offline-Fassung – Start und Ziel müssen im Kartenausschnitt Hamburg liegen.`;
+    }
+    const n = B.peers.length, ready = B.peers.filter(p => p.p.rd).length;
+    this.startBtn.style.display = host ? '' : 'none';
+    this.startBtn.disabled = !S || !S.len || !!S.calc;
+    this.startBtn.textContent = `🏁 Rennen starten (${n} Fahrer${n > 1 ? `, ${ready} bereit` : ''})`;
+    // Laufendes Rennen (für Zuschauer)
+    if (R && (ph === 'go' || ph === 'grid')) this._fillTable(this.standEl, B.standings(), true, true);
+    else this.standEl.replaceChildren();
+    this.refreshChat();
+  }
+
+  _fillSetup(S) {
+    const sp = startPlaces();
+    if (!this.startSel.options.length) {
+      sp.forEach((p, i) => opt(this.startSel, String(i), p.name));
+      opt(this.startSel, 'host', '📍 Mein Standort (Gastgeber)');
+    }
+    const si = sp.findIndex(p => Math.abs(p.lat - (S.s ? S.s[0] : 0)) < 1e-5 && Math.abs(p.lon - (S.s ? S.s[1] : 0)) < 1e-5);
+    if (document.activeElement !== this.startSel) this.startSel.value = si >= 0 ? String(si) : 'host';
+    // Ziele: Zufall, Orte in der Nähe des Starts (≤ 80 km), Suche
+    const key = S.s ? S.s.slice(0, 2).join(',') : '';
+    if (this._destKey !== key) {
+      this._destKey = key;
+      this.destSel.replaceChildren();
+      for (const [d, n] of DISTS) opt(this.destSel, 'rand:' + d, n);
+      sp.forEach((p, i) => { if (S.s && airDist(S.s, [p.lat, p.lon]) < 80000 && airDist(S.s, [p.lat, p.lon]) > 500) opt(this.destSel, 'p:' + i, '→ ' + p.name); });
+      opt(this.destSel, 'search', '🔎 Ort suchen …');
+      if (S.dk === 'search') opt(this.destSel, 'search:cur', '→ ' + (S.dn || 'Suchergebnis'));
+    }
+    if (document.activeElement !== this.destSel) {
+      const want = S.dk === 'search' ? (this.destSel.querySelector('option[value="search:cur"]') ? 'search:cur' : 'search') : S.dk;
+      if (S.dk === 'search' && !this.destSel.querySelector('option[value="search:cur"]')) opt(this.destSel, 'search:cur', '→ ' + (S.dn || 'Suchergebnis'));
+      this.destSel.value = want;
+      if (S.dk === 'search' && this.destSel.value === 'search:cur') this.destSel.querySelector('option[value="search:cur"]').textContent = '→ ' + (S.dn || 'Suchergebnis');
+    }
+    if (document.activeElement !== this.timeSel) this.timeSel.value = String(S.h);
+    if (document.activeElement !== this.wxSel) this.wxSel.value = S.w;
+    this.trChk.checked = !!S.tr; this.colChk.checked = !!S.col;
+  }
+
+  _fillTable(table, rows, live, compact) {
+    table.replaceChildren();
+    if (!rows.length) return;
+    const t = compact ? el('table', 'bt-table', table) : table;
+    const best = rows.find(r => r.fin > 0);
+    rows.forEach((r, i) => {
+      const tr = el('tr', r.me ? 'me' : '', t);
+      el('td', 'bt-rank', tr, String(i + 1) + '.');
+      const td = el('td', '', tr); const dot = el('span', 'bt-dot', td); dot.style.background = r.c; td.appendChild(document.createTextNode(' ' + r.n + (r.me ? ' (du)' : '') + (r.gone ? ' (weg)' : '')));
+      const val = r.fin > 0 ? fmtTime(r.fin) + (best && best !== r ? ` (+${((r.fin - best.fin) / 1000).toFixed(1).replace('.', ',')} s)` : '') : r.fin < 0 ? 'aufgegeben' : live ? (r.rem < 1e8 ? 'noch ' + fmtDist(r.rem) : 'startet …') : 'nicht im Ziel';
+      el('td', 'bt-val', tr, val);
+    });
+  }
+
+  _refreshResults() {
+    const B = this.B, R = B.room;
+    const rows = (R && R.res.length ? R.res : []).map(r => ({ u: r[0], n: r[1], c: r[2], car: r[3], fin: r[4], me: r[0] === B.u }));
+    this._fillTable(this.resTable, rows, false);
+    const win = rows[0] && rows[0].fin > 0 ? rows[0] : null;
+    this.resTitle.textContent = win ? `🏆 ${win.n} gewinnt!` : 'Ergebnis';
+    const S = R && R.set;
+    this.resInfo.textContent = S ? `${S.sn} → ${S.dn || 'Ziel'} · ${fmtDist(S.len)}` : '';
+    this.resAct.style.display = B.isHost ? '' : 'none';
+    this.resWait.style.display = B.isHost ? 'none' : '';
+  }
+
+  refreshChat() {
+    if (!this.chatEl || !this.isOpen || this.view !== 'lobby') return;
+    const B = this.B;
+    if (this._chatN === B.chat.length && this._chatLast === B.chat[B.chat.length - 1]) return;
+    this._chatN = B.chat.length; this._chatLast = B.chat[B.chat.length - 1];
+    this.chatEl.replaceChildren();
+    if (!B.chat.length) el('div', 'muted', this.chatEl, 'Noch keine Nachrichten.');
+    for (const m of B.chat.slice(-40)) {
+      const row = el('div', 'bt-msg', this.chatEl);
+      const n = el('b', '', row, m.n + ': '); n.style.color = m.c;
+      row.appendChild(document.createTextNode(m.m));
+    }
+    this.chatEl.scrollTop = this.chatEl.scrollHeight;
+  }
+
+  // ------------------------------------------------------------ Anzeige im Spiel
+  countdown(text, go) {
+    if (!text) { this.countEl.style.display = 'none'; return; }
+    this.countEl.style.display = '';
+    if (this.countEl.textContent !== text) {
+      this.countEl.textContent = text;
+      this.countEl.classList.toggle('go', !!go);
+      this.countEl.classList.remove('pop'); void this.countEl.offsetWidth; this.countEl.classList.add('pop');
+    }
+  }
+
+  hud() {
+    const B = this.B, a = this.app, R = B.race;
+    const show = B.active && R.phase !== 'idle' && a.started && !this.isOpen && a.settings.hud;
+    this.hudEl.style.display = show ? '' : 'none';
+    if (!show) return;
+    const rows = B.standings();
+    const myIdx = rows.findIndex(r => r.me);
+    if (R.phase === 'grid') this.hTime.textContent = R.placed ? 'Warte auf alle Fahrer …' : 'Lade Startaufstellung …';
+    else if (R.phase === 'count') this.hTime.textContent = '0:00,0';
+    else this.hTime.textContent = '⏱ ' + fmtTime(B.raceTime()).replace('–', '0:00,0');
+    const S = R.set;
+    const rem = rows[myIdx] ? rows[myIdx].rem : 0;
+    this.hPos.textContent = R.phase === 'done' ? (R.fin ? `Im Ziel – Platz ${rows.filter(r => r.fin > 0 && r.fin <= R.fin).length} von ${rows.length}` : 'Aufgegeben')
+      : `Platz ${myIdx + 1} von ${rows.length}${S && rem < 1e8 && R.phase === 'race' ? ' · noch ' + fmtDist(rem) : ''}`;
+    this.hBoard.replaceChildren();
+    rows.slice(0, 8).forEach((r, i) => {
+      const d = el('div', 'bt-brow' + (r.me ? ' me' : ''), this.hBoard);
+      el('span', 'bt-rank', d, String(i + 1));
+      const dot = el('span', 'bt-dot', d); dot.style.background = r.c;
+      el('span', 'bt-bname', d, r.me ? 'Du' : r.n);
+      el('span', 'bt-val', d, r.fin > 0 ? fmtTime(r.fin) : r.fin < 0 ? 'aufg.' : r.rem < 1e8 ? fmtDist(r.rem) : '…');
+    });
+  }
+}

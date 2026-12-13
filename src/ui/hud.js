@@ -280,6 +280,16 @@ export class HUD {
         c.fillRect(x - 2.5, y - 2.5, 5, 5);
       }
     }
+    // Mitspieler im Battle (außerhalb des Kartenkreises am Rand)
+    if (info.battle) {
+      for (const m of info.battle) {
+        let [x, y] = X(m.x, m.z);
+        const dx = x - R, dy = y - R, d = Math.hypot(dx, dy), edge = d > R - 16;
+        if (edge) { x = R + dx / d * (R - 16); y = R + dy / d * (R - 16); }
+        c.beginPath(); c.arc(x, y, edge ? 8 : 11, 0, Math.PI * 2);
+        c.fillStyle = m.c; c.fill(); c.lineWidth = 3; c.strokeStyle = '#fff'; c.stroke();
+      }
+    }
     // Spieler
     c.translate(R, R);
     c.beginPath(); c.moveTo(0, -16); c.lineTo(11, 12); c.lineTo(0, 6); c.lineTo(-11, 12); c.closePath();

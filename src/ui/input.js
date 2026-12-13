@@ -33,6 +33,8 @@ export class Input {
   _emit(action, arg) { for (const fn of this.handlers[action] || []) fn(arg); }
 
   _down(e) {
+    // Strg+S / Cmd+S: Schnellspeichern statt „Seite speichern“ des Browsers
+    if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') { e.preventDefault(); if (!e.repeat) this._emit('quicksave'); return; }
     const tag = e.target && e.target.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') { if (e.code === 'Escape') e.target.blur(); return; }
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) e.preventDefault();

@@ -1,6 +1,6 @@
 // Navi im Hauptprogramm: Ziel, Routensuche (eigener Worker), Fortschritt entlang der Route, Ansagen
 // (Text + Sprache), Neuberechnung bei Abweichung, Verfeinerung grober Abschnitte, Daten für HUD und 3D-Band
-import { lonLatToMerc, RAD } from '../shared/geo.js';
+import { lonLatToMerc, mercToLonLat, RAD } from '../shared/geo.js';
 import { OFFLINE, inRegion } from '../offline.js';
 import { maneuverText } from './guidance.js';
 import { RouteRibbon } from './ribbon.js';
@@ -43,14 +43,17 @@ export class Navi {
   }
 
   // ------------------------------------------------------------ Ziel
-  setDestination(place) {
+  // opts.temp: nicht in „Letzte Ziele“ aufnehmen (z. B. Ziel eines Battle-Rennens)
+  setDestination(place, opts = {}) {
     if (!place || !isFinite(place.lat) || !isFinite(place.lon)) return false;
     if (OFFLINE && !inRegion(place.lat, place.lon)) { this.app.toast('Das Ziel liegt außerhalb des Kartenausschnitts ' + OFFLINE.name); return false; }
     const m = lonLatToMerc(place.lon, place.lat);
     const name = String(place.name || `${place.lat.toFixed(4)}, ${place.lon.toFixed(4)}`).split(', ').slice(0, 2).join(', ');
     this.dest = { name, lat: place.lat, lon: place.lon, x: m.x, y: m.y };
-    this.cfg.recent = [{ name, lat: place.lat, lon: place.lon }, ...this.cfg.recent.filter(r => Math.abs(r.lat - place.lat) > 1e-5 || Math.abs(r.lon - place.lon) > 1e-5)].slice(0, 8);
-    this.save();
+    if (!opts.temp) {
+      this.cfg.recent = [{ name, lat: place.lat, lon: place.lon }, ...this.cfg.recent.filter(r => Math.abs(r.lat - place.lat) > 1e-5 || Math.abs(r.lon - place.lon) > 1e-5)].slice(0, 8);
+      this.save();
+    }
     this.R = null; this.mi = 1; this.arrivedT = 0;
     this.ribbon.hide();
     this.status = 'routing'; this.msg = 'Route wird berechnet …';
@@ -108,8 +111,33 @@ export class Navi {
     this._changed();
   }
 
+  // Route nur berechnen (ohne sie zu fahren), z. B. für die Strecke eines Battle-Rennens.
+  // from/to: { lat, lon[, heading] } → { length, duration, end: { lat, lon }, via }
+  async probe(from, to) {
+    await this.app.worldReady;
+    if (!this.app.worldOk || !this._ensureWorker()) throw new Error('Kartendaten nicht verfügbar');
+    const id = 'probe' + (this.probeSeq = (this.probeSeq || 0) + 1);
+    const a = lonLatToMerc(from.lon, from.lat), b = lonLatToMerc(to.lon, to.lat);
+    return new Promise((resolve, reject) => {
+      const P = this.probes || (this.probes = new Map());
+      const t = setTimeout(() => { P.delete(id); reject(new Error('Routensuche dauert zu lange')); }, 90000);
+      P.set(id, { resolve, reject, t });
+      this.worker.postMessage({ type: 'route', id, from: { x: a.x, y: a.y }, to: { x: b.x, y: b.y }, heading: from.heading ?? null, speed: 0, offline: !!OFFLINE, avoidMotorways: false });
+    });
+  }
+
   _onMsg(m) {
     if (m.type === 'ready') return;
+    const pr = this.probes && this.probes.get(m.id);
+    if (pr) {
+      if (m.type !== 'naviRoute') return;
+      this.probes.delete(m.id); clearTimeout(pr.t);
+      if (!m.ok) { pr.reject(new Error(m.error || 'Keine Route gefunden')); return; }
+      const r = m.result, n = r.pts.length;
+      const end = mercToLonLat(r.pts[n - 2], r.pts[n - 1]);
+      pr.resolve({ length: r.length, duration: r.duration, end: { lat: end.lat, lon: end.lon }, via: r.via || [] });
+      return;
+    }
     if (!this.pending || m.id !== this.pending.id) return;
     if (m.type === 'naviProgress') {
       this.prog = m;

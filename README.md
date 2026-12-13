@@ -36,6 +36,23 @@ Das Skript lädt einmalig rund 23 × 23 km Hamburg (Vektor- und Höhenkacheln, O
 
 Suche, Karte und Startpunkte sind auf den Ausschnitt beschränkt. Mit `--no-osm` entfallen Einzelbäume, Hecken und Windräder (Overpass-Daten). Die große Datei liegt nicht im Repository (`build/` ist ignoriert), lässt sich aber mit dem Befehl oben jederzeit neu erzeugen.
 
+## Battle – Rennen gegen Freunde
+
+Einer startet den Battle-Server (Node.js ≥ 18, keine weiteren Pakete nötig):
+
+```bash
+npm run build        # einmalig, falls dist/game.js fehlt
+npm run server       # oder: node server/battle-server.mjs --port 8090
+```
+
+Der Server liefert das Spiel aus und zeigt die Adressen an, z. B. `http://192.168.1.20:8090/?battle`. Freunde im **selben WLAN** öffnen diese Adresse im Browser, landen direkt im Battle-Modus und können dem Raum per Code oder über „Offene Räume“ beitreten; der Einladungslink (`…/?battle=CODE`) füllt den Code schon aus. Man kann auch eine andere Fassung des Spiels nutzen und dort unter „Battle-Server“ die Adresse eintragen.
+
+**Über das Internet:** Port 8090 am Router auf den Rechner mit dem Server weiterleiten und die öffentliche Adresse weitergeben – oder ohne Router-Einstellungen einen Tunnel starten, z. B. `npx localtunnel --port 8090` oder `cloudflared tunnel --url http://localhost:8090`, und die angezeigte https-Adresse mit `/?battle` anhängen. Von einer https-Seite aus verlangen Browser eine verschlüsselte Verbindung (`wss://`) – die Tunnel liefern sie mit.
+
+**Im claude.ai-Artefakt** braucht es keinen eigenen Server: Dort verbindet „claude.ai-Raum“ alle, die das Artefakt gerade geöffnet haben (dazu muss es mit den Freunden geteilt sein; Verbindungen zu eigenen Servern lässt claude.ai im Artefakt nicht zu).
+
+Ablauf eines Rennens: Lobby → Startaufstellung (alle laden die Welt am Start) → Countdown 3-2-1-LOS → Rennen (jeder fährt seinen eigenen Weg, das Navi schlägt einen vor) → Ergebnis nach Zielzeit; wer zwei Minuten nach dem Sieger noch nicht da ist, wird als „nicht im Ziel“ gewertet. Gastgeber ist, wer am längsten im Raum ist – verlässt er ihn, übernimmt der Nächste. Esc öffnet im Rennen das Battle-Menü (Rangliste, Aufgeben); „✕ Battle beenden“ bringt dich zurück an deinen Platz in der freien Fahrt.
+
 ## Funktionen
 
 - **Fahrzeuge mit echten Daten:** Bugatti Chiron Super Sport, Bugatti Tourbillon, Bugatti Veyron Super Sport, Koenigsegg Jesko Absolut, Rimac Nevera, Hennessey Venom F5, SSC Tuatara, Aston Martin Valkyrie, Mercedes-AMG ONE, McLaren P1, Ferrari LaFerrari, Porsche 918 Spyder, Pagani Huayra BC, Lamborghini Revuelto – dazu ein Mercedes-Benz Actros mit Sattelauflieger und ein Kenworth T909 Road Train mit drei Anhängern (≈ 110 t).
@@ -47,6 +64,8 @@ Suche, Karte und Startpunkte sind auf den Ausschnitt beschränkt. Mit `--no-osm`
 - **Verkehr:** viele Fahrzeuge in Städten, wenige auf dem Land; auf Autobahnen je nach Wochentag und Uhrzeit mehr oder weniger Pkw und Lkw (Berufsverkehr, Freitagnachmittag, Samstag, Sonntagsfahrverbot für Lkw in Europa). Der Verkehr lässt sich **jederzeit mit `T` ein- und ausschalten** (oder im Menü), Dichte und maximale Anzahl sind einstellbar.
 - **Zeit & Wetter:** Uhrzeit, Wochentag und Datum im Menü einstellbar (Ortszeit am Fahrzeug), Zeitraffer, echter Sonnen- und Mondstand, Sterne, Nacht mit beleuchteten Fenstern und Scheinwerfern, vier Wetterstufen.
 - **Navi:** Ziel suchen (Taste `Tab` oder Menü → „Navi“), auf der Karte anklicken oder bei Suchergebnissen „➜ Navi“ wählen. Die Route wird direkt aus den OpenStreetMap-Daten der Vektorkacheln berechnet – mit Einbahnstraßen, Abbiegekosten, Autobahnauf- und -abfahrten und Kreisverkehren. Anzeige oben mit Pfeil, Entfernung, Straßenname, „Dann“-Hinweis, Restweg, Fahrzeit und Ankunftszeit; die Route leuchtet als Band mit Pfeilen auf der Fahrbahn und erscheint auf der Minikarte und der Weltkarte. Sprachansagen auf Deutsch („In 300 Metern rechts abbiegen auf …“, Taste `^` wiederholt). Wer abweicht oder wendet, bekommt automatisch eine neue Route; beginnt sie hinter dem Auto, heißt es „Bitte wenden“. Nah am Auto wird mit dem vollständigen Straßennetz gerechnet, weiter entfernt mit den Hauptstraßen; unterwegs wird laufend verfeinert. Reichweite bis 1000 km Luftlinie, z. B. Hamburg → Berlin (≈ 290 km über die A 24) oder Hamburg → München.
+- **Spielstand (lokal gespeichert):** Der aktuelle Stand – Position und Fahrtrichtung, Fahrzeug, Uhrzeit, Wetter, Licht, Verkehr, Kamera, Navi-Ziel und gefahrene Kilometer – wird während der Fahrt alle 10 Sekunden und beim Schließen der Seite im Browser gespeichert. Beim nächsten Öffnen heißt es „Willkommen zurück! ▶ Weiterfahren“. Dazu eigene Speicherplätze (Menü → „Spielstand“), Schnellspeichern mit `Strg+S` sowie Export/Import als Datei, um Stände zu sichern oder auf ein anderes Gerät mitzunehmen. Mit `?neu` in der Adresse startet das Spiel ohne den letzten Stand.
+- **Battle – Rennen gegen Freunde:** eigener Mehrspieler-Modus (Knopf „⚔ Battle“ im Menü), getrennt von der freien Fahrt. Raum erstellen oder per Code beitreten, Gastgeber wählt Start und Ziel (fester Ort, Suche oder Zufallsziel 2/5/10 km), Uhrzeit, Wetter, Verkehr und Zusammenstöße; alle werden in eine Startaufstellung teleportiert, Countdown, und das Navi zeigt jedem den Weg – wer zuerst im Ziel ist, gewinnt. Live-Rangliste, Gegner mit Namensschild in ihrer Wunschfarbe und auf der Minikarte, Chat, Ergebnisliste. Läuft über den mitgelieferten Battle-Server (siehe unten) oder im claude.ai-Artefakt über dessen Echtzeit-Raum.
 - **Startort auf der Karte wählen:** Im Startmenü „🗺 Startort auf Karte wählen“ – Punkt anklicken, „Hier losfahren“.
 - **Teleport:** Ortssuche (z. B. „Elbtunnel Hamburg“), Koordinaten, anklickbare Weltkarte (Taste `M`, jederzeit) und bekannte Strecken (Elbtunnel/A7, Brenner, Nordschleife, Monaco, Stilfser Joch, Transfăgărășan, Big Sur, Las Vegas, New York, Tokio, Dubai, Outback/Stuart Highway u. a.).
 
@@ -65,6 +84,7 @@ Suche, Karte und Startpunkte sind auf den Ausschnitt beschränkt. Mit `--no-osm`
 | B | Nach hinten schauen |
 | T | Verkehr an / aus |
 | Tab | Navi: Ziel eingeben, Route, Wegbeschreibung |
+| Strg + S | Schnellspeichern (Spielstand) |
 | ^ | Navi-Ansage wiederholen |
 | M | Weltkarte – überallhin teleportieren (oder Navi-Ziel setzen) |
 | R | Zurück auf die Straße |
@@ -87,6 +107,8 @@ Gamepads (Xbox-/PlayStation-Layout) werden ebenfalls unterstützt: RT Gas, LT Br
 - **Gebäude** werden aus den OSM-Grundrissen und -Höhen erzeugt (keine fotorealistischen Texturen). Wo OSM keine Höhe kennt, wird eine typische Höhe angenommen.
 - **Verkehr** fährt auf dem echten Straßennetz; die Mengen beruhen auf typischen Tagesgängen, nicht auf Live-Verkehrsdaten.
 - **Navi:** Fahrzeiten beruhen auf typischen Geschwindigkeiten je Straßenklasse (Stadt/Land), nicht auf Live-Verkehr oder Tempolimits. Die gröberen Kartenstufen enthalten keine Abbiegeverbote; fern vom Auto ist die Route deshalb eine Näherung und wird beim Näherkommen fein nachgerechnet. In der Offline-Fassung sind Ziele nur innerhalb des Kartenausschnitts möglich.
+- **Battle:** Jeder Rechner berechnet die Fahrphysik seines eigenen Autos und misst seine Zeit selbst ab seinem „LOS!“; die anderen Autos werden etwa zehnmal pro Sekunde übertragen und flüssig nachgeführt (rund 0,15 s Verzögerung). Zusammenstöße schieben jeweils das eigene Auto weg. Der Server ist für Freunde gedacht, nicht für öffentliche Turniere (keine Anmeldung, keine Schummelprüfung).
+- **Spielstände** liegen im lokalen Speicher des Browsers (localStorage) – pro Gerät und Browser, im privaten Modus nur bis zum Schließen. Zum Sichern „Exportieren“ nutzen.
 - **Leistung:** Bei ruckelnder Darstellung im Menü unter „Einstellungen“ Qualität „Niedrig“, Sichtweite „Nah“ und eine geringere Auflösung wählen.
 - **Eigene Kartenserver** lassen sich per URL-Parameter setzen: `?tiles=https://…/{z}/{x}/{y}.pbf` (OpenMapTiles-Schema, Zoomstufe 14), `?tilejson=…`, `?dem=…` (Terrarium-PNG). Weitere Parameter: `?lat=…&lon=…&heading=…` (Startpunkt), `?preset=elbtunnel`, `?car=nevera`, `?hour=21.5`, `?autostart=1`.
 
@@ -111,6 +133,13 @@ src/
   navi/navi.js         Navi im Spiel: Ziel, Fortschritt, Ansagen, Neuberechnung
   navi/ribbon.js       Navi: Routenband auf der Fahrbahn und Zielsäule
   navi/icons.js        Navi: Pfeilsymbole, Entfernungen und Zeiten als Text
+  save/savegame.js     Spielstand: Autosave, Speicherplätze, Export/Import (localStorage)
+  save/savepane.js     Menü-Reiter „Spielstand“
+  battle/battle.js     Battle: Räume, Gastgeber-Logik, Startaufstellung, Countdown, Ziel, Wertung
+  battle/net.js        Battle: Verbindung zum Battle-Server (WebSocket) oder zum claude.ai-Raum
+  battle/remote.js     Battle: Autos der Mitspieler (Interpolation, Namensschild, Kollision)
+  battle/ui.js         Battle: Verbinden, Lobby, Chat, Rennanzeige, Ergebnis
+  battle/protocol.js   Battle: gemeinsame Festlegungen für Spiel und Server
   world/               Kachel-Streaming, Straßengraph, Texturen
   worker/              Web Worker: Vektorkacheln dekodieren, Straßen/Brücken/Tunnel, Gelände, Gebäude
   env/environment.js   Himmel, Sonne, Mond, Sterne, Nebel, Licht

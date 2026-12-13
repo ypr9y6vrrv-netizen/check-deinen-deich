@@ -136,7 +136,7 @@ h3 { font-size: 18px; text-transform: uppercase; letter-spacing: 1.5px; color: v
 .cd-sec td:first-child { color: var(--muted); width: 44%; padding-right: 8px; }
 
 /* Ort */
-.pane-place, .pane-navi { display: grid; grid-template-columns: minmax(320px, 420px) 1fr; gap: 26px; }
+.pane-place, .pane-navi, .pane-save { display: grid; grid-template-columns: minmax(320px, 420px) 1fr; gap: 26px; }
 .search-row { display: flex; gap: 8px; }
 .search { flex: 1; background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.18); color: var(--txt); border-radius: 5px; padding: 9px 12px; font-size: 18px; font-family: inherit; }
 .search:focus { outline: none; border-color: var(--acc2); }
@@ -187,7 +187,7 @@ kbd { background: #222932; border: 1px solid #3a4450; border-bottom-width: 3px; 
 .map-err { padding: 40px; font-size: 20px; text-align: center; color: #ffb1aa; }
 
 @media (max-width: 1000px) {
-  .pane-car, .pane-place, .pane-navi, .pane-time, .pane-settings { grid-template-columns: 1fr; }
+  .pane-car, .pane-place, .pane-navi, .pane-save, .pane-time, .pane-settings { grid-template-columns: 1fr; }
   .hud-inst { transform: scale(0.8); transform-origin: right bottom; }
   .hud-mini { width: 160px; height: 160px; }
 }
@@ -216,3 +216,82 @@ kbd { background: #222932; border: 1px solid #3a4450; border-bottom-width: 3px; 
 .map-flag { width: 28px; height: 36px; position: relative; pointer-events: none; }
 .map-flag::before { content: ''; position: absolute; left: 0; bottom: 0; width: 3px; height: 36px; background: #1b1f24; border-radius: 2px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5); }
 .map-flag::after { content: ''; position: absolute; left: 3px; top: 0; width: 22px; height: 15px; background: repeating-conic-gradient(#14171b 0 25%, #fff 0 50%) 0 0 / 7.4px 7.4px; border: 1px solid #14171b; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45); }
+
+/* Spielstand */
+.save-box { background: rgba(54, 197, 255, 0.08); border: 1px solid rgba(54, 197, 255, 0.35); border-radius: 8px; padding: 12px 14px; margin: 4px 0 14px; display: flex; flex-direction: column; gap: 6px; font-size: 16px; }
+.save-box .btn.big { margin-top: 6px; }
+.save-box .btn.small { align-self: flex-start; }
+.save-title { font-size: 22px; font-weight: 700; }
+.save-cur { font-size: 17px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 2px; }
+.save-auto { margin: 8px 0 4px; font-size: 14px; }
+.save-list { display: flex; flex-direction: column; gap: 6px; }
+.save-row { display: flex; align-items: center; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; }
+.save-info { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.save-info b { font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.save-info span { font-size: 13px; color: var(--muted); }
+.btn.small { padding: 4px 10px; font-size: 14px; white-space: nowrap; }
+
+/* ---------------- Battle (eigener Modus) */
+.drive.battle-start { background: #7c3aed; box-shadow: 0 4px 18px rgba(124, 58, 237, 0.35); font-size: 16px; margin-right: 10px; }
+.battle { position: fixed; inset: 0; z-index: 12; display: flex; flex-direction: column; background: linear-gradient(160deg, rgba(10, 8, 20, 0.95), rgba(26, 10, 22, 0.92)); backdrop-filter: blur(3px); }
+.bt-head { display: flex; align-items: center; gap: 22px; padding: 14px 28px; border-bottom: 1px solid var(--line); }
+.bt-head .logo b { color: #c084fc; }
+.bt-status { flex: 1; color: var(--muted); font-size: 15px; text-align: right; }
+.bt-body { flex: 1; overflow: auto; padding: 18px 28px; }
+.bt-view.bt-connect { display: grid; grid-template-columns: minmax(260px, 340px) minmax(320px, 460px) 1fr; gap: 20px; align-items: start; }
+.bt-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.bt-card h3 { margin-top: 0; }
+.bt-card .lbl { display: block; margin: 10px 0 4px; color: var(--muted); font-size: 14px; }
+.bt-colors { display: flex; flex-wrap: wrap; gap: 8px; }
+.bt-col { width: 30px; height: 30px; border-radius: 50%; border: 3px solid rgba(0, 0, 0, 0.35); cursor: pointer; padding: 0; }
+.bt-col.on { border-color: #fff; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.3); }
+.bt-sel { width: 100%; background: rgba(255, 255, 255, 0.08); color: var(--txt); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 5px; padding: 7px 8px; font: inherit; font-size: 16px; }
+.bt-sel option { background: #1a1d24; color: #fff; }
+.bt-way { margin: 4px 0 8px; display: flex; flex-direction: column; gap: 6px; }
+.bt-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.bt-actions .btn.small { align-self: flex-start; }
+.bt-rooms { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.bt-err { color: #ff8b82; margin-top: 8px; min-height: 1em; font-size: 15px; }
+.bt-help ol { padding-left: 20px; margin: 0; display: flex; flex-direction: column; gap: 8px; font-size: 15px; }
+.bt-lobbytop { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; flex-wrap: wrap; }
+.bt-roomtitle { font-size: 30px; font-weight: 700; letter-spacing: 2px; }
+.bt-cols { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(320px, 1.3fr) minmax(240px, 1fr); gap: 18px; align-items: start; }
+.bt-players { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.bt-player { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.04); }
+.bt-player.me { background: rgba(54, 197, 255, 0.1); }
+.bt-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 2px solid #fff; flex: none; vertical-align: -1px; }
+.bt-name { font-weight: 700; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bt-pcar { color: var(--muted); font-size: 13px; }
+.bt-ready { font-size: 13px; color: var(--muted); min-width: 44px; text-align: right; }
+.bt-ready.on { color: #30d158; font-weight: 700; }
+.bt-off { font-size: 11px; color: #ffd60a; }
+.bt-mine { display: flex; gap: 8px; }
+.bt-mine .bt-sel { flex: 1; }
+.bt-phase { font-size: 16px; margin-bottom: 8px; color: #e2d6ff; }
+.bt-setup { display: flex; flex-direction: column; gap: 8px; }
+.bt-row { display: grid; grid-template-columns: 76px 1fr; align-items: center; gap: 8px; }
+.bt-setupview { white-space: pre-line; font-size: 16px; line-height: 1.5; }
+.bt-search .results { max-height: 220px; overflow: auto; }
+.bt-routeinfo { margin: 10px 0; font-size: 15px; color: #cfe8ff; }
+.bt-stand { margin-top: 10px; }
+.bt-chat { height: 280px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; font-size: 15px; margin-bottom: 8px; }
+.bt-msg { word-break: break-word; }
+.bt-center { max-width: 640px; margin: 20px auto; }
+.bt-table { width: 100%; border-collapse: collapse; font-size: 17px; }
+.bt-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.bt-table tr.me td { background: rgba(54, 197, 255, 0.1); }
+.bt-rank { width: 34px; color: var(--muted); }
+.bt-val { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Rennanzeige im Spiel */
+.bt-hud { position: fixed; left: 22px; top: 122px; z-index: 5; background: rgba(12, 14, 20, 0.72); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 10px; padding: 10px 14px; min-width: 230px; pointer-events: none; color: #fff; }
+.bt-time { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bt-pos { font-size: 16px; color: #e2d6ff; margin-bottom: 6px; }
+.bt-brow { display: flex; align-items: center; gap: 7px; font-size: 15px; padding: 1px 0; }
+.bt-brow.me { color: #7fd4ff; font-weight: 700; }
+.bt-brow .bt-rank { width: 16px; }
+.bt-bname { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 130px; }
+.bt-count { position: fixed; left: 50%; top: 38%; transform: translate(-50%, -50%); z-index: 6; font-size: 150px; font-weight: 700; color: #fff; text-shadow: 0 6px 30px rgba(0, 0, 0, 0.6); pointer-events: none; }
+.bt-count.go { color: #30d158; }
+.bt-count.pop { animation: btpop 0.5s ease-out; }
+@keyframes btpop { from { transform: translate(-50%, -50%) scale(1.6); opacity: 0.2; } to { transform: translate(-50%, -50%) scale(1); opacity: 1; } }
+@media (max-width: 1100px) { .bt-view.bt-connect, .bt-cols { grid-template-columns: 1fr; } }

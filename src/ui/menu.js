@@ -8,6 +8,7 @@ import { OFFLINE, absPath, fetchData, inRegion, hasPack, packBlob } from '../off
 import { WEEKDAYS } from './hud.js';
 import { fmtDist, fmtDur } from '../navi/icons.js';
 import { mercToLonLat } from '../shared/geo.js';
+import { SavePane } from '../save/savepane.js';
 
 const el = (tag, cls, parent, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; if (parent) parent.appendChild(e); return e; };
 const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -20,7 +21,7 @@ const DRIVE = { AWD: 'Allrad', RWD: 'Hinterrad', FWD: 'Vorderrad' };
 const KIND = { ice: 'Verbrenner', hybrid: 'Hybrid', ev: 'Elektro', diesel: 'Diesel' };
 
 const TABS = [
-  ['car', 'Fahrzeug'], ['place', 'Ort'], ['navi', 'Navi'], ['time', 'Zeit & Verkehr'], ['settings', 'Einstellungen'], ['keys', 'Steuerung'],
+  ['car', 'Fahrzeug'], ['place', 'Ort'], ['navi', 'Navi'], ['save', 'Spielstand'], ['time', 'Zeit & Verkehr'], ['settings', 'Einstellungen'], ['keys', 'Steuerung'],
 ];
 
 export class Menu {
@@ -43,6 +44,9 @@ export class Menu {
     if (OFFLINE) el('div', 'claude-tools', head, '<claude-people></claude-people><claude-comment></claude-comment><claude-share></claude-share>');
     const mapBtn = el('button', 'drive map-start', head, '🗺 Startort auf Karte wählen');
     mapBtn.onclick = () => this.openMap();
+    const btl = el('button', 'drive battle-start', head, '⚔ Battle');
+    btl.title = 'Rennen gegen Freunde – eigener Modus mit Server oder claude.ai-Raum';
+    btl.onclick = () => this.app.battle.enter();
     this.driveBtn = el('button', 'drive', head, 'Losfahren ▶');
     this.driveBtn.onclick = () => this.app.closeMenu();
     this.body = el('div', 'menu-body', root);
@@ -51,6 +55,7 @@ export class Menu {
     this._buildCar();
     this._buildPlace();
     this._buildNavi();
+    this.savePane = new SavePane(this, this.panes.save);
     this._buildTime();
     this._buildSettings();
     this._buildKeys();
@@ -64,6 +69,7 @@ export class Menu {
     if (id === 'time') this._refreshTime();
     if (id === 'place') this._refreshPlace();
     if (id === 'navi') this._refreshNavi();
+    if (id === 'save') this.savePane.refresh();
     if (id === 'car') this._renderCarDetail(this.selCar);
   }
 
@@ -630,7 +636,7 @@ export class Menu {
       ['E / Shift', 'Hochschalten (manuell)'], ['Q / Strg', 'Herunterschalten (manuell)'], ['G', 'Automatik / manuell'],
       ['C, 1–5', 'Kamera wechseln'], ['Maus ziehen / Mausrad', 'Umschauen / Zoom'], ['B', 'Nach hinten schauen'],
       ['T', 'Verkehr an / aus'], ['M', 'Weltkarte – überallhin teleportieren'], ['R', 'Zurück auf die Straße'],
-      ['Tab', 'Navi: Ziel eingeben, Route, Wegbeschreibung'], ['^', 'Navi-Ansage wiederholen'],
+      ['Tab', 'Navi: Ziel eingeben, Route, Wegbeschreibung'], ['^', 'Navi-Ansage wiederholen'], ['Strg + S', 'Schnellspeichern (Spielstand)'],
       ['L', 'Licht'], ['H', 'Hupe'], ['J', 'Traktionskontrolle (TC) an/aus'], ['X', 'ESP an/aus'], ['I', 'ABS an/aus'], ['V', 'Geschwindigkeitsbegrenzer (LIM) setzen/aus'], ['G', 'Getriebe Automatik/manuell'], ['Z', 'Schnellmenü Zeit & Verkehr'], ['N', 'Zeitraffer umschalten'],
       ['U', 'km/h ↔ mph'], ['K', 'Ton aus/an'], ['O', 'HUD ein/aus'], ['F', 'Vollbild'], ['Esc / P', 'Menü (Pause)'],
     ];

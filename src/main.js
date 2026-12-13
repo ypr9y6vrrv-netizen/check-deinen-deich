@@ -16,6 +16,8 @@ import { Signals } from './world/signals.js';
 import { Turbines } from './world/turbines.js';
 import { OsmExtra } from './world/osmextra.js';
 import { Navi } from './navi/navi.js';
+import { SaveGame } from './save/savegame.js';
+import { Battle } from './battle/battle.js';
 import { PRESETS } from './ui/places.js';
 import { OFFLINE, inRegion } from './offline.js';
 import { tzOffsetHours, isLeftHandTraffic, RAD } from './shared/geo.js';
@@ -89,10 +91,13 @@ class App {
     try { saved = localStorage.getItem('weltfahrt.auto'); } catch (e) { void e; }   // Speicher kann gesperrt sein (z. B. in eingebetteten Seiten)
     this.carId = params.get('car') || saved || 'chiron-ss';
     this._makeCar(carById(this.carId));
-    this.lastPlace = OFFLINE ? OFFLINE.presets[0] : PRESETS[0];
+    this.lastPlace = this.defaultPlace();
     this.edgeT = 0;
+    this.odo = 0;   // insgesamt gefahrene Meter (im Spielstand)
+    this.save = new SaveGame(this);
     // Menü
     this.menu = new Menu(document.getElementById('menu'), this);
+    this.battle = new Battle(this);
     this.quick = new QuickPanel(this);
     this._bindInput();
     this.applySettings({}, true);
@@ -103,18 +108,30 @@ class App {
     this.worldReady = this.world.init({ tiles: params.get('tiles') || undefined, tilejson: params.get('tilejson') || undefined, dem: params.get('dem') || undefined })
       .then(() => { this.worldOk = true; })
       .catch((e) => { this.worldError = e; console.error(e); });
+    let resumed = false;
     if (params.has('lat') && params.has('lon')) {
       this.lastPlace = { name: 'Start', lat: +params.get('lat'), lon: +params.get('lon'), heading: params.has('heading') ? +params.get('heading') : undefined, road: params.get('road') || 'any' };
     } else if (params.has('preset')) {
       const list = OFFLINE ? OFFLINE.presets : PRESETS;
       this.lastPlace = list.find(p => p.id === params.get('preset')) || list[0];
+    } else if (!params.has('neu')) {
+      // Letzten automatisch gespeicherten Stand übernehmen (Fahrzeug, Zeit, Wetter, Startpunkt, Navi-Ziel)
+      const st = this.save.loadAuto();
+      if (st && !this.save.apply(st, { boot: true })) {
+        resumed = true;
+        if (params.has('car')) this.selectCar(params.get('car'), true);   // Adressparameter haben Vorrang
+        if (params.has('hour')) this.time.hour = +params.get('hour');
+      }
     }
-    if (params.has('autostart')) { this.menu.close(); this.paused = false; this.teleport(this.lastPlace); }
-    else this.menu.open('car');
+    if (params.has('battle')) { this.menu.close(); this.battle.enter({ join: params.get('battle') }); }
+    else if (params.has('autostart')) { this.menu.close(); this.paused = false; this.teleport(this.lastPlace); }
+    else this.menu.open(resumed ? 'save' : 'car');
     this.last = performance.now();
     this.renderer.setAnimationLoop(() => this._loop());
     window.__app = this;
   }
+
+  defaultPlace() { return OFFLINE ? OFFLINE.presets[0] : PRESETS[0]; }
 
   // ------------------------------------------------------------ Einstellungen
   _loadSettings() {
@@ -156,16 +173,20 @@ class App {
   // ------------------------------------------------------------ Eingabe
   _bindInput() {
     const I = this.input;
-    I.on('menu', () => { if (this.menu.isOpen) this.closeMenu(); else this.openMenu(); });
+    // Im Battle-Modus öffnet Esc das Battle-Menü; einige Funktionen der freien Fahrt sind dort gesperrt
+    const free = (fn) => (...a) => { if (this.battle.active) this.toast('Im Battle-Modus nicht verfügbar'); else fn(...a); };
+    I.on('menu', () => { if (this.battle.active) this.battle.toggleOverlay(); else if (this.menu.isOpen) this.closeMenu(); else this.openMenu(); });
     I.on('camera', () => { const m = this.rig.next(); this.toast('Kamera: ' + m.name); });
     for (let i = 1; i <= 5; i++) I.on('cam' + i, () => { const m = this.rig.set(i - 1); this.toast('Kamera: ' + m.name); });
     I.on('traffic', () => { this.setTraffic({ enabled: !this.traffic.enabled }); if (this.quick.open) this.quick.refresh(); });
     I.on('quick', () => this.quick.toggle());
-    I.on('navi', () => { if (this.menu.isOpen) { if (this.menu.tab === 'navi') this.closeMenu(); else this.menu.show('navi'); } else this.openMenu('navi'); });
+    I.on('navi', free(() => { if (this.menu.isOpen) { if (this.menu.tab === 'navi') this.closeMenu(); else this.menu.show('navi'); } else this.openMenu('navi'); }));
     I.on('naviRepeat', () => this.navi.repeat());
-    I.on('map', () => { if (!this.started) { this.menu.openMap(); return; } this.paused = true; this.input.enabled = false; this.audio.suspend(); this.menu.openMap(); });
+    I.on('quicksave', () => {
+      if (this.battle.active) { this.toast('Im Battle-Modus wird nicht gespeichert'); return; } const err = this.save.quick(); this.toast(err || 'Spielstand gespeichert (Schnellspeicherung)'); if (this.menu.isOpen && this.menu.tab === 'save') this.menu.show('save'); });
+    I.on('map', free(() => { if (!this.started) { this.menu.openMap(); return; } this.paused = true; this.input.enabled = false; this.audio.suspend(); this.menu.openMap(); }));
     I.on('lights', () => { this.lightsMode = this.lightsMode === 'auto' ? 'on' : this.lightsMode === 'on' ? 'off' : 'auto'; this.toast('Licht: ' + { auto: 'Automatik', on: 'an', off: 'aus' }[this.lightsMode]); });
-    I.on('reset', () => this.resetToRoad());
+    I.on('reset', () => { if (!this.battle.hold) this.resetToRoad(); });
     I.on('fullscreen', () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); });
     I.on('gearbox', () => { this.applySettings({ gearbox: this.settings.gearbox === 'auto' ? 'manual' : 'auto' }); this.toast('Getriebe: ' + (this.settings.gearbox === 'auto' ? 'Automatik' : 'manuell (E/Q)')); });
     I.on('mute', () => { this.audio.setMuted(!this.audio.muted); this.toast(this.audio.muted ? 'Ton aus' : 'Ton an'); });
@@ -182,9 +203,10 @@ class App {
     I.on('timeFast', () => { const seq = [1, 60, 600, 0]; const i = seq.indexOf(this.time.scale); this.setTime({ timeScale: seq[(i + 1) % seq.length] }); this.toast(this.time.scale === 0 ? 'Zeit angehalten' : this.time.scale === 1 ? 'Zeit: Echtzeit' : 'Zeitraffer ×' + this.time.scale); });
   }
 
-  toast(msg) { this.hud.toast(msg); }
+  toast(msg, ms) { this.hud.toast(msg, ms); }
 
   openMenu(tab) {
+    this.save.autosave();
     this.paused = true; this.input.enabled = false; this.audio.suspend();
     this.hud.setVisible(false);
     this.menu.open(tab);
@@ -227,13 +249,13 @@ class App {
     this.rig.snap();
   }
 
-  selectCar(id) {
+  selectCar(id, silent) {
     const spec = carById(id);
     this.carId = spec.id;
     try { localStorage.setItem('weltfahrt.auto', spec.id); } catch (e) { void e; }
     this._makeCar(spec);
     if (this.started && spec.truck) this.resetToRoad(true);
-    this.toast(`${spec.maker} ${spec.name} gewählt`);
+    if (!silent) this.toast(`${spec.maker} ${spec.name} gewählt`);
   }
 
   // ------------------------------------------------------------ Ort / Teleport
@@ -480,6 +502,7 @@ class App {
       this.acc += dt;
       let n = 0;
       const shiftUp = inp.shiftUp, shiftDown = inp.shiftDown;
+      if (this.battle.hold) { car.u = 0; car.v = 0; car.yawRate = 0; this.acc = 0; }   // Startaufstellung/Countdown: Auto steht
       while (this.acc >= PHYS_DT && n < 12) {
         const pv = this._prev || (this._prev = {});
         pv.x = car.x; pv.y = car.y; pv.z = car.z; pv.theta = car.theta; pv.pitch = car.pitch; pv.roll = car.roll; pv.ok = true;
@@ -501,7 +524,9 @@ class App {
       this.signals.update(dt, car.x, car.z, W.origin, this.traffic.lht);
       P.traffic = P.traffic * 0.9 + (performance.now() - tC) * 0.1;
       this._trafficCollisions();
+      this.odo += Math.abs(car.u) * dt;
       this.navi.update(dt);
+      this.save.update(dt);
       this.audio.horn(inp.horn);
       this.audio.update(dt, car, { tunnel: this.tunnelF > 0.5 });
       // Ursprung nachführen (Gleitkommagenauigkeit)
@@ -561,11 +586,12 @@ class App {
         hour: this.time.hour, weekday: this._weekday(), dateText: this.timeInfo().dateText, timeScale: this.time.scale,
         trafficOn: this.traffic.enabled, trafficCount: this.traffic.vehicles.length, fps: this.fps, world: W, traffic: this.traffic,
         surfaceText: car.surface === 'grass' ? 'Gelände' : car.surface === 'gravel' ? 'Schotter' : '',
-        navi: this.navi.hudInfo(this.time.hour, this.time.scale), naviMap: this.navi.mapData(),
+        navi: this.navi.hudInfo(this.time.hour, this.time.scale), naviMap: this.navi.mapData(), battle: this.battle.hudMarkers(),
       });
     }
     if (this.started) W.veg.update(dt, this.camera.position, W.origin);
     this.navi.renderUpdate(dt);
+    this.battle.update(dt);
     const tR = performance.now();
     this.renderer.render(this.scene, this.camera);
     P.render = P.render * 0.9 + (performance.now() - tR) * 0.1;

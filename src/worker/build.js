@@ -4,6 +4,7 @@ import { getTileData } from './tiles.js';
 import { ensureDem, demHeight } from './dem.js';
 import { resolveBrunnels } from './brunnel.js';
 import { buildRoads, buildRoadMeshes, packEdges } from './roads.js';
+import { markRegion } from './roadlayout.js';
 import { buildTerrain, terrainMesh, gridHeight } from './terrain.js';
 import { paintGround } from './ground.js';
 import { buildVegetation } from './vegetation.js';
@@ -40,7 +41,7 @@ export async function buildTile(req) {
   const { edges } = buildRoads(T, x, y, s, brun, lht, urban);
   const terr = buildTerrain(x, y, s, opts.terrainN || 96, edges);
   const hAt = (lx, lz) => gridHeight(terr, lx, lz);
-  const meshes = buildRoadMeshes(edges, lht, urban, (lx, lz) => demHeight(mx0 + lx / s, my0 + lz / s), rnd);
+  const meshes = buildRoadMeshes(edges, lht, urban, (lx, lz) => demHeight(mx0 + lx / s, my0 + lz / s), rnd, markRegion(center.lon, center.lat), { tx: x, ty: y, E, k });
 
   // Laternen auf die Geländehöhe korrigieren
   for (let i = 0; i < meshes.lamps.length; i += 4) meshes.lamps[i + 1] = Math.max(meshes.lamps[i + 1] - 0.15, hAt(meshes.lamps[i], meshes.lamps[i + 2]));
@@ -89,7 +90,7 @@ export async function buildTile(req) {
     x, y, s, lht, biome, urban, buildingCount: bcount,
     terrain: terrainMesh(terr, edges), heights: terr.heights, N: terr.N, cs: terr.cs, size: terr.size,
     ground,
-    road: meshes.road, struct: meshes.struct, lights: meshes.lights, lamps: meshes.lamps,
+    road: meshes.road, marks: meshes.marks, struct: meshes.struct, lights: meshes.lights, lamps: meshes.lamps, junctions: meshes.junctions,
     buildings: bld.mesh, coll: bld.coll,
     veg, grass, places, names,
     edges: packEdges(edges),

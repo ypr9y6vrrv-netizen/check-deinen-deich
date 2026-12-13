@@ -19,7 +19,7 @@ export class Edge {
     this.len = this.cum[n - 1];
     Object.assign(this, {
       keyA: d.keyA, keyB: d.keyB, clipA: d.clipA, clipB: d.clipB, cls: d.cls, rank: d.rank, oneway: d.oneway, ramp: d.ramp,
-      lanes: d.lanes, laneW: d.laneW, groupOff: d.groupOff, width: d.width, speed: d.speed, traffic: d.traffic, brunnel: d.brunnel,
+      lanes: d.lanes, laneW: d.laneW, groupOff: d.groupOff, width: d.width, speed: d.speed, traffic: d.traffic, brunnel: d.brunnel, bt: d.bt || '',
     });
     this.nodeA = null; this.nodeB = null;
     // Kurvigkeit: Geschwindigkeitslimit pro Punkt (aus Richtungsänderung)

@@ -1,6 +1,6 @@
 // Prozedurale Texturen und Materialien (Fahrbahn-Atlas, Fassaden, Bäume, Laternen)
 import * as THREE from 'three';
-import { SLOT_LAYOUT, SLOT_COUNT } from '../shared/roadclasses.js';
+import { SURF_COUNT, SURF_PERIOD } from '../worker/roadlayout.js';
 
 function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
 
@@ -15,63 +15,96 @@ function grain(ctx, x, y, w, h, amount, seed = 1) {
   ctx.putImageData(img, x, y);
 }
 
-// Fahrbahn-Atlas: 8 Slots à 256 px breit, 512 px = 36 m Länge
+// Fahrbahn-Atlas: Beläge ohne Markierungen (die sind eigene Geometrie), je Belag 256 px breit, 512 px = 24 m lang
+// 0 Autobahn-Asphalt · 1 Landstraßen-Asphalt · 2 Stadtasphalt (Flicken, Risse, Schächte) · 3 Betonplatten · 4 Schotter · 5 Rennasphalt
 export function makeRoadAtlas(renderer) {
-  const SW = 256, H = 512, period = 36;
-  const c = canvas(SW * SLOT_COUNT, H);
+  const SW = 256, H = 512, N = SURF_COUNT, period = SURF_PERIOD;
+  const c = canvas(SW * N, H);
   const ctx = c.getContext('2d');
   const pxM = H / period;
-  const white = '#e9e9e4', yellow = '#e3c04a';
-  for (let s = 0; s < SLOT_COUNT; s++) {
-    const L = SLOT_LAYOUT[s];
+  let seed = 977;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  // Gesteinskörnung: helle und dunkle Punkte
+  const speckle = (x0, count, light, dark, size = 1.6) => {
+    for (let q = 0; q < count; q++) {
+      const x = x0 + rnd() * SW, y = rnd() * H, r = size * (0.4 + rnd());
+      ctx.fillStyle = rnd() < 0.5 ? light : dark;
+      ctx.fillRect(x, y, r, r);
+    }
+  };
+  // Leichte Längsstruktur (Walzspuren) und großflächige Farbschwankung
+  const mottle = (x0, alpha) => {
+    for (let q = 0; q < 26; q++) {
+      const y = rnd() * H, h = 30 + rnd() * 120, x = x0 + rnd() * SW * 0.8, w = 30 + rnd() * 120;
+      ctx.fillStyle = `rgba(${rnd() < 0.5 ? '0,0,0' : '255,255,255'},${alpha * (0.4 + rnd() * 0.6)})`;
+      ctx.fillRect(x, y, Math.min(w, x0 + SW - x), h);
+    }
+  };
+  const wrapRect = (x, y, w, h, fill) => { ctx.fillStyle = fill; ctx.fillRect(x, y, w, h); if (y + h > H) ctx.fillRect(x, y - H, w, h); };
+  for (let s = 0; s < N; s++) {
     const x0 = s * SW;
-    const ppm = SW / L.w; // Pixel pro Meter quer
-    const X = (m) => x0 + m * ppm;
-    // Belag
-    const base = s === 5 ? '#8c7a5c' : s === 4 ? '#4d4f52' : s === 7 ? '#3d3e40' : '#3f4144';
+    const base = ['#46484b', '#3e4043', '#434548', '#8e8c86', '#8a785a', '#353638'][s];
     ctx.fillStyle = base; ctx.fillRect(x0, 0, SW, H);
-    grain(ctx, x0, 0, SW, H, s === 5 ? 60 : 26, 7 + s);
-    // Spurrillen / Abnutzung
-    if (s !== 5) {
-      ctx.globalAlpha = 0.12; ctx.fillStyle = '#000';
-      const wheel = (m) => ctx.fillRect(X(m) - 0.45 * ppm, 0, 0.9 * ppm, H);
-      if (L.lanes) {
-        const lw = (L.w - (L.margin || 0.5) - (L.shoulder || 0.5)) / L.lanes;
-        for (let q = 0; q < L.lanes; q++) { const c0 = (L.margin || 0.5) + lw * (q + 0.5); wheel(c0 - 0.9); wheel(c0 + 0.9); }
-      } else if (s === 2 || s === 4) { wheel(L.w * 0.25 - 0.9); wheel(L.w * 0.25 + 0.9); wheel(L.w * 0.75 - 0.9); wheel(L.w * 0.75 + 0.9); }
-      ctx.globalAlpha = 1;
+    if (s === 4) {
+      // Schotter: Steinchen, dunklere Fahrspuren, Grasnarbe in der Mitte
+      grain(ctx, x0, 0, SW, H, 70, 41);
+      speckle(x0, 2600, 'rgba(210,195,165,0.55)', 'rgba(60,48,32,0.5)', 2.4);
+      ctx.fillStyle = 'rgba(40,30,20,0.18)'; ctx.fillRect(x0 + SW * 0.18, 0, SW * 0.14, H); ctx.fillRect(x0 + SW * 0.68, 0, SW * 0.14, H);
+      ctx.fillStyle = 'rgba(70,95,40,0.22)'; ctx.fillRect(x0 + SW * 0.42, 0, SW * 0.16, H);
+      continue;
     }
-    const line = (m, w, col = white) => { ctx.fillStyle = col; ctx.fillRect(X(m) - w * ppm / 2, 0, Math.max(1.5, w * ppm), H); };
-    const dash = (m, w, on, off, col = white) => {
-      ctx.fillStyle = col;
-      for (let v = 0; v < period; v += on + off) ctx.fillRect(X(m) - w * ppm / 2, v * pxM, Math.max(1.5, w * ppm), on * pxM);
-    };
-    if (s === 0 || s === 1) {
-      const mg = L.margin, lw = (L.w - L.margin - L.shoulder) / L.lanes;
-      line(mg, 0.15);
-      for (let q = 1; q < L.lanes; q++) dash(mg + lw * q, 0.15, 6, 12);
-      line(mg + lw * L.lanes, 0.25);
-      // Seitenstreifen etwas heller
-      ctx.fillStyle = 'rgba(255,255,255,0.04)'; ctx.fillRect(X(mg + lw * L.lanes + 0.15), 0, (L.shoulder - 0.15) * ppm, H);
-    } else if (s === 2) {
-      line(0.3, 0.12); line(L.w - 0.3, 0.12);
-      dash(L.w / 2, 0.12, 3, 6);
-    } else if (s === 3) {
-      line(0.4, 0.15); line(L.w - 0.4, 0.15);
-      line(L.w / 2 - 0.15, 0.12); line(L.w / 2 + 0.15, 0.12);
-      dash(L.w * 0.25 + 0.1, 0.12, 6, 12); dash(L.w * 0.75 - 0.1, 0.12, 6, 12);
-    } else if (s === 6) {
-      line(0.5, 0.15); line(L.w - 0.75, 0.2);
-    } else if (s === 7) {
-      for (let v = 0; v < period; v += 2) {
-        ctx.fillStyle = (v / 2) % 2 ? '#d22' : '#eee';
-        ctx.fillRect(X(0), v * pxM, 1.0 * ppm, 2 * pxM); ctx.fillRect(X(L.w - 1.0), v * pxM, 1.0 * ppm, 2 * pxM);
+    if (s === 3) {
+      // Betonplatten: Querfugen alle 5 m, leicht unterschiedliche Platten, Längsfuge in der Mitte
+      grain(ctx, x0, 0, SW, H, 18, 43);
+      for (let y = 0; y < H; y += 5 * pxM) {
+        ctx.fillStyle = `rgba(${rnd() < 0.5 ? '0,0,0' : '255,255,255'},${0.03 + rnd() * 0.04})`; ctx.fillRect(x0, y, SW, 5 * pxM);
+        ctx.fillStyle = 'rgba(35,35,35,0.55)'; ctx.fillRect(x0, y, SW, 1.5);
       }
-      line(1.2, 0.15); line(L.w - 1.2, 0.15);
-    } else if (s === 4) {
-      ctx.globalAlpha = 0.25; line(0.2, 0.1); line(L.w - 0.2, 0.1); ctx.globalAlpha = 1;
+      ctx.fillStyle = 'rgba(35,35,35,0.4)'; ctx.fillRect(x0 + SW / 2 - 0.75, 0, 1.5, H);
+      speckle(x0, 900, 'rgba(255,255,255,0.12)', 'rgba(0,0,0,0.12)');
+      ctx.fillStyle = 'rgba(0,0,0,0.07)'; ctx.fillRect(x0 + SW * 0.22, 0, SW * 0.1, H); ctx.fillRect(x0 + SW * 0.68, 0, SW * 0.1, H);
+      continue;
     }
-    void yellow;
+    grain(ctx, x0, 0, SW, H, s === 5 ? 14 : 22, 7 + s);
+    mottle(x0, s === 2 ? 0.05 : 0.03);
+    speckle(x0, s === 0 ? 1800 : 1300, 'rgba(255,255,255,0.10)', 'rgba(0,0,0,0.16)');
+    // dunklere Rollspuren (bei Asphalt mit Spurrillen leicht sichtbar)
+    ctx.fillStyle = 'rgba(0,0,0,0.06)';
+    for (const f of [0.15, 0.33, 0.62, 0.8]) ctx.fillRect(x0 + SW * f, 0, SW * 0.07, H);
+    if (s === 5) {
+      // Gummiabrieb auf der Ideallinie
+      ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.fillRect(x0 + SW * 0.35, 0, SW * 0.3, H);
+      continue;
+    }
+    if (s >= 1) {
+      // Flickstellen und Risse
+      const patches = s === 2 ? 9 : 3;
+      for (let q = 0; q < patches; q++) {
+        const w = 20 + rnd() * 90, h = 25 + rnd() * 140, x = x0 + rnd() * (SW - w), y = rnd() * H;
+        wrapRect(x, y, w, h, rnd() < 0.6 ? 'rgba(20,20,22,0.35)' : 'rgba(255,255,255,0.05)');
+      }
+      ctx.strokeStyle = 'rgba(15,15,15,0.55)'; ctx.lineWidth = 1.1;
+      const cracks = s === 2 ? 14 : 6;
+      for (let q = 0; q < cracks; q++) {
+        let x = x0 + rnd() * SW, y = rnd() * H;
+        ctx.beginPath(); ctx.moveTo(x, y);
+        for (let k = 0; k < 6; k++) { x = Math.max(x0, Math.min(x0 + SW, x + (rnd() - 0.5) * 22)); y += 6 + rnd() * 18; ctx.lineTo(x, y); }
+        ctx.stroke();
+      }
+    }
+    if (s === 2) {
+      // Schachtdeckel und Straßenablauf am Rand
+      for (let q = 0; q < 2; q++) {
+        const x = x0 + SW * (0.3 + rnd() * 0.4), y = rnd() * H, r = 0.32 * pxM;
+        ctx.fillStyle = '#2b2c2e'; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'rgba(120,120,120,0.5)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x, y, r * 0.7, 0, Math.PI * 2); ctx.stroke();
+      }
+      for (const x of [x0 + 2, x0 + SW - 10]) {
+        const y = rnd() * H;
+        ctx.fillStyle = '#26272a'; ctx.fillRect(x, y, 8, 0.5 * pxM);
+        ctx.fillStyle = 'rgba(140,140,140,0.35)'; for (let k = 1; k < 5; k++) ctx.fillRect(x, y + k * 0.1 * pxM, 8, 1);
+      }
+    }
   }
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.ClampToEdgeWrapping; tex.wrapT = THREE.RepeatWrapping;

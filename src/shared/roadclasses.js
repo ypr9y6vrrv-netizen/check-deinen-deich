@@ -1,22 +1,7 @@
 // Straßenklassen nach dem OpenMapTiles-Schema (Layer "transportation")
-// Breiten, Spuren, Texturslots und Verkehrsgewichte
+// Breiten, Spuren, Profil-Slots und Verkehrsgewichte (Beläge und Markierungen: worker/roadlayout.js)
 
 export const SLOT = { MW3: 0, MW2: 1, TWO: 2, DUAL: 3, MINOR: 4, DIRT: 5, RAMP: 6, RACE: 7 };
-export const SLOT_COUNT = 8;
-export const ROAD_TEX_PERIOD = 36; // Meter Fahrbahnlänge pro Texturwiederholung
-
-// Breite des Fahrbahn-Layouts für jeden Slot (wird beim Zeichnen der Textur verwendet)
-export const SLOT_LAYOUT = [
-  { w: 13.5, lanes: 3, margin: 0.5, shoulder: 1.75 }, // MW3: Autobahn-Richtungsfahrbahn
-  { w: 9.5, lanes: 2, margin: 0.5, shoulder: 1.5 },   // MW2: zweistreifige Richtungsfahrbahn
-  { w: 7.5 },                                          // TWO: Landstraße
-  { w: 15 },                                           // DUAL: vierspurig
-  { w: 5.5 },                                          // MINOR: Wohnstraße
-  { w: 3.2 },                                          // DIRT: Feldweg
-  { w: 6, lanes: 1 },                                  // RAMP: Auf-/Abfahrt
-  { w: 12 },                                           // RACE: Rennstrecke
-];
-
 export const DRIVABLE = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service', 'track', 'raceway', 'busway']);
 
 const RANK = { motorway: 9, trunk: 8, primary: 7, secondary: 6, tertiary: 5, raceway: 5, minor: 4, busway: 3, service: 2, track: 1 };

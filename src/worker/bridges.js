@@ -1,0 +1,365 @@
+// Brücken-Geometrie: Überbau (Kappen, Gesims, Hohlkasten-Unterseite), Geländer bzw. Schutzwand, Pfeiler,
+// Widerlager und die Tragwerke der Hauptöffnung (Schrägseil-Pylone mit Seilfächern, Hängebrücke, Stabbogen,
+// Fachwerk, Bogen unter der Fahrbahn). Alles wird aus der Brückenkette abgeleitet und ist damit über
+// Kachelgrenzen hinweg gleich; jedes Bauteil baut genau die Kachel, in der sein Ankerpunkt liegt.
+import { profileAt } from './brunnel.js';
+
+const C = {
+  concrete: [0.67, 0.66, 0.63], fascia: [0.74, 0.73, 0.7], under: [0.4, 0.4, 0.39], walk: [0.58, 0.57, 0.55],
+  rail: [0.6, 0.63, 0.66], post: [0.35, 0.37, 0.39], barrier: [0.7, 0.7, 0.67], cable: [0.8, 0.82, 0.84], abut: [0.6, 0.59, 0.56], portal: [0.55, 0.55, 0.53],
+};
+const STEEL = [[0.22, 0.42, 0.33], [0.62, 0.17, 0.13], [0.45, 0.5, 0.55], [0.2, 0.32, 0.5], [0.85, 0.86, 0.84]];
+
+// ------------------------------------------------------------------ Grundkörper
+// Balken zwischen zwei Punkten, Querschnitt w (waagerecht quer) × t (senkrecht dazu), vier Seiten
+export function beam(buf, a, b, w, t, col, side) {
+  let dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+  const L = Math.hypot(dx, dy, dz);
+  if (L < 1e-3) return;
+  dx /= L; dy /= L; dz /= L;
+  let sx, sy = 0, sz;
+  if (side) { sx = side[0]; sz = side[1]; } else { sx = -dz; sz = dx; }
+  let sl = Math.hypot(sx, sz);
+  if (sl < 1e-4) { sx = 1; sz = 0; sl = 1; }
+  sx /= sl; sz /= sl;
+  // u = d × s (steht senkrecht auf Achse und Seitenvektor)
+  let ux = dy * sz - dz * sy, uy = dz * sx - dx * sz, uz = dx * sy - dy * sx;
+  const ul = Math.hypot(ux, uy, uz) || 1; ux /= ul; uy /= ul; uz /= ul;
+  if (uy < 0) { ux = -ux; uy = -uy; uz = -uz; }
+  const hw = w / 2, ht = t / 2;
+  const corner = (p, a1, a2) => [p[0] + sx * a1 + ux * a2, p[1] + sy * a1 + uy * a2, p[2] + sz * a1 + uz * a2];
+  const faces = [[1, 1, 1, -1, sx, 0, sz], [-1, 1, -1, -1, -sx, 0, -sz], [1, 1, -1, 1, ux, uy, uz], [1, -1, -1, -1, -ux, -uy, -uz]];
+  for (const [s1, t1, s2, t2, nx, ny, nz] of faces) {
+    const p = [corner(a, s1 * hw, t1 * ht), corner(b, s1 * hw, t1 * ht), corner(b, s2 * hw, t2 * ht), corner(a, s2 * hw, t2 * ht)];
+    const i0 = buf.count;
+    for (const q of p) buf.v(q[0], q[1], q[2], nx, ny, nz, 0, 0, col[0], col[1], col[2]);
+    buf.i.push(i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3);
+  }
+}
+
+// Senkrechter Zylinder (runde Stütze)
+function column(buf, x, z, y0, y1, r, col, seg = 10) {
+  const i0 = buf.count;
+  for (let s = 0; s <= seg; s++) {
+    const a = s / seg * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a);
+    buf.v(x + c * r, y0, z + sn * r, c, 0, sn, 0, 0, col[0], col[1], col[2]);
+    buf.v(x + c * r, y1, z + sn * r, c, 0, sn, 0, 0, col[0], col[1], col[2]);
+  }
+  for (let s = 0; s < seg; s++) { const a = i0 + s * 2; buf.i.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+}
+
+// ------------------------------------------------------------------ Kette abfragen
+// Punkt der Kette bei Distanz d in lokalen Metern + Richtung (Einheitsvektor)
+export function chainAt(c, d, ctx) {
+  const ns = c.prof.length;
+  const f = Math.max(0, Math.min(ns - 1, d / c.step));
+  const i = Math.min(ns - 2, Math.floor(f)), t = f - i;
+  const gx = c.pos[i * 2] + (c.pos[i * 2 + 2] - c.pos[i * 2]) * t, gy = c.pos[i * 2 + 1] + (c.pos[i * 2 + 3] - c.pos[i * 2 + 1]) * t;
+  let dx = c.pos[i * 2 + 2] - c.pos[i * 2], dz = c.pos[i * 2 + 3] - c.pos[i * 2 + 1];
+  const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+  return { x: (gx - ctx.tx * ctx.E) * ctx.k, z: (gy - ctx.ty * ctx.E) * ctx.k, dx, dz, rx: -dz, rz: dx, h: profileAt(c, d), i };
+}
+
+function inWater(c, d) {
+  const w = c.water;
+  if (!w) return null;
+  for (const r of w.runs) if (d >= r.d0 - 2 && d <= r.d1 + 2) return r;
+  return null;
+}
+
+function deckWidth(st, hw) { return hw + (st.walk ? 2.2 : st.barrier ? 1.3 : 0.8); }
+
+// ------------------------------------------------------------------ Überbau einer Brückenkante
+// G: Achse (gekürzt) mit Höhen der Fahrbahnoberfläche; V: Rechts-Vektoren (rx, rz, sc)
+export function bridgeDeck(buf, G, V, pr, st, steelCol) {
+  const n = G.x.length, hw = pr.width / 2;
+  const W = deckWidth(st, hw), cap = W - hw;
+  const T = st.deckT, box = st.type === 'slab' || st.type === 'arch' || st.type === 'truss' ? 0.96 : 0.66;
+  const { rx, rz, sc } = V;
+  const P = (i, off, dy) => [G.x[i] + rx[i] * off * sc[i], G.h[i] + dy, G.z[i] + rz[i] * off * sc[i]];
+  for (let i = 0; i < n - 1; i++) {
+    const j = i + 1;
+    for (const s of [-1, 1]) {
+      // Kappe (Gehweg bzw. Bankett) mit Bordstein
+      quad(buf, P(i, s * (hw + 0.02), 0.2), P(j, s * (hw + 0.02), 0.2), P(j, s * W, 0.2), P(i, s * W, 0.2), st.walk ? C.walk : C.concrete, [0, 1, 0]);
+      quad(buf, P(i, s * (hw + 0.02), -0.05), P(j, s * (hw + 0.02), -0.05), P(j, s * (hw + 0.02), 0.2), P(i, s * (hw + 0.02), 0.2), C.concrete, null);
+      // Gesims (Außenkante) und Steg schräg nach unten zum Hohlkasten
+      quad(buf, P(i, s * W, 0.2), P(j, s * W, 0.2), P(j, s * W, -0.45), P(i, s * W, -0.45), C.fascia, null);
+      quad(buf, P(i, s * W, -0.45), P(j, s * W, -0.45), P(j, s * W * box, -T), P(i, s * W * box, -T), C.under, null);
+    }
+    // Unterseite
+    quad(buf, P(i, -W * box, -T), P(j, -W * box, -T), P(j, W * box, -T), P(i, W * box, -T), C.under, [0, -1, 0]);
+  }
+  // Geländer: Pfosten alle 2,5 m, Handlauf und Knieleiste; an Autobahnen zusätzlich Betonschutzwand innen
+  let acc = 0;
+  for (let i = 0; i < n - 1; i++) {
+    const j = i + 1;
+    const seg = G.cum[j] - G.cum[i];
+    for (const s of [-1, 1]) {
+      const a = P(i, s * (W - 0.12), 1.3), b = P(j, s * (W - 0.12), 1.3);
+      beam(buf, a, b, 0.08, 0.1, C.rail, null);
+      beam(buf, P(i, s * (W - 0.12), 0.75), P(j, s * (W - 0.12), 0.75), 0.05, 0.06, C.rail, null);
+      if (st.barrier) beam(buf, P(i, s * (hw + 0.35), 0.62), P(j, s * (hw + 0.35), 0.62), 0.45, 0.85, C.barrier, null);
+    }
+    for (let d = (2.5 - acc) % 2.5; d < seg; d += 2.5) {
+      const t = seg > 0 ? d / seg : 0;
+      for (const s of [-1, 1]) {
+        const off = s * (W - 0.12);
+        const x = G.x[i] + (G.x[j] - G.x[i]) * t + (rx[i] + (rx[j] - rx[i]) * t) * off;
+        const z = G.z[i] + (G.z[j] - G.z[i]) * t + (rz[i] + (rz[j] - rz[i]) * t) * off;
+        const y = G.h[i] + (G.h[j] - G.h[i]) * t;
+        beam(buf, [x, y + 0.2, z], [x, y + 1.35, z], 0.07, 0.07, C.post, [rx[i], rz[i]]);
+      }
+    }
+    acc = (acc + seg) % 2.5;
+  }
+  void steelCol;
+}
+
+function quad(buf, a, b, c, d, col, nrm) {
+  let nx, ny, nz;
+  if (nrm) [nx, ny, nz] = nrm;
+  else {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
+    nx = uy * vz - uz * vy; ny = uz * vx - ux * vz; nz = ux * vy - uy * vx;
+    const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+  }
+  const i0 = buf.count;
+  for (const p of [a, b, c, d]) buf.v(p[0], p[1], p[2], nx, ny, nz, 0, 0, col[0], col[1], col[2]);
+  buf.i.push(i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3);
+}
+
+// ------------------------------------------------------------------ Pfeiler, Widerlager, Tragwerke einer Kette
+// ranges: Kettendistanzen [von, bis), die diese Kachel baut; lift: Höhe der Fahrbahn über dem Profil
+export function bridgeStructures(buf, c, ranges, ctx, lift) {
+  const st = c.style;
+  if (!st) return;
+  const pr = c.profRoad, hw = pr.width / 2, W = deckWidth(st, hw);
+  const mine = (d) => ranges.some(([a, b]) => d >= a && d < b);
+  const terrain = (x, z) => ctx.terrainFn(x, z);
+  const steel = STEEL[Math.floor(st.seed * 997) % STEEL.length];
+  const deckY = (d) => profileAt(c, d) + lift;
+  // Bogen unter der Fahrbahn (Talbrücke): Höhe des Bogens bei d
+  let archUnder = null;
+  if (st.type === 'archDeck' && st.main) {
+    const a = chainAt(c, st.main.d0, ctx), b = chainAt(c, st.main.d1, ctx);
+    const ya = terrain(a.x, a.z), yb = terrain(b.x, b.z);
+    const top = deckY((st.main.d0 + st.main.d1) / 2) - st.deckT - 1.5;
+    archUnder = (d) => { const u = (d - st.main.d0) / (st.main.d1 - st.main.d0); const base = ya + (yb - ya) * u; return base + (top - (ya + yb) / 2) * 4 * u * (1 - u); };
+  }
+  // Pfeiler
+  for (const d of st.piers) {
+    if (!mine(d)) continue;
+    const p = chainAt(c, d, ctx);
+    const yTop = deckY(d) - st.deckT;
+    const wr = inWater(c, d);
+    let base = wr ? wr.level - 2.5 : terrain(p.x, p.z) - 0.5;
+    if (archUnder && d > st.main.d0 + 1 && d < st.main.d1 - 1) base = archUnder(d);
+    const H = yTop - base;
+    if (H < 1.2) continue;
+    const span = 2 * W;
+    if (wr && span > 9) {
+      // Strompfeiler: Wandscheibe mit spitzen Vorköpfen
+      beam(buf, [p.x, base, p.z], [p.x, yTop, p.z], span * 0.72, 2.6, C.concrete, [p.rx, p.rz]);
+      for (const s of [-1, 1]) beam(buf, [p.x + p.rx * s * span * 0.4, base, p.z + p.rz * s * span * 0.4], [p.x + p.rx * s * span * 0.4, wr.level + 1.5, p.z + p.rz * s * span * 0.4], 1.8, 1.8, C.concrete, [p.dx, p.dz]);
+    } else if (span <= 14) {
+      const r = Math.max(0.6, Math.min(1.5, 0.45 + H * 0.02));
+      column(buf, p.x, p.z, base, yTop - 1.1, r, C.concrete);
+      beam(buf, [p.x, yTop - 1.1, p.z], [p.x, yTop, p.z], span * 0.8, 2.0, C.concrete, [p.rx, p.rz]);
+    } else {
+      const r = Math.max(0.7, Math.min(1.6, 0.5 + H * 0.02));
+      for (const s of [-1, 1]) column(buf, p.x + p.rx * s * span * 0.28, p.z + p.rz * s * span * 0.28, base, yTop - 1.3, r, C.concrete);
+      beam(buf, [p.x, yTop - 1.3, p.z], [p.x, yTop, p.z], span * 0.86, 2.2, C.concrete, [p.rx, p.rz]);
+    }
+  }
+  // Widerlager an den Brückenenden (wo die Brücke ins Gelände übergeht)
+  for (const [d, dir] of [[0, 1], [c.L, -1]]) {
+    if (!mine(Math.min(Math.max(d, 0), c.L - 0.001))) continue;
+    const p = chainAt(c, Math.min(Math.max(d, 0.01), c.L - 0.01), ctx);
+    const y = deckY(d);
+    const g = terrain(p.x, p.z);
+    if (y - g < 0.6) continue;
+    const back = [p.x - p.dx * dir * 1.5, 0, p.z - p.dz * dir * 1.5];
+    beam(buf, [back[0], g - 1, back[2]], [back[0], y - 0.2, back[2]], 2 * W + 1.2, 3, C.abut, [p.rx, p.rz]);
+    // Flügelmauern schräg nach hinten
+    for (const s of [-1, 1]) {
+      const ax = p.x + p.rx * s * (W + 0.4), az = p.z + p.rz * s * (W + 0.4);
+      const bx = ax - p.dx * dir * 5 + p.rx * s * 2.5, bz = az - p.dz * dir * 5 + p.rz * s * 2.5;
+      beam(buf, [ax, g + (y - g) / 2 - 0.5, az], [bx, g + (y - g) / 4, bz], 0.6, y - g + 1, C.abut, null);
+    }
+  }
+  if (!st.main || c.skipMain) return;
+  const m = st.main, span = m.d1 - m.d0;
+  // Zwillingsbrücken (je Richtung ein Überbau): gemeinsames Tragwerk über beide Fahrbahnen
+  const offs = c.twinOffs || [];
+  const sMin = Math.min(0, ...offs) - W, sMax = Math.max(0, ...offs) + W;
+  const sC = (sMin + sMax) / 2;
+  const Wt = (sMax - sMin) / 2;
+  const chainAt0 = chainAt;
+  const chainAtS = (cc, d, cx) => { const p = chainAt0(cc, d, cx); p.x += p.rx * sC; p.z += p.rz * sC; return p; };
+  const sideOff = Wt + 0.6;
+  // ---------------------------------------------------------------- Schrägseilbrücke
+  if (st.type === 'cable') {
+    const Hp = Math.max(40, Math.min(150, span * 0.26));
+    for (const dp of st.pylons) {
+      const p = chainAtS(c, dp, ctx);
+      const y0 = deckY(dp);
+      const wr = inWater(c, dp);
+      const base = wr ? wr.level - 2 : terrain(p.x, p.z) - 0.5;
+      const apex = [p.x, y0 + Hp, p.z];
+      const H0 = Math.max(4, y0 - base);
+      const b = (Wt + 2.2) * (Hp + H0) / Hp;   // A-Form: Beine außerhalb der Fahrbahn
+      if (mine(dp)) {
+        for (const s of [-1, 1]) beam(buf, [p.x + p.rx * s * b, base, p.z + p.rz * s * b], apex, 3.0, 3.6, C.concrete, null);
+        // Querriegel unter der Fahrbahn
+        const k = (y0 - st.deckT - base) / (Hp + H0);
+        beam(buf, [p.x + p.rx * b * (1 - k), y0 - st.deckT - 0.8, p.z + p.rz * b * (1 - k)], [p.x - p.rx * b * (1 - k), y0 - st.deckT - 0.8, p.z - p.rz * b * (1 - k)], 3, 2.2, C.concrete, null);
+      }
+      // Seilfächer zur Feldmitte und zur Uferseite, zwei Seilebenen an den Fahrbahnrändern
+      const toMid = dp === st.pylons[0] ? 1 : -1;
+      const nCab = Math.max(4, Math.floor((span * 0.46 - 18) / 13));
+      for (const dir of [toMid, -toMid]) {
+        for (let q = 0; q < nCab; q++) {
+          const dd = dp + dir * (18 + q * 13);
+          if (dd < 1 || dd > c.L - 1 || !mine(dd)) continue;
+          const a = chainAtS(c, dd, ctx);
+          const ya = deckY(dd) + 0.3;
+          const hTop = Hp * (0.97 - 0.3 * (1 - q / nCab));
+          for (const s of [-1, 1]) {
+            const f = 1 - (H0 + hTop) / (Hp + H0);   // Lage auf dem schrägen Pylonbein in dieser Höhe
+            const topX = p.x + p.rx * s * b * f, topZ = p.z + p.rz * s * b * f;
+            beam(buf, [a.x + a.rx * s * (Wt - 0.4), ya, a.z + a.rz * s * (Wt - 0.4)], [topX, y0 + hTop, topZ], 0.22, 0.22, C.cable, null);
+          }
+        }
+      }
+    }
+    return;
+  }
+  // ---------------------------------------------------------------- Hängebrücke
+  if (st.type === 'suspension') {
+    const f = span / 10, Ht = Math.max(span * 0.11 + 10, f + 8);
+    const [t0, t1] = st.pylons, [a0, a1] = st.anchors;
+    const yT0 = deckY(t0) + Ht, yT1 = deckY(t1) + Ht;
+    const cableY = (d) => {
+      if (d <= t0) return deckY(a0) + 1 + (yT0 - deckY(a0) - 1) * Math.max(0, (d - a0) / Math.max(1, t0 - a0));
+      if (d >= t1) return deckY(a1) + 1 + (yT1 - deckY(a1) - 1) * Math.max(0, (a1 - d) / Math.max(1, a1 - t1));
+      const u = (d - t0) / (t1 - t0);
+      return yT0 + (yT1 - yT0) * u - 4 * f * u * (1 - u);
+    };
+    const col = st.seed < 0.35 ? STEEL[1] : C.concrete;
+    for (const dp of st.pylons) {
+      if (!mine(dp)) continue;
+      const p = chainAtS(c, dp, ctx);
+      const wr = inWater(c, dp);
+      const base = wr ? wr.level - 2 : terrain(p.x, p.z) - 0.5;
+      const top = deckY(dp) + Ht;
+      for (const s of [-1, 1]) beam(buf, [p.x + p.rx * s * sideOff, base, p.z + p.rz * s * sideOff], [p.x + p.rx * s * sideOff, top + 2, p.z + p.rz * s * sideOff], 3.4, 4.2, col, [p.dx, p.dz]);
+      for (const yy of [top + 1, deckY(dp) + Ht * 0.55, deckY(dp) - st.deckT - 1]) beam(buf, [p.x + p.rx * sideOff, yy, p.z + p.rz * sideOff], [p.x - p.rx * sideOff, yy, p.z - p.rz * sideOff], 2.6, 2.6, col, null);
+    }
+    for (let d = a0; d < a1; d += 10) {
+      const d2 = Math.min(a1, d + 10);
+      if (!mine(d)) continue;
+      const pa = chainAtS(c, d, ctx), pb = chainAtS(c, d2, ctx);
+      for (const s of [-1, 1]) {
+        beam(buf, [pa.x + pa.rx * s * sideOff, cableY(d), pa.z + pa.rz * s * sideOff], [pb.x + pb.rx * s * sideOff, cableY(d2), pb.z + pb.rz * s * sideOff], 0.8, 0.8, C.cable, null);
+        // Hänger senkrecht zur Fahrbahn
+        if (d > t0 + 4 && d < t1 - 4) beam(buf, [pa.x + pa.rx * s * sideOff, deckY(d) + 0.2, pa.z + pa.rz * s * sideOff], [pa.x + pa.rx * s * sideOff, cableY(d), pa.z + pa.rz * s * sideOff], 0.12, 0.12, C.cable, [pa.dx, pa.dz]);
+      }
+    }
+    return;
+  }
+  // ---------------------------------------------------------------- Stabbogen über der Fahrbahn
+  if (st.type === 'arch') {
+    const Ha = Math.max(8, Math.min(60, span * 0.19));
+    const ay = (d) => { const u = (d - m.d0) / span; return deckY(d) + Ha * 4 * u * (1 - u); };
+    const step = Math.max(4, span / 24);
+    for (let d = m.d0; d < m.d1 - 0.01; d += step) {
+      const d2 = Math.min(m.d1, d + step);
+      if (!mine(d)) continue;
+      const pa = chainAtS(c, d, ctx), pb = chainAtS(c, d2, ctx);
+      for (const s of [-1, 1]) {
+        beam(buf, [pa.x + pa.rx * s * sideOff, ay(d), pa.z + pa.rz * s * sideOff], [pb.x + pb.rx * s * sideOff, ay(d2), pb.z + pb.rz * s * sideOff], 1.1, 1.6, steel, null);
+        if (d > m.d0 + 1) beam(buf, [pa.x + pa.rx * s * sideOff, deckY(d), pa.z + pa.rz * s * sideOff], [pa.x + pa.rx * s * sideOff, ay(d), pa.z + pa.rz * s * sideOff], 0.14, 0.14, C.cable, [pa.dx, pa.dz]);
+      }
+      // Windverband oben zwischen den Bögen
+      const u = (d - m.d0) / span;
+      if (4 * u * (1 - u) > 0.8) beam(buf, [pa.x + pa.rx * sideOff, ay(d), pa.z + pa.rz * sideOff], [pa.x - pa.rx * sideOff, ay(d), pa.z - pa.rz * sideOff], 0.7, 0.9, steel, null);
+    }
+    return;
+  }
+  // ---------------------------------------------------------------- Fachwerk
+  if (st.type === 'truss') {
+    const Ht = Math.max(6, Math.min(12, span * 0.12));
+    const N = Math.max(3, Math.round(span / 8)), P = span / N;
+    for (let q = 0; q < N; q++) {
+      const d = m.d0 + q * P, d2 = d + P;
+      if (!mine(d)) continue;
+      const pa = chainAtS(c, d, ctx), pb = chainAtS(c, d2, ctx);
+      const ya = deckY(d) - 0.2, yb = deckY(d2) - 0.2;
+      for (const s of [-1, 1]) {
+        const A = [pa.x + pa.rx * s * sideOff, ya, pa.z + pa.rz * s * sideOff], B = [pb.x + pb.rx * s * sideOff, yb, pb.z + pb.rz * s * sideOff];
+        const At = [A[0], ya + Ht, A[2]], Bt = [B[0], yb + Ht, B[2]];
+        beam(buf, A, B, 0.6, 0.7, steel, null);                                     // Untergurt
+        if (q > 0 && q < N - 1) beam(buf, At, Bt, 0.6, 0.7, steel, null);           // Obergurt
+        if (q === 0) beam(buf, A, Bt, 0.6, 0.7, steel, null);                       // schräge Endpfosten
+        else if (q === N - 1) beam(buf, At, B, 0.6, 0.7, steel, null);
+        else {
+          beam(buf, A, At, 0.4, 0.4, steel, null);                                  // Pfosten
+          beam(buf, q % 2 ? A : At, q % 2 ? Bt : B, 0.35, 0.35, steel, null);       // Diagonale
+        }
+      }
+      if (q > 0 && q < N - 1) beam(buf, [pa.x + pa.rx * sideOff, ya + Ht, pa.z + pa.rz * sideOff], [pa.x - pa.rx * sideOff, ya + Ht, pa.z - pa.rz * sideOff], 0.4, 0.5, steel, null);
+    }
+    return;
+  }
+  // ---------------------------------------------------------------- Bogen unter der Fahrbahn
+  if (st.type === 'archDeck' && archUnder) {
+    const step = Math.max(5, span / 26);
+    for (let d = m.d0; d < m.d1 - 0.01; d += step) {
+      const d2 = Math.min(m.d1, d + step);
+      if (!mine(d)) continue;
+      const pa = chainAtS(c, d, ctx), pb = chainAtS(c, d2, ctx);
+      for (const s of [-1, 1]) beam(buf, [pa.x + pa.rx * s * Wt * 0.45, archUnder(d), pa.z + pa.rz * s * Wt * 0.45], [pb.x + pb.rx * s * Wt * 0.45, archUnder(d2), pb.z + pb.rz * s * Wt * 0.45], 2.4, 2.2, C.concrete, null);
+    }
+  }
+}
+
+// Parallele Brückenketten (eine je Richtung) mit gleicher Hauptöffnung paaren: die mit dem kleinsten Schlüssel baut
+// das Tragwerk über beide Überbauten (twinOffs = seitliche Lage der anderen Achsen), die anderen nur ihren Überbau
+export function pairTwins(chains, unitM) {
+  const big = chains.filter(c => c.style && c.style.main && c.style.type !== 'beam');
+  const info = big.map(c => {
+    const d = (c.style.main.d0 + c.style.main.d1) / 2, ns = c.prof.length;
+    const f = Math.max(0, Math.min(ns - 2, Math.floor(d / c.step)));
+    let dx = c.pos[f * 2 + 2] - c.pos[f * 2], dz = c.pos[f * 2 + 3] - c.pos[f * 2 + 1];
+    const l = Math.hypot(dx, dz) || 1;
+    return { c, x: c.pos[f * 2], z: c.pos[f * 2 + 1], dx: dx / l, dz: dz / l, key: c.chain[0][0] * 1e7 + c.chain[0][1] };
+  });
+  for (const a of info) { a.c.twinOffs = null; a.c.skipMain = false; }
+  for (const a of info) {
+    for (const b of info) {
+      if (a === b || a.c.style.type !== b.c.style.type) continue;
+      const dist = Math.hypot(b.x - a.x, b.z - a.z) * unitM;
+      if (dist > 70 || Math.abs(a.dx * b.dx + a.dz * b.dz) < 0.9) continue;
+      if (b.key < a.key) { a.c.skipMain = true; continue; }
+      const lat = ((b.x - a.x) * -a.dz + (b.z - a.z) * a.dx) * unitM;   // + = rechts von a
+      (a.c.twinOffs || (a.c.twinOffs = [])).push(lat);
+    }
+  }
+}
+
+// ------------------------------------------------------------------ Tunnelportal
+// Rahmen mit Stirnwand am Tunnelende: p = Achspunkt, (dx, dz) zeigt in den Tunnel hinein
+export function tunnelPortal(buf, p, dx, dz, y, hw, H) {
+  const rx = -dz, rz = dx, W = hw + 1.0, wall = 2.6, top = H + 2.4;
+  const at = (s, back) => [p.x + rx * s - dx * back, p.z + rz * s - dz * back];
+  // Seitenpfeiler und Sturz (Stirnfläche nach außen)
+  for (const s of [-1, 1]) {
+    const [cx, cz] = at(s * (W + wall / 2), 0.6);
+    beam(buf, [cx, y - 1, cz], [cx, y + top, cz], wall, 1.6, C.portal, [rx, rz]);
+  }
+  const [lx, lz] = at(0, 0.6);
+  beam(buf, [lx, y + H, lz], [lx, y + top, lz], 2 * W + 2 * wall, 1.6, C.portal, [rx, rz]);
+  // Gesims oben und dunkler Rand der Öffnung
+  beam(buf, [lx - dx * 0.4, y + top - 0.2, lz - dz * 0.4], [lx - dx * 0.4, y + top + 0.35, lz - dz * 0.4], 2 * W + 2 * wall + 0.6, 2.2, C.fascia, [rx, rz]);
+}

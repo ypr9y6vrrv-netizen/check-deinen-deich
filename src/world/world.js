@@ -70,6 +70,7 @@ export class World {
     const fac = makeFacade(r);
     this.mats = {
       road: new THREE.MeshStandardMaterial({ map: this.roadTex, roughness: 0.92, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }),
+      marks: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }),
       struct: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide }),
       lights: new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false }),
       building: patchFacadeMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, map: fac.map, emissiveMap: fac.emissive, emissive: new THREE.Color(1, 0.85, 0.6), emissiveIntensity: 0, roughness: 0.82, metalness: 0.05 })),
@@ -256,6 +257,7 @@ export class World {
     g.add(terrain);
     tile.groundTex = tex; tile.groundMat = tmat;
     if (d.road) { const m = new THREE.Mesh(bufGeo(d.road), this.mats.road); m.receiveShadow = true; m.renderOrder = 1; g.add(m); }
+    if (d.marks) { const m = new THREE.Mesh(bufGeo(d.marks), this.mats.marks); m.receiveShadow = true; m.renderOrder = 2; m.name = 'marks'; g.add(m); }
     if (d.struct) { const m = new THREE.Mesh(bufGeo(d.struct), this.mats.struct); m.castShadow = q.shadows; m.receiveShadow = true; g.add(m); }
     if (d.lights) { g.add(new THREE.Mesh(bufGeo(d.lights), this.mats.lights)); }
     if (d.buildings) { const m = new THREE.Mesh(bufGeo(d.buildings), this.mats.building); m.castShadow = q.shadows; m.receiveShadow = true; g.add(m); }
@@ -296,6 +298,12 @@ export class World {
         const ax = e.pts[i * 3] - tile.ox, az = e.pts[i * 3 + 2] - tile.oz, bx = e.pts[i * 3 + 3] - tile.ox, bz = e.pts[i * 3 + 5] - tile.oz;
         tile.segGrid.add(Math.min(ax, bx) - hw, Math.min(az, bz) - hw, Math.max(ax, bx) + hw, Math.max(az, bz) + hw, { e, i });
       }
+    }
+    // Kreuzungsflächen (für die Fahrbahnhöhe in den Ecken außerhalb der einzelnen Fahrbahnen)
+    if (d.junctions) for (let q = 0; q + 5 <= d.junctions.length; q += 5) {
+      const jx = d.junctions[q], jz = d.junctions[q + 1], r = d.junctions[q + 3], e = tile.edges[d.junctions[q + 4]];
+      if (!e) continue;
+      tile.segGrid.add(jx - r, jz - r, jx + r, jz + r, { J: [jx + tile.ox, jz + tile.oz, d.junctions[q + 2], r], e });
     }
     // Gebäude-Kollision
     tile.bGrid = new CellGrid(20);
@@ -380,7 +388,11 @@ export class World {
     };
     let prefH = null, prefLat = 0, prefSeg = -1, prefT = 0, prefOver = Infinity;
     for (let q = 0; q < segs.length; q++) {
-      const { e, i } = segs[q];
+      const { e, i, J } = segs[q];
+      if (J) {
+        if (Math.hypot(x - J[0], z - J[1]) <= J[3]) consider(J[2], e, 0, 0, 0);
+        continue;
+      }
       const p = e.pts;
       const ax = p[i * 3], az = p[i * 3 + 2], bx = p[i * 3 + 3], bz = p[i * 3 + 5];
       const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
@@ -497,7 +509,7 @@ export class World {
   }
 
   setShadows(on) {
-    for (const t of this.tiles.values()) if (t.group) t.group.traverse(o => { if (o.isMesh && o.name !== 'terrain' && o.name !== 'veg-bb' && o.material !== this.mats.road && o.material !== this.mats.lights) o.castShadow = on; });
+    for (const t of this.tiles.values()) if (t.group) t.group.traverse(o => { if (o.isMesh && o.name !== 'terrain' && o.name !== 'veg-bb' && o.material !== this.mats.road && o.material !== this.mats.marks && o.material !== this.mats.lights) o.castShadow = on; });
     this.veg.setShadows(on);
   }
 

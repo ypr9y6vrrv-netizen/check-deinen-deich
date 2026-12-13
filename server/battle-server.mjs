@@ -1,5 +1,5 @@
 // Weltfahrt-Battle-Server: liefert das Spiel aus und verbindet Spieler über WebSocket zu Räumen.
-// Ohne Abhängigkeiten (nur Node.js ≥ 18): node server/battle-server.mjs [--port 8090] [--host 0.0.0.0] [--tunnel | --funnel]
+// Ohne Abhängigkeiten (nur Node.js ≥ 18): node server/battle-server.mjs [--port 8091] [--host 0.0.0.0] [--tunnel | --funnel]
 // Freunde im selben WLAN oder im selben Tailscale-Netz erreichen den Server direkt (die Adressen stehen beim Start und im Spiel).
 // --tunnel (npm run server:internet): zusätzlich eine öffentliche https-Adresse über einen kostenlosen Cloudflare-Tunnel
 // --funnel (npm run server:funnel):   dasselbe über Tailscale Funnel (Adresse *.ts.net), falls Tailscale vorhanden ist

@@ -5,7 +5,7 @@
 // diese Objekte an alle im selben Raum. Die Spiellogik (Phasen, Start, Wertung) läuft beim Gastgeber, der
 // seinen Raumzustand ebenfalls in seiner Presence veröffentlicht; fällt er weg, übernimmt der Nächste.
 export const PROTO = 1;
-export const DEFAULT_PORT = 8090;
+export const DEFAULT_PORT = 8091;
 export const ROOM_RE = /^[a-z0-9][a-z0-9_.-]{0,47}$/;
 export const MAX_PRESENCE = 4096;   // Bytes JSON je Teilnehmer (wie im Artefakt-Raum)
 export const MAX_PEERS = 16;        // Teilnehmer je Raum

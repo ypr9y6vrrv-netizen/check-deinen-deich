@@ -42,19 +42,19 @@ Einer startet den Battle-Server (Node.js ≥ 18, keine weiteren Pakete nötig):
 
 ```bash
 npm run build             # einmalig, falls dist/game.js fehlt
-npm run server            # Freunde im selben WLAN oder Tailscale-Netz   (oder: node server/battle-server.mjs --port 8090)
+npm run server            # Freunde im selben WLAN oder Tailscale-Netz   (oder: node server/battle-server.mjs --port 8091)
 npm run server:internet   # zusätzlich über das Internet: Cloudflare-Tunnel (siehe unten)
 npm run server:funnel     # zusätzlich über das Internet: Tailscale Funnel (siehe unten)
 ```
 
-Der Server liefert das Spiel aus und zeigt die Adressen an, z. B. `http://192.168.1.20:8090/?battle`. Freunde im **selben WLAN** öffnen diese Adresse im Browser, landen direkt im Battle-Modus und können dem Raum per Code oder über „Offene Räume“ beitreten; der Einladungslink (`…/?battle=CODE`) füllt den Code schon aus. Man kann auch eine andere Fassung des Spiels nutzen und dort unter „Battle-Server“ die Adresse eintragen.
+Der Server liefert das Spiel aus und zeigt die Adressen an, z. B. `http://192.168.1.20:8091/?battle`. Freunde im **selben WLAN** öffnen diese Adresse im Browser, landen direkt im Battle-Modus und können dem Raum per Code oder über „Offene Räume“ beitreten; der Einladungslink (`…/?battle=CODE`) füllt den Code schon aus. Man kann auch eine andere Fassung des Spiels nutzen und dort unter „Battle-Server“ die Adresse eintragen.
 
 **Über das Internet (eingebauter Tunnel):** Mit `npm run server:internet` (oder `node server/battle-server.mjs --tunnel`) startet der Server zusätzlich einen kostenlosen Cloudflare-„Quick Tunnel“ – ohne Konto und ohne Router-Einstellungen – und zeigt eine https-Adresse an, z. B. `https://wild-sun-river-cat.trycloudflare.com/?battle`. Im Spiel steht sie unter „Adressen für deine Freunde“, und „🔗 Einladung kopieren“ nimmt sie in den Einladungslink (dazu den WLAN-Link für Freunde im selben Netz). Gut zu wissen:
 
 - Beim ersten Start lädt der Server einmalig das offizielle Tunnelprogramm `cloudflared` von Cloudflares GitHub-Seite (einige zehn MB) nach `server/.bin/`. Ist `cloudflared` schon installiert (im PATH) oder per `CLOUDFLARED=/pfad/zu/cloudflared` angegeben, wird das genommen.
 - Die Adresse gilt, solange der Server läuft, und ist bei jedem Start neu. Wer sie kennt, kann mitspielen – also nur an Freunde weitergeben. Über den Tunnel erreichbar sind nur das Spiel und die Battle-Räume, keine anderen Dateien deines Rechners; Gäste aus dem Internet bekommen weder deine Heimnetz- noch deine Tailscale-Adresse angezeigt. Cloudflare sieht Quick Tunnels zum Ausprobieren vor – für eine Runde mit Freunden reicht das.
 - Klappt der Tunnel nicht (z. B. Firmennetz oder Firewall), läuft der Server im Heimnetz weiter und zeigt die letzten Meldungen von cloudflared. Liegt eine eigene `~/.cloudflared/config.yml` vor, kann der Quick Tunnel streiken – dann die Datei vorübergehend umbenennen.
-- Ohne Tunnel geht es auch: Port 8090 am Router auf den Rechner mit dem Server weiterleiten und die öffentliche Adresse weitergeben. Von einer https-Seite aus verlangen Browser eine verschlüsselte Verbindung (`wss://`) – der Tunnel liefert sie mit.
+- Ohne Tunnel geht es auch: Port 8091 am Router auf den Rechner mit dem Server weiterleiten und die öffentliche Adresse weitergeben. Von einer https-Seite aus verlangen Browser eine verschlüsselte Verbindung (`wss://`) – der Tunnel liefert sie mit.
 
 **Mit Tailscale:** Hast du Tailscale auf dem Rechner mit dem Server, zeigt `npm run server` die Tailscale-Adresse (`100.x.y.z`) schon beim normalen Start an – im Terminal und im Spiel unter „Adressen für deine Freunde“ („Mit Tailscale“); sie landet auch im Einladungstext. Sie gilt nur für Geräte in deinem Tailscale-Netz: Freunde installieren Tailscale und werden entweder in dein Netz eingeladen (Admin-Konsole → Users) oder du teilst nur diesen Rechner mit ihnen (Admin-Konsole → Machines → Share; dafür brauchen sie ein eigenes Tailscale-Konto). Dafür ist die Verbindung privat und verschlüsselt, ganz ohne öffentliche Adresse.
 

@@ -135,7 +135,7 @@ export class Battle {
       else out.lan = here;
     }
     if (N) {
-      const port = N.port || location.port || 8090;
+      const port = N.port || location.port || 8091;
       if (!out.lan && N.lan[0]) out.lan = `http://${N.lan[0]}:${port}${q}`;
       if (!out.ts && N.ts[0]) out.ts = `http://${N.ts[0]}:${port}${q}`;
     }

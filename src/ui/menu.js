@@ -658,7 +658,7 @@ export class Menu {
       ['C, 1–5', 'Kamera wechseln'], ['Maus ziehen / Mausrad', 'Umschauen / Zoom'], ['B', 'Nach hinten schauen'],
       ['T', 'Verkehr an / aus'], ['M', 'Weltkarte – überallhin teleportieren'], ['R', 'Zurück auf die Straße'],
       ['Tab', 'Navi: Ziel eingeben, Route, Wegbeschreibung'], ['^', 'Navi-Ansage wiederholen'], ['Entf', 'Navi-Ziel löschen'], ['Strg + S', 'Schnellspeichern (Spielstand)'],
-      ['L', 'Licht'], ['H', 'Hupe'], ['J', 'Traktionskontrolle (TC) an/aus'], ['X', 'ESP an/aus'], ['I', 'ABS an/aus'], ['V', 'Geschwindigkeitsbegrenzer (LIM) setzen/aus'], ['G', 'Getriebe Automatik/manuell'], ['Z', 'Schnellmenü Zeit & Verkehr'], ['N', 'Zeitraffer umschalten'],
+      ['L', 'Licht'], ['H', 'Hupe (Formel 1: ERS an/aus)'], ['J', 'Traktionskontrolle (TC) an/aus'], ['X', 'ESP an/aus'], ['I', 'ABS an/aus'], ['V', 'Geschwindigkeitsbegrenzer (LIM) setzen/aus'], ['G', 'Getriebe Automatik/manuell'], ['Z', 'Schnellmenü Zeit & Verkehr'], ['N', 'Zeitraffer umschalten'],
       ['U', 'km/h ↔ mph'], ['K', 'Ton aus/an'], ['O', 'HUD ein/aus'], ['F', 'Vollbild'], ['Esc / P', 'Menü (Pause)'],
     ];
     const t = el('table', 'keys', p);

@@ -186,7 +186,8 @@ export class Vehicle {
     // Formel 1: MGU-K an der Kurbelwelle (Abgabe aus dem Speicher, beim Rollen Rückgewinnung als Motorbremse)
     let TeK = 0;
     const wCrank = Math.max(engRpm, e.idle || 1) * 2 * Math.PI / 60;
-    if (this.ers) TeK = this._ersTorque(uAbs * 3.6, wCrank, throttle, brake, inp.handbrake);
+    const ersOn = !!this.ers && opts.ers !== false;   // abschaltbar (Taste H): dann nur der Verbrenner
+    if (ersOn) TeK = this._ersTorque(uAbs * 3.6, wCrank, throttle, brake, inp.handbrake);
     Te += TeK;
     // Begrenzer
     this.limiterHit = false;
@@ -318,7 +319,8 @@ export class Vehicle {
     } else this.locked = false;
     let hbGrip = 1;
     if (hb) { FbR = Math.max(FbR, limR * 0.85); hbGrip = 0.35; }
-    if (this.ers) this._ersEnergy(dt, Te, TeK, wCrank, ratio, eta, clutch, FdF, FdR, FbR, uAbs, throttle, brake);
+    if (ersOn) this._ersEnergy(dt, Te, TeK, wCrank, ratio, eta, clutch, FdF, FdR, FbR, uAbs, throttle, brake);
+    else if (this.ers) { this.overtake = false; this.harvesting = false; this.ersP *= Math.max(0, 1 - dt * 10); }
     // Längskräfte gesamt (Körper)
     const FxF = FdF - FbF * sgnU, FxR = FdR - FbR * sgnU;
 

@@ -45,7 +45,10 @@ button { font-family: inherit; cursor: pointer; }
 /* Formel 1: Energiespeicher, Flügel, Überholmodus */
 .hud-f1 { margin: 6px auto 0; width: 250px; background: rgba(8, 10, 14, 0.62); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 6px; padding: 5px 8px 6px; }
 .hud-f1 .f1-row { display: flex; align-items: center; gap: 7px; }
-.hud-f1 .f1-lbl { font-size: 13px; font-weight: 700; color: #9fd8ff; letter-spacing: 0.06em; }
+.hud-f1 .f1-lbl { font-size: 13px; font-weight: 700; color: #9fd8ff; letter-spacing: 0.06em; pointer-events: auto; cursor: pointer; white-space: nowrap; }
+.hud-f1.off .f1-lbl { color: #ff8b82; }
+.hud-f1.off .f1-fill { background: #59606a; }
+.hud-f1.off .f1-pct { color: #8d96a0; }
 .hud-f1 .f1-bar { flex: 1; height: 10px; background: rgba(255, 255, 255, 0.1); border-radius: 5px; overflow: hidden; }
 .hud-f1 .f1-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #1fd17a, #7ef0b4); transition: width 0.15s; }
 .hud-f1 .f1-fill.charge { background: linear-gradient(90deg, #2f8cff, #8ad2ff); }

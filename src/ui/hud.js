@@ -37,7 +37,10 @@ export class HUD {
     this.f1 = el('div', 'hud-f1', this.inst);
     this.f1.style.display = 'none';
     const f1Row = el('div', 'f1-row', this.f1);
-    el('span', 'f1-lbl', f1Row, 'ERS');
+    this.onErsToggle = null;
+    this.f1Lbl = el('span', 'f1-lbl', f1Row, 'ERS');
+    this.f1Lbl.title = 'ERS an/aus (Taste H)';
+    this.f1Lbl.onclick = () => { if (this.onErsToggle) this.onErsToggle(); };
     this.f1Bar = el('div', 'f1-bar', f1Row); this.f1Fill = el('div', 'f1-fill', this.f1Bar);
     this.f1Pct = el('span', 'f1-pct', f1Row);
     this.f1Txt = el('div', 'f1-txt', this.f1);
@@ -140,12 +143,14 @@ export class HUD {
     const on = !!f;
     if (on !== this._f1On) { this._f1On = on; this.f1.style.display = on ? '' : 'none'; }
     if (!on) return;
+    this.f1.classList.toggle('off', !!f.off);
+    this.f1Lbl.textContent = f.off ? 'ERS AUS' : 'ERS';
     const pct = Math.round(f.soc * 100);
     this.f1Fill.style.width = (f.soc * 100).toFixed(1) + '%';
     this.f1Fill.classList.toggle('low', f.soc < 0.15);
     this.f1Fill.classList.toggle('charge', f.p < -5);
     this.f1Pct.textContent = pct + ' %';
-    this.f1Txt.textContent = f.p > 5 ? `MGU-K +${Math.round(f.p)} kW` : f.p < -5 ? `Laden ${Math.round(-f.p)} kW` : 'MGU-K bereit';
+    this.f1Txt.textContent = f.off ? 'nur Verbrenner · H schaltet das ERS ein' : f.p > 5 ? `MGU-K +${Math.round(f.p)} kW` : f.p < -5 ? `Laden ${Math.round(-f.p)} kW` : 'MGU-K bereit';
     const straight = f.aero > 0.5;
     this.f1Aero.textContent = straight ? 'GERADE-MODUS' : 'KURVEN-MODUS';
     this.f1Aero.classList.toggle('on', straight);

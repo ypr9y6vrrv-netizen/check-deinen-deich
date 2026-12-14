@@ -198,6 +198,8 @@ class App {
     I.on('naviRepeat', () => this.navi.repeat());
     I.on('naviClear', () => this.clearNavi());
     this.hud.onNaviClear = () => this.clearNavi();
+    I.on('ersToggle', () => this.toggleErs());
+    this.hud.onErsToggle = () => this.toggleErs();
     I.on('quicksave', () => {
       if (this.battle.active) { this.toast('Im Battle-Modus wird nicht gespeichert'); return; } const err = this.save.quick(); this.toast(err || 'Spielstand gespeichert (Schnellspeicherung)'); if (this.menu.isOpen && this.menu.tab === 'save') this.menu.show('save'); });
     I.on('map', free(() => { if (!this.started) { this.menu.openMap(); return; } this.paused = true; this.input.enabled = false; this.audio.suspend(); this.menu.openMap(); }));
@@ -220,6 +222,14 @@ class App {
   }
 
   toast(msg, ms) { this.hud.toast(msg, ms); }
+
+  // Formel 1: ERS (MGU-K mit Energiespeicher) an/aus – Taste H oder Klick auf „ERS“ in der Anzeige
+  toggleErs() {
+    if (!this.car || !this.car.ers) return;
+    const off = this.settings.ers !== false;
+    this.applySettings({ ers: !off });
+    this.toast(off ? 'ERS aus – nur der Verbrenner (≈ 544 PS), keine Rückgewinnung · H schaltet es wieder ein' : 'ERS an – MGU-K mit 350 kW');
+  }
 
   // Navi-Ziel löschen (✕ in der Navi-Anzeige, Taste Entf, Navi-Menü, Weltkarte)
   clearNavi() {
@@ -279,7 +289,7 @@ class App {
     try { localStorage.setItem('weltfahrt.auto', spec.id); } catch (e) { void e; }
     this._makeCar(spec);
     if (this.started && spec.truck) this.resetToRoad(true);
-    if (!silent) this.toast(spec.formula ? `${spec.maker} ${spec.name} gewählt · Leertaste: Überholmodus · auf Geraden öffnen die Flügel von selbst` : `${spec.maker} ${spec.name} gewählt`, spec.formula ? 6000 : undefined);
+    if (!silent) this.toast(spec.formula ? `${spec.maker} ${spec.name} gewählt · Leertaste: Überholmodus · H: ERS an/aus · auf Geraden öffnen die Flügel von selbst` : `${spec.maker} ${spec.name} gewählt`, spec.formula ? 6000 : undefined);
   }
 
   // ------------------------------------------------------------ Ort / Teleport
@@ -518,7 +528,7 @@ class App {
         W.rebase(car.x, car.z); this.rig.snap();
       }
     }
-    const opts = { autoGear: this.settings.gearbox === 'auto' || car.ev, tc: this.settings.tc, esc: this.settings.esc, abs: this.settings.abs, limitKmh: this.limitKmh || 0, rails: this.settings.rails, collide: this.settings.collide };
+    const opts = { autoGear: this.settings.gearbox === 'auto' || car.ev, tc: this.settings.tc, esc: this.settings.esc, abs: this.settings.abs, limitKmh: this.limitKmh || 0, rails: this.settings.rails, collide: this.settings.collide, ers: this.settings.ers !== false };
     const inp = this.input.poll(dt);
     const active = this.started && !this.paused && !this.pending && !this.freeze;
     if (active) {
@@ -551,7 +561,7 @@ class App {
       this.odo += Math.abs(car.u) * dt;
       this.navi.update(dt);
       this.save.update(dt);
-      this.audio.horn(inp.horn);
+      this.audio.horn(inp.horn && !car.ers);   // Formel 1: keine Hupe – H schaltet dort das ERS
       this.audio.update(dt, car, { tunnel: this.tunnelF > 0.5, rain: this.env.fogInfo.rain, wetRoad: this.env.fogInfo.wet });
       // Ursprung nachführen (Gleitkommagenauigkeit)
       if (Math.abs(car.x - W.origin.x) > 1500 || Math.abs(car.z - W.origin.z) > 1500) {
@@ -632,7 +642,7 @@ class App {
         trafficOn: this.traffic.enabled, trafficCount: this.traffic.vehicles.length, fps: this.fps, world: W, traffic: this.traffic,
         surfaceText: car.surface === 'grass' ? 'Gelände' : car.surface === 'gravel' ? 'Schotter' : '',
         navi: this.navi.hudInfo(this.time.hour, this.time.scale), naviMap: this.navi.mapData(), naviLock: this.battle.active, battle: this.battle.hudMarkers(),
-        f1: car.ers ? { soc: car.soc / (car.ers.mj * 1e6), p: car.ersP, ovr: car.overtake, aero: car.aeroOpen } : null,
+        f1: car.ers ? { soc: car.soc / (car.ers.mj * 1e6), p: car.ersP, ovr: car.overtake, aero: car.aeroOpen, off: this.settings.ers === false } : null,
       });
     }
     if (this.started) W.veg.update(dt, this.camera.position, W.origin);

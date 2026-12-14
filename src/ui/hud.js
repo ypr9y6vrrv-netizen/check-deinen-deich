@@ -144,13 +144,14 @@ export class HUD {
     if (on !== this._f1On) { this._f1On = on; this.f1.style.display = on ? '' : 'none'; }
     if (!on) return;
     this.f1.classList.toggle('off', !!f.off);
-    this.f1Lbl.textContent = f.off ? 'ERS AUS' : 'ERS';
+    this.f1.classList.toggle('secret', !!f.secret);
+    this.f1Lbl.textContent = f.off ? 'ERS AUS' : f.secret ? 'ERS ∞' : 'ERS';
     const pct = Math.round(f.soc * 100);
     this.f1Fill.style.width = (f.soc * 100).toFixed(1) + '%';
     this.f1Fill.classList.toggle('low', f.soc < 0.15);
     this.f1Fill.classList.toggle('charge', f.p < -5);
-    this.f1Pct.textContent = pct + ' %';
-    this.f1Txt.textContent = f.off ? 'nur Verbrenner · H schaltet das ERS ein' : f.p > 5 ? `MGU-K +${Math.round(f.p)} kW` : f.p < -5 ? `Laden ${Math.round(-f.p)} kW` : 'MGU-K bereit';
+    this.f1Pct.textContent = f.secret ? '600' : pct + ' %';
+    this.f1Txt.textContent = f.off ? 'nur Verbrenner · H schaltet das ERS ein' : f.secret ? `Geheimmodus · MGU-K +${Math.max(0, Math.round(f.p))} kW` : f.p > 5 ? `MGU-K +${Math.round(f.p)} kW` : f.p < -5 ? `Laden ${Math.round(-f.p)} kW` : 'MGU-K bereit';
     const straight = f.aero > 0.5;
     this.f1Aero.textContent = straight ? 'GERADE-MODUS' : 'KURVEN-MODUS';
     this.f1Aero.classList.toggle('on', straight);

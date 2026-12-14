@@ -199,6 +199,7 @@ class App {
     I.on('naviClear', () => this.clearNavi());
     this.hud.onNaviClear = () => this.clearNavi();
     I.on('ersToggle', () => this.toggleErs());
+    I.on('secret600', () => this.toggleSecret());
     this.hud.onErsToggle = () => this.toggleErs();
     I.on('quicksave', () => {
       if (this.battle.active) { this.toast('Im Battle-Modus wird nicht gespeichert'); return; } const err = this.save.quick(); this.toast(err || 'Spielstand gespeichert (Schnellspeicherung)'); if (this.menu.isOpen && this.menu.tab === 'save') this.menu.show('save'); });
@@ -222,6 +223,14 @@ class App {
   }
 
   toast(msg, ms) { this.hud.toast(msg, ms); }
+
+  // Geheimmodus (6-0-0 tippen): RB22 bis 600 km/h, Energie unbegrenzt – nur in der freien Fahrt, nicht gespeichert
+  toggleSecret() {
+    if (this.battle.active) { this.toast('Im Battle-Modus nicht verfügbar'); return; }
+    if (!this.car.spec.secret) { this.toast('🤫 Diesen Modus gibt es nur im Red Bull RB22'); return; }
+    this.secret = !this.secret;
+    this.toast(this.secret ? '🤫 Geheimmodus 600: bis 600 km/h, Energie unbegrenzt · nochmal 6-0-0 tippen zum Ausschalten' : 'Geheimmodus aus', 5000);
+  }
 
   // Formel 1: ERS (MGU-K mit Energiespeicher) an/aus – Taste H oder Klick auf „ERS“ in der Anzeige
   toggleErs() {
@@ -528,7 +537,7 @@ class App {
         W.rebase(car.x, car.z); this.rig.snap();
       }
     }
-    const opts = { autoGear: this.settings.gearbox === 'auto' || car.ev, tc: this.settings.tc, esc: this.settings.esc, abs: this.settings.abs, limitKmh: this.limitKmh || 0, rails: this.settings.rails, collide: this.settings.collide, ers: this.settings.ers !== false };
+    const opts = { autoGear: this.settings.gearbox === 'auto' || car.ev, tc: this.settings.tc, esc: this.settings.esc, abs: this.settings.abs, limitKmh: this.limitKmh || 0, rails: this.settings.rails, collide: this.settings.collide, ers: this.settings.ers !== false, secret: !!this.secret && !this.battle.active };
     const inp = this.input.poll(dt);
     const active = this.started && !this.paused && !this.pending && !this.freeze;
     if (active) {
@@ -642,7 +651,7 @@ class App {
         trafficOn: this.traffic.enabled, trafficCount: this.traffic.vehicles.length, fps: this.fps, world: W, traffic: this.traffic,
         surfaceText: car.surface === 'grass' ? 'Gelände' : car.surface === 'gravel' ? 'Schotter' : '',
         navi: this.navi.hudInfo(this.time.hour, this.time.scale), naviMap: this.navi.mapData(), naviLock: this.battle.active, battle: this.battle.hudMarkers(),
-        f1: car.ers ? { soc: car.soc / (car.ers.mj * 1e6), p: car.ersP, ovr: car.overtake, aero: car.aeroOpen, off: this.settings.ers === false } : null,
+        f1: car.ers ? { soc: car.soc / (car.ers.mj * 1e6), p: car.ersP, ovr: car.overtake, aero: car.aeroOpen, off: this.settings.ers === false, secret: !!car.secretOn && this.settings.ers !== false } : null,
       });
     }
     if (this.started) W.veg.update(dt, this.camera.position, W.origin);

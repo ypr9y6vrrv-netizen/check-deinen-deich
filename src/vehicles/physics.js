@@ -80,7 +80,7 @@ export class Vehicle {
   get vz() { return -this.u * Math.sin(this.theta) - this.v * Math.cos(this.theta); }
 
   gearRatio(g = this.gear) {
-    const t = this.spec.trans;
+    const t = this.secretOn && this.spec.secret ? this.spec.secret.trans : this.spec.trans;
     if (g > 0) return t.ratios[g - 1] * t.final;
     if (g < 0) return -t.reverse * t.final;
     return 0;
@@ -88,7 +88,7 @@ export class Vehicle {
 
   _engineTorque(rpm, throttle) {
     const e = this.spec.engine;
-    let full = torqueAt(e, rpm);
+    let full = torqueAt(e, rpm) * (this.secretOn && this.spec.secret ? this.spec.secret.iceMul : 1);
     if (this.turbo) full *= e.naFrac + (1 - e.naFrac) * this.boost;
     const fric = this.ev ? 0 : e.peakTorque * (0.05 + 0.1 * rpm / e.redline);
     let T = throttle * full - (1 - throttle) * fric;
@@ -100,6 +100,9 @@ export class Vehicle {
   step(dt, inp, world, opts) {
     const s = this.spec, e = s.engine, tr = s.trans;
     this.events.length = 0;
+    // Geheimmodus (nur Fahrzeuge mit spec.secret): eigene Übersetzung, mehr Leistung, Energie unbegrenzt
+    this.secretOn = !!(opts.secret && s.secret);
+    const SX = this.secretOn ? s.secret : null;
     // --- Eingaben
     let throttle = inp.throttle, brake = inp.brake;
     const hb = inp.handbrake && !this.ers;   // Formel 1: keine Handbremse, die Taste ist der Überholmodus
@@ -192,7 +195,7 @@ export class Vehicle {
     // Begrenzer
     this.limiterHit = false;
     if (engRpm >= e.limiter) { Te = Math.min(Te, -e.peakTorque * 0.1); this.limiterHit = true; }
-    const vmax = s.vmax / 3.6;
+    const vmax = (SX ? SX.vmax : s.vmax) / 3.6;
     if (this.u > vmax && this.gear > 0) Te = Math.min(Te, 0);
     if (this.u < -9 && this.gear < 0) Te = Math.min(Te, 0);
     if (clutch === 0) {
@@ -247,10 +250,10 @@ export class Vehicle {
     const ko = act ? this.aeroOpen : 0;
     const clA = A.clA + (act ? (act.clA - A.clA) * ko : 0);
     const bal = A.bal + (act ? (act.bal - A.bal) * ko : 0);
-    const cdA = A.cd * A.A + (act ? (act.cd - A.cd) * A.A * ko : 0);
+    const cdA = A.cd * A.A + (act ? ((SX ? SX.cd : act.cd) - A.cd) * A.A * ko : 0);
 
     // --- Radlasten
-    const fd = 0.5 * RHO * clA * this.u * this.u;
+    const fd = Math.min(0.5 * RHO * clA * this.u * this.u, s.fdMaxG ? s.fdMaxG * this.m * G : Infinity);
     const mg = this.m * G * Math.cos(Math.atan(slope));
     const dFz = this.m * this.ax * s.cg / this.L;
     let Fzf = mg * s.wf - dFz + fd * bal;
@@ -303,7 +306,7 @@ export class Vehicle {
     let FbF = 0, FbR = 0;
     this.absActive = false;
     if (brake > 0 && uAbs > 0.05) {
-      const want = (brake * (this.isTruck ? 0.65 : 1.35) * this.m * G + brake * fd * 0.9) * (s.brakeGain || 1);
+      const want = Math.min((brake * (this.isTruck ? 0.65 : 1.35) * this.m * G + brake * fd * 0.9) * (s.brakeGain || 1), s.brakeMaxG ? brake * s.brakeMaxG * this.m * G : Infinity);
       FbF = want * (this.isTruck ? 0.5 : 0.64); FbR = want - FbF;
       if (opts.abs !== false) {
         // EBD: Bremskraftverteilung folgt der dynamischen Achslast (entlastetes Heck bremst weniger)
@@ -470,6 +473,7 @@ export class Vehicle {
   // Verfügbare MGU-K-Leistung (W) je Tempo: 350 kW bis 290 km/h, darüber abnehmend (0 bei 360 km/h);
   // Überholmodus: volle 350 kW bis 337,5 km/h, dann bis 355 km/h auf 0
   _ersAvail(kmh, ovr) {
+    if (this.secretOn) return this.spec.secret.ersKW * 1000;   // Geheimmodus: ohne Abregelung
     let f = kmh <= 290 ? 1 : clamp((1800 - 5 * kmh) / 350, 0, 1);
     if (ovr) f = Math.max(f, kmh <= 337.5 ? 1 : clamp((7100 - 20 * kmh) / 350, 0, 1));
     return this.ers.kw * 1000 * f;
@@ -478,7 +482,8 @@ export class Vehicle {
   // Moment der MGU-K an der Kurbelwelle (Nm): + Abgabe bei viel Gas, − Rückgewinnung beim Rollen
   _ersTorque(kmh, w, throttle, brake, ovrKey) {
     const E = this.ers;
-    const has = this.soc > 1000;
+    const has = this.soc > 1000 || this.secretOn;
+    const nm = this.secretOn ? this.spec.secret.nm : E.nm;
     this.overtake = !!(ovrKey && has && this.gear > 0);
     this._coastT = 0;
     if (this.gear < 1) return 0;
@@ -487,7 +492,7 @@ export class Vehicle {
       const k = this.overtake ? 1 : smooth(0.55, 0.95, throttle);
       // bei fast leerem Speicher sanft abregeln
       const fade = clamp(this.soc / (E.mj * 1e6 * 0.03), 0, 1);
-      return Math.min(E.nm, this._ersAvail(kmh, this.overtake) / w) * k * fade;
+      return Math.min(nm, this._ersAvail(kmh, this.overtake) / w) * k * (this.secretOn ? 1 : fade);
     }
     if (brake < 0.05 && kmh > 30 && this.soc < E.mj * 1e6) { this._coastT = -Math.min(E.nm, E.coastKW * 1000 / w); return this._coastT; }
     return 0;
@@ -511,6 +516,7 @@ export class Vehicle {
     this.harvesting = inn > 2000 && brake < 0.05;   // Rücklicht blinkt (wie in der Formel 1 beim Laden ohne Bremsen)
     const p = (out - inn) / 1000;
     this.ersP += (p - this.ersP) * Math.min(1, dt * 10);
+    if (this.secretOn) this.soc = cap;   // Geheimmodus: Energie unbegrenzt – das Tempo bleibt
   }
 
   _insideOther(world, gnd, corner) {

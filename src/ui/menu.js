@@ -43,9 +43,9 @@ export class Menu {
     }
     // Als claude.ai-Artefakt: Teilen, Kommentare und Anwesende des Betrachters im Menükopf (bleibt sonst unsichtbar)
     if (OFFLINE) el('div', 'claude-tools', head, '<claude-people></claude-people><claude-comment></claude-comment><claude-share></claude-share>');
-    const mapBtn = el('button', 'drive map-start', head, '🗺 Startort auf Karte wählen');
+    const mapBtn = this.mapStartBtn = el('button', 'drive map-start', head, '🗺 Startort auf Karte wählen');
     mapBtn.onclick = () => this.openMap();
-    const btl = el('button', 'drive battle-start', head, '⚔ Battle');
+    const btl = this.battleBtn = el('button', 'drive battle-start', head, '⚔ Battle');
     btl.title = 'Rennen gegen Freunde – eigener Modus mit Server oder claude.ai-Raum';
     btl.onclick = () => this.app.battle.enter();
     this.driveBtn = el('button', 'drive', head, 'Losfahren ▶');
@@ -74,11 +74,65 @@ export class Menu {
     if (id === 'car') this._renderCarDetail(this.selCar);
   }
 
+  // Online (Open World): nur Navi, Einstellungen und Steuerung – Fahrzeug, Ort, Spielstand und Zeit gehören dem Raum
+  setOnline(on) {
+    this.online = !!on;
+    const ok = ['navi', 'settings', 'keys'];
+    for (const [id] of TABS) this.tabBtns[id].style.display = !on || ok.includes(id) ? '' : 'none';
+    this.mapStartBtn.style.display = this.battleBtn.style.display = on ? 'none' : '';
+    return on && !ok.includes(this.tab) ? 'navi' : null;
+  }
+
   open(tab) {
     this.isOpen = true;
     this.root.style.display = '';
     this.driveBtn.textContent = this.app.started ? 'Weiterfahren ▶' : 'Losfahren ▶';
-    this.show(tab || this.tab || 'car');
+    const forced = this.setOnline(this.app.battle && this.app.battle.active);
+    const t = this.online && tab && !['navi', 'settings', 'keys'].includes(tab) ? 'navi' : tab;
+    this.show(forced || t || this.tab || 'car');
+  }
+
+  // Weltkarte schließen, falls offen (Esc)
+  closeMapIfOpen() {
+    if (!this.mapModal || this.mapModal.style.display === 'none') return false;
+    this.mapModal.style.display = 'none';
+    return true;
+  }
+
+  // Online: Mitspieler und ihre Ziele auf der Weltkarte (jede Sekunde aktualisiert, solange die Karte offen ist)
+  _syncFriendsOnMap() {
+    const map = this.map, B = this.app.battle;
+    if (!map || !this.mapModal || this.mapModal.style.display === 'none') return;
+    const M = this.fMarkers || (this.fMarkers = new Map());
+    const want = new Map();
+    if (this.online && B.active) {
+      for (const f of B.mapFriends()) want.set('p:' + f.u, { kind: 'p', f });
+      for (const d of B.friendDests()) want.set('d:' + d.u, { kind: 'd', d });
+    }
+    for (const [k, m] of M) if (!want.has(k)) { m.remove(); M.delete(k); }
+    for (const [k, w] of want) {
+      let m = M.get(k);
+      if (!m) {
+        const e = document.createElement('div');
+        if (w.kind === 'p') {
+          e.className = 'map-friend';
+          e.innerHTML = `<i style="background:${esc(w.f.c)}"></i><span>${esc(w.f.n)}</span>`;
+        } else {
+          e.className = 'map-fdest'; e.textContent = '⚑'; e.style.color = w.d.c;
+          e.title = `Ziel von ${w.d.n}: ${w.d.name} – anklicken zum Übernehmen`;
+          e.onclick = (ev) => {
+            ev.stopPropagation();
+            this.mapPick = { lat: w.d.lat, lon: w.d.lon, name: w.d.name };
+            this.pickMarker.setLngLat([w.d.lon, w.d.lat]).addTo(map);
+            this.mapNavi.disabled = false;
+          };
+        }
+        m = new maplibregl.Marker({ element: e, anchor: w.kind === 'p' ? 'left' : 'bottom-left' });
+        M.set(k, m);
+      }
+      const pt = w.kind === 'p' ? w.f : w.d;
+      m.setLngLat([pt.lon, pt.lat]).addTo(map);
+    }
   }
   close() { this.isOpen = false; this.root.style.display = 'none'; if (this.mapModal) this.mapModal.style.display = 'none'; }
 
@@ -481,10 +535,16 @@ export class Menu {
       this.mapGo.onclick = () => { if (this.mapPick) { m.style.display = 'none'; this._teleport({ ...this.mapPick, road: 'any' }); } };
     }
     this.mapModal.style.display = '';
-    this.mapDel.style.display = this.app.navi.dest && !this.app.battle.active ? '' : 'none';
-    this.mapTitle.textContent = mode === 'navi' ? 'Klicke auf dein Ziel und wähle „Als Navi-Ziel“' : 'Klicke auf eine Straße, um dorthin zu springen (oder setze sie als Navi-Ziel)';
-    this.mapNavi.classList.toggle('primary', mode === 'navi');
+    this.setOnline(this.app.battle && this.app.battle.active);
+    this.mapDel.style.display = this.app.navi.dest && !this.app.naviLocked() ? '' : 'none';
+    // Online (Open World): kein Teleport, dafür Mitspieler und ihre Ziele auf der Karte
+    this.mapGo.style.display = this.online ? 'none' : '';
+    this.mapTitle.textContent = this.online ? 'Klicke auf dein Ziel und wähle „Als Navi-Ziel“ – Mitspieler (●) und ihre Ziele (⚑) sind markiert'
+      : mode === 'navi' ? 'Klicke auf dein Ziel und wähle „Als Navi-Ziel“' : 'Klicke auf eine Straße, um dorthin zu springen (oder setze sie als Navi-Ziel)';
+    this.mapNavi.classList.toggle('primary', mode === 'navi' || this.online);
     this.mapGo.classList.toggle('primary', mode !== 'navi');
+    clearInterval(this._fmT);
+    this._fmT = setInterval(() => this._syncFriendsOnMap(), 1000);
     const pos = this.app.position();
     try {
       this.mapGo.textContent = this.app.started ? 'Hierhin teleportieren' : 'Hier losfahren ▶';
@@ -513,13 +573,14 @@ export class Menu {
           this.pickMarker.setLngLat(ev.lngLat).addTo(this.map);
           this.mapGo.disabled = false; this.mapNavi.disabled = false;
         });
-        this.map.on('dblclick', (ev) => { ev.preventDefault(); this.mapGo.onclick(); });
+        this.map.on('dblclick', (ev) => { ev.preventDefault(); if (!this.online) this.mapGo.onclick(); });
       } else {
         this.map.resize();
         if (pos) this.map.jumpTo({ center: [pos.lon, pos.lat], zoom: Math.max(this.map.getZoom(), OFFLINE ? 12.5 : 11) });
       }
       if (pos) this.carMarker.setLngLat([pos.lon, pos.lat]).addTo(this.map);
       this._drawRouteOnMap();
+      this._syncFriendsOnMap();
     } catch (e) {
       this.mapEl.innerHTML = '<div class="map-err">Die Karte konnte nicht geladen werden (keine Internetverbindung zu openfreemap.org?).<br>Bitte die Ortssuche oder Koordinaten im Menü verwenden.</div>';
     }

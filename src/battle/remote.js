@@ -176,7 +176,7 @@ export class RemoteCars {
   // Für die Minikarte
   markers() {
     const out = [];
-    for (const e of this.cars.values()) if (e.pose && e.M.group.visible) out.push({ x: e.pose.x, z: e.pose.z, th: e.pose.th, c: e.color, n: e.name });
+    for (const [u, e] of this.cars) if (e.pose && e.M.group.visible) out.push({ u, x: e.pose.x, z: e.pose.z, th: e.pose.th, c: e.color, n: e.name });
     return out;
   }
 }

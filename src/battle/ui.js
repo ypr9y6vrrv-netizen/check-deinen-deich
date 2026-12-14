@@ -256,6 +256,12 @@ export class BattleUI {
     this.freeList = el('div', 'bt-friends', fc);
     const act = el('div', 'bt-actions', fc);
     el('button', 'btn big primary', act, '▶ Weiterfahren').onclick = () => B.resume();
+    const nb = el('button', 'btn', act, '🧭 Navi (Tab)');
+    nb.title = 'Ziel suchen oder auf der Karte setzen – die anderen sehen dein Ziel auf ihrer Karte';
+    nb.onclick = () => { B.resume(); this.app.openMenu('navi'); };
+    const mb = el('button', 'btn', act, '🗺 Weltkarte (M)');
+    mb.title = 'Karte mit allen Mitspielern und ihren Zielen; Ziel anklicken oder neu setzen';
+    mb.onclick = () => { B.resume(); this.app.openWorldMap(); };
     this.gatherBtn = el('button', 'btn', act, '📍 Alle zu mir holen (Gastgeber)');
     this.gatherBtn.title = 'Setzt einen Treffpunkt an deinem Standort: Alle anderen springen zu dir';
     this.gatherBtn.onclick = () => { B.resume(); B.gather(); };
@@ -279,7 +285,7 @@ export class BattleUI {
     this.gatherBtn.style.display = this.freeEndBtn.style.display = B.isHost ? '' : 'none';
     // Freunde: Zeilen nur neu bauen, wenn sich die Teilnehmer ändern (sonst gehen Klicks verloren), sonst nur die Werte
     const fr = B.friends();
-    const key = fr.map(f => f.u + f.n + f.c + f.car).join('|');
+    const key = fr.map(f => f.u + f.n + f.c + f.car + f.dn).join('|');
     if (this._freeKey !== key) {
       this._freeKey = key; this._freeRows = new Map();
       this.freeList.replaceChildren();
@@ -294,6 +300,11 @@ export class BattleUI {
         const go = el('button', 'btn small', row, 'Hinfahren ➜');
         go.title = `Zu ${f.n} springen`;
         go.onclick = () => B.jumpToFriend(f.u);
+        if (f.dn) {
+          const nv = el('button', 'btn small', row, '🧭 Ziel');
+          nv.title = `Navi zum Ziel von ${f.n}: ${f.dn}`;
+          nv.onclick = () => { B.useFriendDest(f.u); B.resume(); };
+        }
         this._freeRows.set(f.u, { sub, dist });
       }
     }
@@ -301,7 +312,7 @@ export class BattleUI {
       const r = this._freeRows.get(f.u);
       if (!r) continue;
       const car = carById(f.car);
-      r.sub.textContent = `${car.maker} ${car.name}${f.pl ? ' · ' + f.pl : ''}${f.nf ? ` · ${f.nf} Entdeckungen` : ''}`;
+      r.sub.textContent = `${car.maker} ${car.name}${f.pl ? ' · ' + f.pl : ''}${f.nf ? ` · ${f.nf} Entdeckungen` : ''}${f.dn ? ' · Ziel: ' + f.dn : ''}`;
       r.dist.textContent = f.d == null ? '…' : `${this._arrow(f.rel)} ${fmtDist(f.d)}`;
     }
     // Entdeckungen

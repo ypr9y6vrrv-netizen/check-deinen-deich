@@ -213,12 +213,23 @@ class App {
     const I = this.input;
     // Im Battle-Modus öffnet Esc das Battle-Menü; einige Funktionen der freien Fahrt sind dort gesperrt
     const free = (fn) => (...a) => { if (this.battle.active) this.toast('Im Battle-Modus nicht verfügbar'); else fn(...a); };
-    I.on('menu', () => { if (this.battle.active) this.battle.toggleOverlay(); else if (this.menu.isOpen) this.closeMenu(); else this.openMenu(); });
+    // Navi und Weltkarte: in der freien Fahrt und in der Open World (online) erlaubt, im Rennen und in der Lobby nicht
+    const navOk = (fn) => (...a) => {
+      if (this.battle.active && this.battle.ui.isOpen) return;
+      if (this.naviLocked()) { this.toast('Im Rennen nicht verfügbar'); return; }
+      fn(...a);
+    };
+    I.on('menu', () => {
+      if (this.menu.closeMapIfOpen()) { if (!this.menu.isOpen) this.resumeFromMap(); return; }
+      if (this.menu.isOpen) this.closeMenu();
+      else if (this.battle.active) this.battle.toggleOverlay();
+      else this.openMenu();
+    });
     I.on('camera', () => { this.rig.next(); this.toast('Kamera: ' + this.rig.label(this.model)); });
     for (let i = 1; i <= 5; i++) I.on('cam' + i, () => { this.rig.set(i - 1); this.toast('Kamera: ' + this.rig.label(this.model)); });
     I.on('traffic', () => { this.setTraffic({ enabled: !this.traffic.enabled }); if (this.quick.open) this.quick.refresh(); });
     I.on('quick', () => this.quick.toggle());
-    I.on('navi', free(() => { if (this.menu.isOpen) { if (this.menu.tab === 'navi') this.closeMenu(); else this.menu.show('navi'); } else this.openMenu('navi'); }));
+    I.on('navi', navOk(() => { if (this.menu.isOpen) { if (this.menu.tab === 'navi') this.closeMenu(); else this.menu.show('navi'); } else this.openMenu('navi'); }));
     I.on('naviRepeat', () => this.navi.repeat());
     I.on('naviClear', () => this.clearNavi());
     this.hud.onNaviClear = () => this.clearNavi();
@@ -227,7 +238,7 @@ class App {
     this.hud.onErsToggle = () => this.toggleErs();
     I.on('quicksave', () => {
       if (this.battle.active) { this.toast('Im Battle-Modus wird nicht gespeichert'); return; } const err = this.save.quick(); this.toast(err || 'Spielstand gespeichert (Schnellspeicherung)'); if (this.menu.isOpen && this.menu.tab === 'save') this.menu.show('save'); });
-    I.on('map', free(() => { if (!this.started) { this.menu.openMap(); return; } this.paused = true; this.input.enabled = false; this.audio.suspend(); this.menu.openMap(); }));
+    I.on('map', navOk(() => { this.openWorldMap(); }));
     I.on('lights', () => { this.lightsMode = this.lightsMode === 'auto' ? 'on' : this.lightsMode === 'on' ? 'off' : 'auto'; this.toast('Licht: ' + { auto: 'Automatik', on: 'an', off: 'aus' }[this.lightsMode]); });
     I.on('reset', () => { if (!this.battle.hold) this.resetToRoad(); });
     I.on('fullscreen', () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); });
@@ -287,11 +298,20 @@ class App {
     this.toast(off ? 'ERS aus – nur der Verbrenner (≈ 544 PS), keine Rückgewinnung · H schaltet es wieder ein' : 'ERS an – MGU-K mit 350 kW');
   }
 
+  // Im Battle-Rennen gehört das Navi-Ziel zum Rennen; in der Open World darf jeder sein eigenes Ziel setzen
+  naviLocked() { return this.battle.active && this.battle.race.phase !== 'free'; }
+
+  // Weltkarte öffnen (Taste M)
+  openWorldMap() {
+    if (!this.started) { this.menu.openMap(); return; }
+    this.paused = true; this.input.enabled = false; this.audio.suspend(); this.menu.openMap();
+  }
+
   // Navi-Ziel löschen (✕ in der Navi-Anzeige, Taste Entf, Navi-Menü, Weltkarte)
   clearNavi() {
-    if (this.battle.active) { this.toast('Im Battle-Modus nicht verfügbar'); return false; }
+    if (this.naviLocked()) { this.toast('Im Rennen nicht verfügbar'); return false; }
     if (!this.navi.clear()) { this.toast('Kein Navi-Ziel gesetzt'); return false; }
-    this.save.forgetNavi();
+    if (!this.battle.active) this.save.forgetNavi();
     return true;
   }
 
@@ -698,7 +718,7 @@ class App {
         hour: this.time.hour, weekday: this._weekday(), dateText: this.timeInfo().dateText, timeScale: this.time.scale,
         trafficOn: this.traffic.enabled, trafficCount: this.traffic.vehicles.length, fps: this.fps, res: Math.round((this.resScale || 1) * 100), world: W, traffic: this.traffic,
         surfaceText: car.surface === 'grass' ? 'Gelände' : car.surface === 'gravel' ? 'Schotter' : '',
-        navi: this.navi.hudInfo(this.time.hour, this.time.scale), naviMap: this.navi.mapData(), naviLock: this.battle.active, battle: this.battle.hudMarkers(),
+        navi: this.navi.hudInfo(this.time.hour, this.time.scale), naviMap: this.navi.mapData(), naviLock: this.naviLocked(), battle: this.battle.hudMarkers(),
         f1: car.ers ? { soc: car.soc / (car.ers.mj * 1e6), p: car.ersP, ovr: car.overtake, aero: car.aeroOpen, off: this.settings.ers === false, secret: !!car.secretOn && this.settings.ers !== false } : null,
       });
     }

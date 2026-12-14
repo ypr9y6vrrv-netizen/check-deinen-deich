@@ -387,7 +387,7 @@ export class Battle {
       return;
     }
     this.race = { phase: 'free', rid: R.rid, placed: false, off: { slot: this._slot() } };
-    this.setPresence({ rid: R.rid, ld: null, fin: null, dnf: null, rem: null, s: null, dl: [], pl: null });
+    this._ndKey = ''; this.setPresence({ rid: R.rid, ld: null, fin: null, dnf: null, rem: null, s: null, dl: [], pl: null, nd: null });
     a.setTime({ hour: (((S.h + (Date.now() - R.t) / 3.6e6) % 24) + 24) % 24, timeScale: 1 });
     a.setWeather(S.w, true);
     a.traffic.enabled = !!S.tr; a.traffic.spawnTimer = 0;
@@ -425,6 +425,42 @@ export class Battle {
     return true;
   }
 
+  // Eigenes Navi-Ziel mit den anderen teilen (Presence „nd“); ohne Ziel wird es gelöscht
+  _syncDest() {
+    const N = this.app.navi, D = N.dest;
+    const nd = D ? { la: Math.round(D.lat * 1e5) / 1e5, lo: Math.round(D.lon * 1e5) / 1e5, n: cleanText(D.name, 40) } : null;
+    const key = nd ? nd.la + ',' + nd.lo + ',' + nd.n : '';
+    if (key === this._ndKey) return;
+    this._ndKey = key;
+    this.setPresence({ nd });
+  }
+
+  // Ziele der anderen (für die Weltkarte und die Freundesliste)
+  friendDests() {
+    const out = [];
+    for (const p of this.peers) {
+      if (p.me || !this._valid(p) || !this.room || p.p.rid !== this.room.rid) continue;
+      const nd = p.p.nd;
+      if (!nd || typeof nd !== 'object' || !isFinite(nd.la) || !isFinite(nd.lo)) continue;
+      out.push({ u: p.p.u, n: cleanText(p.p.n, 16) || 'Spieler', c: cleanColor(p.p.c), lat: Math.max(-85, Math.min(85, +nd.la)), lon: Math.max(-180, Math.min(180, +nd.lo)), name: cleanText(nd.n, 40) || 'Ziel' });
+    }
+    return out;
+  }
+
+  // Die anderen als Punkte für die Weltkarte (Längen-/Breitengrad)
+  mapFriends() {
+    const W = this.app.world;
+    if (!W.s) return [];
+    return this.remote.markers().map(m => { const ll = W.toLonLat(m.x, m.z); return { u: m.u, n: m.n, c: m.c, lat: ll.lat, lon: ll.lon }; });
+  }
+
+  // Das Ziel eines Freundes als eigenes Navi-Ziel übernehmen
+  useFriendDest(u) {
+    const d = this.friendDests().find(x => x.u === u);
+    if (!d) { this.app.toast('Dieses Ziel ist nicht mehr gesetzt'); return; }
+    if (this.app.navi.setDestination({ name: d.name, lat: d.lat, lon: d.lon })) this.app.toast(`🧭 Navi zu ${escHtml(d.name)} (Ziel von ${escHtml(d.n)})`, 4000);
+  }
+
   jumpToFriend(u) {
     if (this.race.phase !== 'free') return;
     const t = this._friendPos(u);
@@ -448,6 +484,7 @@ export class Battle {
         d: known ? Math.hypot(x - c.x, z - c.z) : null,
         rel: known ? (compass(x - c.x, z - c.z) - compass(c.fx, c.fz) + 360) % 360 : null,
         pl: cleanText(p.p.pl, 24), nf: Array.isArray(p.p.dl) ? Math.min(p.p.dl.length, MAX_DL) : 0,
+        dn: p.p.nd && typeof p.p.nd === 'object' && isFinite(p.p.nd.la) && isFinite(p.p.nd.lo) ? cleanText(p.p.nd.n, 40) || 'Ziel' : '',
       });
     }
     return out.sort((x, y) => (x.d ?? 1e12) - (y.d ?? 1e12));
@@ -596,7 +633,7 @@ export class Battle {
     this.hold = false;
     this.race = { phase: 'idle', rid: this.race.rid };
     this.app.navi.cancel(true);
-    this.setPresence({ s: null, rem: null, pl: null, dl: null });
+    this._ndKey = ''; this.setPresence({ s: null, rem: null, pl: null, dl: null, nd: null });
     this.ui.countdown(null);
   }
 
@@ -645,7 +682,7 @@ export class Battle {
         this.lastMeet = m.i;
         if (!this.isHost) { const slot = this._slot(); this._goTo({ name: m.nm || 'Treffpunkt', lat: m.lat, lon: m.lon, hd: m.hd }, { slot }); a.toast('📍 Treffpunkt: ' + escHtml(m.nm || 'beim Gastgeber')); }
       }
-      if (R.placed && (this.findT -= dt) <= 0) { this.findT = 1; this._checkFind(); }
+      if (R.placed && (this.findT -= dt) <= 0) { this.findT = 1; this._checkFind(); this._syncDest(); }
     }
     if (R.phase === 'grid' && R.placed && this.room && this.room.ph === 'go' && this.room.rid === R.rid) { R.phase = 'count'; R.countEnd = now + 3000; }
     if (R.phase === 'count') {

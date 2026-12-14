@@ -1,6 +1,6 @@
 # Weltfahrt – Hypercars auf der echten Erde
 
-Ein Fahrspiel im Browser: echte Hypercars (und zwei Lkw) mit echten technischen Daten auf einer 1:1-Nachbildung der Erde – mit echten Straßen, 3D-Gebäuden, Gelände, Brücken, Tunneln und KI-Verkehr. Du kannst jederzeit überallhin springen: z. B. in Hamburg vor den Elbtunnel und die A7 bis nach Italien fahren, oder mit dem Road Train durchs australische Outback.
+Ein Fahrspiel im Browser: echte Hypercars, ein Formel-1-Auto der Saison 2026 (und zwei Lkw) mit echten technischen Daten auf einer 1:1-Nachbildung der Erde – mit echten Straßen, 3D-Gebäuden, Gelände, Brücken, Tunneln und KI-Verkehr. Du kannst jederzeit überallhin springen: z. B. in Hamburg vor den Elbtunnel und die A7 bis nach Italien fahren, oder mit dem Road Train durchs australische Outback.
 
 ## Starten
 
@@ -75,9 +75,12 @@ Ablauf eines Rennens: Lobby → Startaufstellung (alle laden die Welt am Start) 
 
 ## Funktionen
 
-- **Fahrzeuge mit echten Daten:** Bugatti Chiron Super Sport, Bugatti Tourbillon, Bugatti Veyron Super Sport, Koenigsegg Jesko Absolut, Rimac Nevera, Hennessey Venom F5, SSC Tuatara, Aston Martin Valkyrie, Mercedes-AMG ONE, McLaren P1, Ferrari LaFerrari, Porsche 918 Spyder, Pagani Huayra BC, Lamborghini Revuelto – dazu ein Mercedes-Benz Actros mit Sattelauflieger und ein Kenworth T909 Road Train mit drei Anhängern (≈ 110 t).
+- **Fahrzeuge mit echten Daten:** Bugatti Chiron Super Sport, Bugatti Tourbillon, Bugatti Veyron Super Sport, Koenigsegg Jesko Absolut, Rimac Nevera, Hennessey Venom F5, SSC Tuatara, Aston Martin Valkyrie, Mercedes-AMG ONE, McLaren P1, Ferrari LaFerrari, Porsche 918 Spyder, Pagani Huayra BC, Lamborghini Revuelto – dazu der Formel-1-Rennwagen Red Bull RB22 (Saison 2026), ein Mercedes-Benz Actros mit Sattelauflieger und ein Kenworth T909 Road Train mit drei Anhängern (≈ 110 t).
   Die Modelle haben getönte, durchsichtige Scheiben mit Innenraum (Sitze, Armaturenbrett, Lenkrad), gelochte Bremsscheiben mit farbigen Bremssätteln, profilierte Reifen und Felgen mit Radmuttern oder Zentralverschluss, Bewegungsunschärfe der Felgen bei Tempo, dunkle Wabengitter, Carbon, Kennzeichen, weiche Kontaktschatten (auch beim Verkehr) und nachts Lichthöfe an Scheinwerfern und Bremsleuchten. Metallic-Lack mit feinen Flakes unter dem Klarlack (glitzern aus der Nähe im Licht), Scheinwerfer unter klarem Abdeckglas, Scheibenwischer, ausgeprägte hintere Kotflügel mit tiefer liegender Motorabdeckung wie bei echten Mittelmotor-Hypercars; je Modell nach Vorbild u. a. das gitterlose Heck des Elektro-Nevera, die schmalen LED-Rückleuchten des AMG ONE und die kantige Form des Revuelto.
   Im Menü stehen für jedes Fahrzeug Motor (Bauart, Hubraum, Zylinder, Aufladung, Anzahl Turbolader, Ladedruck), Leistung und Drehmoment mit Drehzahlen, Leerlauf/Nenndrehzahl/Begrenzer, Getriebe mit allen Übersetzungen, Antrieb, Gewicht, Abmessungen, Reifen, cw-Wert, Abtrieb, Vmax, 0–100 und 0–200 – plus Drehmoment- und Leistungskurve.
+- **Formel 1 – Red Bull RB22 (2026):** nach dem neuen Reglement 2026: 768 kg Mindestgewicht (inkl. Fahrer, ohne Kraftstoff), 3,40 m Radstand, 1,90 m Breite, 18-Zoll-Räder mit 280 mm (vorn) und 375 mm (hinten) breiten Slicks. Antrieb: Red Bull Ford DM01, ein 1,6-l-V6-Turbo ohne MGU-H mit ≈ 400 kW plus MGU-K mit 350 kW (zusammen ≈ 1020 PS), Energiespeicher 4 MJ, 8-Gang-Getriebe, Push-Rod-Aufhängung vorn und hinten.
+  Im Spiel: Die MGU-K gibt Leistung aus der Batterie ab (volle 350 kW bis 290 km/h, darüber abnehmend) und lädt beim Bremsen, beim Rollen und bei Teillast; ist der Speicher leer, fehlt fast die Hälfte der Leistung. **Aktive Aerodynamik:** Auf Geraden bei Vollgas flachen die Klappen von Front- und Heckflügel ab (Gerade-Modus, weniger Luftwiderstand), beim Bremsen, Lupfen oder Einlenken schließen sie (Kurven-Modus, viel Abtrieb). **Überholmodus** mit der Leertaste (ein F1-Auto hat keine Handbremse): 350 kW bis 337 km/h. Bremsen bis ≈ 5 g bei hohem Tempo, Querbeschleunigung bis ≈ 4,5 g. Anzeige unten rechts: Ladezustand, Leistung der MGU-K, Flügelmodus, Überholmodus. Das rote Regenlicht leuchtet bei Regen, Nebel und nachts und blinkt, während das Auto ohne Bremsen Energie zurückgewinnt. Kameras 3 und 4: T-Cam über der Airbox und Frontkamera vor dem Cockpit.
+  Modell: schmale Pfeil-Nase mit Startnummer 3 (Max Verstappen), Halo, Fahrer mit Helm, eng anliegende Seitenkästen, Frontflügel mit zwei beweglichen Klappen, Heckflügel mit beweglicher Klappe, Diffusor, Radabdeckungen, Lackierung in Hochglanz-Blau mit Rot und Gelb – ohne Logos. Maße, Gewicht, Reifen und Leistungsgrenzen stammen aus dem FIA-Reglement und Presseberichten; Leistung im Detail, Übersetzungen, Abtrieb und Fahrleistungen (0–100 ≈ 2,5 s, ≈ 350 km/h) sind Schätzungen, weil das Team sie nicht veröffentlicht. Echte F1-Autos haben keine Scheinwerfer; damit man nachts etwas sieht, leuchtet hier trotzdem ein Lichtkegel. ABS und Traktionskontrolle sind in der Formel 1 verboten, bleiben hier aber als abschaltbare Fahrhilfen.
 - **Fahrphysik:** Drehmomentkurve, Turbo-Ladedruck mit Ansprechverzögerung, Kupplung/Anfahren, Automatik oder manuell (sequenziell), Drehzahlbegrenzer, Reifenmodell (Pacejka) mit Reibungskreis, Achslastverlagerung, Abtrieb, Luftwiderstand, Steigungen, Allrad-Momentenverteilung, Traktionskontrolle, ESP, ABS, Handbremse, Motorbremse beim Lkw, Anhänger-Physik. Die Beschleunigungswerte sind auf die Herstellerangaben abgestimmt.
 - **Sound:** synthetischer Motorklang passend zur Bauart (W16, V16, V8, V12, V6-Hybrid, E-Motor, Diesel), Turbo-Pfeifen, Blow-Off, Schaltknall, Reifenquietschen, Wind, Tunnelhall, Hupe.
 - **Die echte Welt:** Straßen, Gebäude (mit echten Höhen), Wasser, Wald, Felder, Orte und Straßennamen aus OpenStreetMap; Gelände aus echten Höhendaten; Brücken, Tunnel, Leitplanken, Straßenlaternen; Links- oder Rechtsverkehr je nach Land. Die Welt wird beim Fahren nachgeladen – du kannst also ohne Unterbrechung von Hamburg bis Italien fahren.
@@ -101,7 +104,7 @@ Ablauf eines Rennens: Lobby → Startaufstellung (alle laden die Welt am Start) 
 | W / ↑ | Gas |
 | S / ↓ | Bremse (im Stand halten = Rückwärtsgang) |
 | A D / ← → | Lenken |
-| Leertaste | Handbremse |
+| Leertaste | Handbremse (Formel 1: Überholmodus) |
 | E / Shift · Q / Strg | Hoch-/Herunterschalten (manuell) |
 | G | Automatik / manuell |
 | C oder 1–5 | Kamera (Verfolger, weit, Motorhaube, Stoßstange, Kino) |
@@ -148,6 +151,7 @@ src/
   vehicles/models.js   3D-Modelle (Auswahl, Lkw, Verkehrsfahrzeuge)
   vehicles/body.js     Karosserie-Generator (Querschnitte, Radläufe, Glas, Säulen), Räder
   vehicles/hypercar.js Hypercar aus Karosserie, Detail-Baukasten und Rädern
+  vehicles/formula.js  Formel-1-Auto (Reglement 2026): Monocoque, Halo, Flügel mit beweglichen Klappen, Aufhängung
   vehicles/designs.js  Form und Details jedes Hypercars nach echtem Vorbild
   vehicles/decal.js    Abziehbilder auf gewölbten Flächen, Flügelprofile, Finnen, Hutzen
   vehicles/textures.js Prozedurale Texturen (Wabengitter, Carbon, Kennzeichen, Kontaktschatten, Lichthof)

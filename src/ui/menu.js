@@ -88,7 +88,7 @@ export class Menu {
     const list = el('div', 'car-list', p);
     this.carDetail = el('div', 'car-detail', p);
     this.carCards = {};
-    const groups = [['Hypercars', c => !c.truck], ['Lkw', c => !!c.truck]];
+    const groups = [['Hypercars', c => !c.truck && !c.formula], ['Formel 1', c => !!c.formula], ['Lkw', c => !!c.truck]];
     for (const [title, f] of groups) {
       el('div', 'group-title', list, title);
       for (const c of CARS.filter(f)) {
@@ -120,13 +120,16 @@ export class Menu {
         e.cylinders ? ['Zylinder', fmt(e.cylinders)] : null,
         ['Aufladung', e.aspiration + (e.turbos > 0 ? ` (${e.turbos} Lader)` : '')],
         e.maxBoost ? ['max. Ladedruck', `${fmt(e.maxBoost, 1)} bar`] : null,
-        ['Leistung', `${fmt(e.powerKW)} kW / ${fmt(c.ps)} PS bei ${fmt(e.powerRpm)} U/min`],
+        c.ers ? ['Leistung', `${fmt(e.powerKW)} kW Verbrenner (bei ${fmt(e.powerRpm)} U/min) + ${fmt(c.ers.kw)} kW MGU-K = ${fmt(e.powerKW + c.ers.kw)} kW / ${fmt(c.ps)} PS`]
+          : ['Leistung', `${fmt(e.powerKW)} kW / ${fmt(c.ps)} PS bei ${fmt(e.powerRpm)} U/min`],
         ['max. Drehmoment', `${fmt(e.peakTorque)} Nm bei ${torqueRpm} U/min`],
         e.kind !== 'ev' ? ['Leerlauf', `${fmt(e.idle)} U/min`] : null,
         ['Nenndrehzahl / Begrenzer', `${fmt(e.redline)} / ${fmt(e.limiter)} U/min`],
         e.electric ? ['Elektrisch', e.electric] : null,
         e.battery ? ['Batterie', e.battery] : null,
         e.fuel ? ['Kraftstoff', e.fuel] : null,
+        c.ers ? ['Energiespeicher', `${fmt(c.ers.mj, 1)} MJ nutzbar · MGU-K voll bis 290 km/h, darüber abnehmend`] : null,
+        c.ers ? ['Überholmodus', `350 kW bis 337 km/h (Leertaste, kostet Batterie)`] : null,
       ]],
       ['Kraftübertragung', [
         ['Getriebe', t.label],
@@ -135,15 +138,22 @@ export class Menu {
         ['Antrieb', DRIVE[c.drive] || c.drive],
       ]],
       ['Fahrwerk & Karosserie', [
-        ['Gewicht', `${fmt(c.mass)} kg`],
+        ['Gewicht', `${fmt(c.mass)} kg` + (c.massNote ? ` (${c.massNote})` : '')],
         ['Leistungsgewicht', `${fmt(kgps, 2)} kg/PS`],
         ['Gewichtsverteilung v/h', `${Math.round(c.wf * 100)} / ${Math.round(100 - c.wf * 100)} %`],
         ['L × B × H', `${fmt(c.dims.L, 3)} × ${fmt(c.dims.W, 3)} × ${fmt(c.dims.H, 3)} m`],
         ['Radstand', `${fmt(c.wheelbase, 3)} m`],
         ['Reifen', c.tire.desc],
-        ['cw-Wert', fmt(c.aero.cd, 2)],
+        ['cw-Wert', fmt(c.aero.cd, 2) + (c.aero.active ? ` (Kurven-Modus) · ${fmt(c.aero.active.cd, 2)} (Gerade-Modus)` : '')],
+        c.aero.active ? ['Aktive Aerodynamik', 'Front- und Heckflügel: Klappen flach im Gerade-Modus, beim Bremsen/Einlenken zurück'] : null,
         c.aero.clA ? ['Abtrieb', `${fmt(0.5 * 1.225 * c.aero.clA * (250 / 3.6) ** 2 * 0.10197)} kg bei 250 km/h`] : null,
       ]],
+      ...(c.formula ? [['Team & Saison 2026', [
+        ['Team', 'Red Bull Racing (Milton Keynes, England)'],
+        ['Motor', `${c.formula.pu} – erster eigener Motor von Red Bull, mit Ford`],
+        ['Fahrer', `${c.formula.driver} (Nr. ${c.formula.number}) · ${c.formula.mate}`],
+        ['Aufhängung', 'Push-Rod vorn und hinten'],
+      ]]] : []),
       ['Fahrleistungen', [
         ['Höchstgeschwindigkeit', `${fmt(c.vmax)} km/h` + (c.vmaxNote ? ` (${esc(c.vmaxNote)})` : '')],
         ['0–100 km/h', c.z100],
@@ -160,7 +170,7 @@ export class Menu {
       for (const it of items) if (it) html += `<tr><td>${esc(it[0])}</td><td>${esc(it[1])}</td></tr>`;
       html += '</table></div>';
     }
-    html += '</div><p class="note">Herstellerangaben (gerundet). Getriebeübersetzungen und die genaue Form der Drehmomentkurve sind, wo nicht veröffentlicht, plausible Näherungen.</p>';
+    html += `</div><p class="note">${esc(c.note || 'Herstellerangaben (gerundet). Getriebeübersetzungen und die genaue Form der Drehmomentkurve sind, wo nicht veröffentlicht, plausible Näherungen.')}</p>`;
     this.carDetail.innerHTML = html;
     this.carDetail.querySelector('.choose').onclick = () => this._chooseCar(c.id);
     this._drawCurve(this.carDetail.querySelector('.cd-curve'), c);
@@ -643,7 +653,7 @@ export class Menu {
   _buildKeys() {
     const p = this.panes.keys;
     const rows = [
-      ['W / ↑', 'Gas'], ['S / ↓', 'Bremse · im Stand halten = Rückwärtsgang'], ['A D / ← →', 'Lenken'], ['Leertaste', 'Handbremse'],
+      ['W / ↑', 'Gas'], ['S / ↓', 'Bremse · im Stand halten = Rückwärtsgang'], ['A D / ← →', 'Lenken'], ['Leertaste', 'Handbremse (Formel 1: Überholmodus)'],
       ['E / Shift', 'Hochschalten (manuell)'], ['Q / Strg', 'Herunterschalten (manuell)'], ['G', 'Automatik / manuell'],
       ['C, 1–5', 'Kamera wechseln'], ['Maus ziehen / Mausrad', 'Umschauen / Zoom'], ['B', 'Nach hinten schauen'],
       ['T', 'Verkehr an / aus'], ['M', 'Weltkarte – überallhin teleportieren'], ['R', 'Zurück auf die Straße'],

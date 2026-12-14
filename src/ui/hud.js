@@ -33,6 +33,17 @@ export class HUD {
     this.lampEls = {};
     for (const [k, t] of [['tc', 'TC'], ['esc', 'ESP'], ['abs', 'ABS'], ['lights', '💡'], ['mode', 'A'], ['limit', 'LIM']]) { this.lampEls[k] = el('span', 'lamp lamp-' + k, this.lamps, t); this.lampEls[k].title = LAMP_TIPS[k]; }
     this.carName = el('div', 'carname', this.inst);
+    // Formel 1: Energiespeicher (ERS) mit Leistung, Flügelstellung, Überholmodus
+    this.f1 = el('div', 'hud-f1', this.inst);
+    this.f1.style.display = 'none';
+    const f1Row = el('div', 'f1-row', this.f1);
+    el('span', 'f1-lbl', f1Row, 'ERS');
+    this.f1Bar = el('div', 'f1-bar', f1Row); this.f1Fill = el('div', 'f1-fill', this.f1Bar);
+    this.f1Pct = el('span', 'f1-pct', f1Row);
+    this.f1Txt = el('div', 'f1-txt', this.f1);
+    const chips = el('div', 'f1-chips', this.f1);
+    this.f1Aero = el('span', 'f1-chip', chips); this.f1Aero.title = 'Aktive Aerodynamik: auf Geraden bei Vollgas flachen die Flügelklappen ab';
+    this.f1Ovr = el('span', 'f1-chip ovr', chips, 'OVERTAKE'); this.f1Ovr.title = 'Überholmodus (Leertaste): volle 350 kW bis 337 km/h';
     // Minikarte
     this.mini = el('canvas', 'hud-mini', root);
     this.mini.width = 440; this.mini.height = 440;
@@ -92,7 +103,7 @@ export class HUD {
     if (spec !== this.lastSpec) { this.lastSpec = spec; this.carName.textContent = spec.maker + ' ' + spec.name; }
     this._drawTacho(car, info);
     if (this.frame % 2 === 0) this._drawMini(car, info);
-    if (this.frame % 3 === 0) this._updateNavi(info.navi, info);
+    if (this.frame % 3 === 0) { this._updateNavi(info.navi, info); this._updateF1(info.f1); }
     if (this.frame % 10 === 0) {
       const L = this.lampEls;
       L.tc.classList.toggle('on', car.tcActive); L.tc.classList.toggle('off', !info.opts.tc);
@@ -123,6 +134,22 @@ export class HUD {
       this.clockTraffic.classList.toggle('off', !info.trafficOn);
       this.clockFps.textContent = `${info.fps} FPS`;
     }
+  }
+
+  _updateF1(f) {
+    const on = !!f;
+    if (on !== this._f1On) { this._f1On = on; this.f1.style.display = on ? '' : 'none'; }
+    if (!on) return;
+    const pct = Math.round(f.soc * 100);
+    this.f1Fill.style.width = (f.soc * 100).toFixed(1) + '%';
+    this.f1Fill.classList.toggle('low', f.soc < 0.15);
+    this.f1Fill.classList.toggle('charge', f.p < -5);
+    this.f1Pct.textContent = pct + ' %';
+    this.f1Txt.textContent = f.p > 5 ? `MGU-K +${Math.round(f.p)} kW` : f.p < -5 ? `Laden ${Math.round(-f.p)} kW` : 'MGU-K bereit';
+    const straight = f.aero > 0.5;
+    this.f1Aero.textContent = straight ? 'GERADE-MODUS' : 'KURVEN-MODUS';
+    this.f1Aero.classList.toggle('on', straight);
+    this.f1Ovr.classList.toggle('on', !!f.ovr);
   }
 
   _updateNavi(n, info) {

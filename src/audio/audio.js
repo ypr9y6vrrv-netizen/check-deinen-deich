@@ -313,7 +313,12 @@ export class CarAudio {
         eng.jakeG.gain.setTargetAtTime(v.engineBrake ? 0.12 * nr + 0.05 : 0, now, 0.04);
       }
     }
-    if (eng.hy) {
+    if (eng.hy && v.ers) {
+      // Formel 1: die MGU-K singt beim Abgeben und beim Laden (Tonhöhe mit der Kurbelwelle)
+      const kp = Math.min(1, Math.abs(v.ersP || 0) / 350);
+      eng.hy.frequency.setTargetAtTime(380 + v.rpm * 0.2, now, k);
+      eng.hyG.gain.setTargetAtTime(0.055 * kp, now, 0.05);
+    } else if (eng.hy) {
       eng.hy.frequency.setTargetAtTime(200 + sp * 32, now, k);
       eng.hyG.gain.setTargetAtTime(Math.min(0.08, sp / 400) * (0.3 + thr), now, 0.05);
     }

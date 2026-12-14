@@ -16,13 +16,14 @@ export class Vehicle {
     this.L = s.wheelbase;
     this.a = this.L * (1 - s.wf);   // Schwerpunkt -> Vorderachse
     this.b = this.L * s.wf;         // Schwerpunkt -> Hinterachse
-    this.Iz = this.m * this.a * this.b * (s.truck ? 1.6 : 1.05);
+    this.Iz = this.m * this.a * this.b * (s.truck ? 1.6 : 1.05) * (s.iz || 1);
     this.r = s.tire.r;
     this.mu = s.tire.mu;
     this.isTruck = !!s.truck;
     this.ev = s.engine.kind === 'ev';
     this.turbo = s.engine.turbos > 0;
-    this.maxSteer = s.truck ? 0.62 : 0.58;
+    this.maxSteer = s.truck ? 0.62 : (s.maxSteer || 0.58);
+    this.ers = s.ers || null;   // Formel 1: MGU-K mit Energiespeicher
     // Achsbalance aus den Reifenbreiten (z. B. 285 vorne / 355 hinten): breitere Hinterreifen
     // bauen mehr Seitenkraft pro Schräglaufwinkel auf -> serienmäßig leichtes Untersteuern
     const wm = String(s.tire.desc || '').match(/(\d{3})\D[^·]*·\s*(\d{3})/);
@@ -46,13 +47,18 @@ export class Vehicle {
     this.events = []; this.throttle = 0; this.brake = 0; this.revTimer = 0; this.airborne = false; this.escCut = 0; this.fdPrev = 0;
     this.onRoad = null; this.surface = 'road'; this.lastThrottle = 0; this.engineBrake = 0;
     this.odometer = 0; this.crash = 0;
+    // Formel 1: Ladezustand (J), MGU-K-Leistung (kW, + Abgabe / − Rückgewinnung), Überholmodus, Flügelstellung (0 Kurve … 1 Gerade)
+    this.soc = this.ers ? this.ers.mj * 1e6 : 0; this.ersP = 0; this.overtake = false; this.harvesting = false;
+    this.aeroMode = 0; this.aeroOpen = 0;
   }
   _initTrailers() {
     this.trailers = this.spec.truck.trailers.map(t => ({ ...t, ax: 0, az: 0, hx: 0, hz: 0, phi: 0 }));
   }
   reset(x, z, y, theta) {
     const keepGearAuto = true;
+    const soc = this.soc;
     this.state();
+    if (this.ers && isFinite(soc)) this.soc = soc;   // Zurücksetzen lädt die Batterie nicht auf
     void keepGearAuto;
     this.x = x; this.z = z; this.y = y; this.theta = theta;
     this.rpm = this.spec.engine.idle;
@@ -96,6 +102,7 @@ export class Vehicle {
     this.events.length = 0;
     // --- Eingaben
     let throttle = inp.throttle, brake = inp.brake;
+    const hb = inp.handbrake && !this.ers;   // Formel 1: keine Handbremse, die Taste ist der Überholmodus
     // Geschwindigkeitsbegrenzer (LIM)
     if (opts.limitKmh && this.u * 3.6 > opts.limitKmh - 3) throttle = Math.min(throttle, Math.max(0, (opts.limitKmh - this.u * 3.6) / 3));
     // Lenkung: geschwindigkeitsabhängige Begrenzung an der Haftgrenze (inkl. Abtrieb)
@@ -176,6 +183,11 @@ export class Vehicle {
       else engRpm = rpmFromWheels * (1 + this.spin);
     }
     let Te = this._engineTorque(Math.max(engRpm, e.idle || 1), throttle);
+    // Formel 1: MGU-K an der Kurbelwelle (Abgabe aus dem Speicher, beim Rollen Rückgewinnung als Motorbremse)
+    let TeK = 0;
+    const wCrank = Math.max(engRpm, e.idle || 1) * 2 * Math.PI / 60;
+    if (this.ers) TeK = this._ersTorque(uAbs * 3.6, wCrank, throttle, brake, inp.handbrake);
+    Te += TeK;
     // Begrenzer
     this.limiterHit = false;
     if (engRpm >= e.limiter) { Te = Math.min(Te, -e.peakTorque * 0.1); this.limiterHit = true; }
@@ -220,12 +232,28 @@ export class Vehicle {
       this.roll += (Math.atan(rollT) - this.roll) * Math.min(1, dt * 5);
     }
 
+    // --- Aktive Aerodynamik (Formel 1 ab 2026): auf Geraden bei Vollgas flachen die Klappen von Front- und
+    // Heckflügel ab (Gerade-Modus, wenig Luftwiderstand), beim Bremsen, Lupfen oder Einlenken schließen sie (Kurven-Modus)
+    const A = s.aero, act = A.active;
+    if (act) {
+      const kmh = uAbs * 3.6, steerA = Math.abs(this.steer);
+      const open = this.aeroMode === 1
+        ? throttle > 0.5 && brake < 0.05 && steerA < 0.35 && kmh > 110 && !this.airborne
+        : throttle > 0.92 && brake < 0.02 && steerA < 0.12 && kmh > 140 && Math.abs(this.ay) < 6 && !this.airborne;
+      this.aeroMode = open ? 1 : 0;
+      this.aeroOpen = clamp(this.aeroOpen + clamp(this.aeroMode - this.aeroOpen, -dt / 0.12, dt / 0.4), 0, 1);
+    }
+    const ko = act ? this.aeroOpen : 0;
+    const clA = A.clA + (act ? (act.clA - A.clA) * ko : 0);
+    const bal = A.bal + (act ? (act.bal - A.bal) * ko : 0);
+    const cdA = A.cd * A.A + (act ? (act.cd - A.cd) * A.A * ko : 0);
+
     // --- Radlasten
-    const fd = 0.5 * RHO * s.aero.clA * this.u * this.u;
+    const fd = 0.5 * RHO * clA * this.u * this.u;
     const mg = this.m * G * Math.cos(Math.atan(slope));
     const dFz = this.m * this.ax * s.cg / this.L;
-    let Fzf = mg * s.wf - dFz + fd * s.aero.bal;
-    let Fzr = mg * (1 - s.wf) + dFz + fd * (1 - s.aero.bal);
+    let Fzf = mg * s.wf - dFz + fd * bal;
+    let Fzr = mg * (1 - s.wf) + dFz + fd * (1 - bal);
     Fzf = Math.max(Fzf, mg * 0.08); Fzr = Math.max(Fzr, mg * 0.08);
     if (this.airborne) { Fzf = 0; Fzr = 0; }
 
@@ -274,7 +302,7 @@ export class Vehicle {
     let FbF = 0, FbR = 0;
     this.absActive = false;
     if (brake > 0 && uAbs > 0.05) {
-      const want = brake * (this.isTruck ? 0.65 : 1.35) * this.m * G + brake * fd * 0.9;
+      const want = (brake * (this.isTruck ? 0.65 : 1.35) * this.m * G + brake * fd * 0.9) * (s.brakeGain || 1);
       FbF = want * (this.isTruck ? 0.5 : 0.64); FbR = want - FbF;
       if (opts.abs !== false) {
         // EBD: Bremskraftverteilung folgt der dynamischen Achslast (entlastetes Heck bremst weniger)
@@ -289,7 +317,8 @@ export class Vehicle {
       else this.locked = false;
     } else this.locked = false;
     let hbGrip = 1;
-    if (inp.handbrake) { FbR = Math.max(FbR, limR * 0.85); hbGrip = 0.35; }
+    if (hb) { FbR = Math.max(FbR, limR * 0.85); hbGrip = 0.35; }
+    if (this.ers) this._ersEnergy(dt, Te, TeK, wCrank, ratio, eta, clutch, FdF, FdR, FbR, uAbs, throttle, brake);
     // Längskräfte gesamt (Körper)
     const FxF = FdF - FbF * sgnU, FxR = FdR - FbR * sgnU;
 
@@ -302,7 +331,7 @@ export class Vehicle {
     this.slipF = Math.abs(alphaF) / ALPHA_PEAK; this.slipR = Math.abs(alphaR) * this.stiffR / ALPHA_PEAK;
 
     // --- Widerstände
-    const drag = 0.5 * RHO * s.aero.cd * s.aero.A * this.u * Math.abs(this.u);
+    const drag = 0.5 * RHO * cdA * this.u * Math.abs(this.u);
     const roll = (this.isTruck ? 0.0065 : 0.012) * this.m * G * (onRoad ? 1 : 3) * Math.tanh(this.u * 2);
     const grade = this.m * G * Math.sin(Math.atan(slope));
 
@@ -314,7 +343,7 @@ export class Vehicle {
     // --- ESP: Giermoment durch gezieltes Abbremsen einzelner Räder + Leistungsreduktion
     this.escActive = false;
     let cut = 0;
-    if (opts.esc && uAbs > 4 && !this.airborne && !inp.handbrake) {
+    if (opts.esc && uAbs > 4 && !this.airborne && !hb) {
       const vch = 38; // charakteristische Geschwindigkeit (leicht untersteuernde Referenz)
       const rRef0 = this.u * Math.tan(this.delta - this.assist) / (this.L * (1 + (this.u / vch) ** 2));
       const rMax = 0.95 * (limF + limR) / this.m / uAbs;
@@ -433,6 +462,53 @@ export class Vehicle {
     }
     this.crash *= Math.exp(-dt * 2);
     this._updateTrailers(dt);
+  }
+
+  // ---------- Formel 1: Energierückgewinnung (ERS)
+  // Verfügbare MGU-K-Leistung (W) je Tempo: 350 kW bis 290 km/h, darüber abnehmend (0 bei 360 km/h);
+  // Überholmodus: volle 350 kW bis 337,5 km/h, dann bis 355 km/h auf 0
+  _ersAvail(kmh, ovr) {
+    let f = kmh <= 290 ? 1 : clamp((1800 - 5 * kmh) / 350, 0, 1);
+    if (ovr) f = Math.max(f, kmh <= 337.5 ? 1 : clamp((7100 - 20 * kmh) / 350, 0, 1));
+    return this.ers.kw * 1000 * f;
+  }
+
+  // Moment der MGU-K an der Kurbelwelle (Nm): + Abgabe bei viel Gas, − Rückgewinnung beim Rollen
+  _ersTorque(kmh, w, throttle, brake, ovrKey) {
+    const E = this.ers;
+    const has = this.soc > 1000;
+    this.overtake = !!(ovrKey && has && this.gear > 0);
+    this._coastT = 0;
+    if (this.gear < 1) return 0;
+    if (throttle > 0.05) {
+      if (!has) return 0;
+      const k = this.overtake ? 1 : smooth(0.55, 0.95, throttle);
+      // bei fast leerem Speicher sanft abregeln
+      const fade = clamp(this.soc / (E.mj * 1e6 * 0.03), 0, 1);
+      return Math.min(E.nm, this._ersAvail(kmh, this.overtake) / w) * k * fade;
+    }
+    if (brake < 0.05 && kmh > 30 && this.soc < E.mj * 1e6) { this._coastT = -Math.min(E.nm, E.coastKW * 1000 / w); return this._coastT; }
+    return 0;
+  }
+
+  // Energiebilanz des Speichers: Abgabe nur, soweit die Kraft tatsächlich übertragen wird (Kupplung, TC, ESP);
+  // Rückgewinnung beim Bremsen (Brake-by-Wire an der Hinterachse), beim Rollen und aus dem Überschuss des Verbrenners bei Teillast
+  _ersEnergy(dt, Te, TeK, w, ratio, eta, clutch, FdF, FdR, FbR, uAbs, throttle, brake) {
+    const E = this.ers, cap = E.mj * 1e6;
+    let out = 0, inn = 0;
+    if (TeK > 0 && clutch > 0 && Te > 0) {
+      const nominal = Math.abs(Te * ratio * eta / this.r);
+      const frac = nominal > 1 ? clamp((Math.abs(FdF) + Math.abs(FdR)) / nominal, 0, 1) : 0;
+      out = TeK * w * frac;
+    } else if (TeK < 0 && clutch > 0) inn = -TeK * w * 0.9;
+    if (brake > 0.05 && uAbs > 3) inn += Math.min(E.harvestKW * 1000, FbR * uAbs) * 0.9;
+    const part = throttle > 0.05 && throttle < 0.6 && uAbs > 5 && this.gear > 0 ? 1 - smooth(0.3, 0.6, throttle) : 0;
+    inn += E.partKW * 1000 * part;
+    if (this.soc >= cap) inn = 0;
+    this.soc = clamp(this.soc + (inn - out) * dt, 0, cap);
+    this.harvesting = inn > 2000 && brake < 0.05;   // Rücklicht blinkt (wie in der Formel 1 beim Laden ohne Bremsen)
+    const p = (out - inn) / 1000;
+    this.ersP += (p - this.ersP) * Math.min(1, dt * 10);
   }
 
   _insideOther(world, gnd, corner) {

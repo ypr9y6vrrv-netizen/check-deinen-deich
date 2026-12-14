@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { mergeGeos } from '../world/assets.js';
 import { buildBody, prof, roundBox, mergeTinted, tireGeo, rimGeo } from './body.js';
 import { buildHypercar } from './hypercar.js';
+import { buildFormula } from './formula.js';
 import { contactShadowMesh } from './textures.js';
 
 function box(w, h, d, x, y, z, color, rx = 0) {
@@ -62,6 +63,7 @@ function lightMat(color, intensity = 1) {
 
 export function buildCar(spec, envMap) {
   if (spec.truck) return buildTruck(spec, envMap);
+  if (spec.formula) return buildFormula(spec);
   return buildHypercar(spec);
 }
 

@@ -30,6 +30,8 @@ export class CameraRig {
   next() { this.mode = (this.mode + 1) % CAM_MODES.length; this.first = true; this.cine = null; return CAM_MODES[this.mode]; }
   set(i) { this.mode = i % CAM_MODES.length; this.first = true; this.cine = null; return CAM_MODES[this.mode]; }
   get name() { return CAM_MODES[this.mode].name; }
+  // Name der aktuellen Ansicht – Modelle können eigene Kameras mitbringen (Formel 1: T-Cam, Nasenkamera)
+  label(model) { const id = CAM_MODES[this.mode].id, c = model && model.cams && model.cams[id]; return (c && c.name) || CAM_MODES[this.mode].name; }
   snap() { this.first = true; }
 
   update(dt, car, model, world, origin, mouse, lookBack) {
@@ -85,7 +87,8 @@ export class CameraRig {
     } else if (id === 'hood' || id === 'bumper') {
       const o = model.group;
       const zF = model.zF;
-      const local = id === 'hood'
+      const C = model.cams && model.cams[id];
+      const local = C ? new THREE.Vector3(C.pos[0], C.pos[1], C.pos[2]) : id === 'hood'
         ? new THREE.Vector3(0, truck ? 2.9 : H * 0.92, truck ? zF + 1.6 : zF * 0.35)
         : new THREE.Vector3(0, truck ? 1.3 : 0.42, zF - 0.1);
       o.updateMatrixWorld();

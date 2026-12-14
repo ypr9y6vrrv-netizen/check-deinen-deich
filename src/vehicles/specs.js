@@ -223,6 +223,32 @@ export const CARS = [
     vmax: 431, vmaxNote: 'Rekordfahrt 2010', z100: '2,5 s', z200: '6,7 s',
     look: { style: 'veyron', color: '#141414', accent: '#d36a1d', wing: 'active' },
   }),
+  // Formel 1, Saison 2026 (neues Reglement): Werte aus dem FIA-Reglement und Presseberichten zum RB22.
+  // Teams veröffentlichen Leistung, Übersetzungen, Abtrieb und Fahrleistungen nicht – diese sind Schätzungen.
+  H({
+    id: 'rb22', tf: 0.94, maker: 'Red Bull Racing', name: 'RB22', year: 2026, cat: 'Formel 1 · Saison 2026', country: 'AT',
+    formula: { number: 3, driver: 'Max Verstappen', mate: 'Isack Hadjar (Nr. 6)', pu: 'Red Bull Ford DM01' },
+    engine: { kind: 'hybrid', layout: 'V6 1,6 l Turbo „Red Bull Ford DM01“ + MGU-K', displacement: 1600, cylinders: 6, aspiration: 'Turbo (ohne MGU-H)', turbos: 1, maxBoost: 3.0,
+      idle: 4500, redline: 12000, limiter: 15000, powerKW: 400, powerRpm: 10500, peakTorque: 400, torqueFrom: 9000, torqueTo: 9550, spool: 0.32, naFrac: 0.42, inertia: 0.05,
+      // Verbrenner: ≈ 400 kW, durch den Energiefluss des Kraftstoffs begrenzt (Leistungsplateau), Grenze 15 000 U/min
+      curve: [[2700, 150], [4500, 215], [6000, 275], [7000, 322], [8000, 366], [9000, 398], [9550, 400], [10000, 382], [10500, 364], [11000, 347],
+        [11500, 332], [12000, 318], [12500, 300], [13000, 281], [13500, 262], [14000, 243], [14500, 224], [15000, 205], [15600, 150]],
+      electric: 'MGU-K 350 kW (476 PS) an der Kurbelwelle · Energiespeicher 4 MJ · bis ≈ 8,5 MJ Rückgewinnung je Runde',
+      fuel: '100 % nachhaltiger Kraftstoff, Energiefluss begrenzt (≈ 75 kg/h)',
+      sound: { kind: 'v6f1', base: 1.0 } },
+    // MGU-K: volle 350 kW bis 290 km/h, darüber abnehmend; Überholmodus hält 350 kW bis 337 km/h
+    ers: { kw: 350, nm: 390, mj: 4.0, harvestKW: 350, coastKW: 150, partKW: 120 },
+    trans: { label: '8-Gang sequenziell, nahtlos schaltend · Carbon-Mehrscheibenkupplung', gears: 8, shift: 0.02, first: 100, top: 345, spread: 0.9 },
+    drive: 'RWD', mass: 800, massNote: '768 kg Mindestgewicht inkl. Fahrer + Kraftstoff', wf: 0.45, wheelbase: 3.4, track: 1.57, trackF: 1.6, trackR: 1.52, cg: 0.27,
+    maxSteer: 0.42, brakeGain: 2.0, iz: 0.62,
+    dims: { L: 5.3, W: 1.9, H: 0.95 },
+    tire: { r: 0.355, mu: 1.7, desc: '280 mm · 375 mm breit, 18 Zoll (Slicks)' },
+    // Kurven-Modus (viel Abtrieb); aktive Flügel im Gerade-Modus: Klappen vorn und hinten flach
+    aero: { cd: 0.7, A: 1.55, clA: 3.0, bal: 0.42, active: { cd: 0.42, clA: 1.6, bal: 0.4 } },
+    vmax: 350, vmaxNote: 'ca., Gerade-Modus', z100: '≈ 2,5 s', z200: '≈ 4,8 s',
+    note: 'Maße, Gewicht, Reifen und Leistungsgrenzen aus dem FIA-Reglement 2026; Motor Red Bull Ford DM01, 8-Gang-Getriebe und Push-Rod-Aufhängung laut Presseberichten. Leistung im Detail, Übersetzungen, Abtrieb und Fahrleistungen veröffentlicht das Team nicht – das sind Schätzungen. ABS und Traktionskontrolle sind in der Formel 1 verboten; hier bleiben sie als abschaltbare Fahrhilfen.',
+    look: { style: 'f1', color: '#1f3fa0', accent: '#e8112d', rim: '#14161a' },
+  }),
   H({
     id: 'actros', maker: 'Mercedes-Benz', name: 'Actros 1863 LS Sattelzug', year: 2023, cat: 'Lkw (40 t)', country: 'DE',
     engine: { kind: 'diesel', layout: 'R6 OM 473 (15,6 l)', displacement: 15600, cylinders: 6, aspiration: 'Turbo + Turbo-Compound', turbos: 1, maxBoost: 2.8,
@@ -268,13 +294,13 @@ for (const c of CARS) {
       pts.push([Math.round(rpm), Math.round(Math.min(e.peakTorque, e.powerKW * 1000 / w))]);
     }
     e.curve = pts;
-  } else {
+  } else if (!e.curve) {
     e.curve = curve(e);
   }
   const g = gearbox(c.trans.gears, c.trans.first, c.trans.top, e.redline, c.tire.r, c.trans.final || 3.5, c.trans.spread || 0.86);
   c.trans.ratios = g.ratios; c.trans.final = g.final;
   c.trans.reverse = c.trans.ratios[0] * 1.05;
-  c.ps = Math.round(e.powerKW * 1.35962);
+  c.ps = Math.round((e.powerKW + (c.ers ? c.ers.kw : 0)) * 1.35962);   // F1: Verbrenner + MGU-K
 }
 
 export function torqueAt(e, rpm) {

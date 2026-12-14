@@ -190,8 +190,8 @@ class App {
     // Im Battle-Modus öffnet Esc das Battle-Menü; einige Funktionen der freien Fahrt sind dort gesperrt
     const free = (fn) => (...a) => { if (this.battle.active) this.toast('Im Battle-Modus nicht verfügbar'); else fn(...a); };
     I.on('menu', () => { if (this.battle.active) this.battle.toggleOverlay(); else if (this.menu.isOpen) this.closeMenu(); else this.openMenu(); });
-    I.on('camera', () => { const m = this.rig.next(); this.toast('Kamera: ' + m.name); });
-    for (let i = 1; i <= 5; i++) I.on('cam' + i, () => { const m = this.rig.set(i - 1); this.toast('Kamera: ' + m.name); });
+    I.on('camera', () => { this.rig.next(); this.toast('Kamera: ' + this.rig.label(this.model)); });
+    for (let i = 1; i <= 5; i++) I.on('cam' + i, () => { this.rig.set(i - 1); this.toast('Kamera: ' + this.rig.label(this.model)); });
     I.on('traffic', () => { this.setTraffic({ enabled: !this.traffic.enabled }); if (this.quick.open) this.quick.refresh(); });
     I.on('quick', () => this.quick.toggle());
     I.on('navi', free(() => { if (this.menu.isOpen) { if (this.menu.tab === 'navi') this.closeMenu(); else this.menu.show('navi'); } else this.openMenu('navi'); }));
@@ -279,7 +279,7 @@ class App {
     try { localStorage.setItem('weltfahrt.auto', spec.id); } catch (e) { void e; }
     this._makeCar(spec);
     if (this.started && spec.truck) this.resetToRoad(true);
-    if (!silent) this.toast(`${spec.maker} ${spec.name} gewählt`);
+    if (!silent) this.toast(spec.formula ? `${spec.maker} ${spec.name} gewählt · Leertaste: Überholmodus · auf Geraden öffnen die Flügel von selbst` : `${spec.maker} ${spec.name} gewählt`, spec.formula ? 6000 : undefined);
   }
 
   // ------------------------------------------------------------ Ort / Teleport
@@ -632,6 +632,7 @@ class App {
         trafficOn: this.traffic.enabled, trafficCount: this.traffic.vehicles.length, fps: this.fps, world: W, traffic: this.traffic,
         surfaceText: car.surface === 'grass' ? 'Gelände' : car.surface === 'gravel' ? 'Schotter' : '',
         navi: this.navi.hudInfo(this.time.hour, this.time.scale), naviMap: this.navi.mapData(), naviLock: this.battle.active, battle: this.battle.hudMarkers(),
+        f1: car.ers ? { soc: car.soc / (car.ers.mj * 1e6), p: car.ersP, ovr: car.overtake, aero: car.aeroOpen } : null,
       });
     }
     if (this.started) W.veg.update(dt, this.camera.position, W.origin);
@@ -663,8 +664,15 @@ class App {
       M.wing.position.y = M.wing.userData.baseY + M.wing.userData.up * 0.14;
       M.wing.rotation.x = -0.75 * M.wing.userData.air;
     }
-    const braking = (car.brake > 0.05 && Math.abs(car.u) > 0.3) || this.input.state.handbrake;
-    if (M.tailMat) M.tailMat.emissiveIntensity = braking ? 7 : this.lightsOn ? 1.8 : 0.4;
+    const braking = (car.brake > 0.05 && Math.abs(car.u) > 0.3) || (this.input.state.handbrake && !car.ers);
+    if (M.formula) {
+      // Formel 1: keine Bremsleuchten – Regenlicht bei Regen und Nebel (hier auch nachts), blinkt beim Laden ohne Bremsen
+      const fi = this.env.fogInfo || {};
+      const steady = this.lightsOn || (fi.rain || 0) > 0.05 || this.weather === 'nebel';
+      const flash = car.harvesting && Math.abs(car.u) > 5 && performance.now() % 250 < 125;
+      M.tailMat.emissiveIntensity = flash ? 7 : steady ? 3.5 : 0.12;
+    } else if (M.tailMat) M.tailMat.emissiveIntensity = braking ? 7 : this.lightsOn ? 1.8 : 0.4;
+    if (M.setAero) M.setAero(car.aeroOpen || 0);
     if (M.headMat) M.headMat.emissiveIntensity = this.lightsOn ? 5 : 0.8;
     if (M.syncGlow) M.syncGlow(this._darkF ?? 0);
     // Bewegungsunschärfe der Felgen nach Raddrehzahl (ab ~25 km/h, voll ab ~70 km/h)

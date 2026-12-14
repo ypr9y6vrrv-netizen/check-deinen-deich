@@ -442,7 +442,7 @@ export function buildFormula(spec) {
 
   return {
     group, wheels, wing: null, headMat: null, tailMat: tail, bodyMat: M.paint, lights: { spot }, len: spec.dims.L, zF, zR, trailers: [],
-    setWheelBlur: null, syncGlow, setAero, formula: true,
+    setWheelBlur: null, syncGlow, setAero, formula: true, flapPivots: flaps.map(f => f.pivot),
     // Kameras: T-Cam über der Airbox, Frontkamera vor dem Cockpit (Blick über Nase und Vorderräder)
     // (Abstand zu Helm und Nase über der Nahebene der Kamera von 0,5 m)
     cams: { hood: { pos: [0, 1.1, zAB + 0.42], name: 'T-Cam' }, bumper: { pos: [0, 0.72, zFA + 0.42], name: 'Frontkamera' } },

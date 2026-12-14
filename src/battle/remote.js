@@ -15,7 +15,10 @@ export function packState(app) {
   const c = app.car, s = app.world.s;
   const r1 = (v) => Math.round(v * 10) / 10, r2 = (v) => Math.round(v * 100) / 100, r3 = (v) => Math.round(v * 1000) / 1000;
   const braking = c.brake > 0.05 && Math.abs(c.u) > 0.3;
-  return [r2(c.x / s), r2(c.z / s), r2(c.y), r3(c.theta), r1(c.u), r2(c.delta), (braking ? 1 : 0) | (app.lightsOn ? 2 : 0), Math.round(performance.now()), r3(c.pitch - c.dynPitch), r3(c.roll + c.dynRoll)];
+  // Formel 1 (optional): Bit 4 = ERS lädt (Rücklicht blinkt), Bit 8 = Überholmodus; st[10] = Flügelstellung 0–100
+  const f1 = c.ers ? (c.harvesting ? 4 : 0) | (c.overtake ? 8 : 0) : 0;
+  const ae = c.ers ? Math.round((c.aeroOpen || 0) * 100) : 0;
+  return [r2(c.x / s), r2(c.z / s), r2(c.y), r3(c.theta), r1(c.u), r2(c.delta), (braking ? 1 : 0) | (app.lightsOn ? 2 : 0) | f1, Math.round(performance.now()), r3(c.pitch - c.dynPitch), r3(c.roll + c.dynRoll), ae];
 }
 
 function nameTag(name, color) {
@@ -65,7 +68,7 @@ export class RemoteCars {
         const off = now - st[7];
         e.offs.push(off); if (e.offs.length > 40) e.offs.shift();
         e.offset = Math.min(...e.offs);
-        e.samples.push({ t: st[7], mx: st[0], my: st[1], y: st[2], th: st[3], v: st[4], st: st[5], fl: st[6] | 0, pi: st[8] || 0, ro: st[9] || 0 });
+        e.samples.push({ t: st[7], mx: st[0], my: st[1], y: st[2], th: st[3], v: st[4], st: st[5], fl: st[6] | 0, pi: st[8] || 0, ro: st[9] || 0, ae: st[10] || 0 });
         if (e.samples.length > 30) e.samples.shift();
         e.recv = now;
       }
@@ -127,8 +130,16 @@ export class RemoteCars {
       const steer = a.st + (b.st - a.st) * t;
       for (const w of e.M.wheels) { if (w.front) w.pivot.rotation.y = steer; w.spin.rotation.x = -e.wheelRot; }
       const fl = b.fl;
-      if (e.M.tailMat) e.M.tailMat.emissiveIntensity = fl & 1 ? 7 : fl & 2 ? 1.8 : 0.4;
-      if (e.M.headMat) e.M.headMat.emissiveIntensity = fl & 2 ? 5 : 0.8;
+      if (e.M.formula) {
+        // Formel 1: Flügel wie beim Fahrer, Rücklicht blinkt beim Laden, leuchtet bei Regen/Nacht, Überholmodus heller
+        const ae = a.ae + (b.ae - a.ae) * t;
+        if (e.M.setAero) e.M.setAero(ae / 100);
+        const blink = (now % 250) < 125;
+        if (e.M.tailMat) e.M.tailMat.emissiveIntensity = fl & 4 ? (blink ? 7 : 0.12) : fl & 8 ? 5 : fl & 2 ? 3.5 : 0.12;
+      } else {
+        if (e.M.tailMat) e.M.tailMat.emissiveIntensity = fl & 1 ? 7 : fl & 2 ? 1.8 : 0.4;
+        if (e.M.headMat) e.M.headMat.emissiveIntensity = fl & 2 ? 5 : 0.8;
+      }
       if (e.M.syncGlow) e.M.syncGlow(app._darkF ?? 0);
       if (e.M.setWheelBlur) e.M.setWheelBlur(clamp((Math.abs(v) / (e.spec.tire.r || 0.35) - 18) / 34, 0, 1));
       // Namensschild über dem Dach, mit der Entfernung wachsend (bleibt lesbar)

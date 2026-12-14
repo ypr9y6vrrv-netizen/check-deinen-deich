@@ -12,8 +12,8 @@ const C_UNDER = { c: [0.03, 0.03, 0.03] }, C_WELL = { c: [0.012, 0.012, 0.012] }
 // Getöntes Glas: Spiegelungen kommen voll dazu, der Hintergrund (Innenraum) wird nur abgedunkelt
 // (vormultipliertes Alpha: Ergebnis = Licht des Glases + (1 - a) · Hintergrund). Zum flachen Blickwinkel
 // hin wird das Glas undurchsichtiger (Fresnel), wie echtes Glas.
-function glassMaterial(opacity = 0.52) {
-  const m = new THREE.MeshPhysicalMaterial({ color: 0x0b0e12, metalness: 0, roughness: 0.035, transparent: true, opacity, premultipliedAlpha: true, envMapIntensity: 1.3 });
+function glassMaterial(opacity = 0.52, color = 0x0b0e12, key = 'car-glass-1') {
+  const m = new THREE.MeshPhysicalMaterial({ color, metalness: 0, roughness: 0.035, transparent: true, opacity, premultipliedAlpha: true, envMapIntensity: 1.3 });
   m.onBeforeCompile = (sh) => {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <opaque_fragment>', `
@@ -30,7 +30,30 @@ function glassMaterial(opacity = 0.52) {
         #endif`)
       .replace('#include <premultiplied_alpha_fragment>', '');
   };
-  m.customProgramCacheKey = () => 'car-glass-1';
+  m.customProgramCacheKey = () => key;
+  return m;
+}
+
+// Metallic-Lack: feine Flakes unter dem Klarlack (nur die Grundschicht, der Klarlack bleibt glatt), aus der Nähe
+// glitzern sie im Licht; mit der Entfernung ausgeblendet (sonst Flimmern)
+function flakePaint(m, k) {
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vFlakeP;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFlakeP = position;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vFlakeP;')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      {
+        float fk = ${k.toFixed(3)} * (1.0 - smoothstep(1.0, 6.0, length(vViewPosition)));
+        if (fk > 0.0) {
+          vec3 c = floor(vFlakeP * 700.0);
+          vec3 h = fract(sin(vec3(dot(c, vec3(127.1, 311.7, 74.7)), dot(c, vec3(269.5, 183.3, 246.1)), dot(c, vec3(113.5, 271.9, 124.6)))) * 43758.5453);
+          // feines Korn überall, nur einzelne Flakes stark geneigt (funkeln im Licht)
+          float spark = step(0.93, fract(h.x * 7.31 + h.y * 3.17));
+          normal = normalize(normal + (h - 0.5) * fk * (0.12 + 0.88 * spark));
+        }
+      }`);
+  };
+  m.customProgramCacheKey = () => 'paint-flake-' + k.toFixed(3);
   return m;
 }
 
@@ -52,6 +75,10 @@ const SHARED = {};
 function shared() {
   if (SHARED.glass) return SHARED;
   SHARED.glass = glassMaterial();
+  // klares Abdeckglas über Schein- und Rückleuchten: fast durchsichtig, volle Spiegelungen
+  SHARED.cover = glassMaterial(0.04, 0x9aa0a8, 'lamp-cover-1');
+  SHARED.cover.envMapIntensity = 0.4; SHARED.cover.specularIntensity = 0.6;
+  SHARED.cover.polygonOffset = true; SHARED.cover.polygonOffsetFactor = -4; SHARED.cover.polygonOffsetUnits = -4;
   SHARED.hidden = new THREE.MeshBasicMaterial({ visible: false });
   // Innenseite der Karosserie (Türverkleidungen, Dachhimmel, Boden), von innen durch die Scheiben sichtbar
   SHARED.shell = cabinAO(new THREE.MeshStandardMaterial({ color: 0x1c1c1e, roughness: 0.9, metalness: 0, side: THREE.BackSide }), 0.3);
@@ -66,7 +93,8 @@ function shared() {
   SHARED.matte = deco(new THREE.MeshStandardMaterial({ color: 0x08080a, roughness: 0.85, metalness: 0.1 }));
   // Gitter mit Wabenstruktur (Texturkoordinaten der Abziehbilder in Metern), Carbon mit Köpergewebe unter Klarlack
   const honey = honeycombTexture(), carb = carbonTexture();
-  SHARED.mesh = deco(new THREE.MeshStandardMaterial({ color: honey ? 0xb0b3b8 : 0x141518, map: honey, bumpMap: honey, bumpScale: 1.2, roughness: 0.5, metalness: 0.55 }));
+  // dunkles Wabengitter wie an echten Hypercars (helles Grau wirkte billig)
+  SHARED.mesh = deco(new THREE.MeshStandardMaterial({ color: honey ? 0x3c3f45 : 0x141518, map: honey, bumpMap: honey, bumpScale: 1.2, roughness: 0.42, metalness: 0.6 }));
   SHARED.carbon = deco(new THREE.MeshPhysicalMaterial({ color: carb ? 0xa8acb2 : 0x141518, map: carb, roughness: 0.38, metalness: 0.25, clearcoat: 1, clearcoatRoughness: 0.08 }));
   // Carbon unter der Karosserie (Splitter): von Stoßfänger und Boden gegen den Himmel abgeschattet
   SHARED.lowCarbon = deco(cabinAO(new THREE.MeshPhysicalMaterial({ color: carb ? 0xa8acb2 : 0x141518, map: carb, roughness: 0.4, metalness: 0.25, clearcoat: 0.8, clearcoatRoughness: 0.12 }), 0.32));
@@ -133,6 +161,8 @@ export function buildHypercar(spec) {
   const paintMat = new THREE.MeshPhysicalMaterial({ color: paintCol, metalness: D.metallic ?? 0.55, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.2 });
   const accentMat = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(spec.look.accent), metalness: 0.5, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.08 });
   for (const m of [paintMat, accentMat]) { m.polygonOffset = true; m.polygonOffsetFactor = -2; m.polygonOffsetUnits = -2; }
+  const metal = D.metallic ?? 0.55;
+  if (metal > 0.25) { flakePaint(bodyMat, 0.22 + 0.1 * metal); flakePaint(paintMat, 0.22 + 0.1 * metal); }
   const head = lightMat('#ffffff', 2.5), tail = lightMat('#ff1010', 1.2);
   const MATS = { ...S, paint: paintMat, accent: accentMat, head, tail };
 
@@ -283,6 +313,7 @@ export function buildHypercar(spec) {
 
   // Standard-Teile: Kennzeichen, Unterboden-Splitter
   if (D.details) D.details(K);
+  if (D.wiper !== false) addWiper(K);
 
   // ---------- Innenraum (durch die Scheiben sichtbar)
   const cabin = buildCabin(K, G);
@@ -407,6 +438,24 @@ const INTERIOR = {
   laferrari: ['#19191b', '#9c1218'], '918': ['#1b1b1d', '#5e8f00'], 'huayra-bc': ['#5e4129', '#18181a'],
   revuelto: ['#1a1a1c', '#b89400'], 'veyron-ss': ['#19191b', '#c25a14'],
 };
+
+// Scheibenwischer: Wischblatt in Ruhelage am Fuß der Frontscheibe (Arm zum Drehpunkt links der Mitte)
+function addWiper(K) {
+  const G = K.D.gh;
+  if (!G) return;
+  const z0 = K.zAt(G.ws) + (K.D.wiperDz ?? 0.06), span = K.D.wiperSpan ?? 0.4;
+  const pts = [];
+  for (let i = 0; i <= 12; i++) {
+    const x = -span + span * 1.3 * i / 12, z = z0 + 0.025 * i / 12;
+    const h = K.hit('top', x, z);
+    if (h) pts.push([h.p[0] + h.n[0] * 0.011, h.p[1] + h.n[1] * 0.011, h.p[2] + h.n[2] * 0.011]);
+  }
+  if (pts.length >= 5) {
+    K.tube(pts, 0.0055, 'matte', 24, 6);
+    const p = pts[Math.floor(pts.length * 0.55)], q = K.hit('top', -span * 0.62, z0 - 0.05);
+    if (q) K.tube([[q.p[0] + q.n[0] * 0.012, q.p[1] + q.n[1] * 0.012, q.p[2] + q.n[2] * 0.012], [p[0], p[1] + 0.004, p[2] - 0.004]], 0.0045, 'black', 6, 6);
+  }
+}
 
 function tint(g, hex) {
   const c = new THREE.Color(hex), n = g.attributes.position.count, a = new Float32Array(n * 3);

@@ -54,7 +54,11 @@ button { font-family: inherit; cursor: pointer; }
 .hud-hint.fade { opacity: 0; }
 /* Navi */
 .hud-navi { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); min-width: 380px; max-width: 46vw; background: rgba(9, 14, 22, 0.86); border: 1px solid rgba(63, 181, 255, 0.35); border-radius: 10px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45); overflow: hidden; }
-.hud-navi .nv-main { display: flex; align-items: center; gap: 12px; padding: 8px 14px 6px 8px; }
+.hud-navi .nv-main { display: flex; align-items: center; gap: 12px; padding: 8px 40px 6px 8px; }
+.hud-navi .nv-x { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; padding: 0; display: flex; align-items: center; justify-content: center; pointer-events: auto; cursor: pointer; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.07); color: #cfe0ee; font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1; }
+.hud-navi .nv-x:hover { background: rgba(255, 80, 70, 0.3); border-color: #ff8b82; color: #fff; }
+.hud-navi.lock .nv-x { display: none; }
+.hud-navi.lock .nv-main { padding-right: 14px; }
 .hud-navi .nv-icon { width: 64px; height: 64px; flex: none; background: #1d6fb8; border-radius: 8px; }
 .hud-navi .nv-txt { flex: 1; min-width: 0; }
 .hud-navi .nv-dist { font-size: 34px; font-weight: 700; line-height: 1; }
@@ -72,7 +76,9 @@ button { font-family: inherit; cursor: pointer; }
 .navi-status .nv-dest { font-size: 20px; margin-bottom: 4px; }
 .navi-status .nv-sum { font-size: 16px; color: #bcd0e0; margin-bottom: 8px; }
 .navi-status .err { color: #ff8b82; }
-.navi-status .seg { margin-top: 10px; }
+.navi-status .seg { margin: 10px 0 12px; }
+.segb.del, .btn.del { color: #ffb8b1; border-color: rgba(255, 120, 110, 0.45); }
+.segb.del:hover, .btn.del:hover { background: rgba(255, 80, 70, 0.16); border-color: #ff8b82; color: #fff; }
 .nv-steps { margin: 6px 0 0; padding-left: 22px; max-height: 34vh; overflow: auto; font-size: 15px; }
 .nv-steps li { margin: 3px 0; }
 .nv-steps li span { display: inline-block; min-width: 70px; color: #7fc8ff; font-weight: 600; }

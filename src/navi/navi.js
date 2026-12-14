@@ -9,6 +9,8 @@ import { sayDist, sayDur, sayLen, fmtDist, fmtDur, lowerLead } from './icons.js'
 const STORE = 'weltfahrt.navi.v1';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const SIDE = { right: 'rechts', left: 'links' };
+// Meldungen (Toasts) sind HTML: Namen aus Kartendaten oder vom Gastgeber eines Battles maskieren
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export class Navi {
   constructor(app) {
@@ -71,6 +73,15 @@ export class Navi {
     if (window.speechSynthesis) window.speechSynthesis.cancel();
     if (!silent) this.app.toast('Navigation beendet');
     this._changed();
+  }
+
+  // Vom Spieler gelöscht (✕ in der Navi-Anzeige, Taste Entf, Navi-Menü, Weltkarte). Das Ziel bleibt unter
+  // „Letzte Ziele“ und lässt sich dort wieder wählen.
+  clear() {
+    if (!this.dest) return false;
+    this.cancel(true);
+    this.app.toast('Navi-Ziel gelöscht · zurückholen: Tab → „Letzte Ziele“', 3500);
+    return true;
   }
 
   removeRecent(i) { this.cfg.recent.splice(i, 1); this.save(); this._changed(); }
@@ -189,7 +200,7 @@ export class Navi {
     this.turnAround = wasTurn || (reason !== 'refine' && this._routeDot() < -0.5);
     if (reason === 'new' || reason === 'opts') {
       const via = R.via && R.via.length ? ' über ' + R.via.join(', ') : '';
-      this.app.toast(`Route: ${fmtDist(R.len)} · ${fmtDur(R.duration)}${via}`, 4500);
+      this.app.toast(`Route: ${fmtDist(R.len)} · ${fmtDur(R.duration)}${esc(via)}`, 4500);
       const first = R.man[1];
       let next = '';
       if (this.turnAround) next = ' Bitte wenden.';
@@ -307,7 +318,7 @@ export class Navi {
     const m = this.R.man[this.R.man.length - 1];
     const side = m && m.side ? ` Es liegt ${SIDE[m.side]}.` : '';
     this.speak('Sie haben Ihr Ziel erreicht.' + side, true);
-    this.app.toast('Ziel erreicht: ' + this.dest.name, 5000);
+    this.app.toast('Ziel erreicht: ' + esc(this.dest.name), 5000);
     this._changed();
   }
 

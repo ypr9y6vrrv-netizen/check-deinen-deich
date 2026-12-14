@@ -91,6 +91,14 @@ export class SaveGame {
     return true;
   }
 
+  // Navi-Ziel gelöscht: gleich im automatischen Stand vermerken – auch vor dem Losfahren, wenn noch nicht
+  // gespeichert werden darf (sonst käme das Ziel beim nächsten Öffnen zurück)
+  forgetNavi() {
+    if (this.autosave()) return;
+    const s = this.loadAuto();
+    if (s && s.navi) { s.navi = null; lsSet(AUTO, JSON.stringify(s)); }
+  }
+
   loadAuto() {
     try { return cleanState(JSON.parse(lsGet(AUTO) || 'null')); } catch (e) { return null; }
   }

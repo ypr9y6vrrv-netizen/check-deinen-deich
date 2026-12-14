@@ -384,9 +384,20 @@ export class Menu {
     else {
       el('div', 'nv-dest', st, '<b>' + esc(N.dest.name) + '</b>');
       const info = N.hudInfo(this.app.time.hour, this.app.time.scale);
-      if (N.R && info && info.next) {
+      const route = !!(N.R && info && info.next);
+      if (route) {
         const h = Math.floor(info.eta), m = Math.floor((info.eta - h) * 60);
         el('div', 'nv-sum', st, `${fmtDist(info.remain)} · ${fmtDur(info.time)} · Ankunft ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}` + (N.R.via && N.R.via.length ? ` · über ${esc(N.R.via.join(', '))}` : ''));
+      } else el('div', 'muted' + (N.status === 'error' ? ' err' : ''), st, esc(info ? info.msg : N.msg));
+      const brow = el('div', 'seg', st);
+      const del = el('button', 'segb del', brow, '✕ Ziel löschen');
+      del.title = 'Navi-Ziel und Route entfernen (während der Fahrt: ✕ in der Navi-Anzeige oder Taste Entf)';
+      del.onclick = () => this.app.clearNavi();
+      if (N.status === 'error' || N.status === 'active') {
+        const again = el('button', 'segb', brow, 'Neu berechnen');
+        again.onclick = () => { N.setDestination({ ...N.dest }); };
+      }
+      if (route) {
         const list = el('ol', 'nv-steps', st);
         const R = N.R;
         let k = 0;
@@ -395,13 +406,6 @@ export class Menu {
           const mm = R.man[i];
           el('li', '', list, `<span>${fmtDist(Math.max(0, mm.d - N.pd))}</span>${esc(mm.text)}`);
         }
-      } else el('div', 'muted' + (N.status === 'error' ? ' err' : ''), st, esc(info ? info.msg : N.msg));
-      const brow = el('div', 'seg', st);
-      const stop = el('button', 'segb', brow, 'Route beenden');
-      stop.onclick = () => N.cancel();
-      if (N.status === 'error' || N.status === 'active') {
-        const again = el('button', 'segb', brow, 'Neu berechnen');
-        again.onclick = () => { N.setDestination({ ...N.dest }); };
       }
     }
     this.naviRecent.innerHTML = '';
@@ -458,12 +462,16 @@ export class Menu {
       this.mapNavi = el('button', 'btn', bar, '➜ Als Navi-Ziel');
       this.mapNavi.disabled = true;
       this.mapNavi.onclick = () => { if (this.mapPick) { m.style.display = 'none'; this._naviTo(this.mapPick, true); } };
+      this.mapDel = el('button', 'btn del', bar, '✕ Navi-Ziel löschen');
+      this.mapDel.title = 'Navi-Ziel und Route entfernen';
+      this.mapDel.onclick = () => { this.app.clearNavi(); this._drawRouteOnMap(); this.mapDel.style.display = 'none'; };
       const close = el('button', 'btn', bar, 'Schließen');
       close.onclick = () => { m.style.display = 'none'; if (!this.isOpen) this.app.resumeFromMap(); };
       this.mapEl = el('div', 'map-canvas', m);
       this.mapGo.onclick = () => { if (this.mapPick) { m.style.display = 'none'; this._teleport({ ...this.mapPick, road: 'any' }); } };
     }
     this.mapModal.style.display = '';
+    this.mapDel.style.display = this.app.navi.dest && !this.app.battle.active ? '' : 'none';
     this.mapTitle.textContent = mode === 'navi' ? 'Klicke auf dein Ziel und wähle „Als Navi-Ziel“' : 'Klicke auf eine Straße, um dorthin zu springen (oder setze sie als Navi-Ziel)';
     this.mapNavi.classList.toggle('primary', mode === 'navi');
     this.mapGo.classList.toggle('primary', mode !== 'navi');
@@ -639,7 +647,7 @@ export class Menu {
       ['E / Shift', 'Hochschalten (manuell)'], ['Q / Strg', 'Herunterschalten (manuell)'], ['G', 'Automatik / manuell'],
       ['C, 1–5', 'Kamera wechseln'], ['Maus ziehen / Mausrad', 'Umschauen / Zoom'], ['B', 'Nach hinten schauen'],
       ['T', 'Verkehr an / aus'], ['M', 'Weltkarte – überallhin teleportieren'], ['R', 'Zurück auf die Straße'],
-      ['Tab', 'Navi: Ziel eingeben, Route, Wegbeschreibung'], ['^', 'Navi-Ansage wiederholen'], ['Strg + S', 'Schnellspeichern (Spielstand)'],
+      ['Tab', 'Navi: Ziel eingeben, Route, Wegbeschreibung'], ['^', 'Navi-Ansage wiederholen'], ['Entf', 'Navi-Ziel löschen'], ['Strg + S', 'Schnellspeichern (Spielstand)'],
       ['L', 'Licht'], ['H', 'Hupe'], ['J', 'Traktionskontrolle (TC) an/aus'], ['X', 'ESP an/aus'], ['I', 'ABS an/aus'], ['V', 'Geschwindigkeitsbegrenzer (LIM) setzen/aus'], ['G', 'Getriebe Automatik/manuell'], ['Z', 'Schnellmenü Zeit & Verkehr'], ['N', 'Zeitraffer umschalten'],
       ['U', 'km/h ↔ mph'], ['K', 'Ton aus/an'], ['O', 'HUD ein/aus'], ['F', 'Vollbild'], ['Esc / P', 'Menü (Pause)'],
     ];

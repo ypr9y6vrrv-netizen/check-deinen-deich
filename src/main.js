@@ -196,6 +196,8 @@ class App {
     I.on('quick', () => this.quick.toggle());
     I.on('navi', free(() => { if (this.menu.isOpen) { if (this.menu.tab === 'navi') this.closeMenu(); else this.menu.show('navi'); } else this.openMenu('navi'); }));
     I.on('naviRepeat', () => this.navi.repeat());
+    I.on('naviClear', () => this.clearNavi());
+    this.hud.onNaviClear = () => this.clearNavi();
     I.on('quicksave', () => {
       if (this.battle.active) { this.toast('Im Battle-Modus wird nicht gespeichert'); return; } const err = this.save.quick(); this.toast(err || 'Spielstand gespeichert (Schnellspeicherung)'); if (this.menu.isOpen && this.menu.tab === 'save') this.menu.show('save'); });
     I.on('map', free(() => { if (!this.started) { this.menu.openMap(); return; } this.paused = true; this.input.enabled = false; this.audio.suspend(); this.menu.openMap(); }));
@@ -218,6 +220,14 @@ class App {
   }
 
   toast(msg, ms) { this.hud.toast(msg, ms); }
+
+  // Navi-Ziel löschen (✕ in der Navi-Anzeige, Taste Entf, Navi-Menü, Weltkarte)
+  clearNavi() {
+    if (this.battle.active) { this.toast('Im Battle-Modus nicht verfügbar'); return false; }
+    if (!this.navi.clear()) { this.toast('Kein Navi-Ziel gesetzt'); return false; }
+    this.save.forgetNavi();
+    return true;
+  }
 
   openMenu(tab) {
     this.save.autosave();
@@ -621,7 +631,7 @@ class App {
         hour: this.time.hour, weekday: this._weekday(), dateText: this.timeInfo().dateText, timeScale: this.time.scale,
         trafficOn: this.traffic.enabled, trafficCount: this.traffic.vehicles.length, fps: this.fps, world: W, traffic: this.traffic,
         surfaceText: car.surface === 'grass' ? 'Gelände' : car.surface === 'gravel' ? 'Schotter' : '',
-        navi: this.navi.hudInfo(this.time.hour, this.time.scale), naviMap: this.navi.mapData(), battle: this.battle.hudMarkers(),
+        navi: this.navi.hudInfo(this.time.hour, this.time.scale), naviMap: this.navi.mapData(), naviLock: this.battle.active, battle: this.battle.hudMarkers(),
       });
     }
     if (this.started) W.veg.update(dt, this.camera.position, W.origin);

@@ -55,6 +55,13 @@ export class HUD {
     this.nvThenIcon = el('canvas', '', this.nvThen); this.nvThenIcon.width = this.nvThenIcon.height = 64;
     this.nvFoot = el('div', 'nv-foot', this.navi);
     this.nvKey = '';
+    // ✕: Navi-Ziel löschen. Bekommt keinen Fokus, damit Leertaste (Handbremse) und Enter ihn nicht erneut auslösen.
+    this.onNaviClear = null;
+    this.nvX = el('button', 'nv-x', this.navi, '✕');
+    this.nvX.title = 'Navi-Ziel löschen (Taste Entf)';
+    this.nvX.tabIndex = -1;
+    this.nvX.addEventListener('mousedown', (e) => e.preventDefault());
+    this.nvX.onclick = () => { this.nvX.blur(); if (this.onNaviClear) this.onNaviClear(); };
     // Meldungen
     this.toasts = el('div', 'hud-toasts', root);
     // Kamera-/Hilfe-Hinweis
@@ -122,6 +129,7 @@ export class HUD {
     const on = !!n;
     if (on !== this._naviOn) { this._naviOn = on; this.navi.style.display = on ? '' : 'none'; this.root.classList.toggle('navi-on', on); }
     if (!on) return;
+    this.navi.classList.toggle('lock', !!info.naviLock);   // im Battle-Rennen gehört das Ziel zum Rennen
     const busy = n.status === 'routing' || n.status === 'waiting' || n.status === 'error' || !n.next;
     this.navi.classList.toggle('busy', busy);
     this.navi.classList.toggle('err', n.status === 'error');

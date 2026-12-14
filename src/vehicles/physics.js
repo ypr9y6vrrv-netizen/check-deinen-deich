@@ -50,6 +50,7 @@ export class Vehicle {
     // Formel 1: Ladezustand (J), MGU-K-Leistung (kW, + Abgabe / − Rückgewinnung), Überholmodus, Flügelstellung (0 Kurve … 1 Gerade)
     this.soc = this.ers ? this.ers.mj * 1e6 : 0; this.ersP = 0; this.overtake = false; this.harvesting = false;
     this.aeroMode = 0; this.aeroOpen = 0;
+    this.aeroModeS = 0; this.aeroOpenS = 0; this.axS = 0;   // Flügelstellung und Längsbeschleunigung, wie sie geradeaus wären (Referenz fürs Kurventempo)
   }
   _initTrailers() {
     this.trailers = this.spec.truck.trailers.map(t => ({ ...t, ax: 0, az: 0, hx: 0, hz: 0, phi: 0 }));
@@ -246,6 +247,12 @@ export class Vehicle {
         : throttle > 0.92 && brake < 0.02 && steerA < 0.12 && kmh > 140 && Math.abs(this.ay) < 6 && !this.airborne;
       this.aeroMode = open ? 1 : 0;
       this.aeroOpen = clamp(this.aeroOpen + clamp(this.aeroMode - this.aeroOpen, -dt / 0.12, dt / 0.4), 0, 1);
+      // dieselbe Logik ohne Lenkung und Querbeschleunigung: so stünden die Klappen auf der Geraden
+      const openS = this.aeroModeS === 1
+        ? throttle > 0.5 && brake < 0.05 && kmh > 110 && !this.airborne
+        : throttle > 0.92 && brake < 0.02 && kmh > 140 && !this.airborne;
+      this.aeroModeS = openS ? 1 : 0;
+      this.aeroOpenS = clamp(this.aeroOpenS + clamp(this.aeroModeS - this.aeroOpenS, -dt / 0.12, dt / 0.4), 0, 1);
     }
     const ko = act ? this.aeroOpen : 0;
     const clA = A.clA + (act ? (act.clA - A.clA) * ko : 0);
@@ -375,11 +382,38 @@ export class Vehicle {
     }
     this.escCut += (cut - this.escCut) * Math.min(1, dt * (cut > this.escCut ? 20 : 4));
 
+    // --- Kurven ohne Tempoverlust (spec.cornerHold, Formel 1): Referenz ist dieselbe Pedalstellung geradeaus –
+    // Antrieb nur durch die Längshaftung begrenzt, Luftwiderstand mit den Klappen, wie sie auf der Geraden stünden.
+    // Lenken kostet so kein Tempo (Reifen-Schräglauf, Kurven-Modus der Flügel, Traktions- und ESP-Eingriffe).
+    let holdRef = null;
+    const sp0 = Math.hypot(this.u, this.v);
+    if (s.cornerHold && !this.airborne && this.u > 5 && brake < 0.05 && this.gear > 0 && !hb) {
+      // Achslasten wie geradeaus: Abtrieb der Geraden-Klappenstellung, Gewichtsverlagerung aus der Geraden-Beschleunigung
+      const clAS = act ? A.clA + (act.clA - A.clA) * this.aeroOpenS : clA, balS = act ? A.bal + (act.bal - A.bal) * this.aeroOpenS : bal;
+      const fdA = Math.min(0.5 * RHO * clAS * this.u * this.u, s.fdMaxG ? s.fdMaxG * this.m * G : Infinity);
+      const dFzS = this.m * this.axS * s.cg / this.L;
+      const zF = Math.max(mg * s.wf - dFzS + fdA * balS, mg * 0.08), zR = Math.max(mg * (1 - s.wf) + dFzS + fdA * (1 - balS), mg * 0.08);
+      const capS = muL * (s.drive === 'AWD' ? zF + zR : s.drive === 'FWD' ? zF : zR) * (opts.tc ? 0.98 : 0.85);
+      const fdS = Fdrive > 0 ? Math.min(Fdrive, capS) : Fdrive;
+      const cdAS = act ? (A.cd + ((SX ? SX.cd : act.cd) - A.cd) * this.aeroOpenS) * A.A : cdA;
+      holdRef = (fdS - FbF - FbR - 0.5 * RHO * cdAS * this.u * this.u - roll - grade) / this.m;
+      this.axS += (holdRef - this.axS) * Math.min(1, dt * 8);
+    } else this.axS = this.ax;
+
     // --- Integration
     const axB = Fx / this.m, ayB = Fy / this.m;
     this.u += (axB + this.v * this.yawRate) * dt;
     this.v += (ayB - this.u * this.yawRate) * dt;
     this.yawRate += Mz / this.Iz * dt;
+    if (holdRef !== null) {
+      // Tempo (Betrag) mindestens wie geradeaus, die Fahrtrichtung bleibt; nur beim Abbiegen, nicht beim Schleudern
+      const sp1 = Math.hypot(this.u, this.v), tgt = sp0 + holdRef * dt;
+      if (sp1 < tgt && sp1 > 1) {
+        const beta = Math.atan2(Math.abs(this.v), Math.abs(this.u));
+        const w = smooth(0.004, 0.03, Math.abs(this.yawRate)) * (1 - smooth(0.12, 0.25, beta));
+        if (w > 0) { const k = 1 + (tgt - sp1) * w / sp1; this.u *= k; this.v *= k; }
+      }
+    }
     // Niedrige Geschwindigkeit: kinematisches Modell beimischen (stabil)
     const blend = 1 - smooth(1.0, 4.0, uAbs);
     if (blend > 0) {
@@ -419,7 +453,8 @@ export class Vehicle {
     this.dynPitch += (clamp(-this.ax * 0.006, -0.05, 0.05) - this.dynPitch) * Math.min(1, dt * 6);
     this.dynRoll += (clamp(this.ay * 0.0045, -0.06, 0.06) - this.dynRoll) * Math.min(1, dt * 6);
 
-    // --- Begrenzungen: Tunnelwände, Brückengeländer, Leitplanken
+    // --- Begrenzungen: Tunnelwände, Brückengeländer, Leitplanken. Sie halten das Auto nur auf der Fahrbahn und bremsen
+    // nicht: die Bewegung in die Wand wird entlang der Wand umgelenkt (das Tempo bleibt), die Nase dreht parallel zur Wand
     if (onRoad && world && !this.airborne) {
       const hw = onRoad.width / 2;
       // hoch über dem Gelände (Rampe, Damm ohne Böschung): Begrenzung wie auf einer Brücke, sonst rutscht man hinunter
@@ -434,15 +469,30 @@ export class Vehicle {
         const side = Math.sign(gnd.lateral);
         const pen = Math.abs(gnd.lateral) - lim;
         this.x -= nx * side * pen; this.z -= nz * side * pen;
-        // Geschwindigkeitskomponente in die Wand entfernen
+        const wx = nx * side, wz = nz * side;       // zeigt in die Wand
         const vxw = this.vx, vzw = this.vz;
-        const vn = (vxw * nx + vzw * nz) * side;
-        if (vn > 0) {
-          const nvx = vxw - nx * side * vn * 1.25, nvz = vzw - nz * side * vn * 1.25;
-          this._setWorldVel(nvx * 0.985, nvz * 0.985);
-          if (vn > 3) this.events.push({ type: 'scrape', v: vn });
-          this.yawRate *= 0.6;
+        const vn = vxw * wx + vzw * wz;
+        // Fahrtrichtung des Autos (rückwärts führt das Heck) – zeigt sie in die Wand, dreht sie zügig parallel zur Wand
+        const sg = this.u < 0 ? -1 : 1, hx = this.fx * sg, hz = this.fz * sg;
+        const hn = hx * wx + hz * wz, ht = hx * tx + hz * tz;
+        if (hn > 0) {
+          const sT = Math.sign(ht) || Math.sign(vxw * tx + vzw * tz) || 1;
+          let d = Math.atan2(tz * sT, tx * sT) - Math.atan2(hz, hx);   // Winkel bis zur Wandrichtung
+          d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI;
+          this.theta -= d * (1 - Math.exp(-dt * 40)) * smooth(0.5, 3, Math.hypot(vxw, vzw));   // Winkel in der x-z-Ebene = −theta; im Stand nicht
+          // Drehen in die Wand dämpfen, Wegdrehen (Gegenlenken) bleibt frei
+          if (this.yawRate * (hx * wz - hz * wx) < 0) this.yawRate *= Math.exp(-dt * 60);
         }
+        if (vn > 0) {
+          // Anteil in die Wand entlang der Wand umlenken, der Betrag (das Tempo) bleibt gleich; kein Abprallen,
+          // damit das Auto an der Wand bleibt, bis es parallel steht
+          const sp = Math.hypot(vxw, vzw);
+          let vt = vxw * tx + vzw * tz;
+          if (Math.abs(vt) < 0.05 * sp) vt = ht || 1;                 // frontal: in Richtung der Fahrzeugnase
+          const st = Math.sign(vt) || 1;
+          this._setWorldVel(tx * st * sp, tz * st * sp);
+          if (vn > 3) this.events.push({ type: 'scrape', v: vn });
+        } else if (hn > 0) this._setWorldVel(vxw, vzw);               // Weltgeschwindigkeit nach dem Ausrichten behalten
       }
     }
     // Gebäude

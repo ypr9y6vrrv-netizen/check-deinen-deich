@@ -248,6 +248,8 @@ export const CARS = [
     vmax: 350, vmaxNote: 'ca., Gerade-Modus', z100: '≈ 2,5 s', z200: '≈ 4,8 s',
     // Grenzen wie beim echten Auto: Bremsen höchstens ≈ 6 g, Abtrieb höchstens 3-faches Gewicht
     brakeMaxG: 6, fdMaxG: 3,
+    // Kurven kosten kein Tempo: beim Abbiegen fährt der Wagen so schnell weiter wie mit denselben Pedalen geradeaus
+    cornerHold: true,
     // Geheimmodus (im Spiel 6-0-0 tippen): bis 600 km/h, Energie unbegrenzt, lange Übersetzung, flacherer Heckflügel
     secret: { vmax: 600, ersKW: 1200, nm: 1000, iceMul: 1.2, cd: 0.29, trans: gearbox(8, 150, 615, 12000, 0.355, 3.5, 0.85) },
     note: 'Maße, Gewicht, Reifen und Leistungsgrenzen aus dem FIA-Reglement 2026; Motor Red Bull Ford DM01, 8-Gang-Getriebe und Push-Rod-Aufhängung laut Presseberichten. Leistung im Detail, Übersetzungen, Abtrieb und Fahrleistungen veröffentlicht das Team nicht – das sind Schätzungen. ABS und Traktionskontrolle sind in der Formel 1 verboten; hier bleiben sie als abschaltbare Fahrhilfen.',

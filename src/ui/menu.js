@@ -705,7 +705,7 @@ export class Menu {
     chk(R, 'Traktionskontrolle (TC)', 'tc', 'Taste J');
     chk(R, 'Stabilitätskontrolle (ESP)', 'esc', 'Taste X');
     chk(R, 'Antiblockiersystem (ABS)', 'abs', 'Taste I');
-    chk(R, 'Leitplanken auf Autobahnen', 'rails', 'Man kann die Autobahn nicht seitlich verlassen');
+    chk(R, 'Leitplanken auf Autobahnen', 'rails', 'Man kann die Autobahn nicht seitlich verlassen – die Planke lenkt um, ohne zu bremsen');
     chk(R, 'Kollision mit Gebäuden', 'collide');
     slider(R, 'Lautstärke', 'volume', 0, 1, 0.05, v => Math.round(v * 100) + ' %');
     el('p', 'note', R, 'Tipp: Bei ruckelnder Darstellung Qualität „Sparsam“ oder „Niedrig“ und Sichtweite „Nah“ wählen; Bäume können an bleiben.');

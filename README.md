@@ -38,7 +38,9 @@ Suche, Karte und Startpunkte sind auf den Ausschnitt beschränkt. Mit `--no-osm`
 
 ## Battle – Rennen gegen Freunde
 
-Einer startet den Battle-Server (Node.js ≥ 18, keine weiteren Pakete nötig):
+**Einfach starten (ein Klick):** `start-server.bat` (Windows, Doppelklick) bzw. `./start-server.sh` (macOS/Linux). Die Datei installiert beim ersten Start die Pakete, baut das Spiel und fragt, wie die Freunde verbinden sollen: 1 = WLAN/Tailscale, 2 = Internet mit Cloudflare-Tunnel, 3 = Internet mit Tailscale Funnel. Mit Argument ohne Rückfrage, z. B. `start-server.bat 2` oder `./start-server.sh 2`.
+
+Alternativ von Hand – einer startet den Battle-Server (Node.js ≥ 18, keine weiteren Pakete nötig):
 
 ```bash
 npm run build             # einmalig, falls dist/game.js fehlt

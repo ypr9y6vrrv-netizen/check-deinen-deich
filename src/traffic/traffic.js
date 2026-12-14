@@ -4,6 +4,7 @@ import { laneOffset } from '../shared/roadclasses.js';
 import { buildTrafficTypes, trafficMaterial } from '../vehicles/models.js';
 import { contactShadowParts } from '../vehicles/textures.js';
 import { makeGlowTexture } from '../world/assets.js';
+import { hdrGlow } from '../env/glow.js';
 
 // Tagesgang (Anteil des Spitzenverkehrs) je Stunde
 const CAR_WEEKDAY = [0.12, 0.08, 0.06, 0.06, 0.1, 0.25, 0.6, 1.0, 0.95, 0.75, 0.7, 0.72, 0.75, 0.72, 0.75, 0.85, 1.0, 1.0, 0.85, 0.65, 0.5, 0.4, 0.3, 0.2];
@@ -48,7 +49,7 @@ export class Traffic {
     this.group = new THREE.Group();
     scene.add(this.group);
     const bodyMat = trafficMaterial();
-    const lightMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+    const lightMat = hdrGlow(new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }));
     // je Typ: Detailmodell (nah) und vereinfachtes Modell (fern, ohne Schattenwurf)
     this.lodDist = 110;
     this.meshes = this.types.map(t => {
@@ -81,7 +82,7 @@ export class Traffic {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.cap * 2 * 3), 3));
       g.setDrawRange(0, 0);
-      const m = new THREE.PointsMaterial({ size, map: glow, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, toneMapped: false });
+      const m = hdrGlow(new THREE.PointsMaterial({ size, map: glow, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, toneMapped: false }));
       const p = new THREE.Points(g, m); p.frustumCulled = false; this.group.add(p); return p;
     };
     this.headPts = mkPts(new THREE.Color(1, 0.95, 0.85), 2.6);

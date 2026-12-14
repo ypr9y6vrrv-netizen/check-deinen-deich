@@ -1,5 +1,6 @@
 // Schnellmenü während der Fahrt (Taste Z): Uhrzeit, Wochentag, Zeitraffer, Wetter, Verkehr – ohne Pause
 import { WEEKDAYS } from './hud.js';
+import { WEATHER_CHOICES } from '../env/weather.js';
 
 const mk = (tag, cls, parent, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; if (parent) parent.appendChild(e); return e; };
 
@@ -24,7 +25,8 @@ export class QuickPanel {
     const qk = row('Schnellwahl');
     for (const [h, n] of [[6.5, 'Morgen'], [12, 'Mittag'], [18, 'Abend'], [22.5, 'Nacht']]) mk('button', 'segb', qk, n).onclick = () => { app.setTime({ hour: h }); this.refresh(); };
     const wx = row('Wetter');
-    this.wx = [['klar', 'Klar'], ['leicht', 'Wolkig'], ['bewoelkt', 'Bedeckt'], ['dunst', 'Dunst']].map(([k, n]) => { const b = mk('button', 'segb', wx, n); b.dataset.k = k; b.onclick = () => { app.setWeather(k); this.refresh(); }; return b; });
+    wx.classList.add('wrap');
+    this.wx = WEATHER_CHOICES.map(([k, , n]) => { const b = mk('button', 'segb', wx, n); b.dataset.k = k; b.onclick = () => { app.setWeather(k); this.refresh(); }; return b; });
     const tr = row('Verkehr');
     this.trBtn = mk('button', 'segb', tr); this.trBtn.onclick = () => { app.setTraffic({ enabled: !app.traffic.enabled }); this.refresh(); };
     mk('div', 'quick-lbl', p, 'Verkehrsdichte');

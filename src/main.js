@@ -6,6 +6,10 @@ import { Vehicle } from './vehicles/physics.js';
 import { buildCar } from './vehicles/models.js';
 import { carById } from './vehicles/specs.js';
 import { Environment } from './env/environment.js';
+import { PostFX } from './env/post.js';
+import { GLOW } from './env/glow.js';
+import { RainFX } from './env/rain.js';
+import { WET, WET_OFF, WET_NOISE } from './env/wet.js';
 import { CarAudio } from './audio/audio.js';
 import { Input } from './ui/input.js';
 import { CameraRig, CAM_MODES } from './ui/camera.js';
@@ -30,7 +34,7 @@ const QUALITY = {
   ultra: { terrainN: 128, texSize: 2048, maxTrees: 38000, nearR: 190, grassR: 70, shadowMap: 4096, shadowBox: 140 },
 };
 const DEFAULTS = {
-  quality: 'medium', radius: 2, renderScale: 1, fov: 62, shadows: true, trees: true, hud: true, units: 'kmh',
+  quality: 'medium', radius: 2, renderScale: 1, fov: 62, shadows: true, fx: true, trees: true, hud: true, units: 'kmh',
   gearbox: 'auto', tc: true, esc: true, abs: true, rails: true, collide: true, volume: 0.7, osm: true,
 };
 const STORE = 'weltfahrt.einstellungen.v1';
@@ -57,6 +61,11 @@ class App {
     this.worldSettings = { radius: this.settings.radius, quality: { terrainN: q.terrainN, texSize: q.texSize, trees: this.settings.trees, maxTrees: q.maxTrees, nearR: q.nearR, grassR: q.grassR, shadows: this.settings.shadows } };
     this.world = new World(r, this.scene, this.worldSettings);
     this.env = new Environment(r, this.scene);
+    this.post = new PostFX(r, this.env);
+    this.postOn = true;
+    this.rain = new RainFX(this.scene);
+    WET_NOISE.value = this.env.skyR.noise;
+    this._camPrev = new THREE.Vector3(); this._camVel = new THREE.Vector3();
     this.traffic = new Traffic(this.scene, this.world);
     this.signals = new Signals(this.scene, this.world);
     this.turbines = new Turbines(this.world);
@@ -72,7 +81,7 @@ class App {
     this.tunnelLight = new THREE.PointLight(0xffe6c0, 0, 45, 1.4);
     this.scene.add(this.tunnelLight);
     this.weather = 'leicht';
-    this.env.setWeather(this.weather);
+    this.env.setWeather(this.weather, true);
     this.lightsMode = 'auto';
     this.tunnelF = 0;
     this.started = false;
@@ -157,6 +166,11 @@ class App {
     this._resize();
     if (!initial && this.started) this.hud.setVisible(S.hud);
     this.env.setViewDistance(this.world.tileW ? this.world.tileW * (S.radius + 0.7) : 4000);
+    this.env.setQuality(S.quality);
+    this.rain.setQuality(S.quality);
+    // Kino-Effekte: Nachbearbeitung statt einfachem Nebel und Tonwertkurve des Renderers
+    this.postOn = S.fx !== false;
+    this.scene.fog = this.postOn ? null : this.env.fogObj;
     if (rebuild && this.started) this._reloadRegion('Qualität geändert – lade Kacheln neu …');
     try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) { void e; }
     if (this.menu) this.menu.refreshSettings();
@@ -416,7 +430,7 @@ class App {
     this.traffic.spawnTimer = 0;
   }
 
-  setWeather(w) { this.weather = w; this.env.setWeather(w); }
+  setWeather(w, immediate = false) { this.env.setWeather(w, immediate); this.weather = this.env.weather; }
 
   setTraffic(o) {
     if (o.enabled !== undefined) { this.traffic.enabled = o.enabled; this.toast(o.enabled ? 'Verkehr AN' : 'Verkehr AUS'); }
@@ -528,11 +542,14 @@ class App {
       this.navi.update(dt);
       this.save.update(dt);
       this.audio.horn(inp.horn);
-      this.audio.update(dt, car, { tunnel: this.tunnelF > 0.5 });
+      this.audio.update(dt, car, { tunnel: this.tunnelF > 0.5, rain: this.env.fogInfo.rain, wetRoad: this.env.fogInfo.wet });
       // Ursprung nachführen (Gleitkommagenauigkeit)
       if (Math.abs(car.x - W.origin.x) > 1500 || Math.abs(car.z - W.origin.z) > 1500) {
         const ox = W.origin.x, oz = W.origin.z;
         W.rebase(car.x, car.z);
+        this.rain.shift(W.origin.x - ox, W.origin.z - oz);
+        this.env.shift(W.origin.x - ox, W.origin.z - oz);
+        this._camPrev.x -= W.origin.x - ox; this._camPrev.z -= W.origin.z - oz;
         this.rig.pos.x -= W.origin.x - ox; this.rig.pos.z -= W.origin.z - oz;
         if (this.rig.cine) { this.rig.cine.x -= W.origin.x - ox; this.rig.cine.z -= W.origin.z - oz; }
       }
@@ -564,7 +581,25 @@ class App {
     this.tunnelF += ((inTunnel ? 1 : 0) - this.tunnelF) * Math.min(1, dt * 3);
     const focus = this.started ? { x: car.x - W.origin.x, y: car.y, z: car.z - W.origin.z } : { x: 0, y: 0, z: 0 };
     const pos = this.position() || { lat: 53.5, lon: 10 };
-    const envInfo = this.env.update(dt, this.utcMs(), pos.lat, pos.lon, this.camera.position, focus, this.tunnelF);
+    const gdt = this.paused ? 0 : dt * (this.time.scale || 0);
+    this.camera.updateMatrixWorld();
+    const envInfo = this.env.update(dt, this.utcMs(), pos.lat, pos.lon, this.camera.position, focus, this.tunnelF, gdt, W.origin || null, this.camera);
+    for (const ev of this.env.events) this.audio.event(ev);
+    this.env.events.length = 0;
+    // Nässe und Regen
+    const fi = this.env.fogInfo;
+    WET.value = fi.wet * (1 - 0.85 * this.tunnelF);
+    if (W.origin) WET_OFF.value.set(((W.origin.x % 64) + 64) % 64, ((W.origin.z % 64) + 64) % 64);
+    if (dt > 0) {
+      this._camVel.subVectors(this.camera.position, this._camPrev).divideScalar(Math.max(dt, 1e-3));
+      if (this._camVel.length() > 160) this._camVel.set(car.vx || 0, 0, car.vz || 0);
+    }
+    this._camPrev.copy(this.camera.position);
+    this.rain.update(dt, {
+      rain: this.started ? fi.rain : 0, wet: fi.wet, wind: this.env.wx.cur.wind, camera: this.camera, camVel: this._camVel,
+      ambient: fi.ambient, sunCol: fi.sunCol, inTunnel: this.tunnelF > 0.5,
+      car: this.started ? { x: focus.x, y: focus.y, z: focus.z, fx: car.fx, fz: car.fz, vx: car.vx, vz: car.vz, u: car.u, pitch: car.pitch || 0, rearOff: car.spec.dims.L * 0.33, width: car.spec.dims.W } : null,
+    });
     W.setNight(envInfo.night);
     if (this.started) {
       // Wind (Rotorausrichtung): je Tag eine Richtung, meist aus West
@@ -593,7 +628,9 @@ class App {
     this.navi.renderUpdate(dt);
     this.battle.update(dt);
     const tR = performance.now();
-    this.renderer.render(this.scene, this.camera);
+    this.env.renderSky(this.camera);
+    if (this.postOn) this.post.render(this.scene, this.camera, dt, { groundY: focus.y });
+    else { GLOW.value = 1; this.renderer.render(this.scene, this.camera); }
     P.render = P.render * 0.9 + (performance.now() - tR) * 0.1;
     P.frame = P.frame * 0.9 + (performance.now() - tA) * 0.1;
   }

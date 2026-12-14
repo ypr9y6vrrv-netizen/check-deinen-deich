@@ -5,6 +5,8 @@ import { RoadGraph } from './roadgraph.js';
 import { makeRoadAtlas, makeFacade, patchFacadeMaterial, makeLampGeometry, makeGlowTexture } from './assets.js';
 import { Vegetation } from './vegetation.js';
 import { OFFLINE, absPath, loadEmbeddedPack, getPack } from '../offline.js';
+import { hdrGlow } from '../env/glow.js';
+import { patchWet } from '../env/wet.js';
 
 /* global __WORKER_SOURCE__ */
 
@@ -69,13 +71,13 @@ export class World {
     this.roadTex = makeRoadAtlas(r);
     const fac = makeFacade(r);
     this.mats = {
-      road: new THREE.MeshStandardMaterial({ map: this.roadTex, roughness: 0.92, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }),
-      marks: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }),
-      struct: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide }),
-      lights: new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false }),
-      building: patchFacadeMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, map: fac.map, emissiveMap: fac.emissive, emissive: new THREE.Color(1, 0.85, 0.6), emissiveIntensity: 0, roughness: 0.82, metalness: 0.05 })),
+      road: patchWet(new THREE.MeshStandardMaterial({ map: this.roadTex, roughness: 0.92, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), 'road'),
+      marks: patchWet(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }), 'marks'),
+      struct: patchWet(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide }), 'struct'),
+      lights: hdrGlow(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false })),
+      building: patchWet(patchFacadeMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, map: fac.map, emissiveMap: fac.emissive, emissive: new THREE.Color(1, 0.85, 0.6), emissiveIntensity: 0, roughness: 0.82, metalness: 0.05 })), 'facade'),
       lamp: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.4 }),
-      glow: new THREE.PointsMaterial({ size: 9, map: makeGlowTexture(), color: new THREE.Color(1.0, 0.78, 0.48), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true, toneMapped: false }),
+      glow: hdrGlow(new THREE.PointsMaterial({ size: 9, map: makeGlowTexture(), color: new THREE.Color(1.0, 0.78, 0.48), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true, toneMapped: false }), 0.45),
     };
     this.lampGeo = makeLampGeometry();
   }

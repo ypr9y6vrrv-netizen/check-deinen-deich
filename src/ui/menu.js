@@ -6,6 +6,7 @@ import { CARS, torqueAt } from '../vehicles/specs.js';
 import { PRESETS } from './places.js';
 import { OFFLINE, absPath, fetchData, inRegion, hasPack, packBlob } from '../offline.js';
 import { WEEKDAYS } from './hud.js';
+import { WEATHER_CHOICES } from '../env/weather.js';
 import { fmtDist, fmtDur } from '../navi/icons.js';
 import { mercToLonLat } from '../shared/geo.js';
 import { SavePane } from '../save/savepane.js';
@@ -533,7 +534,8 @@ export class Menu {
     });
     el('h3', '', L, 'Wetter');
     this.wxRow = el('div', 'seg', L);
-    this.wxBtns = [['klar', 'Klar'], ['leicht', 'Leicht bewölkt'], ['bewoelkt', 'Bewölkt'], ['dunst', 'Dunst']].map(([k, n]) => {
+    this.wxRow.classList.add('wrap');
+    this.wxBtns = WEATHER_CHOICES.map(([k, n]) => {
       const b = el('button', 'segb', this.wxRow, n); b.onclick = () => { this.app.setWeather(k); this._refreshTime(); }; b.dataset.k = k; return b;
     });
 
@@ -611,6 +613,7 @@ export class Menu {
     slider(L, 'Auflösung', 'renderScale', 0.5, 1, 0.05, v => Math.round(v * 100) + ' %');
     slider(L, 'Sichtfeld', 'fov', 50, 85, 1, v => v + '°');
     chk(L, 'Schatten', 'shadows');
+    chk(L, 'Kino-Effekte', 'fx', 'Leuchten, Lichtstrahlen, Dunst und Filmlook – auf schwachen Rechnern ausschalten');
     chk(L, 'Bäume, Büsche und Gras', 'trees');
     if (!OFFLINE || OFFLINE.osm) chk(L, 'Windräder, Einzelbäume und Hecken laden', 'osm', OFFLINE ? 'Zusatzdaten aus OpenStreetMap (im Ausschnitt enthalten)' : 'Zusatzdaten aus OpenStreetMap (Overpass-API)');
     else el('div', 'muted', L, 'Windräder, Einzelbäume und Hecken (OpenStreetMap/Overpass) sind in dieser Offline-Fassung nicht enthalten.');

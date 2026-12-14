@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { VT, VT_COUNT, VT_ASPECT, GRASS_S } from '../shared/veg.js';
 import { hash32 } from '../shared/geo.js';
+import { WET } from '../env/wet.js';
 
 // Rauschen in Bildschirmkoordinaten für die Überblendung (3D-Modell ↔ Billboard)
 const DITHER = 'fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))';
@@ -566,12 +567,12 @@ export class Vegetation {
   patchTerrain(mat) {
     const tex = this.detailTex, off = this.detailOff;
     mat.onBeforeCompile = (sh) => {
-      sh.uniforms.uDetail = { value: tex }; sh.uniforms.uDetOff = off; sh.uniforms.uTime = this.U.uTime;
+      sh.uniforms.uDetail = { value: tex }; sh.uniforms.uDetOff = off; sh.uniforms.uTime = this.U.uTime; sh.uniforms.uWet = WET;
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec2 vDet;\nuniform vec2 uDetOff;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvDet = (modelMatrix * vec4(transformed, 1.0)).xz + uDetOff;');
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vDet;\nuniform sampler2D uDetail;\nuniform float uTime;')
+        .replace('#include <common>', '#include <common>\nvarying vec2 vDet;\nuniform sampler2D uDetail;\nuniform float uTime;\nuniform float uWet;')
         .replace('#include <map_fragment>', `#include <map_fragment>
 // Wasserflächen (im Bodenbild in fester Farbe gemalt) erkennen: spiegelnd, bewegte Wellen
 float wM = 1.0 - smoothstep(0.02, 0.06, distance(diffuseColor.rgb, vec3(0.0452, 0.1441, 0.2384)));
@@ -585,9 +586,11 @@ float wM = 1.0 - smoothstep(0.02, 0.06, distance(diffuseColor.rgb, vec3(0.0452, 
   diffuseColor.rgb *= 1.0 + det * (1.0 - wM);
   float wTone = texture2D(uDetail, vDet * 0.004 + 0.11).b;
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.010, 0.030, 0.040) * (0.8 + 0.4 * wTone), wM);
+  diffuseColor.rgb *= 1.0 - uWet * 0.22 * (1.0 - wM);
 }`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-roughnessFactor = mix(roughnessFactor, 0.06, wM);`)
+roughnessFactor = mix(roughnessFactor, 0.06, wM);
+roughnessFactor = mix(roughnessFactor, 0.55, uWet * (1.0 - wM));`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 if (wM > 0.01) {
   float wd = length(vViewPosition);
@@ -603,7 +606,7 @@ if (wM > 0.01) {
   normal = normalize(mix(normal, normalize((viewMatrix * vec4(nW, 0.0)).xyz), wM));
 }`);
     };
-    mat.customProgramCacheKey = () => 'terrain-detail-water';
+    mat.customProgramCacheKey = () => 'terrain-detail-water-wet';
   }
 
   // Kachel eingebaut: Billboards für alle Bäume/Büsche, Index für den Nahbereich

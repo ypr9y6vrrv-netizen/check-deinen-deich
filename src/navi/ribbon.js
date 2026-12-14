@@ -1,5 +1,6 @@
 // Navi: Routenband auf der Fahrbahn (die nächsten ~650 m, mit wandernden Pfeilen) und Zielsäule
 import * as THREE from 'three';
+import { hdrGlow } from '../env/glow.js';
 
 const STEP = 3;          // m zwischen zwei Querschnitten
 const AHEAD = 650;       // m sichtbar voraus
@@ -60,7 +61,7 @@ export class RouteRibbon {
       bc[i * 4] = 1; bc[i * 4 + 1] = 1; bc[i * 4 + 2] = 1; bc[i * 4 + 3] = y < 1 ? 0.85 : 0;
     }
     bg.setAttribute('color', new THREE.BufferAttribute(bc, 4));
-    this.beacon = new THREE.Mesh(bg, new THREE.MeshBasicMaterial({ color: new THREE.Color(0.3, 0.8, 1.0), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false }));
+    this.beacon = new THREE.Mesh(bg, hdrGlow(new THREE.MeshBasicMaterial({ color: new THREE.Color(0.3, 0.8, 1.0), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false })));
     this.beacon.visible = false;
     this.beacon.frustumCulled = false;
     scene.add(this.beacon);

@@ -1,5 +1,6 @@
 // Ampeln an städtischen Kreuzungen: Phasensteuerung, Darstellung (instanziert) und Abfrage für den Verkehr
 import * as THREE from 'three';
+import { hdrGlow } from '../env/glow.js';
 
 const CYCLE = 44, GREEN = 18, YELLOW = 3, ALLRED = 1; // s – Achse A: 0..18 grün, 18..21 gelb, 21..22 rot/rot; Achse B danach
 
@@ -58,7 +59,7 @@ export class Signals {
     const lamp = new THREE.SphereGeometry(0.1, 10, 8); lamp.scale(1, 1, 0.5);
     this.poleMesh = new THREE.InstancedMesh(pole, new THREE.MeshStandardMaterial({ color: 0x5a5d60, roughness: 0.6, metalness: 0.5 }), this.cap);
     this.boxMesh = new THREE.InstancedMesh(box, new THREE.MeshStandardMaterial({ color: 0x1a1b1c, roughness: 0.7 }), this.cap);
-    this.lamps = [0, 1, 2].map(() => { const m = new THREE.InstancedMesh(lamp, new THREE.MeshBasicMaterial({ toneMapped: false }), this.cap); m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.cap * 3), 3); return m; });
+    this.lamps = [0, 1, 2].map(() => { const m = new THREE.InstancedMesh(lamp, hdrGlow(new THREE.MeshBasicMaterial({ toneMapped: false })), this.cap); m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.cap * 3), 3); return m; });
     for (const m of [this.poleMesh, this.boxMesh, ...this.lamps]) { m.count = 0; m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(m); }
     this.poleMesh.castShadow = true; this.boxMesh.castShadow = true;
     this.items = [];

@@ -11,7 +11,7 @@ import { RemoteCars, packState } from './remote.js';
 import { BattleUI } from './ui.js';
 import { carById } from '../vehicles/specs.js';
 import { OFFLINE, inRegion } from '../offline.js';
-import { startPlaces, fmtTime, escHtml } from './common.js';
+import { startPlaces, fmtTime, escHtml, WEATHER } from './common.js';
 
 const STORE = 'weltfahrt.battle.v1';
 const FOUND_STORE = 'weltfahrt.found.v1';   // Orte, die du schon entdeckt hast (Open World)
@@ -41,7 +41,7 @@ function cleanRoom(R) {
       s: ll(S.s), sn: cleanText(S.sn, 60), road: ['motorway', 'trunk', 'primary', 'any', 'raceway'].includes(S.road) ? S.road : 'any',
       d: ll(S.d), dn: cleanText(S.dn, 60), dk: cleanText(S.dk, 24),
       len: num(S.len, 0, 2e6, 0), dur: num(S.dur, 0, 1e6, 0), h: num(S.h, 0, 24, 13),
-      w: ['klar', 'leicht', 'bewoelkt', 'dunst'].includes(S.w) ? S.w : 'leicht', tr: S.tr ? 1 : 0, col: S.col === 0 ? 0 : 1,
+      w: WEATHER.some(x => x[0] === S.w) ? S.w : 'leicht', tr: S.tr ? 1 : 0, col: S.col === 0 ? 0 : 1,
       calc: S.calc ? 1 : 0, err: cleanText(S.err, 120),
     },
   };
@@ -389,7 +389,7 @@ export class Battle {
     this.race = { phase: 'free', rid: R.rid, placed: false, off: { slot: this._slot() } };
     this.setPresence({ rid: R.rid, ld: null, fin: null, dnf: null, rem: null, s: null, dl: [], pl: null });
     a.setTime({ hour: (((S.h + (Date.now() - R.t) / 3.6e6) % 24) + 24) % 24, timeScale: 1 });
-    a.setWeather(S.w);
+    a.setWeather(S.w, true);
     a.traffic.enabled = !!S.tr; a.traffic.spawnTimer = 0;
     a.lightsMode = 'auto';
     a.navi.cancel(true);
@@ -568,7 +568,7 @@ export class Battle {
       this.setPresence({ dnf: 1 }); this.race.phase = 'done'; return;
     }
     a.setTime({ hour: S.h, timeScale: 1 });
-    a.setWeather(S.w);
+    a.setWeather(S.w, true);
     a.traffic.enabled = !!S.tr; a.traffic.spawnTimer = 0;
     a.lightsMode = 'auto';
     a.navi.cancel(true);

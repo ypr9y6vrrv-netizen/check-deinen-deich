@@ -1,6 +1,7 @@
 // Windkraftanlagen: Turm, Gondel, Rotor (dreht sich, Ausrichtung nach dem Wind), rote Nachtkennzeichnung
 import * as THREE from 'three';
 import { makeGlowTexture } from './assets.js';
+import { hdrGlow } from '../env/glow.js';
 
 const WHITE = [0.86, 0.87, 0.88];
 
@@ -90,7 +91,7 @@ export class Turbines {
     this.mats = { mat, bladeMat };
     this.cap = 0;
     this.meshes = null;
-    this.glowMat = new THREE.PointsMaterial({ size: 11, map: makeGlowTexture(), color: new THREE.Color(1, 0.1, 0.06), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: false, toneMapped: false });
+    this.glowMat = hdrGlow(new THREE.PointsMaterial({ size: 11, map: makeGlowTexture(), color: new THREE.Color(1, 0.1, 0.06), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: false, toneMapped: false }));
     this.glow = null;
     this.time = 0;
     this.windFrom = 250;

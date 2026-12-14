@@ -4,11 +4,12 @@
 import { carById, CARS } from '../vehicles/specs.js';
 import { OFFLINE, inRegion } from '../offline.js';
 import { RAD } from '../shared/geo.js';
+import { WEATHER_CHOICE_KEYS } from '../env/weather.js';
 
 const AUTO = 'weltfahrt.spielstand.auto.v1';
 const SLOTS = 'weltfahrt.spielstand.plaetze.v1';
 const MAX_SLOTS = 12;
-const WEATHERS = ['klar', 'leicht', 'bewoelkt', 'dunst'];
+const WEATHERS = WEATHER_CHOICE_KEYS;
 const num = (v, lo, hi, d) => (typeof v === 'number' && isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
 const str = (v, n) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, n) : '');
 
@@ -156,7 +157,7 @@ export class SaveGame {
     if (OFFLINE && !inRegion(s.pos.lat, s.pos.lon)) return 'Dieser Spielstand liegt außerhalb des Kartenausschnitts ' + OFFLINE.name + '.';
     if (s.car !== a.carId) a.selectCar(s.car, true);
     Object.assign(a.time, s.time);
-    a.setWeather(s.weather);
+    a.setWeather(s.weather, true);
     a.lightsMode = s.lights;
     a.traffic.enabled = s.traffic.enabled; a.traffic.density = s.traffic.density; a.traffic.maxVehicles = s.traffic.max;
     a.traffic.spawnTimer = 0;

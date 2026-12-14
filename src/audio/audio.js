@@ -106,6 +106,16 @@ export class CarAudio {
     this.tbNoise.connect(this.tbNF); this.tbNF.connect(this.tbNG); this.tbNG.connect(this.bus);
     this.tbG.connect(this.bus);
     this.tbOsc.start(); this.tbOsc2.start();
+    // Regen (Rauschen, gedämpft im Tunnel) und nasse Fahrbahn (Zischen der Reifen)
+    this.rainSrc = this._noiseSrc();
+    this.rainHP = ctx.createBiquadFilter(); this.rainHP.type = 'highpass'; this.rainHP.frequency.value = 450;
+    this.rainLP = ctx.createBiquadFilter(); this.rainLP.type = 'lowpass'; this.rainLP.frequency.value = 7000;
+    this.rainG = ctx.createGain(); this.rainG.gain.value = 0;
+    this.rainSrc.connect(this.rainHP); this.rainHP.connect(this.rainLP); this.rainLP.connect(this.rainG); this.rainG.connect(this.dry);
+    this.wetSrc = this._noiseSrc();
+    this.wetF = ctx.createBiquadFilter(); this.wetF.type = 'bandpass'; this.wetF.frequency.value = 1700; this.wetF.Q.value = 0.6;
+    this.wetG = ctx.createGain(); this.wetG.gain.value = 0;
+    this.wetSrc.connect(this.wetF); this.wetF.connect(this.wetG); this.wetG.connect(this.bus);
     // Hupe
     this.hornG = ctx.createGain(); this.hornG.gain.value = 0;
     this.hornF = ctx.createBiquadFilter(); this.hornF.type = 'lowpass'; this.hornF.frequency.value = 2500;
@@ -204,8 +214,31 @@ export class CarAudio {
     o.connect(g); g.connect(this.bus); o.start(t); o.stop(t + dur + 0.05);
   }
 
+  // Donner: tiefes Grollen (bei nahen Blitzen mit Knall), verzögert nach Entfernung
+  _thunder(delay, strength) {
+    const ctx = this.ctx, t = ctx.currentTime + delay;
+    const dur = 3.5 + strength * 3;
+    const s = ctx.createBufferSource(); s.buffer = this.noiseBuf; s.loop = true;
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(260 + strength * 500, t); f.frequency.exponentialRampToValueAtTime(70, t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.5 * strength + 0.12, t + 0.08 + (1 - strength) * 0.5);
+    // Grollen mit Nachrollen
+    g.gain.setTargetAtTime(0.18 * strength + 0.05, t + 0.6, 0.4);
+    g.gain.setTargetAtTime(0.0001, t + dur * 0.45, dur * 0.25);
+    s.connect(f); f.connect(g); g.connect(this.dry);
+    s.start(t, Math.random()); s.stop(t + dur + 1);
+    if (strength > 0.7) {
+      const c = ctx.createBufferSource(); c.buffer = this.noiseBuf;
+      const cf = ctx.createBiquadFilter(); cf.type = 'bandpass'; cf.frequency.value = 1400; cf.Q.value = 0.5;
+      const cg = ctx.createGain(); cg.gain.setValueAtTime(0.0001, t); cg.gain.exponentialRampToValueAtTime(0.6 * strength, t + 0.01); cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+      c.connect(cf); cf.connect(cg); cg.connect(this.dry); c.start(t, Math.random()); c.stop(t + 0.5);
+    }
+  }
+
   event(ev) {
-    if (!this.ctx || !this.spec) return;
+    if (!this.ctx) return;
+    if (ev.type === 'thunder') { this._thunder(ev.delay || 0, ev.strength || 0.5); return; }
+    if (!this.spec) return;
     const e = this.spec.engine;
     switch (ev.type) {
       case 'bov':
@@ -309,6 +342,11 @@ export class CarAudio {
     // Tunnelhall
     const tunnel = env && env.tunnel;
     this.wet.gain.setTargetAtTime(tunnel ? 0.55 : 0.03, now, 0.25);
+    // Regen und nasse Fahrbahn
+    const rain = (env && env.rain) || 0, wetRoad = (env && env.wetRoad) || 0;
+    this.rainG.gain.setTargetAtTime(rain * (tunnel ? 0.04 : 0.3), now, 0.4);
+    this.rainLP.frequency.setTargetAtTime(tunnel ? 1200 : 7000, now, 0.3);
+    this.wetG.gain.setTargetAtTime(wetRoad * Math.min(1, Math.abs(v.u) / 25) * 0.2, now, 0.1);
   }
 
   suspend() { if (this.ctx && this.ctx.state === 'running') this.ctx.suspend(); }

@@ -284,7 +284,8 @@ class App {
 
   // Geheimmodus (6-0-0 tippen): RB22 bis 600 km/h, Energie unbegrenzt – nur in der freien Fahrt, nicht gespeichert
   toggleSecret() {
-    if (this.battle.active) { this.toast('Im Battle-Modus nicht verfügbar'); return; }
+    // Im Rennen gesperrt (fair bleibt), in der Open World (online) erlaubt
+    if (this.battle.active && this.battle.race.phase !== 'free') { this.toast('Im Rennen nicht verfügbar'); return; }
     if (!this.car.spec.secret) { this.toast('🤫 Diesen Modus gibt es nur im Red Bull RB22'); return; }
     this.secret = !this.secret;
     this.toast(this.secret ? '🤫 Geheimmodus 600: bis 600 km/h, Energie unbegrenzt · nochmal 6-0-0 tippen zum Ausschalten' : 'Geheimmodus aus', 5000);
@@ -605,7 +606,7 @@ class App {
         W.rebase(car.x, car.z); this.rig.snap();
       }
     }
-    const opts = { autoGear: this.settings.gearbox === 'auto' || car.ev, tc: this.settings.tc, esc: this.settings.esc, abs: this.settings.abs, limitKmh: this.limitKmh || 0, rails: this.settings.rails, collide: this.settings.collide, ers: this.settings.ers !== false, secret: !!this.secret && !this.battle.active };
+    const opts = { autoGear: this.settings.gearbox === 'auto' || car.ev, tc: this.settings.tc, esc: this.settings.esc, abs: this.settings.abs, limitKmh: this.limitKmh || 0, rails: this.settings.rails, collide: this.settings.collide, ers: this.settings.ers !== false, secret: !!this.secret && (!this.battle.active || this.battle.race.phase === 'free') };
     const inp = this.input.poll(dt);
     const active = this.started && !this.paused && !this.pending && !this.freeze;
     if (active) {

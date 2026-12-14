@@ -54,7 +54,8 @@ function face(mb, P, col, ref, uvs) {
   }
 }
 
-export function buildBuildings(T, E, k, hAt, region, rnd) {
+// minArea: kleinere Grundrisse (m²) werden weggelassen – ferne Kacheln zeigen nur größere Gebäude
+export function buildBuildings(T, E, k, hAt, region, rnd, minArea = 6) {
   const mb = new MeshBuf();
   const L = T.layers.building;
   const coll = [], collOff = [], collH = [];
@@ -73,7 +74,7 @@ export function buildBuildings(T, E, k, hAt, region, rnd) {
       cu /= nv; cv /= nv;
       if (cu < 0 || cu >= E || cv < 0 || cv >= E) continue;
       const areaM = poly.area * k * k;
-      if (areaM < 6) continue;
+      if (areaM < minArea) continue;
       count++;
       let H = typeof p.render_height === 'number' ? p.render_height : 6;
       let minH = typeof p.render_min_height === 'number' ? p.render_min_height : 0;

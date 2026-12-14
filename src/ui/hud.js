@@ -135,7 +135,7 @@ export class HUD {
       this.clockDay.textContent = WEEKDAYS[info.weekday] + ', ' + info.dateText;
       this.clockTraffic.textContent = info.trafficOn ? `Verkehr: ${info.trafficCount} Fahrzeuge` : 'Verkehr: aus';
       this.clockTraffic.classList.toggle('off', !info.trafficOn);
-      this.clockFps.textContent = `${info.fps} FPS`;
+      this.clockFps.textContent = `${info.fps} FPS` + (info.res < 100 ? ` · ${info.res} % Auflösung` : '');
     }
   }
 

@@ -367,7 +367,7 @@ export class SkyRenderer {
   }
 
   setQuality(q) {
-    const s = { low: [5, 1, 0.33], medium: [8, 2, 0.5], high: [10, 3, 0.5], ultra: [13, 4, 0.66] }[q] || [8, 2, 0.5];
+    const s = { sparsam: [4, 1, 0.25], low: [5, 1, 0.33], medium: [8, 2, 0.5], high: [10, 3, 0.5], ultra: [13, 4, 0.66] }[q] || [8, 2, 0.5];
     this.cloudMat.uniforms.uSteps.value = s[0]; this.cloudMat.uniforms.uLSteps.value = s[1]; this.scale = s[2];
   }
 

@@ -27,14 +27,35 @@ import { OFFLINE, inRegion } from './offline.js';
 import { tzOffsetHours, isLeftHandTraffic, RAD } from './shared/geo.js';
 import { laneOffset } from './shared/roadclasses.js';
 
+// nearTiles: Kacheln rund ums Auto mit vollem Detail (Straßen, Bäume, Laternen); weiter draußen (bis zur Sichtweite)
+// nur grobes Gelände mit Bodentextur und große Gebäude (far*). Bäume bleiben auch in „Sparsam“ an: weniger je Kachel,
+// 3D-Modelle nur ganz nah, sonst Billboards.
 const QUALITY = {
-  low: { terrainN: 48, texSize: 512, maxTrees: 5000, nearR: 60, grassR: 0, shadowMap: 1024, shadowBox: 70 },
-  medium: { terrainN: 80, texSize: 1024, maxTrees: 14000, nearR: 100, grassR: 38, shadowMap: 2048, shadowBox: 90 },
-  high: { terrainN: 112, texSize: 1024, maxTrees: 24000, nearR: 140, grassR: 52, shadowMap: 2048, shadowBox: 110 },
-  ultra: { terrainN: 128, texSize: 2048, maxTrees: 38000, nearR: 190, grassR: 70, shadowMap: 4096, shadowBox: 140 },
+  sparsam: { terrainN: 36, texSize: 512, maxTrees: 2600, nearR: 42, grassR: 0, shadowMap: 1024, shadowBox: 60, nearTiles: 1, farTerrainN: 20, farTexSize: 256, farMinArea: 320 },
+  low: { terrainN: 48, texSize: 512, maxTrees: 5000, nearR: 60, grassR: 0, shadowMap: 1024, shadowBox: 70, nearTiles: 1, farTerrainN: 24, farTexSize: 256, farMinArea: 220 },
+  medium: { terrainN: 80, texSize: 1024, maxTrees: 14000, nearR: 100, grassR: 38, shadowMap: 2048, shadowBox: 90, nearTiles: 2, farTerrainN: 28, farTexSize: 512, farMinArea: 140 },
+  high: { terrainN: 112, texSize: 1024, maxTrees: 24000, nearR: 140, grassR: 52, shadowMap: 2048, shadowBox: 110, nearTiles: 2, farTerrainN: 40, farTexSize: 512, farMinArea: 90 },
+  ultra: { terrainN: 128, texSize: 2048, maxTrees: 38000, nearR: 190, grassR: 70, shadowMap: 4096, shadowBox: 140, nearTiles: 3, farTerrainN: 56, farTexSize: 1024, farMinArea: 40 },
 };
+// Grobe Einschätzung der Hardware für den ersten Start (nur wenn noch keine Einstellungen gespeichert sind)
+function guessSettings() {
+  try {
+    const cv = document.createElement('canvas');
+    const gl = cv.getContext('webgl2') || cv.getContext('webgl');
+    const ext = gl && gl.getExtension('WEBGL_debug_renderer_info');
+    const gpu = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : '');
+    const cores = navigator.hardwareConcurrency || 4, mem = navigator.deviceMemory || 4;
+    const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+    let quality = 'medium';
+    if (/swiftshader|llvmpipe|software|basic render/i.test(gpu) || mobile || cores <= 2) quality = 'sparsam';
+    else if (/Intel|UHD|HD Graphics|Iris|Mali|Adreno|PowerVR|Radeon\(TM\) Graphics/i.test(gpu) && !/Arc/i.test(gpu) || cores <= 4 || mem <= 4) quality = 'low';
+    else if (/RTX|Radeon RX (5|6|7|9)\d{3}|GTX 1[0-9]{3}|Apple M[0-9]|Arc/i.test(gpu) && cores >= 8) quality = 'high';
+    const weak = quality === 'sparsam' || quality === 'low';
+    return { quality, fx: !weak, shadows: quality !== 'sparsam', radius: quality === 'sparsam' ? 1 : 2 };
+  } catch (e) { return {}; }
+}
 const DEFAULTS = {
-  quality: 'medium', radius: 2, renderScale: 1, fov: 62, shadows: true, fx: true, trees: true, hud: true, units: 'kmh',
+  quality: 'medium', radius: 2, renderScale: 1, autoRes: true, fov: 62, shadows: true, fx: true, trees: true, hud: true, units: 'kmh',
   gearbox: 'auto', tc: true, esc: true, abs: true, rails: true, collide: true, volume: 0.7, osm: true,
 };
 const STORE = 'weltfahrt.einstellungen.v1';
@@ -58,7 +79,7 @@ class App {
     this.scene.add(this.camera);
     // Welt
     const q = QUALITY[this.settings.quality];
-    this.worldSettings = { radius: this.settings.radius, quality: { terrainN: q.terrainN, texSize: q.texSize, trees: this.settings.trees, maxTrees: q.maxTrees, nearR: q.nearR, grassR: q.grassR, shadows: this.settings.shadows } };
+    this.worldSettings = { radius: this.settings.radius, quality: { terrainN: q.terrainN, texSize: q.texSize, trees: this.settings.trees, maxTrees: q.maxTrees, nearR: q.nearR, grassR: q.grassR, shadows: this.settings.shadows, nearTiles: q.nearTiles, farTerrainN: q.farTerrainN, farTexSize: q.farTexSize, farMinArea: q.farMinArea } };
     this.world = new World(r, this.scene, this.worldSettings);
     this.env = new Environment(r, this.scene);
     this.post = new PostFX(r, this.env);
@@ -144,7 +165,10 @@ class App {
 
   // ------------------------------------------------------------ Einstellungen
   _loadSettings() {
-    try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(STORE) || '{}') }; } catch (e) { return { ...DEFAULTS }; }
+    let saved = null;
+    try { const raw = localStorage.getItem(STORE); saved = raw ? JSON.parse(raw) : null; } catch (e) { void e; }
+    // Erster Start: Qualität nach der Hardware wählen (schwache Rechner: Bäume bleiben an, nur sparsamer)
+    return { ...DEFAULTS, ...(saved || guessSettings()) };
   }
 
   applySettings(part, initial = false) {
@@ -152,7 +176,7 @@ class App {
     const q = QUALITY[S.quality] || QUALITY.medium;
     const wq = this.worldSettings.quality;
     const rebuild = !initial && (wq.terrainN !== q.terrainN || wq.texSize !== q.texSize || wq.trees !== S.trees || wq.maxTrees !== q.maxTrees);
-    Object.assign(wq, { terrainN: q.terrainN, texSize: q.texSize, trees: S.trees, maxTrees: q.maxTrees, nearR: q.nearR, grassR: q.grassR, shadows: S.shadows });
+    Object.assign(wq, { terrainN: q.terrainN, texSize: q.texSize, trees: S.trees, maxTrees: q.maxTrees, nearR: q.nearR, grassR: q.grassR, shadows: S.shadows, nearTiles: q.nearTiles, farTerrainN: q.farTerrainN, farTexSize: q.farTexSize, farMinArea: q.farMinArea });
     this.worldSettings.radius = S.radius;
     this.renderer.shadowMap.enabled = S.shadows;
     this.env.sun.shadow.mapSize.set(q.shadowMap, q.shadowMap);
@@ -165,7 +189,7 @@ class App {
     this.audio.setVolume(S.volume);
     this._resize();
     if (!initial && this.started) this.hud.setVisible(S.hud);
-    this.env.setViewDistance(this.world.tileW ? this.world.tileW * (S.radius + 0.7) : 4000);
+    this.env.setViewDistance(this.world.tileW ? this.world.tileW * (S.radius + 0.2) : 4000);
     this.env.setQuality(S.quality);
     this.rain.setQuality(S.quality);
     // Kino-Effekte: Nachbearbeitung statt einfachem Nebel und Tonwertkurve des Renderers
@@ -177,7 +201,7 @@ class App {
   }
 
   _resize() {
-    const pr = Math.min(devicePixelRatio || 1, 2) * (this.settings.renderScale || 1);
+    const pr = Math.min(devicePixelRatio || 1, 2) * (this.settings.renderScale || 1) * (this.resScale || 1);
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(innerWidth, innerHeight);
     this.camera.aspect = innerWidth / innerHeight;
@@ -223,6 +247,29 @@ class App {
   }
 
   toast(msg, ms) { this.hud.toast(msg, ms); }
+
+  // Automatische Leistungsanpassung: sinkt die Bildrate, wird die Auflösung stufenweise gesenkt (und bei Reserve wieder
+  // erhöht). Reicht das nicht, schaltet das Spiel nacheinander Schatten und Kino-Effekte ab – Bäume bleiben an.
+  _autoPerf(rawDt, now) {
+    const A = this._ap || (this._ap = { acc: 0, n: 0, noRaise: 0, slowT: 0, step: 0, t0: now });
+    if (!this.started || this.paused || this.pending || this.freeze || rawDt > 0.5 || document.hidden) { A.acc = 0; A.n = 0; A.t0 = now; return; }
+    A.acc += rawDt; A.n++;
+    if (A.acc < 1.2 || now - A.t0 < 4000) return;
+    const ft = A.acc / A.n; A.acc = 0; A.n = 0;
+    if (this.settings.autoRes === false) { if (this.resScale !== 1) { this.resScale = 1; this._resize(); } return; }
+    const cur = this.resScale || 1;
+    let next = cur;
+    if (ft > 1 / 40) { next = Math.max(0.55, cur - (ft > 1 / 26 ? 0.15 : 0.08)); A.noRaise = now + 10000; }
+    else if (ft < 1 / 56 && cur < 1 && now > A.noRaise) next = Math.min(1, cur + 0.05);
+    if (Math.abs(next - cur) > 0.001) { this.resScale = next; this._resize(); }
+    // Dauerhaft zu langsam, obwohl die Auflösung schon am Minimum ist → Schatten, dann Kino-Effekte aus
+    if (next <= 0.56 && ft > 1 / 28) A.slowT += 1.2; else A.slowT = Math.max(0, A.slowT - 1.2);
+    if (A.slowT >= 6) {
+      A.slowT = 0;
+      if (this.settings.shadows) { this.applySettings({ shadows: false }); this.toast('Leistungsmodus: Schatten aus (in den Einstellungen wieder einschaltbar)', 5000); }
+      else if (this.settings.fx) { this.applySettings({ fx: false }); this.toast('Leistungsmodus: Kino-Effekte aus (in den Einstellungen wieder einschaltbar)', 5000); }
+    }
+  }
 
   // Geheimmodus (6-0-0 tippen): RB22 bis 600 km/h, Energie unbegrenzt – nur in der freien Fahrt, nicht gespeichert
   toggleSecret() {
@@ -327,7 +374,7 @@ class App {
         near = Math.hypot(t.x - this.car.x, t.z - this.car.z) < 3000;
       }
       if (!near) this.world.reset(place.lon, place.lat);
-      this.env.setViewDistance(this.world.tileW * (this.settings.radius + 0.7));
+      this.env.setViewDistance(this.world.tileW * (this.settings.radius + 0.2));
       this.pending.t0 = performance.now();
       this.pending.ready = true;
     }
@@ -342,7 +389,7 @@ class App {
     this.car.x += dx; this.car.z += dz;
     for (const t of this.car.trailers) { t.ax += dx; t.az += dz; t.hx += dx; t.hz += dz; }
     this.traffic.clear();
-    this.env.setViewDistance(this.world.tileW * (this.settings.radius + 0.7));
+    this.env.setViewDistance(this.world.tileW * (this.settings.radius + 0.2));
     this.freeze = { t0: performance.now(), msg };
   }
 
@@ -497,6 +544,7 @@ class App {
     this.frame++;
     this.fpsAcc += rawDt; this.fpsN++;
     if (this.fpsAcc > 0.5) { this.fps = Math.round(this.fpsN / this.fpsAcc); this.fpsAcc = 0; this.fpsN = 0; }
+    this._autoPerf(rawDt, now);
     const W = this.world, car = this.car;
     // Zeit
     if (!this.paused && this.time.scale) {
@@ -648,7 +696,7 @@ class App {
       this.hud.update(car, {
         opts, lights: lightsOn, road: this.cache.road, place: this.cache.place, lat: this.cache.lat, lon: this.cache.lon,
         hour: this.time.hour, weekday: this._weekday(), dateText: this.timeInfo().dateText, timeScale: this.time.scale,
-        trafficOn: this.traffic.enabled, trafficCount: this.traffic.vehicles.length, fps: this.fps, world: W, traffic: this.traffic,
+        trafficOn: this.traffic.enabled, trafficCount: this.traffic.vehicles.length, fps: this.fps, res: Math.round((this.resScale || 1) * 100), world: W, traffic: this.traffic,
         surfaceText: car.surface === 'grass' ? 'Gelände' : car.surface === 'gravel' ? 'Schotter' : '',
         navi: this.navi.hudInfo(this.time.hour, this.time.scale), naviMap: this.navi.mapData(), naviLock: this.battle.active, battle: this.battle.hudMarkers(),
         f1: car.ers ? { soc: car.soc / (car.ers.mj * 1e6), p: car.ersP, ovr: car.overtake, aero: car.aeroOpen, off: this.settings.ers === false, secret: !!car.secretOn && this.settings.ers !== false } : null,

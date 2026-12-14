@@ -125,7 +125,7 @@ export class World {
     const tile = this.tiles.get(p.key);
     if (!tile || tile.reqId !== m.id) { if (m.result && m.result.ground && m.result.ground.close) m.result.ground.close(); return; }
     if (m.type === 'built') { this.ready.push({ tile, data: m.result }); }
-    else if (m.type === 'error') { tile.state = 'error'; tile.retryAt = performance.now() + 4000; tile.error = m.error; console.warn('Kachel-Fehler', p.key, m.error); }
+    else if (m.type === 'error') { tile.state = 'error'; tile.retryAt = performance.now() + (tile.far ? 20000 : 4000); tile.error = m.error; console.warn('Kachel-Fehler', p.key, m.error); }
     else if (m.type === 'cancelled') { this.tiles.delete(p.key); }
   }
 
@@ -134,6 +134,7 @@ export class World {
     for (const t of [...this.tiles.values()]) this._unload(t);
     this.tiles.clear();
     for (const [id, p] of this.pending) { p.worker.postMessage({ type: 'cancel', id }); }
+    this._plan = null;
     this.ready.length = 0;
     this.generation++;
     this.s = Math.cos(lat * RAD);
@@ -160,9 +161,24 @@ export class World {
   update(focus, vel) {
     const TW = this.tileW;
     const R = this.settings.radius;
+    // Detail-Ring: Kacheln bis hierher komplett (Straßen, Bäume, Laternen …); weiter außen nur Gelände und große Gebäude
+    const Rn = Math.max(1, Math.min(R, this.settings.quality.nearTiles || 2));
     const ctx = Math.floor(focus.x / TW), cty = Math.floor(focus.z / TW);
+    const nowT = performance.now();
+    const P = this._plan;
+    const replan = !P || P.ctx !== ctx || P.cty !== cty || P.R !== R || P.Rn !== Rn || nowT - P.t > 250 || this.ready.length === 0 && nowT - P.t > 120;
+    if (replan) this._plan = this._planTiles(focus, vel, ctx, cty, R, Rn, TW, nowT);
+    this._integrateReady(ctx, cty);
+  }
+
+  _planTiles(focus, vel, ctx, cty, R, Rn, TW, nowT) {
     const want = new Map();
-    const add = (tx, ty, pri) => { const k = this.tileKey(tx, ty); const o = want.get(k); if (!o || o.pri > pri) want.set(k, { tx, ty, pri }); };
+    const add = (tx, ty, pri) => {
+      const k = this.tileKey(tx, ty); const o = want.get(k);
+      const far = Math.max(Math.abs(tx - ctx), Math.abs(ty - cty)) > Rn;
+      if (!o || o.pri > pri) want.set(k, { tx, ty, pri, far: o ? (o.far && far) : far });
+      else if (!far) o.far = false;
+    };
     for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
       const cx = (ctx + dx + 0.5) * TW, cz = (cty + dy + 0.5) * TW;
       add(ctx + dx, cty + dy, Math.hypot(cx - focus.x, cz - focus.z));
@@ -181,22 +197,36 @@ export class World {
         }
       }
     }
-    // Entladen
+    // Entladen; Detail-Kacheln, die weit hinter den Detail-Ring gerutscht sind, werden zu Fern-Kacheln zurückgestuft
     for (const t of [...this.tiles.values()]) {
-      if (Math.max(Math.abs(t.x - ctx), Math.abs(t.y - cty)) > R + 2 && !want.has(t.key)) {
+      const ring = Math.max(Math.abs(t.x - ctx), Math.abs(t.y - cty));
+      if (ring > R + 2 && !want.has(t.key)) {
         if (t.state === 'loading') { this._cancel(t); }
         this._unload(t);
         this.tiles.delete(t.key);
+      } else if (t.state === 'ready' && !t.far && ring > Rn + 2) {
+        const w = want.get(t.key);
+        if (w && w.far) this._strip(t);   // nur wenn als Fern-Kachel gebraucht; außerhalb der Sichtweite wartet sie aufs Entladen
       }
     }
     // Anfordern
-    const list = [...want.values()].filter(w => { const t = this.tiles.get(this.tileKey(w.tx, w.ty)); return !t || (t.state === 'error' && performance.now() > t.retryAt); }).sort((a, b) => a.pri - b.pri);
+    const list = [...want.values()].filter(w => {
+      const t = this.tiles.get(this.tileKey(w.tx, w.ty));
+      if (!t) return true;
+      if (t.state === 'error') return nowT > t.retryAt;
+      if (t.state !== 'ready') return false;
+      return w.far ? !!t.stale : t.far;   // Fern → Detail (Annäherung) bzw. zurückgestufte Kachel neu als Fern-Kachel
+    }).sort((a, b) => a.pri - b.pri);
     const maxInFlight = this.workers.length * 2;
     for (const w of list) {
       if (this.pending.size >= maxInFlight) break;
-      this._request(w.tx, w.ty);
+      this._request(w.tx, w.ty, w.far);
     }
-    // Fertige Kacheln einbauen (Zeitbudget)
+    return { ctx, cty, R, Rn, want, t: nowT };
+  }
+
+  // Fertige Kacheln einbauen (Zeitbudget)
+  _integrateReady(ctx, cty) {
     const t0 = performance.now();
     this.ready.sort((a, b) => Math.hypot(a.tile.x - ctx, a.tile.y - cty) - Math.hypot(b.tile.x - ctx, b.tile.y - cty));
     while (this.ready.length && performance.now() - t0 < 7) {
@@ -205,22 +235,36 @@ export class World {
       this._integrate(r.tile, r.data);
     }
     let loaded = 0, total = 0;
-    for (const w of want.values()) { total++; const t = this.tiles.get(this.tileKey(w.tx, w.ty)); if (t && t.state === 'ready') loaded++; }
+    const want = this._plan && this._plan.want;
+    if (want) for (const w of want.values()) { if (w.far) continue; total++; const t = this.tiles.get(this.tileKey(w.tx, w.ty)); if (t && t.state === 'ready' && !t.far) loaded++; }
     this.progress = { loaded, total };
   }
 
-  _request(tx, ty) {
+  _request(tx, ty, far = false) {
     const key = this.tileKey(tx, ty);
     const id = this.reqId++;
     let w = this.workers[0];
     for (const x of this.workers) if (x.busy < w.busy) w = x;
     w.busy++;
-    const tile = this.tiles.get(key) || { key, x: tx, y: ty };
-    tile.state = 'loading'; tile.reqId = id;
+    const old = this.tiles.get(key);
+    // Vorhandene, fertige Kachel (andere Detailstufe): sie bleibt sichtbar, bis die neue fertig ist (kein Loch)
+    const tile = old && old.state === 'ready' ? { key, x: tx, y: ty, replaces: old } : (old || { key, x: tx, y: ty });
+    tile.state = 'loading'; tile.reqId = id; tile.far = far;
     this.tiles.set(key, tile);
     this.pending.set(id, { key, worker: w });
     const q = this.settings.quality;
-    w.postMessage({ type: 'build', id, x: tx, y: ty, s: this.s, opts: { terrainN: q.terrainN, texSize: q.texSize, trees: q.trees, maxTrees: q.maxTrees } });
+    const opts = far
+      ? { far: true, terrainN: q.farTerrainN || 28, texSize: q.farTexSize || 512, farMinArea: q.farMinArea || 140 }
+      : { terrainN: q.terrainN, texSize: q.texSize, trees: q.trees, maxTrees: q.maxTrees };
+    w.postMessage({ type: 'build', id, x: tx, y: ty, s: this.s, opts });
+  }
+
+  // Detail-Kachel zurückstufen: Bäume, Straßengraph und Hilfsdaten sofort freigeben; das Bild bleibt, bis die Fern-Kachel da ist
+  _strip(t) {
+    if (t.edges) { for (const fn of this.listeners.tileRemoved) fn(t); this.graph.removeTile(t); t.edges = null; }
+    this.veg.removeTile(t);
+    t.segGrid = new CellGrid(24); t.bGrid = new CellGrid(20);
+    t.far = true; t.stale = true;
   }
 
   _cancel(t) {
@@ -232,12 +276,52 @@ export class World {
     const tx = Math.floor(x / TW), ty = Math.floor(z / TW);
     for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
       const t = this.tiles.get(this.tileKey(tx + dx, ty + dy));
-      if (!t || t.state !== 'ready') return false;
+      if (!t || t.state !== 'ready' || t.far) return false;
     }
     return true;
   }
 
+  // Alte Detailstufe einer Kachel entfernen (unmittelbar vor dem Einbau der neuen)
+  _dropReplaced(tile) {
+    const o = tile.replaces;
+    if (!o) return;
+    tile.replaces = null;
+    this._unload(o);
+  }
+
+  // Fern-Kachel: grobes Gelände mit Bodentextur und größere Gebäude, ohne Schatten, Straßen, Bäume und Graph
+  _integrateFar(tile, d) {
+    this._dropReplaced(tile);
+    const g = new THREE.Group();
+    tile.ox = tile.x * this.tileW; tile.oz = tile.y * this.tileW;
+    g.position.set(tile.ox - this.origin.x, 0, tile.oz - this.origin.z);
+    g.name = 'tile-far ' + tile.key;
+    const tex = new THREE.Texture(d.ground);
+    tex.flipY = false; tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+    tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.needsUpdate = true;
+    const tmat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0 });
+    this.veg.patchTerrain(tmat);
+    const terrain = new THREE.Mesh(bufGeo(d.terrain), tmat);
+    terrain.name = 'terrain';
+    g.add(terrain);
+    tile.groundTex = tex; tile.groundMat = tmat;
+    if (d.buildings) { const m = new THREE.Mesh(bufGeo(d.buildings), this.mats.building); m.name = 'far-bld'; g.add(m); }
+    this.root.add(g);
+    tile.group = g;
+    tile.heights = d.heights; tile.N = d.N; tile.cs = d.cs; tile.size = d.size;
+    tile.lht = d.lht; tile.urban = d.urban; tile.biome = d.biome;
+    tile.places = []; tile.names = [];
+    tile.edges = null; tile.segGrid = new CellGrid(24); tile.bGrid = new CellGrid(20);
+    tile.far = true; tile.stale = false;
+    tile.state = 'ready';
+  }
+
   _integrate(tile, d) {
+    if (d.far) { this._integrateFar(tile, d); return; }
+    this._dropReplaced(tile);
     const g = new THREE.Group();
     tile.ox = tile.x * this.tileW; tile.oz = tile.y * this.tileW;
     g.position.set(tile.ox - this.origin.x, 0, tile.oz - this.origin.z);
@@ -290,6 +374,7 @@ export class World {
     tile.places = d.places; tile.names = d.names;
     // Bäume, Büsche, Gras (braucht die Geländehöhen der Kachel)
     this.veg.addTile(tile, d, g);
+    tile.far = false; tile.stale = false;
     tile.state = 'ready';
     // Straßengraph + Segment-Index (lokal)
     tile.edges = this.graph.addTile(tile, d.edges, tile.ox, tile.oz);
@@ -325,6 +410,7 @@ export class World {
   }
 
   _unload(t) {
+    if (t.replaces) { const o = t.replaces; t.replaces = null; this._unload(o); }
     if (t.group) {
       this.root.remove(t.group);
       t.group.traverse(o => {
@@ -573,7 +659,7 @@ export class World {
   }
 
   setShadows(on) {
-    for (const t of this.tiles.values()) if (t.group) t.group.traverse(o => { if (o.isMesh && o.name !== 'terrain' && o.name !== 'veg-bb' && o.material !== this.mats.road && o.material !== this.mats.marks && o.material !== this.mats.lights) o.castShadow = on; });
+    for (const t of this.tiles.values()) if (t.group) t.group.traverse(o => { if (o.isMesh && o.name !== 'terrain' && o.name !== 'far-bld' && o.name !== 'veg-bb' && o.material !== this.mats.road && o.material !== this.mats.marks && o.material !== this.mats.lights) o.castShadow = on; });
     this.veg.setShadows(on);
   }
 

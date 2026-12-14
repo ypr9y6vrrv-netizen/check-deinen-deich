@@ -626,9 +626,12 @@ export class Menu {
       upd(); this._upd.push(upd);
     };
     this._upd = [];
-    seg(L, 'Grafikqualität', 'quality', [['low', 'Niedrig'], ['medium', 'Mittel'], ['high', 'Hoch'], ['ultra', 'Ultra']]);
-    seg(L, 'Sichtweite (Kacheln)', 'radius', [[1, 'Nah (≈ 2 km)'], [2, 'Mittel (≈ 4 km)'], [3, 'Weit (≈ 6 km)']]);
-    slider(L, 'Auflösung', 'renderScale', 0.5, 1, 0.05, v => Math.round(v * 100) + ' %');
+    seg(L, 'Grafikqualität', 'quality', [['sparsam', 'Sparsam'], ['low', 'Niedrig'], ['medium', 'Mittel'], ['high', 'Hoch'], ['ultra', 'Ultra']]);
+    el('div', 'muted', L, '„Sparsam“ ist für schwache Rechner gedacht: Bäume bleiben an, nur mit weniger Detail.');
+    seg(L, 'Sichtweite', 'radius', [[1, 'Nah (≈ 2 km)'], [2, 'Mittel (≈ 4 km)'], [3, 'Weit (≈ 6 km)'], [4, 'Sehr weit (≈ 7 km)'], [6, 'Extrem (≈ 10 km)']]);
+    el('div', 'muted', L, 'Ab einigen Kilometern wird nur noch Gelände und große Bebauung gezeichnet – das spart viel Leistung.');
+    chk(L, 'Auflösung automatisch anpassen', 'autoRes', 'Sinkt die Bildrate, wird die Auflösung kurz gesenkt – so bleibt das Spiel flüssig');
+    slider(L, 'Auflösung (Höchstwert)', 'renderScale', 0.5, 1, 0.05, v => Math.round(v * 100) + ' %');
     slider(L, 'Sichtfeld', 'fov', 50, 85, 1, v => v + '°');
     chk(L, 'Schatten', 'shadows');
     chk(L, 'Kino-Effekte', 'fx', 'Leuchten, Lichtstrahlen, Dunst und Filmlook – auf schwachen Rechnern ausschalten');
@@ -644,7 +647,7 @@ export class Menu {
     chk(R, 'Leitplanken auf Autobahnen', 'rails', 'Man kann die Autobahn nicht seitlich verlassen');
     chk(R, 'Kollision mit Gebäuden', 'collide');
     slider(R, 'Lautstärke', 'volume', 0, 1, 0.05, v => Math.round(v * 100) + ' %');
-    el('p', 'note', R, 'Tipp: Bei ruckelnder Darstellung Qualität „Niedrig“, Sichtweite „Nah“ und Auflösung 70 % wählen.');
+    el('p', 'note', R, 'Tipp: Bei ruckelnder Darstellung Qualität „Sparsam“ oder „Niedrig“ und Sichtweite „Nah“ wählen; Bäume können an bleiben.');
   }
 
   refreshSettings() { if (this._upd) for (const f of this._upd) f(); }

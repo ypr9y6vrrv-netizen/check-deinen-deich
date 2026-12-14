@@ -29,7 +29,10 @@ export async function buildTile(req) {
   if (req.cancelled && req.cancelled()) return null;
 
   const rnd = mulberry32(x * 92821 + y * 31337);
-  const brun = await resolveBrunnels(x, y, T, s);
+  // Ferne Kachel (opts.far): nur grobes Gelände mit Bodentextur und größere Gebäude – keine Straßenmodelle,
+  // Brücken/Tunnel, Laternen, Bäume, Straßengraph. Spart Rechenzeit, Speicher und Zeichenaufrufe.
+  const far = !!opts.far;
+  const brun = far ? null : await resolveBrunnels(x, y, T, s);
   if (req.cancelled && req.cancelled()) return null;
 
   // Bebauungsdichte (für Verkehr & Laternen)
@@ -38,15 +41,16 @@ export async function buildTile(req) {
   const tileKm2 = (TILE_M * s / 1000) ** 2;
   const urban = Math.max(0, Math.min(1, Math.log10(1 + bcount / tileKm2) / 3.1));
 
-  const { edges } = buildRoads(T, x, y, s, brun, lht, urban);
+  const edges = far ? [] : buildRoads(T, x, y, s, brun, lht, urban).edges;
   const terr = buildTerrain(x, y, s, opts.terrainN || 96, edges);
   const hAt = (lx, lz) => gridHeight(terr, lx, lz);
-  const meshes = buildRoadMeshes(edges, lht, urban, (lx, lz) => demHeight(mx0 + lx / s, my0 + lz / s), rnd, markRegion(center.lon, center.lat), { tx: x, ty: y, E, k });
+  const meshes = far ? { road: null, marks: null, struct: null, lights: null, lamps: [], junctions: [], streetTrees: [] }
+    : buildRoadMeshes(edges, lht, urban, (lx, lz) => demHeight(mx0 + lx / s, my0 + lz / s), rnd, markRegion(center.lon, center.lat), { tx: x, ty: y, E, k });
 
   // Laternen auf die Geländehöhe korrigieren
   for (let i = 0; i < meshes.lamps.length; i += 4) meshes.lamps[i + 1] = Math.max(meshes.lamps[i + 1] - 0.15, hAt(meshes.lamps[i], meshes.lamps[i + 2]));
 
-  const bld = buildBuildings(T, E, k, hAt, region, rnd);
+  const bld = buildBuildings(T, E, k, hAt, region, rnd, far ? (opts.farMinArea || 140) : 6);
 
   // Bodentextur
   const texSize = opts.texSize || 1024;
@@ -55,7 +59,7 @@ export async function buildTile(req) {
 
   // Vegetation (Wälder, Einzelbäume, Büsche, Obstwiesen, Straßenbäume) und Graskarte
   let veg = null, grass = null;
-  if (opts.trees !== false) {
+  if (opts.trees !== false && !far) {
     // Flache Tunnelabschnitte (Hang tiefer als die Tunneldecke, v. a. an den Portalen): dort nichts pflanzen,
     // sonst ragen Gras und Büsche von oben in die Röhre
     const shallowTunnels = [];
@@ -100,9 +104,10 @@ export async function buildTile(req) {
     terrain: terrainMesh(terr, edges), heights: terr.heights, N: terr.N, cs: terr.cs, size: terr.size,
     ground,
     road: meshes.road, marks: meshes.marks, struct: meshes.struct, lights: meshes.lights, lamps: meshes.lamps, junctions: meshes.junctions,
-    buildings: bld.mesh, coll: bld.coll,
-    veg, grass, places, names,
-    edges: packEdges(edges),
+    buildings: bld.mesh, coll: far ? null : bld.coll,
+    veg, grass, places: far ? [] : places, names: far ? [] : names,
+    edges: far ? null : packEdges(edges),
+    far,
   };
   return { result, transfer: transferables(result) };
 }

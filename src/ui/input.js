@@ -38,7 +38,13 @@ export class Input {
     // Strg+S / Cmd+S: Schnellspeichern statt „Seite speichern“ des Browsers
     if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') { e.preventDefault(); if (!e.repeat) this._emit('quicksave'); return; }
     const tag = e.target && e.target.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') { if (e.code === 'Escape') e.target.blur(); return; }
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+      // Textfelder: Esc verlässt nur das Feld. Schalter und Regler (z. B. in den Einstellungen): Esc schließt wie gewohnt das Menü
+      const toggle = tag === 'INPUT' && /^(checkbox|radio|range|button|color)$/.test(e.target.type);
+      if (e.code !== 'Escape') return;
+      e.target.blur();
+      if (!toggle) return;
+    }
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) e.preventDefault();
     if (e.repeat) return;
     this.keys.add(e.code);

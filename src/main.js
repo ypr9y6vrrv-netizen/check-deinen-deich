@@ -31,6 +31,8 @@ import { laneOffset } from './shared/roadclasses.js';
 // nur grobes Gelände mit Bodentextur und große Gebäude (far*). Bäume bleiben auch in „Sparsam“ an: weniger je Kachel,
 // 3D-Modelle nur ganz nah, sonst Billboards.
 const QUALITY = {
+  // „Minimal“ gehört zum Performance-Modus (sehr schwache Rechner): kleinste Kacheln und Texturen, wenige Bäume
+  minimal: { terrainN: 28, texSize: 256, maxTrees: 1500, nearR: 30, grassR: 0, shadowMap: 512, shadowBox: 50, nearTiles: 1, farTerrainN: 16, farTexSize: 128, farMinArea: 600 },
   sparsam: { terrainN: 36, texSize: 512, maxTrees: 2600, nearR: 42, grassR: 0, shadowMap: 1024, shadowBox: 60, nearTiles: 1, farTerrainN: 20, farTexSize: 256, farMinArea: 320 },
   low: { terrainN: 48, texSize: 512, maxTrees: 5000, nearR: 60, grassR: 0, shadowMap: 1024, shadowBox: 70, nearTiles: 1, farTerrainN: 24, farTexSize: 256, farMinArea: 220 },
   medium: { terrainN: 80, texSize: 1024, maxTrees: 14000, nearR: 100, grassR: 38, shadowMap: 2048, shadowBox: 90, nearTiles: 2, farTerrainN: 28, farTexSize: 512, farMinArea: 140 },
@@ -47,7 +49,9 @@ function guessSettings() {
     const cores = navigator.hardwareConcurrency || 4, mem = navigator.deviceMemory || 4;
     const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
     let quality = 'medium';
-    if (/swiftshader|llvmpipe|software|basic render/i.test(gpu) || mobile || cores <= 2) quality = 'sparsam';
+    // ohne Grafikkarte (Software-Renderer) oder mit nur zwei Kernen: gleich den Performance-Modus
+    if (/swiftshader|llvmpipe|software|basic render/i.test(gpu) || cores <= 2) return { ...PERF_PRESET, perf: true };
+    if (mobile) quality = 'sparsam';
     else if (/Intel|UHD|HD Graphics|Iris|Mali|Adreno|PowerVR|Radeon\(TM\) Graphics/i.test(gpu) && !/Arc/i.test(gpu) || cores <= 4 || mem <= 4) quality = 'low';
     else if (/RTX|Radeon RX (5|6|7|9)\d{3}|GTX 1[0-9]{3}|Apple M[0-9]|Arc/i.test(gpu) && cores >= 8) quality = 'high';
     const weak = quality === 'sparsam' || quality === 'low';
@@ -56,8 +60,12 @@ function guessSettings() {
 }
 const DEFAULTS = {
   quality: 'medium', radius: 2, renderScale: 1, autoRes: true, fov: 62, shadows: true, fx: true, trees: true, hud: true, units: 'kmh',
-  gearbox: 'auto', tc: true, esc: true, abs: true, rails: true, collide: true, volume: 0.7, osm: true,
+  gearbox: 'auto', tc: true, esc: true, abs: true, rails: true, collide: true, volume: 0.7, osm: true, perf: false,
 };
+// Performance-Modus (für schwache PCs): ein Schalter stellt alles auf schnell; die vorherigen Werte kommen beim Ausschalten zurück.
+// Dazu: Pixeldichte höchstens 1, keine Kantenglättung (ab dem nächsten Start), höchstens 40 Verkehrsfahrzeuge, Himmel in halber Auflösung.
+const PERF_PRESET = { quality: 'minimal', radius: 1, renderScale: 0.75, shadows: false, fx: false, autoRes: true };
+const PERF_KEYS = Object.keys(PERF_PRESET);
 const STORE = 'weltfahrt.einstellungen.v1';
 const PHYS_DT = 1 / 120;
 const MASS = { limousine: 1550, kompakt: 1250, kombi: 1650, suv: 2100, transporter: 2800, sattelzug: 32000, bus: 15000 };
@@ -68,7 +76,8 @@ class App {
     const params = this.params = new URLSearchParams(location.search);
     this.settings = this._loadSettings();
     // Renderer
-    const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.aa = !this.settings.perf;   // Kantenglättung lässt sich nur beim Start festlegen
+    const r = this.renderer = new THREE.WebGLRenderer({ antialias: this.aa, powerPreference: 'high-performance' });
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.shadowMap.enabled = this.settings.shadows;
@@ -172,6 +181,15 @@ class App {
   }
 
   applySettings(part, initial = false) {
+    const S0 = this.settings;
+    if (!initial && 'perf' in part && !!part.perf !== !!S0.perf) {
+      // Performance-Modus an: bisherige Werte merken; aus: zurückholen
+      if (part.perf) { S0.perfPrev = Object.fromEntries(PERF_KEYS.map(k => [k, S0[k]])); part = { ...part, ...PERF_PRESET }; }
+      else { part = { ...part, ...(S0.perfPrev || Object.fromEntries(PERF_KEYS.map(k => [k, DEFAULTS[k]]))) }; S0.perfPrev = null; }
+      if (this.aa === !!part.perf) this.toast(part.perf ? 'Kantenglättung ist ab dem nächsten Start aus (Seite neu laden)' : 'Kantenglättung ist ab dem nächsten Start wieder an', 5000);
+    } else if (!initial && S0.perf && !('perf' in part) && PERF_KEYS.some(k => k in part && part[k] !== PERF_PRESET[k])) {
+      part = { ...part, perf: false }; S0.perfPrev = null;   // eigene Grafik-Einstellung beendet den Performance-Modus
+    }
     const S = Object.assign(this.settings, part);
     const q = QUALITY[S.quality] || QUALITY.medium;
     const wq = this.worldSettings.quality;
@@ -192,6 +210,7 @@ class App {
     this.env.setViewDistance(this.world.tileW ? this.world.tileW * (S.radius + 0.2) : 4000);
     this.env.setQuality(S.quality);
     this.rain.setQuality(S.quality);
+    this.traffic.cap = S.perf ? 40 : Infinity;
     // Kino-Effekte: Nachbearbeitung statt einfachem Nebel und Tonwertkurve des Renderers
     this.postOn = S.fx !== false;
     this.scene.fog = this.postOn ? null : this.env.fogObj;
@@ -201,7 +220,7 @@ class App {
   }
 
   _resize() {
-    const pr = Math.min(devicePixelRatio || 1, 2) * (this.settings.renderScale || 1) * (this.resScale || 1);
+    const pr = Math.min(devicePixelRatio || 1, this.settings.perf ? 1 : 2) * (this.settings.renderScale || 1) * (this.resScale || 1);
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(innerWidth, innerHeight);
     this.camera.aspect = innerWidth / innerHeight;
@@ -270,15 +289,17 @@ class App {
     if (this.settings.autoRes === false) { if (this.resScale !== 1) { this.resScale = 1; this._resize(); } return; }
     const cur = this.resScale || 1;
     let next = cur;
-    if (ft > 1 / 40) { next = Math.max(0.55, cur - (ft > 1 / 26 ? 0.15 : 0.08)); A.noRaise = now + 10000; }
+    const floor = this.settings.perf ? 0.5 : 0.55;
+    if (ft > 1 / 40) { next = Math.max(floor, cur - (ft > 1 / 26 ? 0.15 : 0.08)); A.noRaise = now + 10000; }
     else if (ft < 1 / 56 && cur < 1 && now > A.noRaise) next = Math.min(1, cur + 0.05);
     if (Math.abs(next - cur) > 0.001) { this.resScale = next; this._resize(); }
     // Dauerhaft zu langsam, obwohl die Auflösung schon am Minimum ist → Schatten, dann Kino-Effekte aus
-    if (next <= 0.56 && ft > 1 / 28) A.slowT += 1.2; else A.slowT = Math.max(0, A.slowT - 1.2);
+    if (next <= floor + 0.01 && ft > 1 / 28) A.slowT += 1.2; else A.slowT = Math.max(0, A.slowT - 1.2);
     if (A.slowT >= 6) {
       A.slowT = 0;
       if (this.settings.shadows) { this.applySettings({ shadows: false }); this.toast('Leistungsmodus: Schatten aus (in den Einstellungen wieder einschaltbar)', 5000); }
       else if (this.settings.fx) { this.applySettings({ fx: false }); this.toast('Leistungsmodus: Kino-Effekte aus (in den Einstellungen wieder einschaltbar)', 5000); }
+      else if (!this.settings.perf && !A.hinted) { A.hinted = true; this.toast('Tipp: Menü → Einstellungen → ⚡ Performance-Modus macht das Spiel auf schwachen PCs deutlich flüssiger', 8000); }
     }
   }
 

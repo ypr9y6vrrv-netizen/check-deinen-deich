@@ -37,7 +37,7 @@ export class BattleUI {
     const exit = el('button', 'btn', head, '✕ Battle beenden');
     exit.title = 'Zurück zur freien Fahrt (dein Spielstand dort bleibt erhalten)';
     exit.onclick = () => B.exit();
-    const body = el('div', 'bt-body', root);
+    const body = this.body = el('div', 'bt-body', root);
     this.views = {}; this._chatBoxes = [];
     for (const v of ['connect', 'lobby', 'race', 'results', 'free']) this.views[v] = el('div', 'bt-view bt-' + v, body);
     this._buildConnect(); this._buildLobby(); this._buildRace(); this._buildResults(); this._buildFree();
@@ -53,6 +53,7 @@ export class BattleUI {
 
   open(view) {
     this.isOpen = true; this.root.style.display = '';
+    if (view !== this.view) this.body.scrollTop = 0;   // neue Ansicht beginnt oben (nicht an der Stelle der vorigen)
     this.view = view;
     for (const k in this.views) this.views[k].style.display = k === view ? '' : 'none';
     this.refresh(true);
@@ -254,7 +255,7 @@ export class BattleUI {
     el('h3', '', fc, '🌍 Open World');
     this.freeInfo = el('div', 'bt-routeinfo', fc);
     this.freeList = el('div', 'bt-friends', fc);
-    const act = el('div', 'bt-actions', fc);
+    const act = el('div', 'bt-actions two', fc);
     el('button', 'btn big primary', act, '▶ Weiterfahren').onclick = () => B.resume();
     const nb = el('button', 'btn', act, '🧭 Navi (Tab)');
     nb.title = 'Ziel suchen oder auf der Karte setzen – die anderen sehen dein Ziel auf ihrer Karte';
@@ -262,10 +263,16 @@ export class BattleUI {
     const mb = el('button', 'btn', act, '🗺 Weltkarte (M)');
     mb.title = 'Karte mit allen Mitspielern und ihren Zielen; Ziel anklicken oder neu setzen';
     mb.onclick = () => { B.resume(); this.app.openWorldMap(); };
-    this.gatherBtn = el('button', 'btn', act, '📍 Alle zu mir holen (Gastgeber)');
+    const sb = el('button', 'btn', act, '⚙ Einstellungen');
+    sb.title = 'Grafik, Leistung, Fahrhilfen, Ton, Anzeige – wie in der freien Fahrt';
+    sb.onclick = () => { B.resume(); this.app.openMenu('settings'); };
+    const cb = el('button', 'btn', act, '🚗 Fahrzeug wechseln');
+    cb.title = 'Anderes Auto wählen – die Mitspieler sehen es sofort';
+    cb.onclick = () => { B.resume(); this.app.openMenu('car'); };
+    this.gatherBtn = el('button', 'btn wide', act, '📍 Alle zu mir holen (Gastgeber)');
     this.gatherBtn.title = 'Setzt einen Treffpunkt an deinem Standort: Alle anderen springen zu dir';
     this.gatherBtn.onclick = () => { B.resume(); B.gather(); };
-    this.freeEndBtn = el('button', 'btn', act, 'Open World beenden (Gastgeber)');
+    this.freeEndBtn = el('button', 'btn wide', act, 'Open World beenden (Gastgeber)');
     this.freeEndBtn.title = 'Zurück in die Lobby – für alle';
     this.freeEndBtn.onclick = () => B.endFree();
     const dc = el('div', 'bt-card', cols);

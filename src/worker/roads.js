@@ -6,6 +6,7 @@ import { bridgeDeck, bridgeStructures, tunnelPortal, chainAt, pairTwins } from '
 import { demHeight } from './dem.js';
 import { profileAt, chainDistance } from './brunnel.js';
 import { MeshBuf } from './meshbuf.js';
+import { RoadIndex, reconcileOverlaps } from './overlap.js';
 
 const MAX_SEG = 8; // m
 
@@ -262,6 +263,9 @@ export function buildRoads(T, tx, ty, s, brun, lht, urban) {
       }
     }
   }
+  // 4c) Abzweige, Einfädelstreifen, eng nebeneinander liegende Fahrbahnen: gleiche Höhe, solange sie sich überdecken
+  // (sonst stünde die Kante der höheren als Stufe oder Stützwand quer auf der anderen)
+  reconcileOverlaps(edges, (x, z) => terrainAt(x / k, z / k));
   return { edges, k, raisedChains };
 }
 
@@ -290,6 +294,15 @@ export function buildRoadMeshes(edges, lht, urbanFactor, terrainFn, rnd, region 
   const streetTrees = [];
   const half = 0.5 / 2048;
   const junctions = analyzeJunctions(edges, urbanFactor);
+  // Wo eine andere Fahrbahn derselben Ebene anschließt oder sich überdeckt (Auffahrt, Abzweig, Kreuzung), keine Geländer,
+  // Schutzwände, Leitplanken, Böschungen oder Gehwege – sonst stehen sie quer über der Fahrbahn
+  const occ = new RoadIndex(edges);
+  const sideOpen = (e, G, V, i, side, off) => {
+    const o = off * V.sc[i] * side;
+    const j = Math.min(i + 1, G.x.length - 1), i0 = j - 1, ow = e.prof.oneway || 0;
+    const dir = ow ? [(G.x[j] - G.x[i0]) * ow, (G.z[j] - G.z[i0]) * ow] : null;
+    return occ.occupied(G.x[i] + V.rx[i] * o, G.z[i] + V.rz[i] * o, G.h[i], e, dir);
+  };
   for (const e of edges) {
     const pr = e.prof;
     const G = trimmedAxis(e);
@@ -349,6 +362,7 @@ export function buildRoadMeshes(edges, lht, urbanFactor, terrainFn, rnd, region 
           const ti = terrainFn(xo0, zo0), tj = terrainFn(xo1, zo1);
           const di = yi - ti, dj = yj - tj;
           if (di < 0.25 && dj < 0.25) continue;
+          if (sideOpen(e, G, V, i, side, hw + 0.5) || sideOpen(e, G, V, j, side, hw + 0.5)) continue;
           if (di > 2.2 || dj > 2.2) {
             // hoch über dem Gelände (Rampe/Überführung): senkrechte Stützwand statt schräger Fläche
             const ci = terrainFn(xi0, zi0), cj = terrainFn(xi1, zi1);
@@ -370,6 +384,7 @@ export function buildRoadMeshes(edges, lht, urbanFactor, terrainFn, rnd, region 
         for (let i = 0; i < n - 1; i++) {
           const j = i + 1;
           const yi = Gl.h[i] + kh, yj = Gl.h[j] + kh;
+          if (sideOpen(e, G, V, i, side, hw + 0.5) || sideOpen(e, G, V, j, side, hw + 0.5)) continue;
           const ii = (hw + 0.05) * sc[i] * side, ij = (hw + 0.05) * sc[j] * side;
           const oi = (hw + sw) * sc[i] * side, oj = (hw + sw) * sc[j] * side;
           const xi0 = G.x[i] + rx[i] * ii, zi0 = G.z[i] + rz[i] * ii, xi1 = G.x[j] + rx[j] * ij, zi1 = G.z[j] + rz[j] * ij;
@@ -396,7 +411,7 @@ export function buildRoadMeshes(edges, lht, urbanFactor, terrainFn, rnd, region 
       // Überbau, Geländer, Schutzwände (Pfeiler und Tragwerke je Kette nach der Schleife)
       const c = e.info && e.info.chain;
       const st = (c && c.style) || DEFAULT_STYLE(pr);
-      bridgeDeck(struct, Gl, V, pr, st);
+      bridgeDeck(struct, Gl, V, pr, st, null, (i, side) => sideOpen(e, G, V, i, side, hw + 0.8));
       if (c && c.style && e.cd) {
         let r = bridgeRanges.get(c);
         if (!r) bridgeRanges.set(c, r = { ranges: [], lift });
@@ -450,6 +465,7 @@ export function buildRoadMeshes(edges, lht, urbanFactor, terrainFn, rnd, region 
           const oi = (hw + 0.45) * sc[i] * side, oj = (hw + 0.45) * sc[j] * side;
           const x0 = G.x[i] + rx[i] * oi, z0 = G.z[i] + rz[i] * oi, x1 = G.x[j] + rx[j] * oj, z1 = G.z[j] + rz[j] * oj;
           const yi = G.h[i] + lift, yj = G.h[j] + lift;
+          if (sideOpen(e, G, V, i, side, hw + 0.45) || sideOpen(e, G, V, j, side, hw + 0.45)) { acc = (acc + Math.hypot(x1 - x0, z1 - z0)) % 4; continue; }
           // Schutzplanke (zweiteiliges Profil für Licht/Schatten) + Pfosten alle 4 m
           struct.wall(x0, z0, x1, z1, yi + 0.6, yi + 0.76, yj + 0.6, yj + 0.76, COL_RAIL, 0, 0, 0, side > 0);
           struct.wall(x0, z0, x1, z1, yi + 0.46, yi + 0.6, yj + 0.46, yj + 0.6, COL_RAIL_DARK, 0, 0, 0, side > 0);
@@ -490,7 +506,8 @@ export function buildRoadMeshes(edges, lht, urbanFactor, terrainFn, rnd, region 
   for (const J of junctions) {
     for (const q of J.ends) { q.cut = q.atStart ? q.e.cutA : q.e.cutB; q.G = q.e.Gl; }
     const r = buildJunctionMeshes(J, road, marks, urbanFactor > 0.3 ? struct : null, { lht, surfOf: (p) => surfaceOf(p, urbanFactor), colWalk: COL_WALK, colKerb: COL_KERB });
-    if (r) jout.push(r.x, r.z, r.h, r.r, edges.indexOf(r.e));
+    // je Kreuzung: Mitte x, z, Höhe, Umkreis, Kante, Zahl der Randpunkte, dann die Randpunkte (x, y, z)
+    if (r) { jout.push(r.x, r.z, r.h, r.r, edges.indexOf(r.e), r.ring.length); for (const p of r.ring) jout.push(p[0], p[1], p[2]); }
   }
   for (const e of edges) { e.Gl = null; e.cutA = e.cutB = null; }
   return { road: road.out(false, true), marks: marks.out(true, false), struct: struct.out(true, false), lights: lights.out(true, false), lamps: new Float32Array(lamps), streetTrees, junctions: new Float32Array(jout) };

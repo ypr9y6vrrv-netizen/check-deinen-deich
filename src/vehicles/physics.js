@@ -1,9 +1,11 @@
 // Fahrdynamik: Motor (Drehmomentkurve, Turbo-Ladedruck), Getriebe, Reifen (Pacejka), Aerodynamik
 import { torqueAt } from './specs.js';
+import { junctionHeight } from '../shared/junction.js';
 
 const G = 9.81, RHO = 1.225;
 const B_TIRE = 14, C_TIRE = 1.45, C_TIRE_R = 1.3;
 const ALPHA_PEAK = Math.tan(Math.PI / (2 * C_TIRE)) / B_TIRE;
+const BRAKE_GRIP = 1.3;   // Längsreibung beim Bremsen relativ zur Reifenhaftung (stärkere Bremsen, nicht beim F1)
 
 const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -16,7 +18,9 @@ export class Vehicle {
     this.L = s.wheelbase;
     this.a = this.L * (1 - s.wf);   // Schwerpunkt -> Vorderachse
     this.b = this.L * s.wf;         // Schwerpunkt -> Hinterachse
-    this.Iz = this.m * this.a * this.b * (s.truck ? 1.6 : 1.05) * (s.iz || 1);
+    // Formel 1 behält seine eigene Abstimmung (Lenkung, Bremsen); alle anderen: direktere Lenkung, stärkere Bremsen
+    this.f1 = !!s.formula;
+    this.Iz = this.m * this.a * this.b * (s.truck ? 1.6 : this.f1 ? 1.05 : 0.9) * (s.iz || 1);
     this.r = s.tire.r;
     this.mu = s.tire.mu;
     this.isTruck = !!s.truck;
@@ -112,11 +116,14 @@ export class Vehicle {
     // Lenkung: geschwindigkeitsabhängige Begrenzung an der Haftgrenze (inkl. Abtrieb)
     const uAbs = Math.abs(this.u);
     const muEff = this.mu * this.latMu * (1 + this.fdPrev / (this.m * G));
-    const dLim = Math.min(this.maxSteer, Math.atan(this.L * 0.95 * muEff * G / Math.max(1, uAbs * uAbs)) + ALPHA_PEAK * 0.95);
+    const kL = this.f1 ? 0.95 : 1.0;
+    const dLim = Math.min(this.maxSteer, Math.atan(this.L * kL * muEff * G / Math.max(1, uAbs * uAbs)) + ALPHA_PEAK * 0.95);
     const target = clamp(inp.steer, -1, 1);
     const back = Math.abs(target) < Math.abs(this.steer) || Math.sign(target) !== Math.sign(this.steer);
     // Tastatur: bei hohem Tempo langsamer einlenken (sonst zu ruckartig)
-    const rate = back ? (inp.analog ? 12 : 5.5 * clamp(1.25 - uAbs / 120, 0.7, 1)) : (inp.analog ? 12 : 4.5 * clamp(1.3 - uAbs / 90, 0.5, 1));
+    const rate = this.f1
+      ? (back ? (inp.analog ? 12 : 5.5 * clamp(1.25 - uAbs / 120, 0.7, 1)) : (inp.analog ? 12 : 4.5 * clamp(1.3 - uAbs / 90, 0.5, 1)))
+      : (back ? (inp.analog ? 16 : 9 * clamp(1.3 - uAbs / 100, 0.6, 1)) : (inp.analog ? 16 : 7.5 * clamp(1.35 - uAbs / 80, 0.4, 1)));
     this.steer += clamp(target - this.steer, -rate * dt, rate * dt);
     // Gegenlenk-Hilfe (Teil des ESP): bricht das Heck aus, lenken die Räder leicht in Rutschrichtung
     let assist = 0;
@@ -288,8 +295,11 @@ export class Vehicle {
     if (this.escCut > 0 && Fdrive > 0) { FdF *= 1 - this.escCut; FdR *= 1 - this.escCut; } // ESP nimmt Leistung zurück
     this.tcActive = false;
     const muL = muS * 1.12 * (s.tf || 1);           // Längsreibung (Reifen + Launch-Control)
+    // Bremsen: eigene, höhere Längsreibung (unabhängig von der Launch-Abstimmung tf) – außer Formel 1
+    const muB = this.f1 ? muL : muS * 1.12 * BRAKE_GRIP;
     const limF = muS * this.latMu * Fzf, limR = muS * this.latMu * this.gripR * Fzr;
     const limFL = muL * Fzf, limRL = muL * Fzr; // Längsrichtung: Herstellerwerte (0–100) bleiben stimmig
+    const limBF = muB * Fzf, limBR = muB * Fzr; // Bremsen
     // Traktionskontrolle mit kombiniertem Schlupf: lässt nur so viel Vortrieb zu, dass die Seitenführung bleibt
     const capF = opts.tc ? limFL * Math.sqrt(Math.max(0.1, 1 - (qF * 0.9) ** 2)) : limFL;
     const capR = opts.tc ? limRL * Math.sqrt(Math.max(0.1, 1 - (qR * 0.95) ** 2)) : limRL;
@@ -313,18 +323,19 @@ export class Vehicle {
     let FbF = 0, FbR = 0;
     this.absActive = false;
     if (brake > 0 && uAbs > 0.05) {
-      const want = Math.min((brake * (this.isTruck ? 0.65 : 1.35) * this.m * G + brake * fd * 0.9) * (s.brakeGain || 1), s.brakeMaxG ? brake * s.brakeMaxG * this.m * G : Infinity);
+      const bBase = this.f1 ? 1.35 : this.isTruck ? 0.85 : 2.0;
+      const want = Math.min((brake * bBase * this.m * G + brake * fd * 0.9) * (s.brakeGain || 1), s.brakeMaxG ? brake * s.brakeMaxG * this.m * G : Infinity);
       FbF = want * (this.isTruck ? 0.5 : 0.64); FbR = want - FbF;
       if (opts.abs !== false) {
         // EBD: Bremskraftverteilung folgt der dynamischen Achslast (entlastetes Heck bremst weniger)
         const rShare = 0.92 * Fzr / Math.max(1, Fzf + Fzr);
         if (FbR > want * rShare) { FbF += FbR - want * rShare; FbR = want * rShare; }
-        const capBF = limFL * Math.sqrt(Math.max(0.25, 1 - (qF * 0.8) ** 2)) * 0.98;
-        const capBR = limRL * Math.sqrt(Math.max(0.12, 1 - (qR * 0.95) ** 2)) * 0.95;
+        const capBF = limBF * Math.sqrt(Math.max(0.25, 1 - (qF * 0.8) ** 2)) * 0.98;
+        const capBR = limBR * Math.sqrt(Math.max(0.12, 1 - (qR * 0.95) ** 2)) * 0.95;
         if (FbF > capBF) { FbF = capBF; this.absActive = true; }
         if (FbR > capBR) { FbR = capBR; this.absActive = true; }
         this.locked = false;
-      } else if (FbF > limFL || FbR > limRL) { FbF = Math.min(FbF, limFL * 0.8); FbR = Math.min(FbR, limRL * 0.8); this.locked = true; } // blockierende Räder: weniger Bremskraft
+      } else if (FbF > limBF || FbR > limBR) { FbF = Math.min(FbF, limBF * 0.8); FbR = Math.min(FbR, limBR * 0.8); this.locked = true; } // blockierende Räder: weniger Bremskraft
       else this.locked = false;
     } else this.locked = false;
     let hbGrip = 1;
@@ -335,7 +346,8 @@ export class Vehicle {
     const FxF = FdF - FbF * sgnU, FxR = FdR - FbR * sgnU;
 
     // --- Querkräfte (Pacejka, Reibungskreis)
-    const kxF = Math.min(1, Math.abs(FxF) / Math.max(1, limFL)), kxR = Math.min(1, Math.abs(FxR) / Math.max(1, limRL));
+    // Reibungskreis: beim Bremsen mit der Brems-Längsreibung (sonst bliebe beim Vollbremsen keine Seitenführung)
+    const kxF = Math.min(1, Math.abs(FxF) / Math.max(1, FxF * sgnU < 0 ? limBF : limFL)), kxR = Math.min(1, Math.abs(FxR) / Math.max(1, FxR * sgnU < 0 ? limBR : limRL));
     const availF = limF * Math.sqrt(Math.max(0, 1 - kxF * kxF));
     const availR = limR * hbGrip * Math.sqrt(Math.max(0, 1 - kxR * kxR)) * (spinR ? 0.55 : 1);
     const FyF = availF * pf * (spinF ? 0.6 : 1) * (this.locked ? 0.25 : 1); // blockierte Vorderräder: kaum Lenkwirkung
@@ -460,7 +472,9 @@ export class Vehicle {
       // hoch über dem Gelände (Rampe, Damm ohne Böschung): Begrenzung wie auf einer Brücke, sonst rutscht man hinunter
       const raised = gnd.terrain !== null && gnd.terrain !== undefined && gnd.h - gnd.terrain > 1.2;
       const wall = onRoad.brunnel === 'tunnel' || onRoad.brunnel === 'bridge' || raised || (opts.rails && (onRoad.cls === 'motorway' || (onRoad.cls === 'trunk' && onRoad.oneway)) && !onRoad.ramp);
-      const lim = hw + (onRoad.brunnel === 'tunnel' ? 0.6 : 0.05) - s.dims.W * 0.5;
+      // Grenze dort, wo man sie sieht: Tunnelwand (1 m neben der Fahrbahn), Leitplanke (0,45 m), Brückenkappe bzw. Rand
+      const edge = onRoad.brunnel === 'tunnel' ? 0.9 : onRoad.brunnel === 'bridge' || raised ? 0.05 : 0.4;
+      const lim = hw + edge - s.dims.W * 0.5;
       if (wall && Math.abs(gnd.lateral) > lim && !this._insideOther(world, gnd, !onRoad.brunnel)) {
         const p = onRoad.pts, i = Math.max(0, Math.min(onRoad.n - 2, gnd.seg));
         let tx = p[i * 3 + 3] - p[i * 3], tz = p[i * 3 + 5] - p[i * 3 + 2];
@@ -574,9 +588,9 @@ export class Vehicle {
     // corner: auch die Innenseite eines Knicks derselben Straße zählt (Kurve darf geschnitten werden, wie an Einmündungen)
     if (corner && this._innerCorner(gnd)) return true;
     const segs = world._segsNear(this.x, this.z, this._tmp || (this._tmp = []));
-    for (const { e, i, J } of segs) {
-      // Kreuzungsfläche: dort treffen sich mehrere Fahrbahnen – keine seitliche Begrenzung
-      if (J) { if (Math.hypot(this.x - J[0], this.z - J[1]) <= J[3] && Math.abs(J[2] - this.y) < 1.5) return true; continue; }
+    for (const { e, i, J, ring } of segs) {
+      // Kreuzungsfläche (wie gezeichnet): dort treffen sich mehrere Fahrbahnen – keine seitliche Begrenzung
+      if (J) { const jh = junctionHeight(J, ring, this.x, this.z, 0.5); if (jh !== null && Math.abs(jh - this.y) < 1.5) return true; continue; }
       if (e === gnd.edge) continue;
       const p = e.pts;
       const ax = p[i * 3], az = p[i * 3 + 2], bx = p[i * 3 + 3], bz = p[i * 3 + 5];

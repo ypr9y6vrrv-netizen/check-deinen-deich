@@ -367,8 +367,9 @@ export class SkyRenderer {
   }
 
   setQuality(q) {
-    const s = { sparsam: [4, 1, 0.25], low: [5, 1, 0.33], medium: [8, 2, 0.5], high: [10, 3, 0.5], ultra: [13, 4, 0.66] }[q] || [8, 2, 0.5];
+    const s = { minimal: [3, 1, 0.2], sparsam: [4, 1, 0.25], low: [5, 1, 0.33], medium: [8, 2, 0.5], high: [10, 3, 0.5], ultra: [13, 4, 0.66] }[q] || [8, 2, 0.5];
     this.cloudMat.uniforms.uSteps.value = s[0]; this.cloudMat.uniforms.uLSteps.value = s[1]; this.scale = s[2];
+    this.outScale = q === 'minimal' ? 0.5 : 1;   // Performance-Modus: Himmel in halber Auflösung (weich genug, wird hochskaliert)
   }
 
   _pass(mat, rt) {
@@ -381,7 +382,7 @@ export class SkyRenderer {
   render(camera) {
     const r = this.renderer;
     const size = r.getDrawingBufferSize(this._sz || (this._sz = new THREE.Vector2()));
-    const W = Math.max(64, size.x), H = Math.max(36, size.y);
+    const W = Math.max(64, Math.round(size.x * (this.outScale || 1))), H = Math.max(36, Math.round(size.y * (this.outScale || 1)));
     const w = Math.max(96, Math.round(W * this.scale)), h = Math.max(54, Math.round(H * this.scale));
     if (this.cloudRT.width !== w || this.cloudRT.height !== h) { this.cloudRT.setSize(w, h); this.cloudRT2.setSize(w, h); }
     if (this.rt.width !== W || this.rt.height !== H) this.rt.setSize(W, H);

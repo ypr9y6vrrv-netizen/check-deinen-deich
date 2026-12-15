@@ -1,9 +1,10 @@
 // Kachelverwaltung: Streaming der echten Welt rund um das Fahrzeug
 import * as THREE from 'three';
 import { TILE_M, lonLatToMerc, mercToLonLat, RAD } from '../shared/geo.js';
+import { junctionHeight } from '../shared/junction.js';
 import { RoadGraph } from './roadgraph.js';
 import { makeRoadAtlas, makeFacade, patchFacadeMaterial, makeLampGeometry, makeGlowTexture } from './assets.js';
-import { Vegetation } from './vegetation.js';
+import { Vegetation, SNOW_LINE } from './vegetation.js';
 import { OFFLINE, absPath, loadEmbeddedPack, getPack } from '../offline.js';
 import { hdrGlow } from '../env/glow.js';
 import { patchWet } from '../env/wet.js';
@@ -131,6 +132,8 @@ export class World {
 
   // Neue Region: alles verwerfen, Maßstab und Ursprung neu setzen
   reset(lon, lat) {
+    // Schneegrenze nach geografischer Breite (Alpen ≈ 2200 m, Skandinavien ≈ 1500 m, Tropen ≈ 4800 m)
+    SNOW_LINE.value = Math.max(700, Math.min(4800, 4800 - 55 * Math.abs(lat)));
     for (const t of [...this.tiles.values()]) this._unload(t);
     this.tiles.clear();
     for (const [id, p] of this.pending) { p.worker.postMessage({ type: 'cancel', id }); }
@@ -388,10 +391,15 @@ export class World {
     }
     // Kreuzungsflächen (für die Fahrbahnhöhe in den Ecken außerhalb der einzelnen Fahrbahnen)
     const byData = new Map(tile.edges.map(e => [e.dataIndex, e]));   // sehr kurze Kanten fehlen in tile.edges: nicht über den Index gehen
-    if (d.junctions) for (let q = 0; q + 5 <= d.junctions.length; q += 5) {
-      const jx = d.junctions[q], jz = d.junctions[q + 1], r = d.junctions[q + 3], e = byData.get(d.junctions[q + 4]);
-      if (!e) continue;
-      tile.segGrid.add(jx - r, jz - r, jx + r, jz + r, { J: [jx + tile.ox, jz + tile.oz, d.junctions[q + 2], r], e });
+    // Kreuzungsflächen: Umriss und Höhen genau wie gezeichnet (Fächer vom Knoten zu den Rändern der Fahrbahnen)
+    const JD = d.junctions;
+    if (JD) for (let q = 0; q + 6 <= JD.length;) {
+      const jx = JD[q], jz = JD[q + 1], h = JD[q + 2], r = JD[q + 3], e = byData.get(JD[q + 4]), m = JD[q + 5];
+      const ring = new Float64Array(m * 3);
+      for (let k = 0; k < m; k++) { ring[k * 3] = JD[q + 6 + k * 3] + tile.ox; ring[k * 3 + 1] = JD[q + 7 + k * 3]; ring[k * 3 + 2] = JD[q + 8 + k * 3] + tile.oz; }
+      q += 6 + m * 3;
+      if (!e || m < 3) continue;
+      tile.segGrid.add(jx - r, jz - r, jx + r, jz + r, { J: [jx + tile.ox, jz + tile.oz, h, r], e, ring });
     }
     // Gebäude-Kollision
     tile.bGrid = new CellGrid(20);
@@ -489,11 +497,16 @@ export class World {
       if (sc < lvScore) { lvScore = sc; lvH = h; lvE = e; lvLat = lat; lvSeg = seg; lvT = t; }
     };
     for (let q = 0; q < segs.length; q++) {
-      const { e, i, J } = segs[q];
+      const { e, i, J, ring } = segs[q];
       if (J) {
-        const dj = Math.hypot(x - J[0], z - J[1]);
-        if (dj <= J[3]) { consider(J[2], e, 0, 0, 0); level(J[2], e, 0, 0, 0, false); }
-        else if (dj <= J[3] + 2 && J[2] - th > 1.5) level(J[2], e, 0, 0, 0, true);   // erhöhte Kreuzung: Ecken nicht ins Leere
+        if (Math.hypot(x - J[0], z - J[1]) > J[3] + 2) continue;
+        const jh = junctionHeight(J, ring, x, z, 0);
+        if (jh !== null) { consider(jh, e, 0, 0, 0); level(jh, e, 0, 0, 0, false); }
+        else {
+          // knapp neben einer erhöhten Kreuzung: auf ihrer Randhöhe bleiben statt abzustürzen
+          const nh = junctionHeight(J, ring, x, z, 2);
+          if (nh !== null && nh - th > 1.5) level(nh, e, 0, 0, 0, true);
+        }
         continue;
       }
       const p = e.pts;

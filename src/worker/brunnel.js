@@ -187,6 +187,18 @@ function anchorProfile(prof, hA, hB, step, G, raise) {
   return prof;
 }
 
+// Feste Höhen übernehmen (Überdeckung mit einer durchgehenden Brücke am Abzweig) und von dort aus mit höchstens G Steigung
+// ins übrige Profil auslaufen lassen; die Kettenenden bleiben
+function pinProfile(prof, pins, step, G) {
+  if (!pins.some(p => p !== null)) return;
+  const ns = prof.length, s = G * step, hA = prof[0], hB = prof[ns - 1];
+  for (let i = 0; i < ns; i++) if (pins[i] !== null) prof[i] = pins[i];
+  for (let i = 1; i < ns; i++) if (pins[i] === null) prof[i] = Math.max(prof[i - 1] - s, Math.min(prof[i - 1] + s, prof[i]));
+  for (let i = ns - 2; i >= 0; i--) if (pins[i] === null) prof[i] = Math.max(prof[i + 1] - s, Math.min(prof[i + 1] + s, prof[i]));
+  if (pins[0] === null) prof[0] = hA;
+  if (pins[ns - 1] === null) prof[ns - 1] = hB;
+}
+
 // ---------------------------------------------------------------- Wasser unter Brücken
 // Wasserflächen einer Kachel (je Kachel einmal aufbereitet): Art 1 = Fluss/Meer/Hafen/Kanal (schiffbar), 2 = See, 3 = Teich
 const waterCache = new WeakMap();
@@ -258,6 +270,45 @@ async function waterAlong(pos, ns, step, E, terr) {
     if (!main || score > main.score) main = { ...r, W, score };
   }
   return { kind, runs, main };
+}
+
+// Straßen und Bahnen unter einer Brückenkette: je Kreuzung der Bereich (Kettenmeter) und die nötige Höhe der Fahrbahn
+// (Gelände dort + 4,5 m Lichtraum über Straßen bzw. 5,5 m über Bahnen + Überbau). Anschlussstraßen an den Enden zählen nicht.
+async function crossingsAlong(chain, cum, L, E, mPerUnit) {
+  let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
+  for (const p of chain) { minx = Math.min(minx, p[0]); miny = Math.min(miny, p[1]); maxx = Math.max(maxx, p[0]); maxy = Math.max(maxy, p[1]); }
+  const out = [];
+  const test = (g, need, half) => {
+    // g: globale Punkte (x, y, ...) eines Linienzugs
+    let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+    for (let i = 0; i < g.length; i += 2) { bx0 = Math.min(bx0, g[i]); bx1 = Math.max(bx1, g[i]); by0 = Math.min(by0, g[i + 1]); by1 = Math.max(by1, g[i + 1]); }
+    if (bx1 < minx || bx0 > maxx || by1 < miny || by0 > maxy) return;
+    for (let j = 0; j + 3 < g.length; j += 2) {
+      const cx = g[j], cy = g[j + 1], dx2 = g[j + 2] - cx, dy2 = g[j + 3] - cy;
+      for (let i = 0; i < chain.length - 1; i++) {
+        const ax = chain[i][0], ay = chain[i][1], dx1 = chain[i + 1][0] - ax, dy1 = chain[i + 1][1] - ay;
+        const den = dx1 * dy2 - dy1 * dx2;
+        if (Math.abs(den) < 1e-9) continue;
+        const t = ((cx - ax) * dy2 - (cy - ay) * dx2) / den, u = ((cx - ax) * dy1 - (cy - ay) * dx1) / den;
+        if (t < 0 || t > 1 || u < 0 || u > 1) continue;
+        const d = cum[i] + (cum[i + 1] - cum[i]) * t;
+        if (d < 10 || d > L - 10) continue;   // Anschluss an den Enden, keine Unterführung
+        const h = demHeight((ax + dx1 * t) * mPerUnit, (ay + dy1 * t) * mPerUnit) + need;
+        out.push({ d0: d - half - 6, d1: d + half + 6, h });
+      }
+    }
+  };
+  for (let ty = Math.floor(miny / E); ty <= Math.floor(maxy / E); ty++) for (let tx = Math.floor(minx / E); tx <= Math.floor(maxx / E); tx++) {
+    let T;
+    try { T = await getTileData(tx, ty); } catch (e) { continue; }
+    if (!T || T.extent !== E) continue;
+    for (const r of T.roads) {
+      if (!r.prof || r.brunnel) continue;   // Brücken darüber/daneben und Tunnel darunter brauchen keinen Lichtraum
+      for (const part of r.parts) test(partGlobal(part, tx, ty, E), 4.5 + 1.4, r.prof.width / 2);
+    }
+    for (const rl of T.rails || []) for (const part of rl.parts) test(partGlobal(part, tx, ty, E), 5.5 + 1.4, 3);
+  }
+  return out;
 }
 
 // Lichte Höhe über dem Wasser: schiffbare Gewässer je nach Breite (Seehäfen bis ~55 m), Seen, Teiche
@@ -354,37 +405,50 @@ async function buildChain(tx, ty, T, ri, pi, s, onMembers, stack) {
     pos[i * 2] = gx; pos[i * 2 + 1] = gy;
     terr[i] = demHeight(gx * mPerUnit, gy * mPerUnit);
   }
-  // Enden: im Gelände die Geländehöhe; an einem Abzweig die Höhe der durchgehenden Brücke bzw. des Tunnels dort
+  // Enden: im Gelände die Geländehöhe; an einem Abzweig die Höhe der durchgehenden Brücke bzw. des Tunnels dort.
+  // Solange sich die abzweigende Fahrbahn noch mit der durchgehenden überdeckt, bekommt sie deren Höhe (pins) – sonst
+  // stünde zwischen beiden eine Stufe quer über der Fahrbahn.
   let hA = terr[0], hB = terr[ns - 1];
-  for (const [br, set] of [[endA.branch, (h) => { hA = h; }], [endB.branch, (h) => { hB = h; }]]) {
+  const pins = new Array(ns).fill(null);
+  for (const [br, set, fromA] of [[endA.branch, (h) => { hA = h; }, true], [endB.branch, (h) => { hB = h; }, false]]) {
     if (!br) continue;
     const other = await getChain(br.tx, br.ty, br.ri, br.pi, s, stack);
     if (!other) continue;
     const at = chainDistance(other, br.P[0], br.P[1]);
     if (at.d2 < TOUCH2 * 4) set(profileAt(other, at.d));
+    const reach = ((r.prof.width + ((other.prof0 && other.prof0.width) || r.prof.width)) / 2 - 0.4) / unitM;
+    for (let q = 0; q < ns; q++) {
+      const i = fromA ? q : ns - 1 - q;
+      const o = chainDistance(other, pos[i * 2], pos[i * 2 + 1]);
+      if (Math.sqrt(o.d2) > reach) break;
+      pins[i] = profileAt(other, o.d);
+    }
   }
   const prof = new Float32Array(ns);
   const G = 0.05;
   let water = null;
   if (r.brunnel === 'bridge') {
-    const hump = Math.min(L * 0.015, 4);
+    // Grundlinie gerade von Ende zu Ende – kein pauschaler Buckel mehr (er wirkte wie eine Rampe); nur über dem Gelände
     for (let i = 0; i < ns; i++) {
       const t = i / (ns - 1);
-      prof[i] = Math.max(hA + (hB - hA) * t + hump * Math.sin(Math.PI * t), terr[i] + 1.0 * Math.sin(Math.PI * t));
+      prof[i] = Math.max(hA + (hB - hA) * t, terr[i] + 0.6 * Math.sin(Math.PI * t));
     }
-    // Lichte Höhe über Gewässern (Schifffahrt), begrenzt durch die erreichbare Rampenneigung von den Enden aus
+    // Lichte Höhe über Gewässern (Schifffahrt) sowie über kreuzenden Straßen und Bahnen, begrenzt durch die erreichbare
+    // Rampenneigung von den Enden aus
     water = await waterAlong(pos, ns, step, E, terr);
     const Gw = 0.045;
-    for (const run of water.runs) {
-      const need = run.level + clearanceOf(run) + 1.5;
+    const needs = water.runs.map(run => ({ d0: run.d0 - 8, d1: run.d1 + 8, h: run.level + clearanceOf(run) + 1.5 }));
+    for (const q of await crossingsAlong(chain, cum, L, E, mPerUnit)) needs.push(q);
+    for (const q of needs) {
       for (let i = 0; i < ns; i++) {
         const d = i * step;
-        if (d < run.d0 - 8 || d > run.d1 + 8) continue;
+        if (d < q.d0 || d > q.d1) continue;
         const reach = Math.min(hA + Gw * d, hB + Gw * (L - d));
-        prof[i] = Math.max(prof[i], Math.min(need, reach));
+        prof[i] = Math.max(prof[i], Math.min(q.h, reach));
       }
     }
     anchorProfile(prof, hA, hB, step, G, true);
+    pinProfile(prof, pins, step, G);
   } else {
     const dip = Math.min(L * 0.03, 30);
     for (let i = 0; i < ns; i++) {

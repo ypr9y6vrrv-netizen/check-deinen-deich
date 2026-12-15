@@ -270,7 +270,8 @@ export function buildJunctionMeshes(J, road, marks, struct, opts) {
       for (let w = lo + 0.1; w + 0.45 <= hi; w += 0.75) tooth(marks, G, dAt(at), dAt(at + 0.6), w, w + 0.45, q.e.lift + 0.02, MARK_COLORS.WHITE);
     }
   }
-  return { x: J.x, z: J.z, h: cy, r: rMax * 0.95, e: top.e };
+  // Für die Fahrphysik: genau die gezeichnete Fläche (Fächer vom Knoten zum Rand, Rand auf Höhe der Fahrbahnen)
+  return { x: J.x, z: J.z, h: cy, r: rMax + 0.05, e: top.e, ring };
 }
 
 const walkable = (q) => !q.e.brunnel && q.e.prof.rank >= 4 && q.e.prof.rank <= 8;

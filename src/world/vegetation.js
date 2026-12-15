@@ -2,8 +2,12 @@
 // in großer Entfernung ausgedünnt) –, Grasbüschel rund um die Kamera und eine feine Detailstruktur für den Boden
 import * as THREE from 'three';
 import { VT, VT_COUNT, VT_ASPECT, GRASS_S } from '../shared/veg.js';
+import { junctionHeight } from '../shared/junction.js';
 import { hash32 } from '../shared/geo.js';
 import { WET } from '../env/wet.js';
+
+// Schneegrenze (m über NN) für das Gelände: hängt von der Breite des Startorts ab (World.reset setzt sie)
+export const SNOW_LINE = { value: 2600 };
 
 // Rauschen in Bildschirmkoordinaten für die Überblendung (3D-Modell ↔ Billboard)
 const DITHER = 'fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))';
@@ -492,7 +496,9 @@ function grassMaterial(atlas, U) {
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
 attribute float iVar;
-uniform float uTime, uGrassR;`)
+uniform float uTime, uGrassR;
+varying float vGy;
+varying float vGr;`)
       .replace('#include <uv_vertex>', `#include <uv_vertex>
 #ifdef USE_MAP
 float gCell = 8.0 + iVar;
@@ -504,7 +510,19 @@ vec4 gO = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
 float gS = 1.0 - smoothstep(uGrassR * 0.6, uGrassR, length(gO.xz - cameraPosition.xz));
 transformed *= gS;
 transformed.x += (sin(uTime * 2.2 + gO.x * 0.35 + gO.z * 0.27) * 0.5 + sin(uTime * 3.7 + gO.x * 0.8) * 0.2) * 0.14 * uv.y * gS;
-#endif`);
+vGr = fract(sin(dot(gO.xz, vec2(12.9898, 78.233))) * 43758.5453);
+#else
+vGr = 0.5;
+#endif
+vGy = uv.y;`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying float vGy;
+varying float vGr;`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+// Halme: unten dunkler, Spitzen heller und je Büschel etwas anders getönt (sattgrün bis strohgelb)
+diffuseColor.rgb *= mix(0.78, 1.22, smoothstep(0.0, 1.0, vGy));
+diffuseColor.rgb *= mix(vec3(0.92, 1.06, 0.9), vec3(1.12, 1.05, 0.78), vGr);`);
   };
   m.customProgramCacheKey = () => 'veg-grass';
   return m;
@@ -567,12 +585,12 @@ export class Vegetation {
   patchTerrain(mat) {
     const tex = this.detailTex, off = this.detailOff;
     mat.onBeforeCompile = (sh) => {
-      sh.uniforms.uDetail = { value: tex }; sh.uniforms.uDetOff = off; sh.uniforms.uTime = this.U.uTime; sh.uniforms.uWet = WET;
+      sh.uniforms.uDetail = { value: tex }; sh.uniforms.uDetOff = off; sh.uniforms.uTime = this.U.uTime; sh.uniforms.uWet = WET; sh.uniforms.uSnow = SNOW_LINE;
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vDet;\nuniform vec2 uDetOff;')
-        .replace('#include <project_vertex>', '#include <project_vertex>\nvDet = (modelMatrix * vec4(transformed, 1.0)).xz + uDetOff;');
+        .replace('#include <common>', '#include <common>\nvarying vec2 vDet;\nvarying vec3 vWPos;\nuniform vec2 uDetOff;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvDet = vWPos.xz + uDetOff;');
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vDet;\nuniform sampler2D uDetail;\nuniform float uTime;\nuniform float uWet;')
+        .replace('#include <common>', '#include <common>\nvarying vec2 vDet;\nvarying vec3 vWPos;\nuniform sampler2D uDetail;\nuniform float uTime;\nuniform float uWet;\nuniform float uSnow;')
         .replace('#include <map_fragment>', `#include <map_fragment>
 // Wasserflächen (im Bodenbild in fester Farbe gemalt) erkennen: spiegelnd, bewegte Wellen
 float wM = 1.0 - smoothstep(0.02, 0.06, distance(diffuseColor.rgb, vec3(0.0452, 0.1441, 0.2384)));
@@ -584,6 +602,24 @@ float wM = 1.0 - smoothstep(0.02, 0.06, distance(diffuseColor.rgb, vec3(0.0452, 
   float dVeg = clamp((diffuseColor.g - diffuseColor.b) * 6.0, 0.0, 1.0);
   float det = ((dFine - 0.5) * 0.55 * dNear + (dMid - 0.5) * 0.22 + (dMac - 0.5) * 0.32) * mix(0.3, 1.0, dVeg);
   diffuseColor.rgb *= 1.0 + det * (1.0 - wM);
+  // Wiesen und Felder: großflächig wechselnde Farbtöne (sattgrün, gelblich, oliv) statt einer einheitlichen Fläche
+  float hv = (texture2D(uDetail, vDet * 0.0025 + 0.53).g - 0.5) * 1.3 + (texture2D(uDetail, vDet * 0.011 + 0.17).r - 0.5) * 0.8;
+  vec3 tintV = hv > 0.0 ? vec3(1.17, 1.07, 0.70) : vec3(0.80, 0.99, 0.82);
+  diffuseColor.rgb *= mix(vec3(1.0), tintV, min(1.0, abs(hv) * 2.6) * 0.85 * dVeg * (1.0 - wM));
+  // kleinere Flecken (≈ 25 m): mal dichter und dunkler, mal lichter
+  diffuseColor.rgb *= 1.0 + (texture2D(uDetail, vDet * 0.04 + 0.29).g - 0.5) * 0.34 * dVeg * (1.0 - wM);
+  // Hangneigung aus der Geländefläche: steile Hänge erdig, sehr steile felsig
+  vec3 gN = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
+  float up = abs(gN.y);
+  float rockN = texture2D(uDetail, vDet * 0.05 + 0.71).r;
+  float soil = (1.0 - smoothstep(0.78, 0.9, up)) * dVeg * (1.0 - wM);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.25, 0.18) * (0.85 + 0.3 * dMid), soil * 0.55);
+  float rock = (1.0 - smoothstep(0.55, 0.72, up + (rockN - 0.5) * 0.12)) * (1.0 - wM);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.33, 0.32, 0.30) * (0.75 + 0.5 * rockN), rock * 0.85);
+  // Schnee oberhalb der Schneegrenze (auf flacheren Stellen; steile Felsen bleiben dunkel)
+  float snowH = smoothstep(uSnow, uSnow + 260.0, vWPos.y + (dMac - 0.5) * 220.0 + (dMid - 0.5) * 60.0);
+  float snow = snowH * smoothstep(0.5, 0.75, up) * (1.0 - wM);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.89, 0.93) * (0.94 + 0.08 * dFine), snow);
   float wTone = texture2D(uDetail, vDet * 0.004 + 0.11).b;
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.010, 0.030, 0.040) * (0.8 + 0.4 * wTone), wM);
   diffuseColor.rgb *= 1.0 - uWet * 0.22 * (1.0 - wM);
@@ -606,7 +642,7 @@ if (wM > 0.01) {
   normal = normalize(mix(normal, normalize((viewMatrix * vec4(nW, 0.0)).xyz), wM));
 }`);
     };
-    mat.customProgramCacheKey = () => 'terrain-detail-water-wet';
+    mat.customProgramCacheKey = () => 'terrain-detail-water-wet-slope-snow';
   }
 
   // Kachel eingebaut: Billboards für alle Bäume/Büsche, Index für den Nahbereich
@@ -774,7 +810,8 @@ if (wM > 0.01) {
   _onRoad(t, x, z) {
     const list = t.segGrid && t.segGrid.get(x - t.ox, z - t.oz);
     if (!list) return false;
-    for (const { e, i } of list) {
+    for (const { e, i, J, ring } of list) {
+      if (J) { if (!e.brunnel && junctionHeight(J, ring, x, z, 0.7) !== null) return true; continue; }   // Kreuzungsfläche
       if (e.brunnel === 'bridge' || e.brunnel === 'tunnel') continue;
       const p = e.pts, ax = p[i * 3], az = p[i * 3 + 2], bx = p[i * 3 + 3], bz = p[i * 3 + 5];
       const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;

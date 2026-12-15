@@ -133,7 +133,7 @@ export class RainFX {
     this.density = 0.6;
   }
 
-  setQuality(q) { this.density = { sparsam: 0.25, low: 0.35, medium: 0.6, high: 0.8, ultra: 1 }[q] || 0.6; }
+  setQuality(q) { this.density = { minimal: 0.15, sparsam: 0.25, low: 0.35, medium: 0.6, high: 0.8, ultra: 1 }[q] || 0.6; }
 
   // rain/wet 0..1, cam: Kamera, carV: Geschwindigkeit des Fahrzeugs (m/s, Welt), car: {x,y,z,fx,fz,u,pitch,roll,rearOff,width} in Szenenkoordinaten
   update(dt, { rain, wet, wind, camera, camVel, ambient, sunCol, inTunnel, car }) {

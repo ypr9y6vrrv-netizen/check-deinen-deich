@@ -202,6 +202,8 @@ h3 { font-size: 18px; text-transform: uppercase; letter-spacing: 1.5px; color: v
 .chk { display: flex; align-items: flex-start; gap: 10px; margin: 10px 0; font-size: 18px; cursor: pointer; }
 .chk input { width: 20px; height: 20px; accent-color: var(--acc); margin-top: 3px; }
 .chk small { display: block; font-size: 13px; color: var(--muted); }
+.perfbox { border: 1px solid rgba(255, 196, 64, 0.45); background: rgba(255, 196, 64, 0.08); border-radius: 10px; padding: 2px 12px; margin: 4px 0 14px; }
+.perfbox .chk { font-weight: 700; }
 table.keys { border-collapse: collapse; font-size: 18px; max-width: 760px; width: 100%; }
 table.keys td { padding: 6px 10px; border-bottom: 1px solid var(--line); }
 kbd { background: #222932; border: 1px solid #3a4450; border-bottom-width: 3px; border-radius: 4px; padding: 1px 8px; font-family: inherit; font-weight: 700; }
@@ -281,6 +283,8 @@ kbd { background: #222932; border: 1px solid #3a4450; border-bottom-width: 3px; 
 .bt-way { margin: 4px 0 8px; display: flex; flex-direction: column; gap: 6px; }
 .bt-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
 .bt-actions .btn.small { align-self: flex-start; }
+.bt-actions.two { display: grid; grid-template-columns: 1fr 1fr; }
+.bt-actions.two .btn.big, .bt-actions.two .wide { grid-column: 1 / -1; }
 .bt-rooms { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .bt-err { color: #ff8b82; margin-top: 8px; min-height: 1em; font-size: 15px; }
 .bt-help ol { padding-left: 20px; margin: 0; display: flex; flex-direction: column; gap: 8px; font-size: 15px; }

@@ -71,15 +71,19 @@ function deckWidth(st, hw) { return hw + (st.walk ? 2.2 : st.barrier ? 1.3 : 0.8
 
 // ------------------------------------------------------------------ Überbau einer Brückenkante
 // G: Achse (gekürzt) mit Höhen der Fahrbahnoberfläche; V: Rechts-Vektoren (rx, rz, sc)
-export function bridgeDeck(buf, G, V, pr, st, steelCol) {
+// open(i, side): schließt dort eine andere Fahrbahn an (Auffahrt, Abzweig)? Dann an dieser Seite keine Kappe, kein Geländer
+export function bridgeDeck(buf, G, V, pr, st, steelCol, open = null) {
   const n = G.x.length, hw = pr.width / 2;
   const W = deckWidth(st, hw), cap = W - hw;
   const T = st.deckT, box = st.type === 'slab' || st.type === 'arch' || st.type === 'truss' ? 0.96 : 0.66;
   const { rx, rz, sc } = V;
   const P = (i, off, dy) => [G.x[i] + rx[i] * off * sc[i], G.h[i] + dy, G.z[i] + rz[i] * off * sc[i]];
+  const op = open ? Array.from({ length: n }, (_, i) => [open(i, -1), open(i, 1)]) : null;
+  const shut = (i, j, s) => op && (op[i][s > 0 ? 1 : 0] || op[j][s > 0 ? 1 : 0]);
   for (let i = 0; i < n - 1; i++) {
     const j = i + 1;
     for (const s of [-1, 1]) {
+      if (shut(i, j, s)) continue;
       // Kappe (Gehweg bzw. Bankett) mit Bordstein
       quad(buf, P(i, s * (hw + 0.02), 0.2), P(j, s * (hw + 0.02), 0.2), P(j, s * W, 0.2), P(i, s * W, 0.2), st.walk ? C.walk : C.concrete, [0, 1, 0]);
       quad(buf, P(i, s * (hw + 0.02), -0.05), P(j, s * (hw + 0.02), -0.05), P(j, s * (hw + 0.02), 0.2), P(i, s * (hw + 0.02), 0.2), C.concrete, null);
@@ -96,6 +100,7 @@ export function bridgeDeck(buf, G, V, pr, st, steelCol) {
     const j = i + 1;
     const seg = G.cum[j] - G.cum[i];
     for (const s of [-1, 1]) {
+      if (shut(i, j, s)) continue;
       const a = P(i, s * (W - 0.12), 1.3), b = P(j, s * (W - 0.12), 1.3);
       beam(buf, a, b, 0.08, 0.1, C.rail, null);
       beam(buf, P(i, s * (W - 0.12), 0.75), P(j, s * (W - 0.12), 0.75), 0.05, 0.06, C.rail, null);
@@ -104,6 +109,7 @@ export function bridgeDeck(buf, G, V, pr, st, steelCol) {
     for (let d = (2.5 - acc) % 2.5; d < seg; d += 2.5) {
       const t = seg > 0 ? d / seg : 0;
       for (const s of [-1, 1]) {
+        if (shut(i, j, s)) continue;
         const off = s * (W - 0.12);
         const x = G.x[i] + (G.x[j] - G.x[i]) * t + (rx[i] + (rx[j] - rx[i]) * t) * off;
         const z = G.z[i] + (G.z[j] - G.z[i]) * t + (rz[i] + (rz[j] - rz[i]) * t) * off;

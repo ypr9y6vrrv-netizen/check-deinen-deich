@@ -6,7 +6,7 @@ const BASE = {
   temperate: '#7f9358', outback: '#b5653a', desert: '#d2b07a', arid: '#b9a678', arctic: '#e9eef0',
 };
 const FIELD = {
-  temperate: ['#a5a15e', '#8f9f52', '#b8a96c', '#7e994e', '#c4b47a', '#9aa85a', '#6f8c47', '#b39d5f'],
+  temperate: ['#a5a15e', '#8f9f52', '#b8a96c', '#7e994e', '#c4b47a', '#9aa85a', '#6f8c47', '#b39d5f', '#8a7552', '#9b8458', '#77914a', '#a8995c'],
   outback: ['#b9743f', '#a9653a', '#c08048'],
   desert: ['#cfb27d', '#c7a570'],
   arid: ['#b8a676', '#a99c6c', '#c2ae7c'],
@@ -88,17 +88,27 @@ export function paintGround(T, size, E, k, biome, tileX, tileY) {
     if (!col) col = '#86a35a';
     pathPolys(ctx, polys); ctx.fillStyle = col; ctx.fill('evenodd');
     if (cls === 'farmland') {
-      // Feldstruktur: feine Streifen
+      // Feldstruktur: Saatreihen bzw. Furchen (je Feld eigene Richtung und Abstand), Fahrgassen, dunklerer Ackerrand
       ctx.save(); ctx.clip('evenodd');
-      ctx.globalAlpha = 0.08; ctx.strokeStyle = '#000'; ctx.lineWidth = 2.2 * mU;
-      const ang = hash32(f.id || 1, 3) * Math.PI;
+      const hf = hash32(f.id || 1, 3), hg = hash32(f.id || 1, 11);
+      const ang = hf * Math.PI;
       const ca = Math.cos(ang), sa = Math.sin(ang);
       const b = polys[0].outer; let mnx = Infinity, mny = Infinity, mxx = -Infinity, mxy = -Infinity;
       for (let i = 0; i < b.length; i += 2) { mnx = Math.min(mnx, b[i]); mxx = Math.max(mxx, b[i]); mny = Math.min(mny, b[i + 1]); mxy = Math.max(mxy, b[i + 1]); }
       const cx = (mnx + mxx) / 2, cy = (mny + mxy) / 2, R = Math.hypot(mxx - mnx, mxy - mny) / 2 + 1;
-      ctx.beginPath();
-      for (let o = -R; o < R; o += 9 * mU) { ctx.moveTo(cx + ca * -R - sa * o, cy + sa * -R + ca * o); ctx.lineTo(cx + ca * R - sa * o, cy + sa * R + ca * o); }
-      ctx.stroke(); ctx.restore(); ctx.globalAlpha = 1;
+      const row = (3 + hg * 5) * mU;
+      const lines = (gap, w, col, a) => {
+        ctx.globalAlpha = a; ctx.strokeStyle = col; ctx.lineWidth = w;
+        ctx.beginPath();
+        for (let o = -R; o < R; o += gap) { ctx.moveTo(cx + ca * -R - sa * o, cy + sa * -R + ca * o); ctx.lineTo(cx + ca * R - sa * o, cy + sa * R + ca * o); }
+        ctx.stroke();
+      };
+      lines(row, row * 0.45, '#000', 0.13);                          // Reihen/Furchen
+      lines(row * 6, row * 0.4, '#fff', 0.06);                        // hellere Bänder
+      if (hg > 0.35) lines(18 * mU, 0.9 * mU, '#5b4a33', 0.25);       // Fahrgassen (Traktorspuren)
+      ctx.restore();
+      pathPolys(ctx, polys); ctx.globalAlpha = 0.28; ctx.strokeStyle = '#4f5a32'; ctx.lineWidth = 3.5 * mU; ctx.stroke();   // Ackerrand
+      ctx.globalAlpha = 1;
     }
   }
   // Landnutzung

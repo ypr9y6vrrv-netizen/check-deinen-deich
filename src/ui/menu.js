@@ -2,7 +2,7 @@ import maplibregl from 'maplibre-gl';
 import mlCss from 'maplibre-gl/dist/maplibre-gl.css';
 { const st = document.createElement('style'); st.textContent = mlCss; document.head.appendChild(st); }
 // Menüs: Fahrzeugwahl mit technischen Daten, Ort (Suche/Karte/Vorschläge), Zeit & Verkehr, Einstellungen, Steuerung
-import { CARS, torqueAt } from '../vehicles/specs.js';
+import { CARS, torqueAt, carById } from '../vehicles/specs.js';
 import { PRESETS } from './places.js';
 import { OFFLINE, absPath, fetchData, inRegion, hasPack, packBlob } from '../offline.js';
 import { WEEKDAYS } from './hud.js';
@@ -74,13 +74,21 @@ export class Menu {
     if (id === 'car') this._renderCarDetail(this.selCar);
   }
 
-  // Online (Open World): nur Navi, Einstellungen und Steuerung – Fahrzeug, Ort, Spielstand und Zeit gehören dem Raum
+  // Online: Navi, Einstellungen und Steuerung; in der Open World zusätzlich das Fahrzeug.
+  // Ort, Spielstand sowie Zeit und Wetter gehören dem Raum (der Gastgeber stellt sie ein).
+  onlineTabs() {
+    const B = this.app.battle;
+    return B && B.active && B.race && B.race.phase === 'free' ? ['car', 'navi', 'settings', 'keys'] : ['navi', 'settings', 'keys'];
+  }
+
   setOnline(on) {
     this.online = !!on;
-    const ok = ['navi', 'settings', 'keys'];
+    const ok = this.onlineTabs();
     for (const [id] of TABS) this.tabBtns[id].style.display = !on || ok.includes(id) ? '' : 'none';
     this.mapStartBtn.style.display = this.battleBtn.style.display = on ? 'none' : '';
-    return on && !ok.includes(this.tab) ? 'navi' : null;
+    // Lkw fahren im Mehrspieler-Modus nicht mit
+    for (const k in this.carCards) this.carCards[k].style.display = on && carById(k).truck ? 'none' : '';
+    return on && !ok.includes(this.tab) ? (ok.includes('settings') ? 'settings' : 'navi') : null;
   }
 
   open(tab) {
@@ -88,8 +96,8 @@ export class Menu {
     this.root.style.display = '';
     this.driveBtn.textContent = this.app.started ? 'Weiterfahren ▶' : 'Losfahren ▶';
     const forced = this.setOnline(this.app.battle && this.app.battle.active);
-    const t = this.online && tab && !['navi', 'settings', 'keys'].includes(tab) ? 'navi' : tab;
-    this.show(forced || t || this.tab || 'car');
+    const t = this.online && tab && !this.onlineTabs().includes(tab) ? 'settings' : tab;
+    this.show(t || forced || this.tab || 'car');
   }
 
   // Weltkarte schließen, falls offen (Esc)
@@ -156,7 +164,13 @@ export class Menu {
   }
 
   _chooseCar(id) {
-    this.app.selectCar(id);
+    const B = this.app.battle;
+    if (this.online && B && B.active) {
+      // Open World: Wechsel auch bei den Mitspielern sichtbar
+      if (carById(id).truck) { this.app.toast('Lkw gibt es im Mehrspieler-Modus nicht'); return; }
+      B.setCar(id);
+      this.app.toast(`${carById(id).maker} ${carById(id).name} gewählt – die anderen sehen dein neues Auto`);
+    } else this.app.selectCar(id);
     this._renderCarDetail(id);
   }
 
@@ -687,8 +701,11 @@ export class Menu {
       upd(); this._upd.push(upd);
     };
     this._upd = [];
-    seg(L, 'Grafikqualität', 'quality', [['sparsam', 'Sparsam'], ['low', 'Niedrig'], ['medium', 'Mittel'], ['high', 'Hoch'], ['ultra', 'Ultra']]);
-    el('div', 'muted', L, '„Sparsam“ ist für schwache Rechner gedacht: Bäume bleiben an, nur mit weniger Detail.');
+    // Performance-Modus: ein Schalter für schwache PCs (holt beim Ausschalten die vorherigen Werte zurück)
+    const pf = el('div', 'perfbox', L);
+    chk(pf, '⚡ Performance-Modus (für schwache PCs)', 'perf', 'Ein Schalter für flüssiges Fahren: Grafik „Minimal“, Sichtweite nah, 75 % Auflösung, keine Schatten und Kino-Effekte, weniger Verkehr, Himmel sparsamer, ohne Kantenglättung (ab dem nächsten Start). Bäume bleiben an. Ausschalten holt deine vorherigen Einstellungen zurück.');
+    seg(L, 'Grafikqualität', 'quality', [['minimal', 'Minimal'], ['sparsam', 'Sparsam'], ['low', 'Niedrig'], ['medium', 'Mittel'], ['high', 'Hoch'], ['ultra', 'Ultra']]);
+    el('div', 'muted', L, '„Sparsam“ und „Minimal“ sind für schwache Rechner gedacht: Bäume bleiben an, nur mit weniger Detail.');
     seg(L, 'Sichtweite', 'radius', [[1, 'Nah (≈ 2 km)'], [2, 'Mittel (≈ 4 km)'], [3, 'Weit (≈ 6 km)'], [4, 'Sehr weit (≈ 7 km)'], [6, 'Extrem (≈ 10 km)']]);
     el('div', 'muted', L, 'Ab einigen Kilometern wird nur noch Gelände und große Bebauung gezeichnet – das spart viel Leistung.');
     chk(L, 'Auflösung automatisch anpassen', 'autoRes', 'Sinkt die Bildrate, wird die Auflösung kurz gesenkt – so bleibt das Spiel flüssig');
@@ -708,7 +725,7 @@ export class Menu {
     chk(R, 'Leitplanken auf Autobahnen', 'rails', 'Man kann die Autobahn nicht seitlich verlassen – die Planke lenkt um, ohne zu bremsen');
     chk(R, 'Kollision mit Gebäuden', 'collide');
     slider(R, 'Lautstärke', 'volume', 0, 1, 0.05, v => Math.round(v * 100) + ' %');
-    el('p', 'note', R, 'Tipp: Bei ruckelnder Darstellung Qualität „Sparsam“ oder „Niedrig“ und Sichtweite „Nah“ wählen; Bäume können an bleiben.');
+    el('p', 'note', R, 'Tipp: Ruckelt es, links den ⚡ Performance-Modus einschalten – oder einzeln Qualität „Sparsam“/„Minimal“ und Sichtweite „Nah“ wählen; Bäume können an bleiben.');
   }
 
   refreshSettings() { if (this._upd) for (const f of this._upd) f(); }

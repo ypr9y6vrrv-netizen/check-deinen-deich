@@ -42,6 +42,7 @@ export class Traffic {
     this.enabled = true;
     this.density = 1;
     this.maxVehicles = 140;
+    this.cap = Infinity;   // Performance-Modus: Obergrenze unabhängig von der Einstellung
     this.radius = 900;
     this.spawnTimer = 0;
     this.lht = false;
@@ -222,7 +223,7 @@ export class Traffic {
         out.push({ e, w, d });
       }
     }
-    return { list: out, target: Math.min(this.maxVehicles, target * this.density), total };
+    return { list: out, target: Math.min(this.maxVehicles, this.cap, target * this.density), total };
   }
 
   update(dt, player, timeCtx, origin, nightF) {

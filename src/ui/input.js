@@ -1,11 +1,11 @@
 import { codeHash } from '../shared/secret.js';
 // Tastatur- und Gamepad-Eingabe
 // Geheimcodes (nicht in der Steuerungsübersicht). Im Quelltext steht nur der Prüfwert (codeHash), nicht der Code.
-// n: Länge des Codes wie getippt (Ziffern und Kommas)
+// n: Anzahl der Ziffern. Bindestriche, Kommas und Punkte werden ignoriert.
 const SECRET_CODES = [
-  { n: 3, h: '2gbl61vprlm', ev: 'secret600' },     // Stufe 600
-  { n: 3, h: 'pe3bx4gy35', ev: 'secret800' },        // Stufe 800 (8.00 bzw. 8,00 bzw. 800)
-  { n: 6, h: '1rfemj5eazy', ev: 'secret1000' },    // Stufe 1000 (Kommas und Punkte zählen nicht)
+  { n: 3, h: '2gbl61vprlm', ev: 'secret600' },     // Stufe 600: 6-0-0
+  { n: 3, h: 'pe3bx4gy35', ev: 'secret800' },        // Stufe 800: 8-0-0
+  { n: 6, h: '80hfmk34qu', ev: 'secret1000' },        // Stufe 1000: 6-1-7-9-8-2
 ];
 
 const ACTIONS = {

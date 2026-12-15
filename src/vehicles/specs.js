@@ -43,6 +43,7 @@ const H = (o) => o; // lesbarer Marker
 
 // Geheimstufen des RB22 (verschlüsselt, damit sie nicht im Klartext im Quelltext stehen)
 const SEALED_600 = 'LEcaGQcZSkhCHWJuEFdfR3xmE21UXkRWTUocGQ9ocwICHRgVWFIyKBkYRFtZXEYBcCFWEBcEGQMIe0cLFkRbM0pYHGdyHgQcARsAA2dVXFhWT1tHQQFhbAceHRoPBGwq';
+const SEALED_800 = 'LEcaGQcZSkhMHWJuEFdfR3xmE21XWkRWTUocGQ9ocAACHRgVWFIyKBkYRFtZXEYYfmBRVg8OBx8DZklOFgcNSkhEA2FwHhBKVhULam9JXkRWTVBBRAFjcAICHRgHHwJiUEBHSFREQloVZx9P';
 const SEALED_1000 = 'LEcaGQcZSkhFHWJyHhBIRkR6ZnVfX0FWUURQGkBweAECHQQbE1g0ACEBCkNSQ1oefmBRVg8OBx8AYElOFgcNSkhEA2FuEFVPFg1qCXtXWURKUFhBRAFjcAICHRgHHwJiUEBHSFREQloVZx9P';
 // Stufe aus den entschlüsselten Daten; das Getriebe entsteht aus den Parametern von gearbox
 function stage(blob) {
@@ -263,7 +264,8 @@ export const CARS = [
     cornerHold: true,
     // Geheimmodus (im Spiel 6-0-0 tippen): bis 600 km/h, Energie unbegrenzt, lange Übersetzung, flacherer Heckflügel
     secret: stage(SEALED_600),
-    // zweite Stufe (eigener Code, siehe input.js): bis 1000 km/h. Daten verschlüsselt, siehe src/shared/secret.js
+    // zweite Stufe (eigener Code, siehe input.js): bis 800 und 1000 km/h. Daten verschlüsselt, siehe src/shared/secret.js
+    secret800: stage(SEALED_800),
     secret1000: stage(SEALED_1000),
     note: 'Maße, Gewicht, Reifen und Leistungsgrenzen aus dem FIA-Reglement 2026; Motor Red Bull Ford DM01, 8-Gang-Getriebe und Push-Rod-Aufhängung laut Presseberichten. Leistung im Detail, Übersetzungen, Abtrieb und Fahrleistungen veröffentlicht das Team nicht – das sind Schätzungen. ABS und Traktionskontrolle sind in der Formel 1 verboten; hier bleiben sie als abschaltbare Fahrhilfen.',
     look: { style: 'f1', color: '#1f3fa0', accent: '#e8112d', rim: '#14161a' },
@@ -319,7 +321,7 @@ for (const c of CARS) {
   const g = gearbox(c.trans.gears, c.trans.first, c.trans.top, e.redline, c.tire.r, c.trans.final || 3.5, c.trans.spread || 0.86);
   c.trans.ratios = g.ratios; c.trans.final = g.final;
   c.trans.reverse = c.trans.ratios[0] * 1.05;
-  for (const X of [c.secret, c.secret1000]) if (X && X.trans) { X.trans.gears = c.trans.gears; X.trans.reverse = X.trans.ratios[0] * 1.05; }
+  for (const X of [c.secret, c.secret800, c.secret1000]) if (X && X.trans) { X.trans.gears = c.trans.gears; X.trans.reverse = X.trans.ratios[0] * 1.05; }
   c.ps = Math.round((e.powerKW + (c.ers ? c.ers.kw : 0)) * 1.35962);   // F1: Verbrenner + MGU-K
 }
 

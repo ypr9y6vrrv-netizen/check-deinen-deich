@@ -4,7 +4,8 @@ import { codeHash } from '../shared/secret.js';
 // n: Länge des Codes wie getippt (Ziffern und Kommas)
 const SECRET_CODES = [
   { n: 3, h: '2gbl61vprlm', ev: 'secret600' },     // Stufe 600
-  { n: 6, h: '1rfemj5eazy', ev: 'secret1000' },    // Stufe 1000 (Ziffern 6 1 8 0 3 5; Kommas und Punkte zählen nicht)
+  { n: 6, h: '1gyu7gfkqgh', ev: 'secret800' },     // Stufe 800
+  { n: 6, h: '1rfemj5eazy', ev: 'secret1000' },    // Stufe 1000 (Kommas und Punkte zählen nicht)
 ];
 
 const ACTIONS = {

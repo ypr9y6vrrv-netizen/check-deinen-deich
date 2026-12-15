@@ -106,8 +106,8 @@ export class Vehicle {
     const s = this.spec, e = s.engine, tr = s.trans;
     this.events.length = 0;
     // Geheimmodus (nur Fahrzeuge mit spec.secret): eigene Übersetzung, mehr Leistung, Energie unbegrenzt.
-    // opts.secret: 600 → Stufe 600 (spec.secret), 1000 → Stufe 1000 (spec.secret1000)
-    const SX = opts.secret === 1000 && s.secret1000 ? s.secret1000 : opts.secret && s.secret ? s.secret : null;
+    // opts.secret: 600 → Stufe 600 (spec.secret), 800 → spec.secret800, 1000 → spec.secret1000
+    const SX = opts.secret === 1000 && s.secret1000 ? s.secret1000 : opts.secret === 800 && s.secret800 ? s.secret800 : opts.secret && s.secret ? s.secret : null;
     this.secretOn = !!SX; this.SX = SX;
     // --- Eingaben
     let throttle = inp.throttle, brake = inp.brake;

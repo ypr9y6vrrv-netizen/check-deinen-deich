@@ -1,3 +1,4 @@
+import { unseal } from '../shared/secret.js';
 // Fahrzeugdatenbank mit echten technischen Daten (Herstellerangaben, gerundet)
 // Hinweis: Getriebeübersetzungen und die genaue Form der Drehmomentkurven sind
 // plausible Näherungen, da Hersteller sie oft nicht veröffentlichen.
@@ -39,6 +40,16 @@ function curve(e) {
 }
 
 const H = (o) => o; // lesbarer Marker
+
+// Geheimstufen des RB22 (verschlüsselt, damit sie nicht im Klartext im Quelltext stehen)
+const SEALED_600 = 'LEcaGQcZSkhCHWJuEFdfR3xmE21UXkRWTUocGQ9ocwICHRgVWFIyKBkYRFtZXEYBcCFWEBcEGQMIe0cLFkRbM0pYHGdyHgQcARsAA2dVXFhWT1tHQQFhbAceHRoPBGwq';
+const SEALED_1000 = 'LEcaGQcZSkhFHWJyHhBIRkR6ZnVfX0FWUURQGkBweAECHQQbE1g0ACEBCkNSQ1oefmBRVg8OBx8AYElOFgcNSkhEA2FuEFVPFg1qCXtXWURKUFhBRAFjcAICHRgHHwJiUEBHSFREQloVZx9P';
+// Stufe aus den entschlüsselten Daten; das Getriebe entsteht aus den Parametern von gearbox
+function stage(blob) {
+  const { gb, ...rest } = unseal(blob);
+  return { ...rest, trans: gearbox(...gb) };
+}
+
 
 export const CARS = [
   H({
@@ -223,7 +234,7 @@ export const CARS = [
     vmax: 431, vmaxNote: 'Rekordfahrt 2010', z100: '2,5 s', z200: '6,7 s',
     look: { style: 'veyron', color: '#141414', accent: '#d36a1d', wing: 'active' },
   }),
-  // Formel 1, Saison 2026 (neues Reglement): Werte aus dem FIA-Reglement und Presseberichten zum RB22.
+// Formel 1, Saison 2026 (neues Reglement): Werte aus dem FIA-Reglement und Presseberichten zum RB22.
   // Teams veröffentlichen Leistung, Übersetzungen, Abtrieb und Fahrleistungen nicht – diese sind Schätzungen.
   H({
     id: 'rb22', tf: 0.94, maker: 'Red Bull Racing', name: 'RB22', year: 2026, cat: 'Formel 1 · Saison 2026', country: 'AT',
@@ -251,9 +262,9 @@ export const CARS = [
     // Kurven kosten kein Tempo: beim Abbiegen fährt der Wagen so schnell weiter wie mit denselben Pedalen geradeaus
     cornerHold: true,
     // Geheimmodus (im Spiel 6-0-0 tippen): bis 600 km/h, Energie unbegrenzt, lange Übersetzung, flacherer Heckflügel
-    secret: { vmax: 600, ersKW: 1200, nm: 1000, iceMul: 1.2, cd: 0.29, trans: gearbox(8, 150, 615, 12000, 0.355, 3.5, 0.85) },
-    // zweite Stufe (eigener Code, siehe input.js): bis 800 km/h – noch mehr Leistung, noch längere Übersetzung, Flügel im Gerade-Modus fast flach
-    secret800: { vmax: 800, ersKW: 2600, nm: 2200, iceMul: 1.25, cd: 0.21, bal: 0.32, trans: gearbox(8, 200, 830, 12000, 0.355, 3.5, 0.85) },
+    secret: stage(SEALED_600),
+    // zweite Stufe (eigener Code, siehe input.js): bis 1000 km/h. Daten verschlüsselt, siehe src/shared/secret.js
+    secret1000: stage(SEALED_1000),
     note: 'Maße, Gewicht, Reifen und Leistungsgrenzen aus dem FIA-Reglement 2026; Motor Red Bull Ford DM01, 8-Gang-Getriebe und Push-Rod-Aufhängung laut Presseberichten. Leistung im Detail, Übersetzungen, Abtrieb und Fahrleistungen veröffentlicht das Team nicht – das sind Schätzungen. ABS und Traktionskontrolle sind in der Formel 1 verboten; hier bleiben sie als abschaltbare Fahrhilfen.',
     look: { style: 'f1', color: '#1f3fa0', accent: '#e8112d', rim: '#14161a' },
   }),
@@ -308,7 +319,7 @@ for (const c of CARS) {
   const g = gearbox(c.trans.gears, c.trans.first, c.trans.top, e.redline, c.tire.r, c.trans.final || 3.5, c.trans.spread || 0.86);
   c.trans.ratios = g.ratios; c.trans.final = g.final;
   c.trans.reverse = c.trans.ratios[0] * 1.05;
-  for (const X of [c.secret, c.secret800]) if (X && X.trans) { X.trans.gears = c.trans.gears; X.trans.reverse = X.trans.ratios[0] * 1.05; }
+  for (const X of [c.secret, c.secret1000]) if (X && X.trans) { X.trans.gears = c.trans.gears; X.trans.reverse = X.trans.ratios[0] * 1.05; }
   c.ps = Math.round((e.powerKW + (c.ers ? c.ers.kw : 0)) * 1.35962);   // F1: Verbrenner + MGU-K
 }
 

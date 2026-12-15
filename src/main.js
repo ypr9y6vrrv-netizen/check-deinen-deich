@@ -254,7 +254,7 @@ class App {
     this.hud.onNaviClear = () => this.clearNavi();
     I.on('ersToggle', () => this.toggleErs());
     I.on('secret600', () => this.toggleSecret(600));
-    I.on('secret800', () => this.toggleSecret(800));
+    I.on('secret1000', () => this.toggleSecret(1000));
     this.hud.onErsToggle = () => this.toggleErs();
     I.on('quicksave', () => {
       if (this.battle.active) { this.toast('Im Battle-Modus wird nicht gespeichert'); return; } const err = this.save.quick(); this.toast(err || 'Spielstand gespeichert (Schnellspeicherung)'); if (this.menu.isOpen && this.menu.tab === 'save') this.menu.show('save'); });
@@ -312,7 +312,7 @@ class App {
     if (!this.car.spec.secret) { this.toast('🤫 Diesen Modus gibt es nur im Red Bull RB22'); return; }
     this.secret = this.secret === level ? 0 : level;
     // Der 800er-Code wird nicht angezeigt (wer zuschaut, soll ihn nicht ablesen können)
-    const again = level === 800 ? 'denselben Code nochmal' : 'nochmal 6-0-0';
+    const again = level === 1000 ? 'denselben Code nochmal' : 'nochmal 6-0-0';
     this.toast(this.secret ? `🤫 Geheimmodus ${level}: bis ${level} km/h, Energie unbegrenzt · ${again} tippen zum Ausschalten` : 'Geheimmodus aus', 5000);
   }
 

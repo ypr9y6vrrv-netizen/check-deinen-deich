@@ -1,6 +1,11 @@
+import { codeHash } from '../shared/secret.js';
 // Tastatur- und Gamepad-Eingabe
-// Geheimcodes (nicht in der Steuerungsübersicht): Stufe 600 und Stufe 800
-const SECRET_CODES = [['600', 'secret600'], ['8,00', 'secret800']];
+// Geheimcodes (nicht in der Steuerungsübersicht). Im Quelltext steht nur der Prüfwert (codeHash), nicht der Code.
+// n: Länge des Codes wie getippt (Ziffern und Kommas)
+const SECRET_CODES = [
+  { n: 3, h: '2gbl61vprlm', ev: 'secret600' },     // Stufe 600
+  { n: 11, h: '1nw3gjsgj7c', ev: 'secret1000' },   // Stufe 1000
+];
 
 const ACTIONS = {
   KeyC: 'camera', KeyT: 'traffic', KeyM: 'map', KeyL: 'lights', KeyR: 'reset', Escape: 'menu', KeyP: 'menu',
@@ -57,8 +62,10 @@ export class Input {
     if (tok && this.enabled) {
       const now = e.timeStamp || performance.now();   // Zeitpunkt des Tastendrucks (auch wenn ein Bild länger dauert)
       if (now - (this._codeT || 0) > 2000) this._code = '';
-      this._codeT = now; this._code = ((this._code || '') + tok).slice(-4);
-      for (const [code, ev] of SECRET_CODES) if (this._code.endsWith(code)) { this._code = ''; this._emit(ev); break; }
+      this._codeT = now; this._code = ((this._code || '') + tok).slice(-16);
+      for (const { n, h, ev } of SECRET_CODES) {
+        if (this._code.length >= n && codeHash(this._code.slice(-n)) === h) { this._code = ''; this._emit(ev); break; }
+      }
     }
     if (e.code === 'KeyE' || e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'PageUp') this._shiftUpQ = true;
     if (e.code === 'KeyQ' || e.code === 'ControlLeft' || e.code === 'ControlRight' || e.code === 'PageDown') this._shiftDownQ = true;

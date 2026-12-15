@@ -252,6 +252,8 @@ export const CARS = [
     cornerHold: true,
     // Geheimmodus (im Spiel 6-0-0 tippen): bis 600 km/h, Energie unbegrenzt, lange Übersetzung, flacherer Heckflügel
     secret: { vmax: 600, ersKW: 1200, nm: 1000, iceMul: 1.2, cd: 0.29, trans: gearbox(8, 150, 615, 12000, 0.355, 3.5, 0.85) },
+    // zweite Stufe (8-0-0 tippen): bis 800 km/h – noch mehr Leistung, noch längere Übersetzung, Flügel im Gerade-Modus fast flach
+    secret800: { vmax: 800, ersKW: 2600, nm: 2200, iceMul: 1.25, cd: 0.21, bal: 0.32, trans: gearbox(8, 200, 830, 12000, 0.355, 3.5, 0.85) },
     note: 'Maße, Gewicht, Reifen und Leistungsgrenzen aus dem FIA-Reglement 2026; Motor Red Bull Ford DM01, 8-Gang-Getriebe und Push-Rod-Aufhängung laut Presseberichten. Leistung im Detail, Übersetzungen, Abtrieb und Fahrleistungen veröffentlicht das Team nicht – das sind Schätzungen. ABS und Traktionskontrolle sind in der Formel 1 verboten; hier bleiben sie als abschaltbare Fahrhilfen.',
     look: { style: 'f1', color: '#1f3fa0', accent: '#e8112d', rim: '#14161a' },
   }),
@@ -306,7 +308,7 @@ for (const c of CARS) {
   const g = gearbox(c.trans.gears, c.trans.first, c.trans.top, e.redline, c.tire.r, c.trans.final || 3.5, c.trans.spread || 0.86);
   c.trans.ratios = g.ratios; c.trans.final = g.final;
   c.trans.reverse = c.trans.ratios[0] * 1.05;
-  if (c.secret && c.secret.trans) { c.secret.trans.gears = c.trans.gears; c.secret.trans.reverse = c.secret.trans.ratios[0] * 1.05; }
+  for (const X of [c.secret, c.secret800]) if (X && X.trans) { X.trans.gears = c.trans.gears; X.trans.reverse = X.trans.ratios[0] * 1.05; }
   c.ps = Math.round((e.powerKW + (c.ers ? c.ers.kw : 0)) * 1.35962);   // F1: Verbrenner + MGU-K
 }
 

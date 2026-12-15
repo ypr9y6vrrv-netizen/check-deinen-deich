@@ -150,7 +150,7 @@ export class HUD {
     this.f1Fill.style.width = (f.soc * 100).toFixed(1) + '%';
     this.f1Fill.classList.toggle('low', f.soc < 0.15);
     this.f1Fill.classList.toggle('charge', f.p < -5);
-    this.f1Pct.textContent = f.secret ? '600' : pct + ' %';
+    this.f1Pct.textContent = f.secret ? String(f.secret) : pct + ' %';
     this.f1Txt.textContent = f.off ? 'nur Verbrenner · H schaltet das ERS ein' : f.secret ? `Geheimmodus · MGU-K +${Math.max(0, Math.round(f.p))} kW` : f.p > 5 ? `MGU-K +${Math.round(f.p)} kW` : f.p < -5 ? `Laden ${Math.round(-f.p)} kW` : 'MGU-K bereit';
     const straight = f.aero > 0.5;
     this.f1Aero.textContent = straight ? 'GERADE-MODUS' : 'KURVEN-MODUS';

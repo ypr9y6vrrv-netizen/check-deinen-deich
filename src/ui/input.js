@@ -49,12 +49,13 @@ export class Input {
     if (e.repeat) return;
     this.keys.add(e.code);
     // Geheimcode während der Fahrt: 6-0-0 schnell hintereinander (Ziffernreihe oder Ziffernblock)
-    const dg = e.code === 'Digit6' || e.code === 'Numpad6' ? '6' : e.code === 'Digit0' || e.code === 'Numpad0' ? '0' : '';
+    const dg = e.code === 'Digit6' || e.code === 'Numpad6' ? '6' : e.code === 'Digit8' || e.code === 'Numpad8' ? '8' : e.code === 'Digit0' || e.code === 'Numpad0' ? '0' : '';
     if (dg && this.enabled) {
       const now = e.timeStamp || performance.now();   // Zeitpunkt des Tastendrucks (auch wenn ein Bild länger dauert)
       if (now - (this._codeT || 0) > 2000) this._code = '';
       this._codeT = now; this._code = ((this._code || '') + dg).slice(-3);
       if (this._code === '600') { this._code = ''; this._emit('secret600'); }
+      if (this._code === '800') { this._code = ''; this._emit('secret800'); }
     }
     if (e.code === 'KeyE' || e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'PageUp') this._shiftUpQ = true;
     if (e.code === 'KeyQ' || e.code === 'ControlLeft' || e.code === 'ControlRight' || e.code === 'PageDown') this._shiftDownQ = true;

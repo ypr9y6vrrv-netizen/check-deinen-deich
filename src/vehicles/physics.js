@@ -85,7 +85,7 @@ export class Vehicle {
   get vz() { return -this.u * Math.sin(this.theta) - this.v * Math.cos(this.theta); }
 
   gearRatio(g = this.gear) {
-    const t = this.secretOn && this.spec.secret ? this.spec.secret.trans : this.spec.trans;
+    const t = this.secretOn && this.SX ? this.SX.trans : this.spec.trans;
     if (g > 0) return t.ratios[g - 1] * t.final;
     if (g < 0) return -t.reverse * t.final;
     return 0;
@@ -93,7 +93,7 @@ export class Vehicle {
 
   _engineTorque(rpm, throttle) {
     const e = this.spec.engine;
-    let full = torqueAt(e, rpm) * (this.secretOn && this.spec.secret ? this.spec.secret.iceMul : 1);
+    let full = torqueAt(e, rpm) * (this.secretOn && this.SX ? this.SX.iceMul : 1);
     if (this.turbo) full *= e.naFrac + (1 - e.naFrac) * this.boost;
     const fric = this.ev ? 0 : e.peakTorque * (0.05 + 0.1 * rpm / e.redline);
     let T = throttle * full - (1 - throttle) * fric;
@@ -105,9 +105,10 @@ export class Vehicle {
   step(dt, inp, world, opts) {
     const s = this.spec, e = s.engine, tr = s.trans;
     this.events.length = 0;
-    // Geheimmodus (nur Fahrzeuge mit spec.secret): eigene Übersetzung, mehr Leistung, Energie unbegrenzt
-    this.secretOn = !!(opts.secret && s.secret);
-    const SX = this.secretOn ? s.secret : null;
+    // Geheimmodus (nur Fahrzeuge mit spec.secret): eigene Übersetzung, mehr Leistung, Energie unbegrenzt.
+    // opts.secret: true/600 → Stufe 600, 800 → Stufe 800 (spec.secret800)
+    const SX = opts.secret === 800 && s.secret800 ? s.secret800 : opts.secret && s.secret ? s.secret : null;
+    this.secretOn = !!SX; this.SX = SX;
     // --- Eingaben
     let throttle = inp.throttle, brake = inp.brake;
     const hb = inp.handbrake && !this.ers;   // Formel 1: keine Handbremse, die Taste ist der Überholmodus
@@ -263,7 +264,8 @@ export class Vehicle {
     }
     const ko = act ? this.aeroOpen : 0;
     const clA = A.clA + (act ? (act.clA - A.clA) * ko : 0);
-    const bal = A.bal + (act ? (act.bal - A.bal) * ko : 0);
+    // Geheimmodus mit eigener Abtriebsverteilung (800 km/h: mehr Abtrieb hinten, damit das Heck bei diesem Tempo ruhig bleibt)
+    const bal = SX && SX.bal !== undefined ? SX.bal : A.bal + (act ? (act.bal - A.bal) * ko : 0);
     const cdA = A.cd * A.A + (act ? ((SX ? SX.cd : act.cd) - A.cd) * A.A * ko : 0);
 
     // --- Radlasten
@@ -537,7 +539,7 @@ export class Vehicle {
   // Verfügbare MGU-K-Leistung (W) je Tempo: 350 kW bis 290 km/h, darüber abnehmend (0 bei 360 km/h);
   // Überholmodus: volle 350 kW bis 337,5 km/h, dann bis 355 km/h auf 0
   _ersAvail(kmh, ovr) {
-    if (this.secretOn) return this.spec.secret.ersKW * 1000;   // Geheimmodus: ohne Abregelung
+    if (this.secretOn) return this.SX.ersKW * 1000;   // Geheimmodus: ohne Abregelung
     let f = kmh <= 290 ? 1 : clamp((1800 - 5 * kmh) / 350, 0, 1);
     if (ovr) f = Math.max(f, kmh <= 337.5 ? 1 : clamp((7100 - 20 * kmh) / 350, 0, 1));
     return this.ers.kw * 1000 * f;
@@ -547,7 +549,7 @@ export class Vehicle {
   _ersTorque(kmh, w, throttle, brake, ovrKey) {
     const E = this.ers;
     const has = this.soc > 1000 || this.secretOn;
-    const nm = this.secretOn ? this.spec.secret.nm : E.nm;
+    const nm = this.secretOn ? this.SX.nm : E.nm;
     this.overtake = !!(ovrKey && has && this.gear > 0);
     this._coastT = 0;
     if (this.gear < 1) return 0;

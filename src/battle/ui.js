@@ -269,6 +269,29 @@ export class BattleUI {
     const cb = el('button', 'btn', act, '🚗 Fahrzeug wechseln');
     cb.title = 'Anderes Auto wählen – die Mitspieler sehen es sofort';
     cb.onclick = () => { B.resume(); this.app.openMenu('car'); };
+    // Gastgeber: alle zu einem bestimmten Ort holen (Liste oder Suche)
+    this.tpBox = el('div', 'bt-tp', act);
+    el('div', 'muted', this.tpBox, '🌍 Alle an einen Ort holen (Gastgeber):');
+    const tpRow = el('div', 'bt-tp-row', this.tpBox);
+    const tpSel = el('select', 'bt-sel', tpRow);
+    startPlaces().forEach((p, i) => opt(tpSel, String(i), p.name));
+    el('button', 'btn small', tpRow, 'Hierhin holen').onclick = () => { const p = startPlaces()[+tpSel.value]; if (p) B.sendAllTo({ name: p.name, lat: p.lat, lon: p.lon, heading: p.heading, road: p.road }); };
+    const tpSearch = el('div', 'search-row', this.tpBox);
+    const tpIn = el('input', 'search', tpSearch); tpIn.placeholder = OFFLINE ? 'Ort im Ausschnitt suchen' : 'Ort suchen, z. B. Hauptbahnhof';
+    const tpRes = el('div', 'results', this.tpBox);
+    const tpGo = async () => {
+      tpRes.textContent = 'Suche …';
+      let items;
+      try { items = await this.app.menu._query(tpIn.value.trim()); } catch (e) { tpRes.textContent = e.message; return; }
+      tpRes.replaceChildren();
+      for (const it of items.slice(0, 5)) {
+        const b = el('button', 'result', tpRes);
+        el('b', '', b, String(it.name).split(', ').slice(0, 2).join(', ')); el('span', '', b, '➜ alle hierhin');
+        b.onclick = () => { tpRes.replaceChildren(); B.sendAllTo({ name: String(it.name).split(', ').slice(0, 2).join(', '), lat: it.lat, lon: it.lon, heading: 0, road: 'any' }); };
+      }
+    };
+    el('button', 'btn small', tpSearch, 'Suchen').onclick = tpGo;
+    tpIn.onkeydown = (e) => { if (e.key === 'Enter') tpGo(); };
     this.gatherBtn = el('button', 'btn wide', act, '📍 Alle zu mir holen (Gastgeber)');
     this.gatherBtn.title = 'Setzt einen Treffpunkt an deinem Standort: Alle anderen springen zu dir';
     this.gatherBtn.onclick = () => { B.resume(); B.gather(); };
@@ -289,7 +312,7 @@ export class BattleUI {
     const B = this.B, a = this.app;
     const st = B.discoverStats();
     this.freeInfo.textContent = `Du bist hier: ${a.cache.place || '…'} · Esc oder „Weiterfahren“ geht zurück ins Spiel.`;
-    this.gatherBtn.style.display = this.freeEndBtn.style.display = B.isHost ? '' : 'none';
+    this.gatherBtn.style.display = this.freeEndBtn.style.display = this.tpBox.style.display = B.isHost ? '' : 'none';
     // Freunde: Zeilen nur neu bauen, wenn sich die Teilnehmer ändern (sonst gehen Klicks verloren), sonst nur die Werte
     const fr = B.friends();
     const key = fr.map(f => f.u + f.n + f.c + f.car + f.dn).join('|');

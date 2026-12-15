@@ -350,3 +350,6 @@ kbd { background: #222932; border: 1px solid #3a4450; border-bottom-width: 3px; 
 .bt-count.pop { animation: btpop 0.5s ease-out; }
 @keyframes btpop { from { transform: translate(-50%, -50%) scale(1.6); opacity: 0.2; } to { transform: translate(-50%, -50%) scale(1); opacity: 1; } }
 @media (max-width: 1100px) { .bt-view.bt-connect, .bt-cols { grid-template-columns: 1fr; } }
+.bt-tp { margin: 8px 0 4px; padding: 8px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px; display: flex; flex-direction: column; gap: 6px; }
+.bt-tp-row { display: flex; gap: 6px; align-items: center; }
+.bt-tp-row .bt-sel { flex: 1; }

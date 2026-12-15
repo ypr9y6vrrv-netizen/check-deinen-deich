@@ -359,6 +359,20 @@ export class Battle {
     a.toast('📍 Treffpunkt gesetzt – deine Freunde springen zu dir');
   }
 
+  // Gastgeber: alle zu einem bestimmten Ort holen – auch sich selbst dorthin teleportieren
+  sendAllTo(p) {
+    const a = this.app;
+    if (!this.isHost || this.race.phase !== 'free' || !a.started || a.pending) return false;
+    if (OFFLINE && !inRegion(p.lat, p.lon)) { a.toast(`${escHtml(p.name)} liegt außerhalb deines Kartenausschnitts ${OFFLINE.name}`); return false; }
+    const i = (this.room.meet ? this.room.meet.i : 0) + 1;
+    const hd = isFinite(p.heading) ? ((p.heading % 360) + 360) % 360 : 0;
+    this.lastMeet = i;
+    this._setRoom({ meet: { i, lat: p.lat, lon: p.lon, hd, nm: String(p.name || 'Treffpunkt').slice(0, 40) } });
+    this._goTo({ name: p.name, lat: p.lat, lon: p.lon, hd: p.heading ?? hd }, null);
+    a.toast('📍 Alle werden zu ' + escHtml(p.name) + ' geholt');
+    return true;
+  }
+
   _slot() { return Math.max(0, [...this.peers].sort((x, y) => x.order - y.order).findIndex(p => p.me)); }
 
   // Position eines Freundes in der Welt (aus seinem Zustand): { name, lat, lon, hd } – mit u ein bestimmter, sonst der erste in der Welt

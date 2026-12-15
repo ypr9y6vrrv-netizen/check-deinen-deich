@@ -68,6 +68,7 @@ Für Freunde **ohne** Tailscale gibt es `npm run server:funnel` (oder `--funnel`
 
 - **Freunde:** Entfernung, Richtung (Pfeil relativ zu deiner Fahrtrichtung), aktueller Ort und Zahl der Entdeckungen; „Hinfahren ➜“ springt neben den Freund.
 - **Alle zu mir holen:** Der Gastgeber setzt einen Treffpunkt an seinem Standort, alle anderen springen dorthin.
+- **Alle an einen Ort holen:** Der Gastgeber wählt im Open-World-Menü einen Ort aus der Liste oder sucht einen – er teleportiert sich selbst dorthin, alle anderen springen mit.
 - **Entdeckte Orte:** Fährst du in die Nähe eines Orts (Stadt, Stadtteil, Dorf …), den du noch nicht kennst, erscheint „🧭 Neuer Ort entdeckt“. Die Orte jeder Runde sehen alle gemeinsam mit dem Namen des Entdeckers; welche Orte du insgesamt schon entdeckt hast, merkt sich das Spiel im Browser.
 - **„⚙ Einstellungen“** öffnet das normale Einstellungsmenü (Grafik, ⚡ Performance-Modus, Sichtweite, Fahrhilfen, Ton, Anzeige) – Änderungen wirken sofort. **„🚗 Fahrzeug wechseln“** wählt ein anderes Auto; die Mitspieler sehen es sofort (Lkw gibt es online nicht).
 - **Chat** und **„Open World beenden“** (Gastgeber, zurück in die Lobby).

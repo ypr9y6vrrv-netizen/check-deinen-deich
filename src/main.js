@@ -304,15 +304,16 @@ class App {
     }
   }
 
-  // Geheimmodus (6-0-0 bzw. 8-0-0 tippen): RB22 bis 600 bzw. 800 km/h, Energie unbegrenzt – nicht gespeichert.
+  // Geheimmodus (Codes in input.js): RB22 bis 600 bzw. 800 km/h, Energie unbegrenzt – nicht gespeichert.
   // Derselbe Code nochmal schaltet aus, der andere wechselt die Stufe.
   toggleSecret(level = 600) {
     // Im Rennen gesperrt (fair bleibt), in der Open World (online) erlaubt
     if (this.battle.active && this.battle.race.phase !== 'free') { this.toast('Im Rennen nicht verfügbar'); return; }
     if (!this.car.spec.secret) { this.toast('🤫 Diesen Modus gibt es nur im Red Bull RB22'); return; }
     this.secret = this.secret === level ? 0 : level;
-    const code = level === 800 ? '8-0-0' : '6-0-0';
-    this.toast(this.secret ? `🤫 Geheimmodus ${level}: bis ${level} km/h, Energie unbegrenzt · nochmal ${code} tippen zum Ausschalten` : 'Geheimmodus aus', 5000);
+    // Der 800er-Code wird nicht angezeigt (wer zuschaut, soll ihn nicht ablesen können)
+    const again = level === 800 ? 'denselben Code nochmal' : 'nochmal 6-0-0';
+    this.toast(this.secret ? `🤫 Geheimmodus ${level}: bis ${level} km/h, Energie unbegrenzt · ${again} tippen zum Ausschalten` : 'Geheimmodus aus', 5000);
   }
 
   // Formel 1: ERS (MGU-K mit Energiespeicher) an/aus – Taste H oder Klick auf „ERS“ in der Anzeige

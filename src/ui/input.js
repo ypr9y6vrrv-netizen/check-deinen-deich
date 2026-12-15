@@ -1,4 +1,7 @@
 // Tastatur- und Gamepad-Eingabe
+// Geheimcodes (nicht in der Steuerungsübersicht): Stufe 600 und Stufe 800
+const SECRET_CODES = [['600', 'secret600'], ['8,00', 'secret800']];
+
 const ACTIONS = {
   KeyC: 'camera', KeyT: 'traffic', KeyM: 'map', KeyL: 'lights', KeyR: 'reset', Escape: 'menu', KeyP: 'menu',
   KeyF: 'fullscreen', KeyG: 'gearbox', KeyK: 'mute', KeyJ: 'tc', KeyU: 'units', KeyO: 'hud', KeyN: 'timeFast', KeyB: 'look', KeyZ: 'quick', KeyX: 'esc', KeyI: 'abs', KeyV: 'limit', KeyY: 'quick',
@@ -48,14 +51,14 @@ export class Input {
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) e.preventDefault();
     if (e.repeat) return;
     this.keys.add(e.code);
-    // Geheimcode während der Fahrt: 6-0-0 schnell hintereinander (Ziffernreihe oder Ziffernblock)
-    const dg = e.code === 'Digit6' || e.code === 'Numpad6' ? '6' : e.code === 'Digit8' || e.code === 'Numpad8' ? '8' : e.code === 'Digit0' || e.code === 'Numpad0' ? '0' : '';
-    if (dg && this.enabled) {
+    // Geheimcodes während der Fahrt, schnell hintereinander (Ziffernreihe oder Ziffernblock): Ziffern und das Komma
+    // (auch das Komma des Ziffernblocks) zählen, andere Tasten (Lenken, Gas …) stören nicht
+    const tok = /^(Digit|Numpad)[0-9]$/.test(e.code) ? e.code.slice(-1) : e.code === 'Comma' || e.code === 'NumpadDecimal' ? ',' : '';
+    if (tok && this.enabled) {
       const now = e.timeStamp || performance.now();   // Zeitpunkt des Tastendrucks (auch wenn ein Bild länger dauert)
       if (now - (this._codeT || 0) > 2000) this._code = '';
-      this._codeT = now; this._code = ((this._code || '') + dg).slice(-3);
-      if (this._code === '600') { this._code = ''; this._emit('secret600'); }
-      if (this._code === '800') { this._code = ''; this._emit('secret800'); }
+      this._codeT = now; this._code = ((this._code || '') + tok).slice(-4);
+      for (const [code, ev] of SECRET_CODES) if (this._code.endsWith(code)) { this._code = ''; this._emit(ev); break; }
     }
     if (e.code === 'KeyE' || e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'PageUp') this._shiftUpQ = true;
     if (e.code === 'KeyQ' || e.code === 'ControlLeft' || e.code === 'ControlRight' || e.code === 'PageDown') this._shiftDownQ = true;

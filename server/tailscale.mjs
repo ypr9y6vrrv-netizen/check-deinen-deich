@@ -13,11 +13,11 @@ export function findTailscale() {
     if (r.status === 0 && r.stdout.trim()) return r.stdout.trim().split(/\r?\n/)[0];
   } catch (e) { void e; }
   const known = win
-    ? [`${process.env.ProgramFiles || 'C:\\Program Files'}\\Tailscale\\tailscale.exe`, `${process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)'}\\Tailscale\\tailscale.exe`]
+    ? [`${process.env.ProgramFiles || 'C:\\Program Files'}\\Tailscale\\tailscale.exe`, `${process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)'}\\Tailscale\\tailscale.exe`, `${process.env.LOCALAPPDATA || ''}\\Tailscale\\tailscale.exe`, 'C:\\Program Files\\Tailscale\\tailscale.exe']
     : process.platform === 'darwin'
       ? ['/Applications/Tailscale.app/Contents/MacOS/Tailscale', '/opt/homebrew/bin/tailscale', '/usr/local/bin/tailscale']
       : ['/usr/bin/tailscale', '/usr/sbin/tailscale', '/usr/local/bin/tailscale'];
-  return known.find((p) => fs.existsSync(p)) || null;
+  return known.find((p) => p && fs.existsSync(p)) || null;
 }
 
 // „tailscale funnel <Ziel>“ im Vordergrund starten: Die Freigabe gilt, solange das Programm läuft, und endet mit ihm.

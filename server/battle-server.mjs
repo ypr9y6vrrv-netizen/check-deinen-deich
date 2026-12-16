@@ -258,6 +258,10 @@ server.listen(PORT, HOST, () => {
   console.log(`  Auf diesem Rechner:  http://localhost:${PORT}/?battle`);
   if (lan) console.log(`  Im selben WLAN:      http://${lan}:${PORT}/?battle`);
   if (!fs.existsSync(path.join(ROOT, 'dist/game.js'))) console.log('\nHinweis: dist/game.js fehlt – bitte zuerst „npm run build“ ausführen.');
+  if (WANT_TUNNEL && !process.argv.includes('--cloudflare')) {
+    const ts = findTailscale();
+    console.log(ts ? `Tailscale gefunden: ${ts}` : 'Tailscale NICHT gefunden – gesucht im PATH und unter C:\\Program Files\\Tailscale\\tailscale.exe. Dann wird der wechselnde Cloudflare-Link genutzt.');
+  }
   if (USE_FUNNEL) { console.log('\nFester Internet-Link (Tailscale Funnel) wird eingerichtet …'); openFunnel(); }
   else if (WANT_TUNNEL) { console.log('\nInternet-Link wird eingerichtet (beim ersten Mal wird das kleine Tunnelprogramm geladen) …'); openTunnel(); }
   console.log('\nBeenden: Strg+C.\n');

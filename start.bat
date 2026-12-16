@@ -1,9 +1,37 @@
 @echo off
-rem Weltfahrt-Server starten: einfach doppelklicken. Am Ende steht EIN Link – den schickst du deinen Freunden.
 chcp 65001 >nul
 cd /d "%~dp0"
-where node >nul 2>&1 || (echo Node.js fehlt. Bitte von https://nodejs.org installieren ^(Version 18 oder neuer^) und neu starten. & pause & exit /b 1)
-if not exist node_modules call npm install || (echo Installation fehlgeschlagen. & pause & exit /b 1)
-call npm run build || (echo Der Build ist fehlgeschlagen. & pause & exit /b 1)
+echo.
+echo Weltfahrt-Server wird gestartet ...
+echo.
+
+where node >nul 2>nul
+if errorlevel 1 goto nonode
+
+if exist node_modules goto build
+echo Erster Start: Pakete werden installiert, das dauert einen Moment ...
+call npm install
+if errorlevel 1 goto fail
+
+:build
+echo Spiel wird gebaut ...
+call npm run build
+if errorlevel 1 goto fail
+
+echo.
+echo Server laeuft. Den Link, der gleich erscheint, an deine Freunde schicken.
+echo Zum Beenden dieses Fenster schliessen oder Strg+C druecken.
+echo.
 node server\battle-server.mjs %*
+goto end
+
+:nonode
+echo Node.js fehlt. Bitte von https://nodejs.org installieren (Version 18 oder neuer) und danach dieses Fenster neu oeffnen.
+goto end
+
+:fail
+echo.
+echo Es ist ein Fehler aufgetreten (siehe Meldung oben).
+
+:end
 pause

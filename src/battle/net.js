@@ -8,7 +8,7 @@ import { PROTO, DEFAULT_PORT } from './protocol.js';
 
 const raf = (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : setTimeout(fn, 16));
 
-// Eingabe → WebSocket-Adresse. Erlaubt „192.168.1.20:8091“, „http://…“, „https://…“, „ws(s)://…“
+// Eingabe → WebSocket-Adresse. Erlaubt „192.168.1.20:8092“, „http://…“, „https://…“, „ws(s)://…“
 export function wsUrl(input) {
   let s = String(input || '').trim();
   if (!s) return null;
@@ -80,7 +80,7 @@ export class ServerLink extends Base {
   get label() { try { return new URL(this.url).host; } catch (e) { return this.url; } }
 
   connect() {
-    if (!this.url) return Promise.reject(new Error('Bitte eine Serveradresse eingeben, z. B. 192.168.1.20:8091'));
+    if (!this.url) return Promise.reject(new Error('Bitte eine Serveradresse eingeben, z. B. 192.168.1.20:8092'));
     return new Promise((resolve, reject) => {
       let done = false;
       const fail = (msg) => { if (!done) { done = true; reject(new Error(msg)); } };

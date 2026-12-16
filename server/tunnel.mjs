@@ -80,7 +80,7 @@ export async function findCloudflared(binDir, log) {
   throw new Error('cloudflared für dieses System nicht gefunden');
 }
 
-// Quick Tunnel zu origin (z. B. http://127.0.0.1:8091) starten. onUrl(url), sobald die öffentliche Adresse
+// Quick Tunnel zu origin (z. B. http://127.0.0.1:8092) starten. onUrl(url), sobald die öffentliche Adresse
 // feststeht; onExit(grund, letzteAusgabe), wenn cloudflared nicht startet oder endet.
 export function startTunnel(exe, origin, { onUrl, onExit }) {
   const child = spawn(exe, ['tunnel', '--no-autoupdate', '--url', origin], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });

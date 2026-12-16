@@ -81,7 +81,7 @@ export class BattleUI {
     el('div', 'muted', this.artBox, 'Alle, die dieses Artefakt gerade geöffnet haben, können mitfahren – kein eigener Server nötig.');
     this.srvBox = el('div', 'bt-way', con);
     el('b', '', this.srvBox, 'Battle-Server');
-    this.srvIn = el('input', 'search', this.srvBox); this.srvIn.placeholder = 'Adresse, z. B. 192.168.1.20:8091';
+    this.srvIn = el('input', 'search', this.srvBox); this.srvIn.placeholder = 'Adresse, z. B. 192.168.1.20:8092';
     this.srvIn.oninput = () => { B.cfg.server = this.srvIn.value.trim(); };
     this.srvHint = el('div', 'muted', this.srvBox);
     this.addrEl = el('div', 'bt-addrs', this.srvBox);
@@ -476,7 +476,7 @@ export class BattleUI {
     if (document.activeElement !== this.srvIn) this.srvIn.value = B.cfg.server || '';
     this.srvHint.textContent = B.detected ? `Dieses Spiel läuft auf dem Battle-Server ${B.detected} – Adresse ist schon eingetragen.`
       : OFFLINE && window.claude ? 'Hinweis: Im claude.ai-Artefakt sind Verbindungen zu eigenen Servern gesperrt – dort den claude.ai-Raum nutzen.'
-        : 'Adresse des Rechners, auf dem „npm run server“ läuft (Port 8091).';
+        : 'Adresse des Rechners, auf dem „npm run server“ läuft (Port 8092).';
     this._renderAddrs(this.addrEl, '');
   }
 

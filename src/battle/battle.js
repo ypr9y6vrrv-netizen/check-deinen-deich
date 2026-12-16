@@ -133,7 +133,7 @@ export class Battle {
       if (location.protocol === 'https:') out.net = out.net || here;
       else out.lan = here;
     }
-    if (N && !out.lan && N.lan[0]) out.lan = `http://${N.lan[0]}:${N.port || location.port || 8091}${q}`;
+    if (N && !out.lan && N.lan[0]) out.lan = `http://${N.lan[0]}:${N.port || location.port || 8092}${q}`;
     return out;
   }
 

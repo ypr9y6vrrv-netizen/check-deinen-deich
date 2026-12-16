@@ -352,7 +352,7 @@ export class Vehicle {
 
     // --- Querkräfte (Pacejka, Reibungskreis)
     // Reibungskreis: beim Bremsen mit der Brems-Längsreibung (sonst bliebe beim Vollbremsen keine Seitenführung)
-    const kxF = Math.min(1, Math.abs(FxF) / Math.max(1, FxF * sgnU < 0 ? limBF : limFL)), kxR = Math.min(1, Math.abs(FxR) / Math.max(1, FxR * sgnU < 0 ? limBR : limRL));
+    const kxF = Math.min(1, Math.abs(FxF) / Math.max(1, FxF * sgnU < 0 ? limBF / gk : limFL)), kxR = Math.min(1, Math.abs(FxR) / Math.max(1, FxR * sgnU < 0 ? limBR / gk : limRL));
     const availF = limF * Math.sqrt(Math.max(0, 1 - kxF * kxF));
     const availR = limR * hbGrip * Math.sqrt(Math.max(0, 1 - kxR * kxR)) * (spinR ? 0.55 : 1);
     const FyF = availF * pf * (spinF ? 0.6 : 1) * (this.locked ? 0.25 : 1); // blockierte Vorderräder: kaum Lenkwirkung

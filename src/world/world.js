@@ -1,0 +1,682 @@
+// Kachelverwaltung: Streaming der echten Welt rund um das Fahrzeug
+import * as THREE from 'three';
+import { TILE_M, lonLatToMerc, mercToLonLat, RAD } from '../shared/geo.js';
+import { junctionHeight } from '../shared/junction.js';
+import { RoadGraph } from './roadgraph.js';
+import { makeRoadAtlas, makeFacade, patchFacadeMaterial, makeLampGeometry, makeGlowTexture } from './assets.js';
+import { Vegetation, SNOW_LINE } from './vegetation.js';
+import { OFFLINE, absPath, loadEmbeddedPack, getPack } from '../offline.js';
+import { hdrGlow } from '../env/glow.js';
+import { patchWet } from '../env/wet.js';
+
+/* global __WORKER_SOURCE__ */
+
+const DEFAULT_TILEJSON = 'https://tiles.openfreemap.org/planet';
+const DEFAULT_DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+
+function bufGeo(d, opts = {}) {
+  if (!d) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(d.position, 3));
+  if (d.normal) g.setAttribute('normal', new THREE.BufferAttribute(d.normal, 3, true));
+  if (d.uv) g.setAttribute('uv', new THREE.BufferAttribute(d.uv, 2));
+  if (d.color && !opts.noColor) g.setAttribute('color', new THREE.BufferAttribute(d.color, 3, true));
+  g.setIndex(new THREE.BufferAttribute(d.index, 1));
+  g.computeBoundingSphere();
+  g.computeBoundingBox();
+  return g;
+}
+
+class CellGrid {
+  constructor(cell) { this.cell = cell; this.map = new Map(); }
+  add(x0, z0, x1, z1, item) {
+    const c = this.cell;
+    for (let z = Math.floor(z0 / c); z <= Math.floor(z1 / c); z++)
+      for (let x = Math.floor(x0 / c); x <= Math.floor(x1 / c); x++) {
+        const k = x * 100000 + z; let a = this.map.get(k); if (!a) this.map.set(k, a = []); a.push(item);
+      }
+  }
+  get(x, z) { return this.map.get(Math.floor(x / this.cell) * 100000 + Math.floor(z / this.cell)); }
+}
+
+const _OFFS = [0, 0, -8, 0, 8, 0, 0, -8, 0, 8];
+
+export class World {
+  constructor(renderer, scene, settings) {
+    this.renderer = renderer;
+    this.scene = scene;
+    this.settings = settings;
+    this.root = new THREE.Group();
+    this.root.name = 'world';
+    scene.add(this.root);
+    this.tiles = new Map();
+    this.graph = new RoadGraph();
+    this.s = 1;
+    this.origin = { x: 0, z: 0 };
+    this.workers = [];
+    this.pending = new Map();
+    this.ready = [];
+    this.reqId = 1;
+    this.generation = 0;
+    this.status = '';
+    this.night = 0;
+    this.listeners = { tileAdded: [], tileRemoved: [] };
+    this._makeMaterials();
+    this.veg = new Vegetation(this);
+  }
+
+  on(ev, fn) { this.listeners[ev].push(fn); }
+
+  _makeMaterials() {
+    const r = this.renderer;
+    this.roadTex = makeRoadAtlas(r);
+    const fac = makeFacade(r);
+    this.mats = {
+      road: patchWet(new THREE.MeshStandardMaterial({ map: this.roadTex, roughness: 0.92, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), 'road'),
+      marks: patchWet(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }), 'marks'),
+      struct: patchWet(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide }), 'struct'),
+      lights: hdrGlow(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false })),
+      building: patchWet(patchFacadeMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, map: fac.map, emissiveMap: fac.emissive, emissive: new THREE.Color(1, 0.85, 0.6), emissiveIntensity: 0, roughness: 0.82, metalness: 0.05 })), 'facade'),
+      lamp: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.4 }),
+      glow: hdrGlow(new THREE.PointsMaterial({ size: 9, map: makeGlowTexture(), color: new THREE.Color(1.0, 0.78, 0.48), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true, toneMapped: false }), 0.45),
+    };
+    this.lampGeo = makeLampGeometry();
+  }
+
+  async init(params = {}) {
+    let tileUrl = params.tiles, demUrl = params.dem || DEFAULT_DEM, tileBounds = null, demBounds = null, pack = null;
+    if (OFFLINE) {
+      tileBounds = OFFLINE.tiles; demBounds = OFFLINE.dem;
+      if (OFFLINE.pack) {   // Einzeldatei: Daten stecken in der Seite selbst
+        await loadEmbeddedPack();
+        pack = getPack();
+        tileUrl = demUrl = 'paket';
+      } else { tileUrl = absPath(OFFLINE.tiles.url); demUrl = absPath(OFFLINE.dem.url); }
+    }
+    if (!tileUrl) {
+      const res = await fetch(params.tilejson || DEFAULT_TILEJSON);
+      if (!res.ok) throw new Error('Kartenserver nicht erreichbar (HTTP ' + res.status + ')');
+      const tj = await res.json();
+      tileUrl = tj.tiles[0];
+    }
+    this.tileUrl = tileUrl;
+    const src = typeof __WORKER_SOURCE__ !== 'undefined' ? __WORKER_SOURCE__ : null;
+    if (!src) throw new Error('Worker-Code fehlt (bitte mit "npm run build" bauen)');
+    const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+    // Für weitere Worker (Navi) aufheben
+    this.workerUrl = url;
+    this.workerInit = { type: 'init', tileUrl, demUrl, tileBounds, demBounds, pack: pack && pack.blob, packIndex: pack && pack.index };
+    const n = Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 1));
+    for (let i = 0; i < n; i++) {
+      const w = new Worker(url);
+      w.busy = 0;
+      w.onmessage = (ev) => this._onWorker(w, ev.data);
+      w.onerror = (e) => console.error('Worker-Fehler', e);
+      w.postMessage(this.workerInit);
+      this.workers.push(w);
+    }
+  }
+
+  _onWorker(w, m) {
+    if (m.type === 'ready') return;
+    const p = this.pending.get(m.id);
+    if (!p) return;
+    this.pending.delete(m.id);
+    w.busy--;
+    const tile = this.tiles.get(p.key);
+    if (!tile || tile.reqId !== m.id) { if (m.result && m.result.ground && m.result.ground.close) m.result.ground.close(); return; }
+    if (m.type === 'built') { this.ready.push({ tile, data: m.result }); }
+    else if (m.type === 'error') { tile.state = 'error'; tile.retryAt = performance.now() + (tile.far ? 20000 : 4000); tile.error = m.error; console.warn('Kachel-Fehler', p.key, m.error); }
+    else if (m.type === 'cancelled') { this.tiles.delete(p.key); }
+  }
+
+  // Neue Region: alles verwerfen, Maßstab und Ursprung neu setzen
+  reset(lon, lat) {
+    // Schneegrenze nach geografischer Breite (Alpen ≈ 2200 m, Skandinavien ≈ 1500 m, Tropen ≈ 4800 m)
+    SNOW_LINE.value = Math.max(700, Math.min(4800, 4800 - 55 * Math.abs(lat)));
+    for (const t of [...this.tiles.values()]) this._unload(t);
+    this.tiles.clear();
+    for (const [id, p] of this.pending) { p.worker.postMessage({ type: 'cancel', id }); }
+    this._plan = null;
+    this.ready.length = 0;
+    this.generation++;
+    this.s = Math.cos(lat * RAD);
+    this.latRef = lat;
+    const m = lonLatToMerc(lon, lat);
+    this.origin = { x: Math.round(m.x * this.s), z: Math.round(m.y * this.s) };
+    this.root.position.set(0, 0, 0);
+    this.veg.reset(); this.veg.setOrigin(this.origin);
+  }
+
+  fromLonLat(lon, lat) { const m = lonLatToMerc(lon, lat); return { x: m.x * this.s, z: m.y * this.s }; }
+  toLonLat(x, z) { return mercToLonLat(x / this.s, z / this.s); }
+  get tileW() { return TILE_M * this.s; }
+
+  // Darstellungs-Ursprung verschieben (Gleitkommagenauigkeit)
+  rebase(x, z) {
+    this.origin = { x: Math.round(x), z: Math.round(z) };
+    for (const t of this.tiles.values()) if (t.group) t.group.position.set(t.ox - this.origin.x, 0, t.oz - this.origin.z);
+    this.veg.setOrigin(this.origin);
+  }
+
+  tileKey(tx, ty) { return tx + '/' + ty; }
+
+  update(focus, vel) {
+    const TW = this.tileW;
+    const R = this.settings.radius;
+    // Detail-Ring: Kacheln bis hierher komplett (Straßen, Bäume, Laternen …); weiter außen nur Gelände und große Gebäude
+    const Rn = Math.max(1, Math.min(R, this.settings.quality.nearTiles || 2));
+    const ctx = Math.floor(focus.x / TW), cty = Math.floor(focus.z / TW);
+    const nowT = performance.now();
+    const P = this._plan;
+    const replan = !P || P.ctx !== ctx || P.cty !== cty || P.R !== R || P.Rn !== Rn || nowT - P.t > 250 || this.ready.length === 0 && nowT - P.t > 120;
+    if (replan) this._plan = this._planTiles(focus, vel, ctx, cty, R, Rn, TW, nowT);
+    this._integrateReady(ctx, cty);
+  }
+
+  _planTiles(focus, vel, ctx, cty, R, Rn, TW, nowT) {
+    const want = new Map();
+    const add = (tx, ty, pri) => {
+      const k = this.tileKey(tx, ty); const o = want.get(k);
+      const far = Math.max(Math.abs(tx - ctx), Math.abs(ty - cty)) > Rn;
+      if (!o || o.pri > pri) want.set(k, { tx, ty, pri, far: o ? (o.far && far) : far });
+      else if (!far) o.far = false;
+    };
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+      const cx = (ctx + dx + 0.5) * TW, cz = (cty + dy + 0.5) * TW;
+      add(ctx + dx, cty + dy, Math.hypot(cx - focus.x, cz - focus.z));
+    }
+    // Vorausschau in Fahrtrichtung
+    if (vel) {
+      const sp = Math.hypot(vel.x, vel.z);
+      if (sp > 15) {
+        for (const tAhead of [6, 12]) {
+          const ax = focus.x + vel.x * tAhead, az = focus.z + vel.z * tAhead;
+          const atx = Math.floor(ax / TW), aty = Math.floor(az / TW);
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+            if (Math.abs(atx + dx - ctx) > R + 1 || Math.abs(aty + dy - cty) > R + 1) continue;
+            add(atx + dx, aty + dy, Math.hypot((atx + dx + 0.5) * TW - focus.x, (aty + dy + 0.5) * TW - focus.z) * 0.7);
+          }
+        }
+      }
+    }
+    // Entladen; Detail-Kacheln, die weit hinter den Detail-Ring gerutscht sind, werden zu Fern-Kacheln zurückgestuft
+    for (const t of [...this.tiles.values()]) {
+      const ring = Math.max(Math.abs(t.x - ctx), Math.abs(t.y - cty));
+      if (ring > R + 2 && !want.has(t.key)) {
+        if (t.state === 'loading') { this._cancel(t); }
+        this._unload(t);
+        this.tiles.delete(t.key);
+      } else if (t.state === 'ready' && !t.far && ring > Rn + 2) {
+        const w = want.get(t.key);
+        if (w && w.far) this._strip(t);   // nur wenn als Fern-Kachel gebraucht; außerhalb der Sichtweite wartet sie aufs Entladen
+      }
+    }
+    // Anfordern
+    const list = [...want.values()].filter(w => {
+      const t = this.tiles.get(this.tileKey(w.tx, w.ty));
+      if (!t) return true;
+      if (t.state === 'error') return nowT > t.retryAt;
+      if (t.state !== 'ready') return false;
+      return w.far ? !!t.stale : t.far;   // Fern → Detail (Annäherung) bzw. zurückgestufte Kachel neu als Fern-Kachel
+    }).sort((a, b) => a.pri - b.pri);
+    const maxInFlight = this.workers.length * 2;
+    for (const w of list) {
+      if (this.pending.size >= maxInFlight) break;
+      this._request(w.tx, w.ty, w.far);
+    }
+    return { ctx, cty, R, Rn, want, t: nowT };
+  }
+
+  // Fertige Kacheln einbauen (Zeitbudget)
+  _integrateReady(ctx, cty) {
+    const t0 = performance.now();
+    this.ready.sort((a, b) => Math.hypot(a.tile.x - ctx, a.tile.y - cty) - Math.hypot(b.tile.x - ctx, b.tile.y - cty));
+    while (this.ready.length && performance.now() - t0 < 7) {
+      const r = this.ready.shift();
+      if (this.tiles.get(r.tile.key) !== r.tile) continue;
+      this._integrate(r.tile, r.data);
+    }
+    let loaded = 0, total = 0;
+    const want = this._plan && this._plan.want;
+    if (want) for (const w of want.values()) { if (w.far) continue; total++; const t = this.tiles.get(this.tileKey(w.tx, w.ty)); if (t && t.state === 'ready' && !t.far) loaded++; }
+    this.progress = { loaded, total };
+  }
+
+  _request(tx, ty, far = false) {
+    const key = this.tileKey(tx, ty);
+    const id = this.reqId++;
+    let w = this.workers[0];
+    for (const x of this.workers) if (x.busy < w.busy) w = x;
+    w.busy++;
+    const old = this.tiles.get(key);
+    // Vorhandene, fertige Kachel (andere Detailstufe): sie bleibt sichtbar, bis die neue fertig ist (kein Loch)
+    const tile = old && old.state === 'ready' ? { key, x: tx, y: ty, replaces: old } : (old || { key, x: tx, y: ty });
+    tile.state = 'loading'; tile.reqId = id; tile.far = far;
+    this.tiles.set(key, tile);
+    this.pending.set(id, { key, worker: w });
+    const q = this.settings.quality;
+    const opts = far
+      ? { far: true, terrainN: q.farTerrainN || 28, texSize: q.farTexSize || 512, farMinArea: q.farMinArea || 140 }
+      : { terrainN: q.terrainN, texSize: q.texSize, trees: q.trees, maxTrees: q.maxTrees };
+    w.postMessage({ type: 'build', id, x: tx, y: ty, s: this.s, opts });
+  }
+
+  // Detail-Kachel zurückstufen: Bäume, Straßengraph und Hilfsdaten sofort freigeben; das Bild bleibt, bis die Fern-Kachel da ist
+  _strip(t) {
+    if (t.edges) { for (const fn of this.listeners.tileRemoved) fn(t); this.graph.removeTile(t); t.edges = null; }
+    this.veg.removeTile(t);
+    t.segGrid = new CellGrid(24); t.bGrid = new CellGrid(20);
+    t.far = true; t.stale = true;
+  }
+
+  _cancel(t) {
+    for (const [id, p] of this.pending) if (p.key === t.key) { p.worker.postMessage({ type: 'cancel', id }); }
+  }
+
+  isReadyAround(x, z, r = 1) {
+    const TW = this.tileW;
+    const tx = Math.floor(x / TW), ty = Math.floor(z / TW);
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      const t = this.tiles.get(this.tileKey(tx + dx, ty + dy));
+      if (!t || t.state !== 'ready' || t.far) return false;
+    }
+    return true;
+  }
+
+  // Alte Detailstufe einer Kachel entfernen (unmittelbar vor dem Einbau der neuen)
+  _dropReplaced(tile) {
+    const o = tile.replaces;
+    if (!o) return;
+    tile.replaces = null;
+    this._unload(o);
+  }
+
+  // Fern-Kachel: grobes Gelände mit Bodentextur und größere Gebäude, ohne Schatten, Straßen, Bäume und Graph
+  _integrateFar(tile, d) {
+    this._dropReplaced(tile);
+    const g = new THREE.Group();
+    tile.ox = tile.x * this.tileW; tile.oz = tile.y * this.tileW;
+    g.position.set(tile.ox - this.origin.x, 0, tile.oz - this.origin.z);
+    g.name = 'tile-far ' + tile.key;
+    const tex = new THREE.Texture(d.ground);
+    tex.flipY = false; tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+    tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.needsUpdate = true;
+    const tmat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0 });
+    this.veg.patchTerrain(tmat);
+    const terrain = new THREE.Mesh(bufGeo(d.terrain), tmat);
+    terrain.name = 'terrain';
+    g.add(terrain);
+    tile.groundTex = tex; tile.groundMat = tmat;
+    if (d.buildings) { const m = new THREE.Mesh(bufGeo(d.buildings), this.mats.building); m.name = 'far-bld'; g.add(m); }
+    this.root.add(g);
+    tile.group = g;
+    tile.heights = d.heights; tile.N = d.N; tile.cs = d.cs; tile.size = d.size;
+    tile.lht = d.lht; tile.urban = d.urban; tile.biome = d.biome;
+    tile.places = []; tile.names = [];
+    tile.edges = null; tile.segGrid = new CellGrid(24); tile.bGrid = new CellGrid(20);
+    tile.far = true; tile.stale = false;
+    tile.state = 'ready';
+  }
+
+  _integrate(tile, d) {
+    if (d.far) { this._integrateFar(tile, d); return; }
+    this._dropReplaced(tile);
+    const g = new THREE.Group();
+    tile.ox = tile.x * this.tileW; tile.oz = tile.y * this.tileW;
+    g.position.set(tile.ox - this.origin.x, 0, tile.oz - this.origin.z);
+    g.name = 'tile ' + tile.key;
+    const q = this.settings.quality;
+    // Gelände
+    const tex = new THREE.Texture(d.ground);
+    tex.flipY = false;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.needsUpdate = true;
+    const tmat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0 });
+    this.veg.patchTerrain(tmat);
+    const terrain = new THREE.Mesh(bufGeo(d.terrain), tmat);
+    terrain.receiveShadow = true;
+    terrain.name = 'terrain';
+    g.add(terrain);
+    tile.groundTex = tex; tile.groundMat = tmat;
+    if (d.road) { const m = new THREE.Mesh(bufGeo(d.road), this.mats.road); m.receiveShadow = true; m.renderOrder = 1; g.add(m); }
+    if (d.marks) { const m = new THREE.Mesh(bufGeo(d.marks), this.mats.marks); m.receiveShadow = true; m.renderOrder = 2; m.name = 'marks'; g.add(m); }
+    if (d.struct) { const m = new THREE.Mesh(bufGeo(d.struct), this.mats.struct); m.castShadow = q.shadows; m.receiveShadow = true; g.add(m); }
+    if (d.lights) { g.add(new THREE.Mesh(bufGeo(d.lights), this.mats.lights)); }
+    if (d.buildings) { const m = new THREE.Mesh(bufGeo(d.buildings), this.mats.building); m.castShadow = q.shadows; m.receiveShadow = true; g.add(m); }
+    // Laternen
+    if (d.lamps && d.lamps.length) {
+      const n = d.lamps.length / 4;
+      const im = new THREE.InstancedMesh(this.lampGeo, this.mats.lamp, n);
+      const glowPos = new Float32Array(n * 3);
+      const m4 = new THREE.Matrix4(), qu = new THREE.Quaternion(), sc = new THREE.Vector3(1, 1, 1), ps = new THREE.Vector3(), ax = new THREE.Vector3(0, 1, 0);
+      for (let i = 0; i < n; i++) {
+        const x = d.lamps[i * 4], y = d.lamps[i * 4 + 1], z = d.lamps[i * 4 + 2], rot = d.lamps[i * 4 + 3];
+        ps.set(x, y, z); qu.setFromAxisAngle(ax, rot); m4.compose(ps, qu, sc); im.setMatrixAt(i, m4);
+        // Kopf liegt bei (0, 7.35, -1.45) lokal
+        glowPos[i * 3] = x - Math.sin(rot) * 1.45; glowPos[i * 3 + 1] = y + 7.2; glowPos[i * 3 + 2] = z - Math.cos(rot) * 1.45;
+      }
+      im.computeBoundingSphere();
+      im.castShadow = false;
+      g.add(im);
+      const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(glowPos, 3)); pg.computeBoundingSphere();
+      const pts = new THREE.Points(pg, this.mats.glow); pts.renderOrder = 5; pts.name = 'glow';
+      g.add(pts);
+      tile.glowPos = glowPos;
+    }
+    this.root.add(g);
+    tile.group = g;
+    tile.heights = d.heights; tile.N = d.N; tile.cs = d.cs; tile.size = d.size;
+    tile.lht = d.lht; tile.urban = d.urban; tile.biome = d.biome;
+    tile.places = d.places; tile.names = d.names;
+    // Bäume, Büsche, Gras (braucht die Geländehöhen der Kachel)
+    this.veg.addTile(tile, d, g);
+    tile.far = false; tile.stale = false;
+    tile.state = 'ready';
+    // Straßengraph + Segment-Index (lokal)
+    tile.edges = this.graph.addTile(tile, d.edges, tile.ox, tile.oz);
+    tile.segGrid = new CellGrid(24);
+    for (const e of tile.edges) {
+      const hw = e.width / 2 + 2;
+      for (let i = 0; i < e.n - 1; i++) {
+        const ax = e.pts[i * 3] - tile.ox, az = e.pts[i * 3 + 2] - tile.oz, bx = e.pts[i * 3 + 3] - tile.ox, bz = e.pts[i * 3 + 5] - tile.oz;
+        tile.segGrid.add(Math.min(ax, bx) - hw, Math.min(az, bz) - hw, Math.max(ax, bx) + hw, Math.max(az, bz) + hw, { e, i });
+      }
+    }
+    // Kreuzungsflächen (für die Fahrbahnhöhe in den Ecken außerhalb der einzelnen Fahrbahnen)
+    const byData = new Map(tile.edges.map(e => [e.dataIndex, e]));   // sehr kurze Kanten fehlen in tile.edges: nicht über den Index gehen
+    // Kreuzungsflächen: Umriss und Höhen genau wie gezeichnet (Fächer vom Knoten zu den Rändern der Fahrbahnen)
+    const JD = d.junctions;
+    if (JD) for (let q = 0; q + 6 <= JD.length;) {
+      const jx = JD[q], jz = JD[q + 1], h = JD[q + 2], r = JD[q + 3], e = byData.get(JD[q + 4]), m = JD[q + 5];
+      const ring = new Float64Array(m * 3);
+      for (let k = 0; k < m; k++) { ring[k * 3] = JD[q + 6 + k * 3] + tile.ox; ring[k * 3 + 1] = JD[q + 7 + k * 3]; ring[k * 3 + 2] = JD[q + 8 + k * 3] + tile.oz; }
+      q += 6 + m * 3;
+      if (!e || m < 3) continue;
+      tile.segGrid.add(jx - r, jz - r, jx + r, jz + r, { J: [jx + tile.ox, jz + tile.oz, h, r], e, ring });
+    }
+    // Gebäude-Kollision
+    tile.bGrid = new CellGrid(20);
+    if (d.coll) {
+      const { pts, off, h } = d.coll;
+      for (let b = 0; b < off.length; b++) {
+        const s0 = off[b], s1 = b + 1 < off.length ? off[b + 1] : pts.length / 2;
+        let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+        for (let i = s0; i < s1; i++) { x0 = Math.min(x0, pts[i * 2]); x1 = Math.max(x1, pts[i * 2]); z0 = Math.min(z0, pts[i * 2 + 1]); z1 = Math.max(z1, pts[i * 2 + 1]); }
+        if ((x1 - x0) * (z1 - z0) > 250000) continue; // riesige Flächen (Fehlerdaten) ignorieren
+        tile.bGrid.add(x0, z0, x1, z1, { s0, s1, pts, y0: h[b * 2], y1: h[b * 2 + 1] });
+      }
+    }
+    this._markPassages(tile);
+    for (const fn of this.listeners.tileAdded) fn(tile);
+  }
+
+  _unload(t) {
+    if (t.replaces) { const o = t.replaces; t.replaces = null; this._unload(o); }
+    if (t.group) {
+      this.root.remove(t.group);
+      t.group.traverse(o => {
+        if (o.geometry && o.geometry !== this.lampGeo) o.geometry.dispose();
+        if (o.isInstancedMesh) o.dispose();
+      });
+      t.group = null;
+    }
+    if (t.groundTex) { t.groundTex.dispose(); if (t.groundTex.image && t.groundTex.image.close) t.groundTex.image.close(); t.groundTex = null; }
+    if (t.groundMat) { t.groundMat.dispose(); t.groundMat = null; }
+    if (t.edges) { for (const fn of this.listeners.tileRemoved) fn(t); this.graph.removeTile(t); t.edges = null; }
+    this.veg.removeTile(t);
+    t.state = 'gone';
+  }
+
+  tileAt(x, z) {
+    const TW = this.tileW;
+    const t = this.tiles.get(this.tileKey(Math.floor(x / TW), Math.floor(z / TW)));
+    return t && t.state === 'ready' ? t : null;
+  }
+
+  terrainAt(x, z) {
+    const t = this.tileAt(x, z);
+    if (!t) return null;
+    return this.heightInTile(t, x - t.ox, z - t.oz);
+  }
+
+  heightInTile(t, lx, lz) {
+    const { heights, N, cs } = t;
+    const V = N + 1;
+    let fx = Math.max(0, Math.min(N - 1e-6, lx / cs)), fz = Math.max(0, Math.min(N - 1e-6, lz / cs));
+    const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, w = fz - j;
+    const a = heights[j * V + i], b = heights[j * V + i + 1], c = heights[(j + 1) * V + i], d = heights[(j + 1) * V + i + 1];
+    if (u + w <= 1) return a + (b - a) * u + (c - a) * w;
+    return d + (c - d) * (1 - u) + (b - d) * (1 - w);
+  }
+
+  // Straßensegmente in der Nähe (inkl. Nachbarkachel am Rand)
+  _segsNear(x, z, out) {
+    out.length = 0;
+    const seen = this._seenT || (this._seenT = []);
+    seen.length = 0;
+    const OFF = _OFFS;
+    for (let k = 0; k < 10; k += 2) {
+      const t = this.tileAt(x + OFF[k], z + OFF[k + 1]);
+      if (!t || seen.includes(t)) continue; seen.push(t);
+      const items = t.segGrid.get(x - t.ox, z - t.oz);
+      if (items) for (let q = 0; q < items.length; q++) out.push(items[q]);
+    }
+    return out;
+  }
+
+  // Fahrbahnoberfläche/Gelände unter einem Punkt
+  groundAt(x, z, yRef, out = {}, prefer = null) {
+    const th = this.terrainAt(x, z);
+    out.h = th; out.edge = null; out.lateral = 0; out.known = th !== null; out.seg = -1; out.t = 0; out.terrain = th;
+    if (th === null) return out;
+    const segs = this._segsNear(x, z, this._tmpSegs || (this._tmpSegs = []));
+    let bestH = null, bestE = null, bestLat = 0, bestSeg = -1, bestT = 0;
+    const consider = (h, e, lat, seg, t) => {
+      // Oberflächen bis knapp über dem Fahrzeug: höchste; sonst die niedrigste
+      if (bestH === null) { bestH = h; bestE = e; bestLat = lat; bestSeg = seg; bestT = t; return; }
+      const okA = h <= yRef + 1.3, okB = bestH <= yRef + 1.3;
+      if ((okA && (!okB || h > bestH)) || (!okA && !okB && h < bestH)) { bestH = h; bestE = e; bestLat = lat; bestSeg = seg; bestT = t; }
+    };
+    let prefH = null, prefLat = 0, prefSeg = -1, prefT = 0, prefOver = Infinity;
+    // Fahrbahn auf Höhe des Fahrzeugs (auch beim Übergang auf eine anschließende Kante, z. B. in einen Tunnel oder auf eine
+    // Brücke): hat Vorrang vor Gelände und vor Fahrbahnen anderer Ebenen. Anschlusskanten der bisherigen Fahrbahn bevorzugt.
+    const nA = prefer && prefer.nodeA, nB = prefer && prefer.nodeB;
+    let lvH = null, lvE = null, lvLat = 0, lvSeg = -1, lvT = 0, lvScore = Infinity;
+    const level = (h, e, lat, seg, t, edgeZone) => {
+      const dh = h - yRef;
+      const linked = e === prefer || (prefer && ((nA && (e.nodeA === nA || e.nodeB === nA)) || (nB && (e.nodeA === nB || e.nodeB === nB))));
+      if (dh > 0.9 || dh < (linked ? -1.4 : -0.9)) return;
+      const sc = Math.abs(dh) - (e === prefer ? 0.4 : linked ? 0.3 : 0) + (edgeZone ? 0.25 : 0);
+      if (sc < lvScore) { lvScore = sc; lvH = h; lvE = e; lvLat = lat; lvSeg = seg; lvT = t; }
+    };
+    for (let q = 0; q < segs.length; q++) {
+      const { e, i, J, ring } = segs[q];
+      if (J) {
+        if (Math.hypot(x - J[0], z - J[1]) > J[3] + 2) continue;
+        const jh = junctionHeight(J, ring, x, z, 0);
+        if (jh !== null) { consider(jh, e, 0, 0, 0); level(jh, e, 0, 0, 0, false); }
+        else {
+          // knapp neben einer erhöhten Kreuzung: auf ihrer Randhöhe bleiben statt abzustürzen
+          const nh = junctionHeight(J, ring, x, z, 2);
+          if (nh !== null && nh - th > 1.5) level(nh, e, 0, 0, 0, true);
+        }
+        continue;
+      }
+      const p = e.pts;
+      const ax = p[i * 3], az = p[i * 3 + 2], bx = p[i * 3 + 3], bz = p[i * 3 + 5];
+      const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+      let t = l2 > 0 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0; const over = (t < 0 ? -t : t > 1 ? t - 1 : 0) * Math.sqrt(l2); t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const qx = ax + dx * t - x, qz = az + dz * t - z;
+      const dist = Math.hypot(qx, qz);
+      const hw = e.width / 2;
+      // Hinter dem Ende einer Kante übernimmt die Anschlusskante: keine breite runde „Kappe“ über das Ende hinaus
+      // (sonst hält sie das Auto am Tunnelmund oder Brückenende auf der alten Höhe fest)
+      if (over > 1.5 || dist > hw + 2.2) continue;
+      const h = p[i * 3 + 1] + (p[i * 3 + 4] - p[i * 3 + 1]) * t;
+      // Seite bestimmen (rechts positiv)
+      const side = (dx * (z - az) - dz * (x - ax)) > 0 ? 1 : -1;
+      if (dist > hw + 0.6) {
+        // knapp neben einer erhöhten Fahrbahn (Rampe, Brückenkopf, Kreuzungsecke): auf ihrer Höhe bleiben statt abzustürzen
+        if (h - th > 1.5) level(h, e, dist * side, i, t, true);
+        continue;
+      }
+      consider(h, e, dist * side, i, t);
+      level(h, e, dist * side, i, t, over > 0.3 || dist > hw);
+      if (e === prefer && dist <= hw + 0.3 && (prefH === null || over < prefOver - 0.01 || (over <= prefOver + 0.01 && Math.abs(h - yRef) < Math.abs(prefH - yRef)))) { prefH = h; prefLat = dist * side; prefSeg = i; prefT = t; prefOver = over; }
+    }
+    // Hysterese: auf der bisherigen Fahrbahn bleiben (verhindert Springen an Kreuzungen/Überlappungen)
+    if (prefH !== null && prefOver < 0.5 && Math.abs(prefH - yRef) < 0.9) { out.h = prefH; out.edge = prefer; out.lateral = prefLat; out.seg = prefSeg; out.t = prefT; return out; }
+    if (lvE) { out.h = lvH; out.edge = lvE; out.lateral = lvLat; out.seg = lvSeg; out.t = lvT; return out; }
+    // Gelände als Kandidat (in Tunneln liegt es über dem Fahrzeug)
+    consider(th, null, 0, -1, 0);
+    if (bestE && bestE.brunnel !== 'tunnel' && bestE.brunnel !== 'bridge' && bestH < th - 0.5 && yRef > th - 1) { bestH = th; bestE = null; }
+    // Unter dem Gelände ohne Fahrbahn (Lücke im Tunnel): nicht nach oben teleportieren
+    if (!bestE && th > yRef + 2) { out.h = yRef; out.edge = null; out.known = true; return out; }
+    out.h = bestH; out.edge = bestE; out.lateral = bestLat; out.seg = bestSeg; out.t = bestT;
+    return out;
+  }
+
+  // Nächstgelegene Straße (für Spawn/Zurücksetzen)
+  nearestRoad(x, z, maxDist = 400, filter = null) {
+    let best = null;
+    for (const t of this.tiles.values()) {
+      if (t.state !== 'ready' || !t.edges) continue;
+      if (x < t.ox - maxDist || x > t.ox + t.size + maxDist || z < t.oz - maxDist || z > t.oz + t.size + maxDist) continue;
+      for (const e of t.edges) {
+        if (filter && !filter(e)) continue;
+        const p = e.pts;
+        for (let i = 0; i < e.n - 1; i++) {
+          const ax = p[i * 3], az = p[i * 3 + 2], bx = p[i * 3 + 3], bz = p[i * 3 + 5];
+          const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+          let tt = l2 > 0 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0; tt = tt < 0 ? 0 : tt > 1 ? 1 : tt;
+          const d = Math.hypot(ax + dx * tt - x, az + dz * tt - z);
+          if (d < maxDist && (!best || d < best.dist)) best = { e, seg: i, t: tt, dist: d, along: e.cum[i] + (e.cum[i + 1] - e.cum[i]) * tt };
+        }
+      }
+    }
+    return best;
+  }
+
+  // Durchfahrten: Führt eine Straße (oder ein Tunnel) mitten durch ein Gebäude, darf das Auto dort hindurch.
+  // Je Gebäude die Fahrbahnstreifen merken, die es durchqueren (Streifen vorn und hinten verlängert: das Auto ragt vor).
+  _markPassages(tile) {
+    const inside = (b, x, z) => {
+      let c = false;
+      for (let i = b.s0, j = b.s1 - 1; i < b.s1; j = i++) {
+        const ax = b.pts[j * 2], az = b.pts[j * 2 + 1], bx = b.pts[i * 2], bz = b.pts[i * 2 + 1];
+        if (((az > z) !== (bz > z)) && (x < (bx - ax) * (z - az) / (bz - az) + ax)) c = !c;
+      }
+      return c;
+    };
+    for (const e of tile.edges) {
+      const hw = e.width / 2 + 1.2;
+      for (let i = 0; i < e.n - 1; i++) {
+        const ax = e.pts[i * 3] - tile.ox, az = e.pts[i * 3 + 2] - tile.oz, bx = e.pts[i * 3 + 3] - tile.ox, bz = e.pts[i * 3 + 5] - tile.oz;
+        const l = Math.hypot(bx - ax, bz - az);
+        if (l < 0.01) continue;
+        const ux = (bx - ax) / l, uz = (bz - az) / l;
+        let seg = null;
+        for (let d = 0; d <= l; d += 2.5) {
+          const x = ax + ux * d, z = az + uz * d;
+          const items = tile.bGrid.get(x, z);
+          if (!items) continue;
+          for (const b of items) {
+            if (!inside(b, x, z)) continue;
+            if (!seg) seg = { ax: ax - ux * 6, az: az - uz * 6, bx: bx + ux * 6, bz: bz + uz * 6, hw };
+            const t = b.tun || (b.tun = []);
+            if (!t.includes(seg)) t.push(seg);
+          }
+        }
+      }
+    }
+  }
+
+  // Kreis-Kollision mit Gebäuden: liefert Schubvektor oder null
+  collideBuildings(x, z, r, y) {
+    const t = this.tileAt(x, z);
+    if (!t || !t.bGrid) return null;
+    const items = t.bGrid.get(x - t.ox, z - t.oz);
+    if (!items) return null;
+    const lx = x - t.ox, lz = z - t.oz;
+    let best = null;
+    for (const b of items) {
+      if (y < b.y0 - 1 || y > b.y1 + 0.5) continue;
+      if (b.tun && b.tun.some(sg => { const dx = sg.bx - sg.ax, dz = sg.bz - sg.az, l2 = dx * dx + dz * dz; const t = Math.max(0, Math.min(1, l2 > 0 ? ((lx - sg.ax) * dx + (lz - sg.az) * dz) / l2 : 0)); return Math.hypot(sg.ax + dx * t - lx, sg.az + dz * t - lz) <= sg.hw; })) continue;   // Durchfahrt
+      const { pts, s0, s1 } = b;
+      let inside = false, minD = Infinity, nx = 0, nz = 0;
+      for (let i = s0, j = s1 - 1; i < s1; j = i++) {
+        const ax = pts[j * 2], az = pts[j * 2 + 1], bx = pts[i * 2], bz = pts[i * 2 + 1];
+        if (((az > lz) !== (bz > lz)) && (lx < (bx - ax) * (lz - az) / (bz - az) + ax)) inside = !inside;
+        const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+        let tt = l2 > 0 ? ((lx - ax) * dx + (lz - az) * dz) / l2 : 0; tt = tt < 0 ? 0 : tt > 1 ? 1 : tt;
+        const qx = lx - (ax + dx * tt), qz = lz - (az + dz * tt);
+        const d = Math.hypot(qx, qz);
+        if (d < minD) { minD = d; if (d > 1e-6) { nx = qx / d; nz = qz / d; } else { const l = Math.sqrt(l2) || 1; nx = dz / l; nz = -dx / l; } }
+      }
+      let depth;
+      if (inside) { depth = minD + r; nx = -nx; nz = -nz; }
+      else if (minD < r) depth = r - minD;
+      else continue;
+      if (!best || depth > best.depth) best = { depth, nx, nz };
+    }
+    return best;
+  }
+
+  // Nächster benannter Ort (Stadt, Stadtteil, Dorf …) – größere Orte zählen mit Vorrang – samt Klasse und echter Entfernung
+  placeNear(x, z) {
+    let best = null, bestScore = Infinity, bestD = 0;
+    const rankW = { city: 0.25, town: 0.45, village: 0.8, suburb: 0.6, quarter: 0.9, hamlet: 1.2, neighbourhood: 1.1, isolated_dwelling: 2 };
+    for (const t of this.tiles.values()) {
+      if (t.state !== 'ready' || !t.places) continue;
+      for (const p of t.places) {
+        const w = rankW[p.cls]; if (w === undefined) continue;
+        const dd = Math.hypot(t.ox + p.x - x, t.oz + p.z - z);
+        if (dd * w < bestScore) { bestScore = dd * w; best = p; bestD = dd; }
+      }
+    }
+    return best ? { name: best.name, cls: best.cls, d: bestD } : null;
+  }
+
+  placeName(x, z) { const p = this.placeNear(x, z); return p ? p.name : ''; }
+
+  roadName(x, z) {
+    const t = this.tileAt(x, z);
+    if (!t || !t.names) return null;
+    const lx = x - t.ox, lz = z - t.oz;
+    let best = null, bd = 25;
+    for (const nm of t.names) {
+      const p = nm.pts;
+      for (let i = 0; i + 3 < p.length; i += 2) {
+        const ax = p[i], az = p[i + 1], bx = p[i + 2], bz = p[i + 3];
+        const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+        let tt = l2 > 0 ? ((lx - ax) * dx + (lz - az) * dz) / l2 : 0; tt = tt < 0 ? 0 : tt > 1 ? 1 : tt;
+        const d = Math.hypot(ax + dx * tt - lx, az + dz * tt - lz);
+        if (d < bd) { bd = d; best = nm; }
+      }
+    }
+    return best;
+  }
+
+  setNight(f, tunnelGlow) {
+    this.night = f;
+    this.mats.building.emissiveIntensity = f * 1.6;
+    this.mats.glow.opacity = Math.min(1, f * 1.2);
+    void tunnelGlow;
+  }
+
+  setShadows(on) {
+    for (const t of this.tiles.values()) if (t.group) t.group.traverse(o => { if (o.isMesh && o.name !== 'terrain' && o.name !== 'far-bld' && o.name !== 'veg-bb' && o.material !== this.mats.road && o.material !== this.mats.marks && o.material !== this.mats.lights) o.castShadow = on; });
+    this.veg.setShadows(on);
+  }
+
+  dispose() {
+    for (const w of this.workers) w.terminate();
+  }
+}

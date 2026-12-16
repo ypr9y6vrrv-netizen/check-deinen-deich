@@ -21,7 +21,9 @@ const QUIET = process.argv.includes('--quiet');
 // Internet-Link: Standard ist ein fester Link über Tailscale Funnel (wenn Tailscale installiert ist), sonst Cloudflare.
 // --lan oder NO_TUNNEL=1: nur im Heimnetz. --cloudflare: Cloudflare erzwingen.
 const WANT_TUNNEL = !process.argv.includes('--lan') && process.env.NO_TUNNEL !== '1';
-const USE_FUNNEL = WANT_TUNNEL && !process.argv.includes('--cloudflare') && !!findTailscale();
+// --funnel: nur Tailscale Funnel (kein Ausweichen auf Cloudflare)
+const FORCE_FUNNEL = process.argv.includes('--funnel');
+const USE_FUNNEL = WANT_TUNNEL && !process.argv.includes('--cloudflare') && (FORCE_FUNNEL || !!findTailscale());
 let publicUrl = null;                           // öffentliche https-Adresse, sobald bekannt
 let tunnelState = WANT_TUNNEL ? 'starting' : 'off';   // off | starting | up | failed
 const MAX_FRAME = 16 * 1024;        // größte Nachricht eines Spielers
@@ -260,7 +262,7 @@ server.listen(PORT, HOST, () => {
   if (!fs.existsSync(path.join(ROOT, 'dist/game.js'))) console.log('\nHinweis: dist/game.js fehlt – bitte zuerst „npm run build“ ausführen.');
   if (WANT_TUNNEL && !process.argv.includes('--cloudflare')) {
     const ts = findTailscale();
-    console.log(ts ? `Tailscale gefunden: ${ts}` : 'Tailscale NICHT gefunden – gesucht im PATH und unter C:\\Program Files\\Tailscale\\tailscale.exe. Dann wird der wechselnde Cloudflare-Link genutzt.');
+    console.log(ts ? `Tailscale gefunden: ${ts}` : 'Tailscale NICHT gefunden – gesucht im PATH und unter C:\\Program Files\\Tailscale\\tailscale.exe.' + (FORCE_FUNNEL ? '' : ' Dann wird der wechselnde Cloudflare-Link genutzt.'));
   }
   if (USE_FUNNEL) { console.log('\nFester Internet-Link (Tailscale Funnel) wird eingerichtet …'); openFunnel(); }
   else if (WANT_TUNNEL) { console.log('\nInternet-Link wird eingerichtet (beim ersten Mal wird das kleine Tunnelprogramm geladen) …'); openTunnel(); }
@@ -302,6 +304,11 @@ async function openTunnel() {
 async function openFunnel() {
   tunnelState = 'starting';
   const exe = findTailscale();
+  if (!exe && FORCE_FUNNEL) {
+    console.log('\nTailscale wurde NICHT gefunden. Bitte Tailscale installieren (https://tailscale.com/download) und anmelden. Der Server läuft im Heimnetz weiter und sucht alle 10 Sekunden erneut.\n');
+    setTimeout(openFunnel, 10000);
+    return;
+  }
   if (!exe) {
     tunnelState = 'failed';
     console.log('\nTailscale nicht gefunden – ist es installiert und im PATH? (tailscale.com/download; sonst den Ort mit TAILSCALE=/pfad/zu/tailscale angeben)\nDer Server läuft im Heimnetz und im Tailscale-Netz weiter.\n');
@@ -322,7 +329,8 @@ async function openFunnel() {
       clearTimeout(hint);
       publicUrl = null; tunnel = null;
       // Lief Funnel schon und fällt aus, einige Male neu versuchen; ohne Adresse liegt es an Einstellungen → melden statt wiederholen
-      if (!hadUrl) { console.log(`\nTailscale Funnel geht nicht (${why}) – es wird der Cloudflare-Link versucht.\n`); tunnelState = 'starting'; openTunnel(); return; }
+      if (!hadUrl && !FORCE_FUNNEL) { console.log(`\nTailscale Funnel geht nicht (${why}) – es wird der Cloudflare-Link versucht.\n`); tunnelState = 'starting'; openTunnel(); return; }
+      if (!hadUrl) { console.log(`\nTailscale Funnel geht nicht (${why}). Bitte prüfen: Tailscale ist angemeldet, und der Funnel-Link wurde bestätigt (siehe Ausgabe oben).\nDer Server läuft im Heimnetz weiter und versucht es alle 5 Sekunden erneut.\n`); setTimeout(openFunnel, 5000); return; }
       if (++tunnelTries > 3) {
         tunnelState = 'failed';
         console.log(`\nTailscale Funnel ${why}${hadUrl ? '' : ' – ohne Adresse'}. Der Server läuft im Heimnetz und im Tailscale-Netz weiter.\nMögliche Gründe: Tailscale älter als 1.38.3, Funnel/HTTPS in der Tailscale-Admin-Konsole nicht freigeschaltet (Link siehe oben) oder\nunter Linux fehlende Berechtigung (einmalig: sudo tailscale set --operator=$USER).\n`);

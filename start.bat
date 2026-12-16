@@ -22,7 +22,7 @@ echo.
 echo Server laeuft. Den Link, der gleich erscheint, an deine Freunde schicken.
 echo Zum Beenden dieses Fenster schliessen oder Strg+C druecken.
 echo.
-node server\battle-server.mjs %*
+node server\battle-server.mjs --funnel %*
 goto end
 
 :nonode

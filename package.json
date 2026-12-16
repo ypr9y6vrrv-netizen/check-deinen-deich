@@ -5,10 +5,8 @@
   "scripts": {
     "build": "node build.mjs",
     "watch": "node build.mjs --watch",
-    "serve": "node serve.mjs 8080",
-    "server": "node server/battle-server.mjs",
-    "server:internet": "node server/battle-server.mjs --tunnel",
-    "server:funnel": "node server/battle-server.mjs --funnel"
+    "start": "node server/battle-server.mjs",
+    "lan": "node server/battle-server.mjs --lan"
   },
   "repository": {
     "type": "git",

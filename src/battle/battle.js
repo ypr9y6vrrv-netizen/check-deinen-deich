@@ -6,7 +6,7 @@
 // Jeder Spieler misst seine Zeit selbst ab seinem „LOS!“ und meldet sie bei der Zieldurchfahrt.
 // Gastgeber ist, wer am längsten im Raum ist; verlässt er ihn, übernimmt der Nächste mit dem letzten Stand.
 import { PROTO, makeCode, cleanCode, cleanText, cleanColor, COLORS } from './protocol.js';
-import { ServerLink, ArtifactLink, artifactRoom, detectServer, serverInfo, isLocalHost, isTailnetHost } from './net.js';
+import { ServerLink, ArtifactLink, artifactRoom, detectServer, serverInfo, isLocalHost } from './net.js';
 import { RemoteCars, packState } from './remote.js';
 import { BattleUI } from './ui.js';
 import { carById } from '../vehicles/specs.js';
@@ -126,19 +126,14 @@ export class Battle {
   // lan = im selben WLAN. Die Adresse, über die man selbst gerade hier ist, ist der passende Link dieser Art.
   friendLinks(code) {
     const N = this.netInfo, q = '/?battle' + (code ? '=' + code : '');
-    const out = { net: N && N.public ? N.public + q : null, ts: null, lan: null };
+    const out = { net: N && N.public ? N.public + q : null, lan: null };
     if (!this.detected || typeof location === 'undefined') return out;
     const here = location.origin + q, host = location.hostname;
     if (!isLocalHost(host)) {   // auf dem eigenen Rechner kommen die Adressen vom Server
       if (location.protocol === 'https:') out.net = out.net || here;
-      else if (isTailnetHost(host)) out.ts = here;
       else out.lan = here;
     }
-    if (N) {
-      const port = N.port || location.port || 8091;
-      if (!out.lan && N.lan[0]) out.lan = `http://${N.lan[0]}:${port}${q}`;
-      if (!out.ts && N.ts[0]) out.ts = `http://${N.ts[0]}:${port}${q}`;
-    }
+    if (N && !out.lan && N.lan[0]) out.lan = `http://${N.lan[0]}:${N.port || location.port || 8091}${q}`;
     return out;
   }
 

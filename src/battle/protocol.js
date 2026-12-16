@@ -11,12 +11,6 @@ export const MAX_PRESENCE = 4096;   // Bytes JSON je Teilnehmer (wie im Artefakt
 export const MAX_PEERS = 16;        // Teilnehmer je Raum
 const CODE_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789';
 
-// Tailscale vergibt seine Adressen aus 100.64.0.0/10 (100.64.0.0 – 100.127.255.255)
-export function isTailnetIp(ip) {
-  const m = /^100\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(String(ip));
-  return !!m && +m[1] >= 64 && +m[1] <= 127;
-}
-
 // Gut lesbarer Raumcode (5 Zeichen, ohne 0/o/1/l/i)
 export function makeCode(n = 5) {
   let s = '';

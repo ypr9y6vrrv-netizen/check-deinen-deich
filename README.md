@@ -38,29 +38,14 @@ Suche, Karte und Startpunkte sind auf den Ausschnitt beschränkt. Mit `--no-osm`
 
 ## Battle – Rennen gegen Freunde
 
-**Einfach starten (ein Klick):** `start-server.bat` (Windows, Doppelklick) bzw. `./start-server.sh` (macOS/Linux). Die Datei installiert beim ersten Start die Pakete, baut das Spiel und fragt, wie die Freunde verbinden sollen: 1 = WLAN/Tailscale, 2 = Internet mit Cloudflare-Tunnel, 3 = Internet mit Tailscale Funnel. Mit Argument ohne Rückfrage, z. B. `start-server.bat 2` oder `./start-server.sh 2`.
+**So spielst du mit Freunden – die einfache Variante:** Schick deinen Freunden den Link zum **claude.ai-Artefakt** (Menü oben: Teilen). Dieser Link ändert sich nie, es braucht keinen Server und keine Befehle. Alle öffnen das Artefakt, klicken auf „⚔ Battle“ und treten einem Raum bei.
 
-Alternativ von Hand – einer startet den Battle-Server (Node.js ≥ 18, keine weiteren Pakete nötig):
+**Mit eigenem Server (Internet-Link):** Doppelklick auf `start.bat` (Windows) bzw. `./start.sh` (Mac/Linux). Es erscheint **ein** Link. Den schickst du deinen Freunden, mehr müssen sie nicht tun. Beim ersten Start lädt der Server einmalig ein kleines Tunnelprogramm von Cloudflare; danach startet alles von selbst. Wichtig: Der Internet-Link ändert sich bei jedem Start und gilt nur, solange das Fenster offen ist. Für einen festen Link ist das Artefakt die bessere Wahl.
 
-```bash
-npm run build             # einmalig, falls dist/game.js fehlt
-npm run server            # Freunde im selben WLAN oder Tailscale-Netz   (oder: node server/battle-server.mjs --port 8091)
-npm run server:internet   # zusätzlich über das Internet: Cloudflare-Tunnel (siehe unten)
-npm run server:funnel     # zusätzlich über das Internet: Tailscale Funnel (siehe unten)
-```
+**Nur im selben WLAN (ohne Internet):** `npm run lan` bzw. `start.bat` mit der Option `--lan` – dann steht der Link „Im selben WLAN“ im Fenster.
 
-Der Server liefert das Spiel aus und zeigt die Adressen an, z. B. `http://192.168.1.20:8091/?battle`. Freunde im **selben WLAN** öffnen diese Adresse im Browser, landen direkt im Battle-Modus und können dem Raum per Code oder über „Offene Räume“ beitreten; der Einladungslink (`…/?battle=CODE`) füllt den Code schon aus. Man kann auch eine andere Fassung des Spiels nutzen und dort unter „Battle-Server“ die Adresse eintragen.
+Technisch: `npm start` startet den Server (vorher einmal `npm run build`), `npm run lan` ohne Internet-Link. Der Server liefert das Spiel aus und verbindet die Spieler; der Gastgeber bestimmt im Spiel Start, Ziel und Ablauf. Ohne Abhängigkeiten, nur Node.js ≥ 18.
 
-**Über das Internet (eingebauter Tunnel):** Mit `npm run server:internet` (oder `node server/battle-server.mjs --tunnel`) startet der Server zusätzlich einen kostenlosen Cloudflare-„Quick Tunnel“ – ohne Konto und ohne Router-Einstellungen – und zeigt eine https-Adresse an, z. B. `https://wild-sun-river-cat.trycloudflare.com/?battle`. Im Spiel steht sie unter „Adressen für deine Freunde“, und „🔗 Einladung kopieren“ nimmt sie in den Einladungslink (dazu den WLAN-Link für Freunde im selben Netz). Gut zu wissen:
-
-- Beim ersten Start lädt der Server einmalig das offizielle Tunnelprogramm `cloudflared` von Cloudflares GitHub-Seite (einige zehn MB) nach `server/.bin/`. Ist `cloudflared` schon installiert (im PATH) oder per `CLOUDFLARED=/pfad/zu/cloudflared` angegeben, wird das genommen.
-- Die Adresse gilt, solange der Server läuft, und ist bei jedem Start neu. Wer sie kennt, kann mitspielen – also nur an Freunde weitergeben. Über den Tunnel erreichbar sind nur das Spiel und die Battle-Räume, keine anderen Dateien deines Rechners; Gäste aus dem Internet bekommen weder deine Heimnetz- noch deine Tailscale-Adresse angezeigt. Cloudflare sieht Quick Tunnels zum Ausprobieren vor – für eine Runde mit Freunden reicht das.
-- Klappt der Tunnel nicht (z. B. Firmennetz oder Firewall), läuft der Server im Heimnetz weiter und zeigt die letzten Meldungen von cloudflared. Liegt eine eigene `~/.cloudflared/config.yml` vor, kann der Quick Tunnel streiken – dann die Datei vorübergehend umbenennen.
-- Ohne Tunnel geht es auch: Port 8091 am Router auf den Rechner mit dem Server weiterleiten und die öffentliche Adresse weitergeben. Von einer https-Seite aus verlangen Browser eine verschlüsselte Verbindung (`wss://`) – der Tunnel liefert sie mit.
-
-**Mit Tailscale:** Hast du Tailscale auf dem Rechner mit dem Server, zeigt `npm run server` die Tailscale-Adresse (`100.x.y.z`) schon beim normalen Start an – im Terminal und im Spiel unter „Adressen für deine Freunde“ („Mit Tailscale“); sie landet auch im Einladungstext. Sie gilt nur für Geräte in deinem Tailscale-Netz: Freunde installieren Tailscale und werden entweder in dein Netz eingeladen (Admin-Konsole → Users) oder du teilst nur diesen Rechner mit ihnen (Admin-Konsole → Machines → Share; dafür brauchen sie ein eigenes Tailscale-Konto). Dafür ist die Verbindung privat und verschlüsselt, ganz ohne öffentliche Adresse.
-
-Für Freunde **ohne** Tailscale gibt es `npm run server:funnel` (oder `--funnel`): Tailscale stellt den Server dann als `https://rechnername.dein-tailnet.ts.net` ins Internet – ein öffentlicher Link wie beim Cloudflare-Tunnel, der sich aber nicht ändert und kein `cloudflared` braucht. Voraussetzungen: Tailscale ab Version 1.38.3 sowie MagicDNS, HTTPS-Zertifikate und Funnel in deinem Tailscale-Konto. Beim ersten Start zeigt Tailscale im Terminal einen Link zum Freischalten; nach dem Bestätigen geht es von selbst weiter. Unter Linux fehlt manchmal die Berechtigung – einmalig `sudo tailscale set --operator=$USER`. Die Freigabe endet mit dem Server (Strg+C); für Funnel gelten Bandbreitengrenzen von Tailscale. Das Programm wird im PATH und an den üblichen Orten gesucht, sonst mit `TAILSCALE=/pfad/zu/tailscale` angeben.
 
 **Im claude.ai-Artefakt** braucht es keinen eigenen Server: Dort verbindet „claude.ai-Raum“ alle, die das Artefakt gerade geöffnet haben (dazu muss es mit den Freunden geteilt sein; Verbindungen zu eigenen Servern lässt claude.ai im Artefakt nicht zu).
 
@@ -75,7 +60,7 @@ Für Freunde **ohne** Tailscale gibt es `npm run server:funnel` (oder `--funnel`
 
 **Navi und Weltkarte in der Open World:** Mit `Tab` (oder dem Knopf „🧭 Navi“ im Open-World-Menü) setzt jeder sein eigenes Ziel – per Suche, Letzte Ziele oder Klick auf die Weltkarte – und bekommt Route, Ansagen und Anzeige wie in der freien Fahrt. Mit `M` (oder „🗺 Weltkarte“) öffnet sich die Karte: Dort sind alle Mitspieler (farbiger Punkt mit Namen) und **ihre Ziele (⚑)** zu sehen; ein Ziel lässt sich anklicken und als eigenes Navi-Ziel übernehmen, in der Freundesliste geht das mit „🧭 Ziel“. Das eigene Ziel wird automatisch mit den anderen geteilt und verschwindet bei allen, wenn man es löscht (`Entf` oder ✕). Teleportieren gibt es online nicht – zu Freunden geht es über „Hinfahren ➜“. Im Rennen bleibt das Navi gesperrt, weil das Ziel zum Rennen gehört. Das Menü zeigt online „Fahrzeug“ (nur in der Open World), „Navi“, „Einstellungen“ und „Steuerung“ – Ort, Spielstand sowie Zeit und Wetter stellt der Gastgeber für alle ein.
 
-Der Formel-1-Wagen RB22 ist auch im Mehrspieler-Modus wählbar; die anderen sehen dabei seine Flügelstellung, das Laden der ERS (blinkendes Rücklicht) und den Überholmodus. Während der Fahrt zeigt die Anzeige links oben die Freunde mit Entfernung und die Zahl der gemeinsamen Entdeckungen. Für Open World gelten dieselben Wege wie beim Rennen (WLAN, Tailscale, Tunnel, claude.ai-Raum).
+Der Formel-1-Wagen RB22 ist auch im Mehrspieler-Modus wählbar; die anderen sehen dabei seine Flügelstellung, das Laden der ERS (blinkendes Rücklicht) und den Überholmodus. Während der Fahrt zeigt die Anzeige links oben die Freunde mit Entfernung und die Zahl der gemeinsamen Entdeckungen. Für Open World gelten dieselben Wege wie beim Rennen (WLAN, Internet-Link, claude.ai-Raum).
 
 Ablauf eines Rennens: Lobby → Startaufstellung (alle laden die Welt am Start) → Countdown 3-2-1-LOS → Rennen (jeder fährt seinen eigenen Weg, das Navi schlägt einen vor) → Ergebnis nach Zielzeit; wer zwei Minuten nach dem Sieger noch nicht da ist, wird als „nicht im Ziel“ gewertet. Gastgeber ist, wer am längsten im Raum ist – verlässt er ihn, übernimmt der Nächste. Esc öffnet im Rennen das Battle-Menü (Rangliste, Aufgeben); „✕ Battle beenden“ bringt dich zurück an deinen Platz in der freien Fahrt.
 
@@ -191,6 +176,5 @@ tools/
 server/
   battle-server.mjs    Battle-Server: liefert das Spiel aus, WebSocket-Räume, Adressen für Freunde (WLAN/Internet)
   tunnel.mjs           Internet-Tunnel: cloudflared finden oder laden, Cloudflare-Quick-Tunnel starten und überwachen
-  tailscale.mjs        Tailscale Funnel: tailscale finden, „tailscale funnel“ starten und überwachen
-  addresses.mjs        Adressen für Freunde (Heimnetz, Tailscale) und woher ein Besucher kommt (direkt, Tailscale, Tunnel)
+  addresses.mjs        Heimnetz-Adresse des Rechners und ob ein Besucher über den Internet-Link kommt
 ```

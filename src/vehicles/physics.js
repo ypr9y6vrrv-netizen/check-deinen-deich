@@ -5,7 +5,8 @@ import { junctionHeight } from '../shared/junction.js';
 const G = 9.81, RHO = 1.225;
 const B_TIRE = 14, C_TIRE = 1.45, C_TIRE_R = 1.3;
 const ALPHA_PEAK = Math.tan(Math.PI / (2 * C_TIRE)) / B_TIRE;
-const BRAKE_GRIP = 1.3;   // Längsreibung beim Bremsen relativ zur Reifenhaftung (stärkere Bremsen, nicht beim F1)
+const BRAKE_GRIP = 1.3;
+const GRIP_SECRET = 50;   // Faktor auf die Längshaftung in den Geheimstufen   // Längsreibung beim Bremsen relativ zur Reifenhaftung (stärkere Bremsen, nicht beim F1)
 
 const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -109,6 +110,7 @@ export class Vehicle {
     // opts.secret: 600 → Stufe 600 (spec.secret), 800 → spec.secret800, 1000 → spec.secret1000
     const SX = opts.secret === 1000 && s.secret1000 ? s.secret1000 : opts.secret === 800 && s.secret800 ? s.secret800 : opts.secret && s.secret ? s.secret : null;
     this.secretOn = !!SX; this.SX = SX;
+
     // --- Eingaben
     let throttle = inp.throttle, brake = inp.brake;
     const hb = inp.handbrake && !this.ers;   // Formel 1: keine Handbremse, die Taste ist der Überholmodus
@@ -296,9 +298,10 @@ export class Vehicle {
     let FdF = Fdrive * frontShare, FdR = Fdrive * (1 - frontShare);
     if (this.escCut > 0 && Fdrive > 0) { FdF *= 1 - this.escCut; FdR *= 1 - this.escCut; } // ESP nimmt Leistung zurück
     this.tcActive = false;
-    const muL = muS * 1.12 * (s.tf || 1);           // Längsreibung (Reifen + Launch-Control)
+    const gk = SX ? GRIP_SECRET : 1;                 // Geheimstufen: 50-fache Längshaftung (Antrieb, Bremsen), Seitenführung bleibt
+    const muL = muS * 1.12 * (s.tf || 1) * gk;           // Längsreibung (Reifen + Launch-Control)
     // Bremsen: eigene, höhere Längsreibung (unabhängig von der Launch-Abstimmung tf) – außer Formel 1
-    const muB = this.f1 ? muL : muS * 1.12 * BRAKE_GRIP;
+    const muB = (this.f1 ? muL : muS * 1.12 * BRAKE_GRIP) * gk;
     const limF = muS * this.latMu * Fzf, limR = muS * this.latMu * this.gripR * Fzr;
     const limFL = muL * Fzf, limRL = muL * Fzr; // Längsrichtung: Herstellerwerte (0–100) bleiben stimmig
     const limBF = muB * Fzf, limBR = muB * Fzr; // Bremsen

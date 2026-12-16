@@ -42,6 +42,8 @@ Suche, Karte und Startpunkte sind auf den Ausschnitt beschränkt. Mit `--no-osm`
 
 **Mit eigenem Server (Internet-Link):** Doppelklick auf `start.bat` (Windows) bzw. `./start.sh` (Mac/Linux). Es erscheint **ein** Link. Den schickst du deinen Freunden, mehr müssen sie nicht tun. Beim ersten Start lädt der Server einmalig ein kleines Tunnelprogramm von Cloudflare; danach startet alles von selbst. Wichtig: Der Internet-Link ändert sich bei jedem Start und gilt nur, solange das Fenster offen ist. Für einen festen Link ist das Artefakt die bessere Wahl.
 
+**Fester Link, der nie wechselt (Tailscale Funnel):** Einmalig auf dem Server-PC Tailscale installieren (tailscale.com/download), mit einem kostenlosen Konto anmelden und in der Admin-Konsole Funnel und HTTPS aktivieren (der Link steht im Server-Fenster, wenn es fehlt). Danach nutzt `start.bat` automatisch diesen festen Link (z. B. `https://dein-pc.dein-netz.ts.net/?battle`). Mit `install-autostart.bat` startet der Server bei jeder Anmeldung von selbst. Ohne Tailscale gibt es den Cloudflare-Link, der sich bei jedem Start ändert.
+
 **Nur im selben WLAN (ohne Internet):** `npm run lan` bzw. `start.bat` mit der Option `--lan` – dann steht der Link „Im selben WLAN“ im Fenster.
 
 Technisch: `npm start` startet den Server (vorher einmal `npm run build`), `npm run lan` ohne Internet-Link. Der Server liefert das Spiel aus und verbindet die Spieler; der Gastgeber bestimmt im Spiel Start, Ziel und Ablauf. Ohne Abhängigkeiten, nur Node.js ≥ 18.

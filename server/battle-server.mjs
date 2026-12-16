@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { PROTO, DEFAULT_PORT, ROOM_RE, MAX_PRESENCE, MAX_PEERS, cleanText } from '../src/battle/protocol.js';
 import { findCloudflared, startTunnel } from './tunnel.mjs';
+import { findTailscale, startFunnel } from './tailscale.mjs';
 import { lanAddrs, visitorKind } from './addresses.mjs';
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : d; };
@@ -17,8 +18,10 @@ const PORT = Number(arg('--port', process.env.PORT || DEFAULT_PORT));
 const HOST = arg('--host', process.env.HOST || '0.0.0.0');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const QUIET = process.argv.includes('--quiet');
-// Internet-Link über Cloudflare – Standard. Abschalten: --lan oder NO_TUNNEL=1
+// Internet-Link: Standard ist ein fester Link über Tailscale Funnel (wenn Tailscale installiert ist), sonst Cloudflare.
+// --lan oder NO_TUNNEL=1: nur im Heimnetz. --cloudflare: Cloudflare erzwingen.
 const WANT_TUNNEL = !process.argv.includes('--lan') && process.env.NO_TUNNEL !== '1';
+const USE_FUNNEL = WANT_TUNNEL && !process.argv.includes('--cloudflare') && !!findTailscale();
 let publicUrl = null;                           // öffentliche https-Adresse, sobald bekannt
 let tunnelState = WANT_TUNNEL ? 'starting' : 'off';   // off | starting | up | failed
 const MAX_FRAME = 16 * 1024;        // größte Nachricht eines Spielers
@@ -255,15 +258,16 @@ server.listen(PORT, HOST, () => {
   console.log(`  Auf diesem Rechner:  http://localhost:${PORT}/?battle`);
   if (lan) console.log(`  Im selben WLAN:      http://${lan}:${PORT}/?battle`);
   if (!fs.existsSync(path.join(ROOT, 'dist/game.js'))) console.log('\nHinweis: dist/game.js fehlt – bitte zuerst „npm run build“ ausführen.');
-  if (WANT_TUNNEL) { console.log('\nInternet-Link wird eingerichtet (beim ersten Mal wird das kleine Tunnelprogramm geladen) …'); openTunnel(); }
+  if (USE_FUNNEL) { console.log('\nFester Internet-Link (Tailscale Funnel) wird eingerichtet …'); openFunnel(); }
+  else if (WANT_TUNNEL) { console.log('\nInternet-Link wird eingerichtet (beim ersten Mal wird das kleine Tunnelprogramm geladen) …'); openTunnel(); }
   console.log('\nBeenden: Strg+C.\n');
 });
 
 // ------------------------------------------------------------------ Internet-Link (Cloudflare-Tunnel)
 let tunnel = null, tunnelTries = 0;
-function announce(url) {
+function announce(url, note = 'Der Link gilt, solange dieses Fenster offen ist.') {
   const line = '='.repeat(68);
-  console.log(`\n${line}\n  LINK FÜR DEINE FREUNDE:\n\n  ${url}/?battle\n\n  Diesen Link einfach an alle schicken. Er gilt, solange dieses Fenster offen ist.\n${line}\n`);
+  console.log(`\n${line}\n  LINK FÜR DEINE FREUNDE:\n\n  ${url}/?battle\n\n  Diesen Link an alle schicken. ${note}\n${line}\n`);
 }
 // Adresse, unter der der Tunnel diesen Server auf dem eigenen Rechner erreicht (127.0.0.1 statt „localhost“, das manchmal IPv6 ist)
 const localHost = () => HOST === '0.0.0.0' || HOST === '::' || HOST === '' ? '127.0.0.1' : HOST.includes(':') ? `[${HOST}]` : HOST;
@@ -288,6 +292,41 @@ async function openTunnel() {
       tunnelState = 'starting';
       console.log(`\nInternet-Link ${why}${had ? ' – der alte Link gilt nicht mehr' : ''}. Neuer Versuch in 5 s …`);
       setTimeout(openTunnel, 5000);
+    },
+  });
+}
+async function openFunnel() {
+  tunnelState = 'starting';
+  const exe = findTailscale();
+  if (!exe) {
+    tunnelState = 'failed';
+    console.log('\nTailscale nicht gefunden – ist es installiert und im PATH? (tailscale.com/download; sonst den Ort mit TAILSCALE=/pfad/zu/tailscale angeben)\nDer Server läuft im Heimnetz und im Tailscale-Netz weiter.\n');
+    return;
+  }
+  const local = localHost();
+  const hint = setTimeout(() => {
+    if (tunnelState === 'starting') console.log('\nNoch keine Adresse. Hat Tailscale oben einen Link zum Freischalten von Funnel angezeigt? Dann Link öffnen und bestätigen – hier geht es danach von selbst weiter.\n');
+  }, 30000);
+  hint.unref();
+  tunnel = startFunnel(exe, local === '127.0.0.1' ? String(PORT) : `http://${local}:${PORT}`, {
+    onLine: (t) => console.log('  [tailscale] ' + t),
+    onUrl(url) {
+      publicUrl = url; tunnelState = 'up'; tunnelTries = 0;
+      announce(url, 'Dieser Link bleibt immer gleich – auch nach Neustarts.');
+    },
+    onExit(why, out, hadUrl) {
+      clearTimeout(hint);
+      publicUrl = null; tunnel = null;
+      // Lief Funnel schon und fällt aus, einige Male neu versuchen; ohne Adresse liegt es an Einstellungen → melden statt wiederholen
+      if (!hadUrl) { console.log(`\nTailscale Funnel geht nicht (${why}) – es wird der Cloudflare-Link versucht.\n`); tunnelState = 'starting'; openTunnel(); return; }
+      if (++tunnelTries > 3) {
+        tunnelState = 'failed';
+        console.log(`\nTailscale Funnel ${why}${hadUrl ? '' : ' – ohne Adresse'}. Der Server läuft im Heimnetz und im Tailscale-Netz weiter.\nMögliche Gründe: Tailscale älter als 1.38.3, Funnel/HTTPS in der Tailscale-Admin-Konsole nicht freigeschaltet (Link siehe oben) oder\nunter Linux fehlende Berechtigung (einmalig: sudo tailscale set --operator=$USER).\n`);
+        return;
+      }
+      tunnelState = 'starting';
+      console.log(`\nTailscale Funnel ${why} – die Internet-Adresse gilt nicht mehr. Neuer Versuch in 5 s …`);
+      setTimeout(openFunnel, 5000);
     },
   });
 }

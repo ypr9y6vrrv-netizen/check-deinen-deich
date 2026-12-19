@@ -15,6 +15,7 @@ import { Input } from './ui/input.js';
 import { CameraRig, CAM_MODES } from './ui/camera.js';
 import { HUD } from './ui/hud.js';
 import { Menu } from './ui/menu.js';
+import { PadNav } from './ui/pad.js';
 import { QuickPanel } from './ui/quick.js';
 import { Signals } from './world/signals.js';
 import { Turbines } from './world/turbines.js';
@@ -136,6 +137,9 @@ class App {
     this.save = new SaveGame(this);
     // Menü
     this.menu = new Menu(document.getElementById('menu'), this);
+    // Controller: solange ein Menü offen ist, steuert das Gamepad die Auswahl (siehe ui/pad.js)
+    this.input.menuOpen = () => this.menu.isOpen || this.menu.mapOpen();
+    this.pad = new PadNav(this.input, () => this.menu.mapOpen() ? this.menu.mapModal : this.menu.isOpen ? this.menu.root : null);
     this.battle = new Battle(this);
     this.quick = new QuickPanel(this);
     this._bindInput();
@@ -238,12 +242,16 @@ class App {
       if (this.naviLocked()) { this.toast('Im Rennen nicht verfügbar'); return; }
       fn(...a);
     };
-    I.on('menu', () => {
+    const toggleMenu = () => {
       if (this.menu.closeMapIfOpen()) { if (!this.menu.isOpen) this.resumeFromMap(); return; }
       if (this.menu.isOpen) this.closeMenu();
       else if (this.battle.active) this.battle.toggleOverlay();
       else this.openMenu();
-    });
+    };
+    I.on('menu', toggleMenu);
+    // B: schließt Karte oder Menü (den Startbildschirm lässt B offen, dort wählt man mit A „Losfahren“)
+    I.on('padBack', () => { if (this.menu.mapOpen() || (this.started && this.menu.isOpen)) toggleMenu(); });
+    I.on('gamepad', (id) => this.toast('Controller erkannt: ' + id.replace(/\s*\(.*$/, '') + ' – Stick/Pfeiltasten wählen, A bestätigt'));
     I.on('camera', () => { this.rig.next(); this.toast('Kamera: ' + this.rig.label(this.model)); });
     for (let i = 1; i <= 5; i++) I.on('cam' + i, () => { this.rig.set(i - 1); this.toast('Kamera: ' + this.rig.label(this.model)); });
     I.on('traffic', () => { this.setTraffic({ enabled: !this.traffic.enabled }); if (this.quick.open) this.quick.refresh(); });

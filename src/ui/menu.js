@@ -143,6 +143,7 @@ export class Menu {
     }
   }
   close() { this.isOpen = false; this.root.style.display = 'none'; if (this.mapModal) this.mapModal.style.display = 'none'; }
+  mapOpen() { return !!this.mapModal && this.mapModal.style.display !== 'none'; }
 
   // ---------------- Fahrzeug
   _buildCar() {
@@ -744,7 +745,7 @@ export class Menu {
     ];
     const t = el('table', 'keys', p);
     for (const [k, d] of rows) t.innerHTML += `<tr><td><kbd>${esc(k)}</kbd></td><td>${esc(d)}</td></tr>`;
-    el('p', 'note', p, 'Gamepad: RT Gas · LT Bremse · linker Stick lenken · A Handbremse · RB/LB schalten · Y Kamera · B zurücksetzen · Start Menü · Select Karte · rechter Stick umschauen.');
+    el('p', 'note', p, 'Gamepad: RT Gas · LT Bremse · linker Stick lenken · A Handbremse · RB/LB schalten · Y Kamera · B zurücksetzen · Start Menü · Select Karte · rechter Stick umschauen. Menüs: linker Stick oder Steuerkreuz wählt · A bestätigt · B zurück.');
   }
 }
 

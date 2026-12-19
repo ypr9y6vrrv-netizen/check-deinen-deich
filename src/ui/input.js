@@ -25,6 +25,8 @@ export class Input {
     this._shiftUpQ = false; this._shiftDownQ = false;
     this.padPrev = [];
     this.padIndex = -1;
+    this.menuOpen = () => false;   // von main.js gesetzt: true, solange ein Menü offen ist (Controller steuert dann die Auswahl)
+    this._navKey = ''; this._navT = 0;
     this.mouse = { dx: 0, dy: 0, down: false, wheel: 0 };
     window.addEventListener('keydown', (e) => this._down(e));
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
@@ -77,9 +79,11 @@ export class Input {
 
   poll(dt) {
     const k = this.keys, s = this.state;
-    if (!this.enabled) {
-      s.throttle = 0; s.brake = 0; s.steer = 0; s.handbrake = false; s.shiftUp = false; s.shiftDown = false; s.horn = false;
+    // Menü offen oder pausiert: der Controller bedient das Menü, das Auto steht still
+    if (!this.enabled || this.menuOpen()) {
+      s.throttle = 0; s.brake = 0; s.steer = 0; s.handbrake = false; s.shiftUp = false; s.shiftDown = false; s.horn = false; s.lookBack = false;
       this._shiftUpQ = this._shiftDownQ = false;
+      this._padMenuPoll(this._pad());
       return s;
     }
     const up = k.has('KeyW') || k.has('ArrowUp');
@@ -97,10 +101,9 @@ export class Input {
     s.lookBack = k.has('KeyB');
     s.shiftUp = this._shiftUpQ; s.shiftDown = this._shiftDownQ;
     this._shiftUpQ = false; this._shiftDownQ = false;
-    // Gamepad
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    const p = this.padIndex >= 0 ? pads[this.padIndex] : [...pads].find(Boolean);
-    if (p && p.connected) {
+    // Gamepad (Xbox-Controller: Standard-Belegung des Browsers)
+    const p = this._pad();
+    if (p) {
       const b = (i) => p.buttons[i] ? p.buttons[i].value : 0;
       const pressed = (i) => p.buttons[i] && p.buttons[i].pressed;
       const edge = (i) => pressed(i) && !this.padPrev[i];
@@ -128,9 +131,40 @@ export class Input {
       // rechter Stick: Kamera umsehen
       const rx = p.axes[2] || 0, ry = p.axes[3] || 0;
       if (Math.abs(rx) > 0.15 || Math.abs(ry) > 0.15) { this.mouse.dx += rx * dt * 400; this.mouse.dy += ry * dt * 200; this.mouse.lastMove = performance.now(); }
-      this.padPrev = p.buttons.map(x => x.pressed);
     }
+    this.padPrev = p ? p.buttons.map(x => x.pressed) : [];
     return s;
+  }
+
+  // Angeschlossener Controller oder null
+  _pad() {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    const p = this.padIndex >= 0 ? pads[this.padIndex] : [...pads].find(Boolean);
+    return p && p.connected ? p : null;
+  }
+
+  // Menü-Bedienung mit dem Controller: linker Stick / D-Pad wählt, A bestätigt, B zurück, Start öffnet/schließt
+  _padMenuPoll(p) {
+    if (!p) { this.padPrev = []; return; }
+    const pr = (i) => !!(p.buttons[i] && p.buttons[i].pressed);
+    const edge = (i) => pr(i) && !this.padPrev[i];
+    const ax = p.axes[0] || 0, ay = p.axes[1] || 0;
+    let dx = 0, dy = 0;
+    if (pr(15) || ax > 0.6) dx = 1; else if (pr(14) || ax < -0.6) dx = -1;
+    if (pr(13) || ay > 0.6) dy = 1; else if (pr(12) || ay < -0.6) dy = -1;
+    if (dx && dy) dy = 0;
+    const key = dy ? (dy > 0 ? 'd' : 'u') : dx ? (dx > 0 ? 'r' : 'l') : '';
+    const now = performance.now();
+    if (key) {
+      // erster Schritt sofort, danach Wiederholung solange die Richtung gehalten wird
+      if (key !== this._navKey) { this._emit('padNav', { dx, dy }); this._navT = now + 420; }
+      else if (now >= this._navT) { this._emit('padNav', { dx, dy }); this._navT = now + 170; }
+    }
+    this._navKey = key;
+    if (edge(0)) this._emit('padOk');
+    if (edge(1)) this._emit('padBack');
+    if (edge(9)) this._emit('menu');
+    this.padPrev = p.buttons.map(x => x.pressed);
   }
 
   takeMouse() { const m = { dx: this.mouse.dx, dy: this.mouse.dy, wheel: this.mouse.wheel, down: this.mouse.down, idle: performance.now() - (this.mouse.lastMove || 0) }; this.mouse.dx = 0; this.mouse.dy = 0; this.mouse.wheel = 0; return m; }

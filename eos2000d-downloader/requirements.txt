@@ -1,1 +1,2 @@
-gphoto2>=2.5
+# Nur für Linux/macOS. Unter Windows wird nichts benötigt.
+gphoto2>=2.5; sys_platform != "win32"

@@ -1,16 +1,28 @@
 # EOS 2000D Downloader
 
 Holt Fotos (JPG), RAW (CR2) und Videos (MOV) per USB von einer Canon EOS 2000D.
-Die Kamera wird über PTP/libgphoto2 angesprochen – kein Canon-Treiber nötig.
+Kein Canon-Treiber nötig.
 
-## Installation (Linux / macOS)
+- **Windows:** nutzt die in Windows eingebaute Kamera-Anbindung (die Kamera, die im Explorer unter „Dieser PC“ erscheint) über PowerShell.
+- **Linux / macOS:** nutzt libgphoto2.
+
+## Installation Windows
+
+1. Python 3.8+ von python.org installieren (Haken bei „Add python.exe to PATH“).
+2. Dateien dieses Ordners irgendwohin kopieren. **Es ist nichts weiter zu installieren.**
+3. Kamera einschalten, per USB anschließen und prüfen, dass sie im Explorer unter „Dieser PC“ auftaucht.
+4. In dem Ordner eine Eingabeaufforderung öffnen und starten: `py eos_downloader.py`
+
+Besonderheiten unter Windows: Es gibt keine Vorschaubilder (stattdessen Symbole), und das Einlesen einer großen Karte kann einige Sekunden dauern. Heißt die Kamera in „Dieser PC“ anders als „Canon …“/„EOS …“, gib den Namen an: `py eos_downloader.py --device "Mein Name"`. EOS Utility, Fotos-App und Import-Fenster vorher schließen, sie belegen die Kamera.
+
+## Installation Linux / macOS
 
 ```bash
 python3 -m venv venv && . venv/bin/activate
 pip install -r requirements.txt     # bringt libgphoto2 als fertiges Paket mit
 ```
 
-Python ≥ 3.8. Für Windows gibt es kein fertiges `gphoto2`-Paket (siehe unten).
+Python ≥ 3.8.
 
 ## Benutzen
 
@@ -18,7 +30,7 @@ Python ≥ 3.8. Für Windows gibt es kein fertiges `gphoto2`-Paket (siehe unten)
 2. Starten:
 
 ```bash
-python3 eos_downloader.py                       # Weboberfläche (öffnet den Browser)
+python3 eos_downloader.py                       # (Windows: `py eos_downloader.py`) Weboberfläche (öffnet den Browser)
 python3 eos_downloader.py list                  # alle Dateien auf der Kamera
 python3 eos_downloader.py download              # alles Neue holen
 python3 eos_downloader.py download --kind video # nur Videos
@@ -45,16 +57,12 @@ Verhalten:
 | „wird von einem anderen Programm benutzt“ | Linux: Kamera im Dateimanager auswerfen oder `pkill -f gvfs-gphoto2-volume-monitor`. macOS: `killall PTPCamera`, Fotos/Digitale Bilder schließen. |
 | Abbruch mitten im Download | Kamera-Abschaltautomatik auslösen? In den Kameraeinstellungen verlängern oder aus. Akku voll? |
 
-## Windows
-
-`pip install gphoto2` funktioniert dort nicht. Optionen: die Kamera erscheint im Explorer / in der Fotos-App als Gerät und lässt sich dort kopieren, oder du nutzt WSL2 mit `usbipd` zum Durchreichen des USB-Geräts.
-
 ## Tests
 
 ```bash
-python3 -m unittest -v     # läuft ohne Kamera (Demo-Backend)
+python3 -m unittest -v     # läuft ohne Kamera; mit PowerShell 7 (`pwsh`) auch die Windows-Skripte gegen den Nachbau
 ```
 
 ## Stand der Prüfung
 
-Getestet ist alles außer dem Kontakt zu echter Hardware: Kernlogik, Webserver und Oberfläche laufen gegen die Demo-Kamera. Die Aufrufe an libgphoto2 sind gegen die installierte `gphoto2`-Bibliothek geprüft, aber nicht an einer echten EOS 2000D.
+Nicht getestet ist der Kontakt zu echter Hardware. Geprüft sind: Kernlogik, Webserver und Oberfläche gegen die Demo-Kamera; die libgphoto2-Aufrufe gegen die installierte Bibliothek; die Windows-PowerShell-Skripte auf Syntax und, mit einem Nachbau der Shell-Schnittstelle, in Ablauf, Fortschritt und Abbruch (`test_assets/mock_shell.ps1`). Das echte Windows-COM-Objekt und eine echte EOS 2000D wurden dabei nicht verwendet. Fehlermeldungen bitte melden.

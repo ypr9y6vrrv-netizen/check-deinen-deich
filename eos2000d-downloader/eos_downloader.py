@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """EOS 2000D Downloader – Fotos und Videos per USB von einer Canon EOS 2000D holen.
 
-Die Kamera wird über PTP (libgphoto2 / Python-Paket "gphoto2") angesprochen.
+Windows: Zugriff über die Windows-Shell (PowerShell), keine Zusatzpakete nötig.
+Linux/macOS: PTP über libgphoto2 (Python-Paket "gphoto2").
 
   python3 eos_downloader.py                 # Weboberfläche mit Vorschaubildern
   python3 eos_downloader.py list            # Dateien auf der Kamera auflisten
@@ -13,13 +14,17 @@ Nur Python-Standardbibliothek + "gphoto2".
 from __future__ import annotations
 
 import argparse
+import base64
 import hmac
 import http.server
 import json
 import os
 import posixpath
 import secrets
+import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -256,6 +261,155 @@ class GPhotoBackend:
             self.cam.exit()
         except Exception:
             pass
+
+
+# --- Windows: Kamera über die Windows-Shell ("Dieser PC") per PowerShell ---------
+# Windows bindet die EOS 2000D von selbst als tragbares Gerät ein (wie im Explorer).
+# Dieses Backend nutzt dieselbe Schnittstelle (Shell.Application), braucht also
+# keinen zusätzlichen Treiber und kein Python-Paket.
+PS_PRELUDE = r"""
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+[Console]::OutputEncoding=[Text.Encoding]::UTF8
+$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__P__'))|ConvertFrom-Json
+$sh=New-Object -ComObject Shell.Application
+$dev=$null
+foreach($i in $sh.NameSpace(17).Items()){ if((-not $i.IsFileSystem) -and ($i.Name -match $p.device)){ $dev=$i; break } }
+if(-not $dev){ [Console]::Error.WriteLine('NODEVICE'); exit 2 }
+function Leaf($i){
+  $s=[string]$i.Path; $l=$s.Substring($s.LastIndexOf('\')+1)
+  if(-not $l){ $l=$i.Name }
+  if($l.IndexOf('.') -lt 0){ $e=$i.ExtendedProperty('System.FileExtension'); if($e){ $l=$i.Name+$e } }
+  $l
+}
+"""
+
+PS_LIST = r"""
+$global:out=New-Object System.Collections.ArrayList
+function Walk($folderItem,$rel){
+  foreach($c in $folderItem.GetFolder.Items()){
+    if($c.IsFolder){ Walk $c ($rel+'/'+$c.Name) }
+    else{
+      $d=0; try{ $d=([DateTimeOffset]$c.ModifyDate).ToUnixTimeSeconds() }catch{}
+      [void]$global:out.Add([pscustomobject]@{folder=$rel; name=(Leaf $c); size=[int64]$c.Size; mtime=[int64]$d})
+    }
+  }
+}
+Walk $dev ''
+ConvertTo-Json -InputObject @($global:out) -Compress
+"""
+
+PS_FETCH = r"""
+$folder=$dev
+foreach($seg in @($p.folders)){
+  $n=$null
+  foreach($c in $folder.GetFolder.Items()){ if($c.IsFolder -and $c.Name -eq $seg){ $n=$c; break } }
+  if(-not $n){ [Console]::Error.WriteLine('NOFILE '+$seg); exit 3 }
+  $folder=$n
+}
+$item=$null
+foreach($c in $folder.GetFolder.Items()){ if((-not $c.IsFolder) -and (((Leaf $c) -eq $p.name) -or ($c.Name -eq $p.name))){ $item=$c; break } }
+if(-not $item){ [Console]::Error.WriteLine('NOFILE '+$p.name); exit 3 }
+# 4 = kein Fortschrittsdialog, 16 = alle Rückfragen mit Ja, 1024 = keine Fehlerdialoge
+$sh.NameSpace($p.stage).CopyHere($item,1044)
+# CopyHere kann sofort zurückkehren: warten, bis die Datei vollständig und freigegeben ist
+$last=-1; $stall=0.0
+while($true){
+  Start-Sleep -Milliseconds 300
+  $f=Get-ChildItem -LiteralPath $p.stage -File -ErrorAction SilentlyContinue | Select-Object -First 1
+  if($f){
+    $len=$f.Length
+    $complete = if($p.size -gt 0){ $len -ge $p.size } else { $stall -ge 3 }
+    if($complete){ try{ $fs=[IO.File]::Open($f.FullName,'Open','ReadWrite','None'); $fs.Close(); break }catch{} }
+    if($len -eq $last){ $stall+=0.3 } else { $stall=0.0; $last=$len }
+  } else { $stall+=0.3 }
+  if($stall -gt 60){ [Console]::Error.WriteLine('TIMEOUT'); exit 4 }
+}
+"""
+
+WIN_HELP = ("Prüfe: Kamera eingeschaltet und per USB verbunden? Erscheint sie im Explorer unter "
+            "'Dieser PC'? Dann EOS Utility, Fotos-App und Import-Fenster schließen und erneut starten.")
+
+
+class WindowsShellBackend:
+    """Kamera über Windows-Shell/PowerShell (nur Windows)."""
+
+    def __init__(self, device: str = "Canon|EOS", powershell: str = "powershell.exe"):
+        self.device, self.powershell = device, powershell
+
+    def _popen(self, body: str, params: dict):
+        payload = base64.b64encode(json.dumps({"device": self.device, **params}).encode()).decode()
+        script = (PS_PRELUDE + body).replace("__P__", payload)
+        encoded = base64.b64encode(script.encode("utf-16-le")).decode()
+        cmd = [self.powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+               "-OutputFormat", "Text", "-EncodedCommand", encoded]
+        try:
+            return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except FileNotFoundError:
+            raise CameraError("PowerShell wurde nicht gefunden (powershell.exe). Das Windows-Backend braucht es.")
+
+    @staticmethod
+    def _explain(rc, err: bytes) -> CameraError:
+        text = (err or b"").decode("utf-8", "replace").strip()
+        if rc == 2 or "NODEVICE" in text:
+            return CameraError("Keine Kamera gefunden.\n" + WIN_HELP)
+        if "NOFILE" in text:
+            return CameraError("Datei auf der Kamera nicht gefunden (Kamera neu verbunden? Aktualisieren).")
+        if "TIMEOUT" in text:
+            return CameraError("Zeitüberschreitung beim Kopieren von der Kamera.\n" + WIN_HELP)
+        return CameraError(f"Windows-Kamerazugriff fehlgeschlagen (Code {rc}): {text[:500]}")
+
+    def list_files(self) -> list[CamFile]:
+        proc = self._popen(PS_LIST, {})
+        out, err = proc.communicate()
+        if proc.returncode:
+            raise self._explain(proc.returncode, err)
+        try:
+            raw = json.loads(out.decode("utf-8-sig", "replace").strip() or "[]")
+        except ValueError:
+            raise CameraError("Unerwartete Antwort von PowerShell beim Lesen der Dateiliste.")
+        if isinstance(raw, dict):
+            raw = [raw]
+        return [CamFile(r.get("folder") or "/", r["name"], int(r.get("size") or 0),
+                        int(r.get("mtime") or 0), classify(r["name"])) for r in raw]
+
+    def thumbnail(self, f: CamFile):
+        return None  # Die Shell-Schnittstelle liefert keine Vorschaubilder; die Oberfläche zeigt Symbole.
+
+    def fetch(self, f: CamFile, path: str, progress) -> None:
+        stage = tempfile.mkdtemp(prefix=".eos_", dir=os.path.dirname(path) or ".")
+        proc = None
+        try:
+            params = {"folders": [x for x in f.folder.split("/") if x], "name": f.name,
+                      "stage": stage, "size": f.size}
+            proc = self._popen(PS_FETCH, params)
+            while proc.poll() is None:
+                time.sleep(0.3)
+                try:
+                    got = max((e.stat().st_size for e in os.scandir(stage) if e.is_file()), default=0)
+                except OSError:
+                    got = 0
+                progress(min(got, f.size) if f.size else got)
+            _, err = proc.communicate()
+            if proc.returncode:
+                raise self._explain(proc.returncode, err)
+            files = [e for e in os.scandir(stage) if e.is_file()]
+            if len(files) != 1:
+                raise CameraError(f"{f.name}: Kopie nicht gefunden")
+            os.replace(files[0].path, path)
+            progress(f.size)
+        except BaseException:
+            if proc is not None and proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=10)
+            raise
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+
+    def close(self):
+        pass
 
 
 class FakeBackend:
@@ -611,12 +765,30 @@ def cmd_download(app: App, kinds, dry_run: bool, everything: bool):
     return 1 if errors else 0
 
 
+def make_backend(args):
+    if args.demo:
+        return FakeBackend()
+    kind = args.backend
+    if kind == "auto":
+        kind = "windows" if sys.platform == "win32" else "gphoto"
+    return WindowsShellBackend(args.device) if kind == "windows" else GPhotoBackend()
+
+
 def main(argv=None) -> int:
+    for stream in (sys.stdout, sys.stderr):  # Windows-Konsolen (cp1252) vertragen sonst kein "✓"
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     p = argparse.ArgumentParser(description="Fotos und Videos per USB von der Canon EOS 2000D holen.")
     p.add_argument("--dest", default=str(Path.home() / "Pictures" / "EOS2000D"), help="Zielordner")
     p.add_argument("--organize", choices=["none", "date"], default="none",
                    help="'date': Unterordner pro Aufnahmetag (YYYY-MM-DD)")
     p.add_argument("--demo", action="store_true", help="Demo-Kamera ohne Hardware")
+    p.add_argument("--backend", choices=["auto", "windows", "gphoto"], default="auto",
+                   help="Kamerazugriff: 'windows' (Shell/PowerShell, Standard unter Windows) oder 'gphoto' (libgphoto2)")
+    p.add_argument("--device", default="Canon|EOS",
+                   help="Windows: Namensmuster (Regex) des Geräts unter 'Dieser PC'")
     sub = p.add_subparsers(dest="cmd")
     ui = sub.add_parser("ui", help="Weboberfläche starten (Standard)")
     ui.add_argument("--port", type=int, default=0)
@@ -631,7 +803,7 @@ def main(argv=None) -> int:
     cmd = args.cmd or "ui"
 
     try:
-        backend = FakeBackend() if args.demo else GPhotoBackend()
+        backend = make_backend(args)
         app = App(backend, args.dest, args.organize)
         print("Lese Dateiliste von der Kamera …")
         app.refresh()

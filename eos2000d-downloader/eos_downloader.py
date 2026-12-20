@@ -1,0 +1,658 @@
+#!/usr/bin/env python3
+"""EOS 2000D Downloader – Fotos und Videos per USB von einer Canon EOS 2000D holen.
+
+Die Kamera wird über PTP (libgphoto2 / Python-Paket "gphoto2") angesprochen.
+
+  python3 eos_downloader.py                 # Weboberfläche mit Vorschaubildern
+  python3 eos_downloader.py list            # Dateien auf der Kamera auflisten
+  python3 eos_downloader.py download        # alles Neue herunterladen
+  python3 eos_downloader.py --demo          # Oberfläche ohne Kamera ausprobieren
+
+Nur Python-Standardbibliothek + "gphoto2".
+"""
+from __future__ import annotations
+
+import argparse
+import hmac
+import http.server
+import json
+import os
+import posixpath
+import secrets
+import sys
+import threading
+import time
+import urllib.parse
+import webbrowser
+from dataclasses import dataclass
+from pathlib import Path
+
+PHOTO_EXT = {".jpg", ".jpeg"}
+RAW_EXT = {".cr2", ".cr3", ".dng"}
+VIDEO_EXT = {".mov", ".mp4", ".mpg", ".avi"}
+KIND_LABEL = {"photo": "Foto", "raw": "RAW", "video": "Video", "other": "Sonstige"}
+
+
+# --------------------------------------------------------------------------- #
+# Datenmodell
+# --------------------------------------------------------------------------- #
+class CameraError(Exception):
+    """Fehler mit einer für Menschen lesbaren Meldung."""
+
+
+class Cancelled(Exception):
+    pass
+
+
+def classify(name: str) -> str:
+    ext = os.path.splitext(name)[1].lower()
+    if ext in PHOTO_EXT:
+        return "photo"
+    if ext in RAW_EXT:
+        return "raw"
+    if ext in VIDEO_EXT:
+        return "video"
+    return "other"
+
+
+@dataclass(frozen=True)
+class CamFile:
+    folder: str
+    name: str
+    size: int
+    mtime: int
+    kind: str
+
+    @property
+    def id(self) -> str:
+        return posixpath.join(self.folder, self.name)
+
+
+def human(n: float) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return str(n)
+
+
+def fmt_time(ts: int) -> str:
+    return time.strftime("%d.%m.%Y %H:%M", time.localtime(ts)) if ts else "–"
+
+
+# --------------------------------------------------------------------------- #
+# Zielpfade und Download einer einzelnen Datei (unabhängig vom Kamera-Backend)
+# --------------------------------------------------------------------------- #
+def safe_name(name: str) -> str:
+    base = os.path.basename(name.replace("\\", "/"))
+    if base in ("", ".", ".."):
+        raise CameraError(f"Ungültiger Dateiname von der Kamera: {name!r}")
+    return base
+
+
+def target_path(f: CamFile, dest: str, organize: str) -> Path:
+    d = Path(dest)
+    if organize == "date" and f.mtime:
+        d = d / time.strftime("%Y-%m-%d", time.localtime(f.mtime))
+    return d / safe_name(f.name)
+
+
+def unique_path(p: Path) -> Path:
+    i = 1
+    while True:
+        cand = p.with_name(f"{p.stem}_{i}{p.suffix}")
+        if not cand.exists():
+            return cand
+        i += 1
+
+
+def is_downloaded(f: CamFile, dest: str, organize: str) -> bool:
+    p = target_path(f, dest, organize)
+    return p.is_file() and (not f.size or p.stat().st_size == f.size)
+
+
+def download_one(backend, f: CamFile, dest: str, organize: str, progress=lambda n: None):
+    """Lädt eine Datei. Gibt (Pfad, 'downloaded' | 'skipped') zurück."""
+    target = target_path(f, dest, organize)
+    if target.exists():
+        if is_downloaded(f, dest, organize):
+            return target, "skipped"
+        target = unique_path(target)  # gleicher Name, andere Größe: nichts überschreiben
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_name(target.name + ".part")
+    try:
+        backend.fetch(f, str(part), progress)
+        got = part.stat().st_size
+        if f.size and got != f.size:
+            raise CameraError(f"{f.name}: unvollständig ({got} von {f.size} Bytes)")
+        os.replace(part, target)
+    except BaseException:
+        try:
+            part.unlink()
+        except FileNotFoundError:
+            pass
+        raise
+    if f.mtime:
+        os.utime(target, (f.mtime, f.mtime))  # Aufnahmezeit als Änderungsdatum
+    return target, "downloaded"
+
+
+# --------------------------------------------------------------------------- #
+# Backends
+# --------------------------------------------------------------------------- #
+HINTS = {
+    -105: "Keine Kamera gefunden.",
+    -52: "Keine Kamera gefunden.",
+    -53: "Die Kamera wird gerade von einem anderen Programm benutzt.",
+    -110: "Die Kamera ist beschäftigt. Kurz warten und erneut versuchen.",
+}
+HELP_TEXT = {
+    -105: "Prüfe: Kamera eingeschaltet? Datenfähiges USB-Kabel (Mini-USB) direkt am Rechner? "
+          "WLAN an der Kamera aus? Dann erneut starten.",
+    -53: "Linux: Kamera im Dateimanager auswerfen oder `pkill -f gvfs-gphoto2-volume-monitor` "
+         "ausführen. macOS: `killall PTPCamera` ausführen und Fotos/Digitale Bilder schließen.",
+}
+HELP_TEXT[-52] = HELP_TEXT[-105]
+
+
+def camera_error(exc) -> CameraError:
+    code = getattr(exc, "code", None)
+    msg = HINTS.get(code, f"Kamerafehler: {exc}")
+    if code in HELP_TEXT:
+        msg += "\n" + HELP_TEXT[code]
+    return CameraError(msg)
+
+
+class GPhotoBackend:
+    """Echte Kamera über libgphoto2."""
+
+    CHUNK = 4 * 1024 * 1024
+
+    def __init__(self):
+        try:
+            import gphoto2 as gp
+        except ImportError:
+            raise CameraError(
+                "Das Python-Paket 'gphoto2' fehlt. Installieren mit:  pip install gphoto2"
+            )
+        self.gp = gp
+        self.cam = gp.Camera()
+        try:
+            self.cam.init()
+        except gp.GPhoto2Error as e:
+            raise camera_error(e)
+
+    def list_files(self) -> list[CamFile]:
+        gp, out = self.gp, []
+
+        def names(lst):
+            return [lst.get_name(i) for i in range(lst.count())]
+
+        def walk(folder):
+            for name in names(self.cam.folder_list_files(folder)):
+                info = self.cam.file_get_info(folder, name).file
+                size = info.size if info.fields & gp.GP_FILE_INFO_SIZE else 0
+                mtime = info.mtime if info.fields & gp.GP_FILE_INFO_MTIME else 0
+                out.append(CamFile(folder, name, int(size), int(mtime), classify(name)))
+            for sub in names(self.cam.folder_list_folders(folder)):
+                walk(posixpath.join(folder, sub))
+
+        try:
+            walk("/")
+        except gp.GPhoto2Error as e:
+            raise camera_error(e)
+        return out
+
+    def thumbnail(self, f: CamFile):
+        try:
+            cf = self.cam.file_get(f.folder, f.name, self.gp.GP_FILE_TYPE_PREVIEW)
+            return bytes(cf.get_data_and_size()), "image/jpeg"
+        except self.gp.GPhoto2Error:
+            return None
+
+    def fetch(self, f: CamFile, path: str, progress) -> None:
+        gp = self.gp
+        try:
+            if f.size > 0 and self._fetch_chunked(f, path, progress):
+                return
+            self._fetch_whole(f, path)
+            progress(f.size)
+        except gp.GPhoto2Error as e:
+            raise camera_error(e)
+
+    def _fetch_chunked(self, f, path, progress) -> bool:
+        """Stückweise lesen (Fortschritt, wenig RAM). False, wenn nicht unterstützt."""
+        gp = self.gp
+        buf = bytearray(min(self.CHUNK, f.size))
+        offset = 0
+        with open(path, "wb") as out:
+            while offset < f.size:
+                want = min(len(buf), f.size - offset)
+                view = memoryview(buf)[:want]
+                try:
+                    n = self.cam.file_read(f.folder, f.name, gp.GP_FILE_TYPE_NORMAL, offset, view)
+                except gp.GPhoto2Error as e:
+                    if offset == 0 and e.code == gp.GP_ERROR_NOT_SUPPORTED:
+                        return False
+                    raise
+                if n <= 0:
+                    break
+                out.write(view[:n])
+                offset += n
+                progress(offset)
+        return True
+
+    def _fetch_whole(self, f, path) -> None:
+        """Ausweichlösung: libgphoto2 schreibt direkt in die Datei."""
+        gp = self.gp
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0)
+        fd = os.open(path, flags)  # gehört danach der CameraFile
+        cf = gp.check_result(gp.gp_file_new_from_fd(fd))
+        self.cam.file_get(f.folder, f.name, gp.GP_FILE_TYPE_NORMAL, cf)
+        del cf
+
+    def close(self):
+        try:
+            self.cam.exit()
+        except Exception:
+            pass
+
+
+class FakeBackend:
+    """Demo-Kamera ohne Hardware (--demo, Tests)."""
+
+    def __init__(self, delay: float = 0.02):
+        self.delay = delay
+        base = int(time.time()) - 3 * 86400
+        spec = [
+            ("IMG_0001.JPG", 4_200_000), ("IMG_0001.CR2", 25_500_000), ("IMG_0002.JPG", 3_900_000),
+            ("MVI_0003.MOV", 180_000_000), ("IMG_0004.JPG", 4_400_000), ("IMG_0005.JPG", 4_100_000),
+            ("IMG_0005.CR2", 25_100_000), ("MVI_0006.MOV", 64_000_000), ("IMG_0007.JPG", 4_300_000),
+            ("IMG_0008.JPG", 4_000_000), ("MVI_0009.MOV", 320_000_000), ("IMG_0010.JPG", 3_800_000),
+        ]
+        self.files = [
+            CamFile("/store_00020001/DCIM/100CANON", n, s, base + i * 5400, classify(n))
+            for i, (n, s) in enumerate(spec)
+        ]
+
+    def list_files(self):
+        return list(self.files)
+
+    def thumbnail(self, f):
+        hue = sum(map(ord, f.name)) * 37 % 360
+        svg = (
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="160" height="107">'
+            f'<rect width="160" height="107" fill="hsl({hue},45%,38%)"/>'
+            f'<circle cx="110" cy="35" r="14" fill="hsl({hue},60%,75%)"/>'
+            f'<path d="M0 107 L50 55 L90 90 L120 65 L160 107Z" fill="hsl({hue},40%,25%)"/></svg>'
+        )
+        return svg.encode(), "image/svg+xml"
+
+    def fetch(self, f, path, progress):
+        chunk, done = 1024 * 1024, 0
+        with open(path, "wb") as out:
+            while done < f.size:
+                n = min(chunk, f.size - done) if f.size < 8_000_000 else min(8 * chunk, f.size - done)
+                out.write(b"\0" * n)
+                done += n
+                progress(done)
+                time.sleep(self.delay)
+
+    def close(self):
+        pass
+
+
+# --------------------------------------------------------------------------- #
+# Zustand der Anwendung (Dateiliste, Thumbnails, Download-Auftrag)
+# --------------------------------------------------------------------------- #
+class App:
+    def __init__(self, backend, dest: str, organize: str = "none"):
+        self.backend, self.dest, self.organize = backend, dest, organize
+        self.cam_lock = threading.Lock()  # die Kamera verträgt nur einen Zugriff gleichzeitig
+        self.files: list[CamFile] = []
+        self.by_id: dict[str, CamFile] = {}
+        self.thumbs: dict[str, tuple | None] = {}
+        self.job_lock = threading.Lock()
+        self.job = self._new_job()
+        self.cancel = threading.Event()
+
+    @staticmethod
+    def _new_job(running=False):
+        return {"running": running, "total": 0, "done": 0, "bytes_total": 0, "bytes_done": 0,
+                "current": "", "errors": [], "saved": 0, "skipped": 0, "cancelled": False}
+
+    def refresh(self):
+        with self.cam_lock:
+            files = self.backend.list_files()
+        files.sort(key=lambda f: (f.mtime, f.folder, f.name))
+        self.files, self.by_id = files, {f.id: f for f in files}
+        self.thumbs.clear()
+
+    def thumb(self, fid: str):
+        f = self.by_id.get(fid)
+        if f is None:
+            return None
+        if fid not in self.thumbs:
+            with self.cam_lock:
+                self.thumbs[fid] = self.backend.thumbnail(f)
+        return self.thumbs[fid]
+
+    def file_json(self):
+        return [
+            {"id": f.id, "name": f.name, "size": f.size, "mtime": f.mtime, "kind": f.kind,
+             "date": fmt_time(f.mtime), "done": is_downloaded(f, self.dest, self.organize)}
+            for f in self.files
+        ]
+
+    def start_download(self, ids) -> bool:
+        files = [self.by_id[i] for i in ids if i in self.by_id]
+        with self.job_lock:
+            if self.job["running"] or not files:
+                return False
+            self.cancel.clear()
+            self.job = self._new_job(True)
+            self.job.update(total=len(files), bytes_total=sum(f.size for f in files))
+        threading.Thread(target=self._run, args=(files,), daemon=True).start()
+        return True
+
+    def _run(self, files):
+        job = self.job
+        for f in files:
+            if self.cancel.is_set():
+                break
+            base = job["bytes_done"]
+            job["current"] = f.name
+
+            def progress(n, base=base):
+                if self.cancel.is_set():
+                    raise Cancelled()
+                job["bytes_done"] = base + n
+
+            try:
+                with self.cam_lock:
+                    _, status = download_one(self.backend, f, self.dest, self.organize, progress)
+                job["saved" if status == "downloaded" else "skipped"] += 1
+            except Cancelled:
+                break
+            except Exception as e:  # eine kaputte Datei soll den Rest nicht stoppen
+                job["errors"].append(f"{f.name}: {e}")
+            job["bytes_done"] = base + f.size
+            job["done"] += 1
+        job["cancelled"] = self.cancel.is_set()
+        job["current"] = ""
+        job["running"] = False
+
+
+# --------------------------------------------------------------------------- #
+# Lokaler Webserver
+# --------------------------------------------------------------------------- #
+def make_handler(app: App, token: str):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        server_version = "EOSDownloader"
+
+        def log_message(self, *a):
+            pass
+
+        def _send(self, code, body: bytes, ctype="application/json", extra=None):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, obj, code=200):
+            self._send(code, json.dumps(obj).encode())
+
+        def _authorized(self, query) -> bool:
+            # Host-Prüfung gegen DNS-Rebinding, Token gegen fremde Webseiten
+            port = self.server.server_address[1]
+            if self.headers.get("Host", "") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+                return False
+            given = self.headers.get("X-Token") or query.get("t", [""])[0]
+            return hmac.compare_digest(given, token)
+
+        def _dispatch(self, method):
+            url = urllib.parse.urlparse(self.path)
+            query = urllib.parse.parse_qs(url.query)
+            if not self._authorized(query):
+                return self._send(403, b"Forbidden", "text/plain")
+            try:
+                if method == "GET" and url.path == "/":
+                    return self._send(200, PAGE.encode(), "text/html; charset=utf-8",
+                                      {"Content-Security-Policy": "default-src 'self' 'unsafe-inline'; img-src 'self' data:"})
+                if method == "GET" and url.path == "/api/files":
+                    return self._json({"files": app.file_json(), "dest": str(Path(app.dest).resolve()),
+                                       "organize": app.organize})
+                if method == "GET" and url.path == "/api/progress":
+                    return self._json(dict(app.job))
+                if method == "GET" and url.path == "/thumb":
+                    t = app.thumb(query.get("id", [""])[0])
+                    if t is None:
+                        return self._send(404, b"", "text/plain")
+                    return self._send(200, t[0], t[1], {"Cache-Control": "private, max-age=3600"})
+                if method == "POST" and url.path == "/api/refresh":
+                    app.refresh()
+                    return self._json({"ok": True})
+                if method == "POST" and url.path == "/api/download":
+                    n = int(self.headers.get("Content-Length") or 0)
+                    ids = json.loads(self.rfile.read(min(n, 10_000_000)) or b"{}").get("ids", [])
+                    ok = app.start_download(ids)
+                    return self._json({"ok": ok}, 200 if ok else 409)
+                if method == "POST" and url.path == "/api/cancel":
+                    app.cancel.set()
+                    return self._json({"ok": True})
+                self._send(404, b"Not found", "text/plain")
+            except CameraError as e:
+                self._json({"error": str(e)}, 500)
+            except Exception as e:
+                self._json({"error": f"Interner Fehler: {e}"}, 500)
+
+        def do_GET(self):
+            self._dispatch("GET")
+
+        def do_POST(self):
+            self._dispatch("POST")
+
+    return Handler
+
+
+def serve(app: App, port: int = 0, open_browser: bool = True):
+    token = secrets.token_urlsafe(16)
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", port), make_handler(app, token))
+    url = f"http://127.0.0.1:{httpd.server_address[1]}/?t={token}"
+    print(f"Oberfläche läuft: {url}\nZielordner: {Path(app.dest).resolve()}\nBeenden mit Strg+C")
+    if open_browser:
+        threading.Timer(0.3, lambda: webbrowser.open(url)).start()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\nBeendet.")
+    finally:
+        httpd.server_close()
+
+
+PAGE = r"""<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EOS 2000D Downloader</title>
+<style>
+:root{--bg:#f6f6f4;--card:#fff;--ink:#1c1c1a;--mute:#6b6b66;--line:#dcdcd6;--acc:#b3261e;--ok:#2e7d32}
+@media(prefers-color-scheme:dark){:root{--bg:#161615;--card:#212120;--ink:#ecebe6;--mute:#9a9992;--line:#3a3a37;--acc:#ef6a60;--ok:#6fbf73}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:12px 20px}
+h1{font-size:18px;margin:0 0 2px}.sub{color:var(--mute);font-size:13px;word-break:break-all}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:6px 12px;border-radius:8px;cursor:pointer}
+button:hover{border-color:var(--mute)}button.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+button:disabled{opacity:.45;cursor:default}button.on{border-color:var(--acc);color:var(--acc);font-weight:600}
+.sp{flex:1}
+main{padding:16px 20px 120px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+.card{position:relative;background:var(--card);border:2px solid var(--line);border-radius:10px;overflow:hidden;cursor:pointer;user-select:none}
+.card.sel{border-color:var(--acc)}.card.sel::after{content:"✓";position:absolute;top:6px;right:6px;background:var(--acc);color:#fff;width:22px;height:22px;border-radius:50%;text-align:center;line-height:22px;font-size:14px}
+.th{position:relative;aspect-ratio:3/2;background:#0001;display:flex;align-items:center;justify-content:center;font-size:34px}
+.th img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .2s}
+.meta{padding:6px 8px;font-size:12px;color:var(--mute)}.meta b{display:block;color:var(--ink);font-size:13px;word-break:break-all}
+.tag{display:inline-block;font-size:11px;padding:0 6px;border-radius:6px;border:1px solid var(--line);margin-right:4px}
+.tag.ok{color:var(--ok);border-color:var(--ok)}
+#msg{padding:30px;text-align:center;color:var(--mute);white-space:pre-line}#msg.err{color:var(--acc)}
+#prog{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:10px 20px;display:none}
+#prog .track{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin:6px 0}
+#prog .fill{height:100%;background:var(--acc);width:0;transition:width .3s}
+#errs{color:var(--acc);font-size:13px;white-space:pre-line;max-height:90px;overflow:auto}
+</style></head><body>
+<header>
+ <h1>EOS 2000D Downloader</h1>
+ <div class="sub" id="info">Verbinde mit Kamera …</div>
+ <div class="bar">
+  <span id="filters"></span><span class="sp"></span>
+  <button id="all">Alle sichtbaren wählen</button>
+  <button id="none">Auswahl aufheben</button>
+  <button id="refresh">↻ Aktualisieren</button>
+  <button id="dl" class="primary" disabled>Herunterladen</button>
+ </div>
+</header>
+<main><div id="msg">Lade Dateiliste …</div><div class="grid" id="grid"></div></main>
+<div id="prog"><div id="ptext"></div><div class="track"><div class="fill" id="fill"></div></div>
+ <div id="errs"></div><button id="cancel">Abbrechen</button></div>
+<script>
+const T=new URLSearchParams(location.search).get('t');
+const H={'X-Token':T};
+const $=id=>document.getElementById(id);
+const ICON={photo:'🖼️',raw:'📷',video:'🎬',other:'📄'},LABEL={photo:'Foto',raw:'RAW',video:'Video',other:'Sonstige'};
+const FILTERS=[['all','Alle'],['photo','Fotos'],['raw','RAW'],['video','Videos'],['new','Nur neue']];
+let files=[],sel=new Set(),filter='all',polling=null;
+const hs=n=>{for(const u of['B','KB','MB','GB']){if(n<1024||u==='GB')return(u==='B'?n.toFixed(0):n.toFixed(1))+' '+u;n/=1024}};
+const visible=()=>files.filter(f=>filter==='all'||(filter==='new'?!f.done:f.kind===filter));
+async function api(path,opt={}){const r=await fetch(path,{headers:H,...opt});const j=await r.json();
+ if(!r.ok&&j.error)throw new Error(j.error);return j}
+function showMsg(t,err){const m=$('msg');m.textContent=t;m.className=err?'err':'';m.style.display=t?'block':'none'}
+function renderFilters(){const box=$('filters');box.textContent='';
+ for(const[k,l]of FILTERS){const b=document.createElement('button');b.textContent=l;if(k===filter)b.className='on';
+  b.onclick=()=>{filter=k;render()};box.append(b,' ')}}
+function render(){renderFilters();const g=$('grid');g.textContent='';const v=visible();
+ showMsg(files.length?(v.length?'':'Keine Dateien in diesem Filter.'):'Keine Dateien auf der Kamera gefunden.');
+ for(const f of v){const c=document.createElement('div');c.className='card'+(sel.has(f.id)?' sel':'');
+  const th=document.createElement('div');th.className='th';const ic=document.createElement('span');ic.textContent=ICON[f.kind];th.append(ic);
+  const img=document.createElement('img');img.loading='lazy';img.alt='';th.append(img);  /* muss im DOM sein, sonst lädt lazy nie */
+  img.onload=()=>{img.style.opacity=1;ic.remove()};img.onerror=()=>img.remove();
+  img.src='/thumb?t='+encodeURIComponent(T)+'&id='+encodeURIComponent(f.id);
+  const m=document.createElement('div');m.className='meta';const b=document.createElement('b');b.textContent=f.name;
+  const t1=document.createElement('span');t1.className='tag';t1.textContent=LABEL[f.kind];m.append(b,t1);
+  if(f.done){const t2=document.createElement('span');t2.className='tag ok';t2.textContent='✓ geladen';m.append(t2)}
+  m.append(document.createElement('br'),f.date+' · '+hs(f.size));
+  c.append(th,m);c.onclick=()=>{sel.has(f.id)?sel.delete(f.id):sel.add(f.id);c.classList.toggle('sel');upd()};g.append(c)}
+ upd()}
+function upd(){const s=files.filter(f=>sel.has(f.id));$('dl').disabled=!s.length;
+ $('dl').textContent=s.length?`${s.length} Datei${s.length>1?'en':''} herunterladen (${hs(s.reduce((a,f)=>a+f.size,0))})`:'Herunterladen'}
+async function load(){showMsg('Lade Dateiliste …');try{const j=await api('/api/files');files=j.files;
+ const tot=files.reduce((a,f)=>a+f.size,0);
+ $('info').textContent=`${files.length} Dateien, ${hs(tot)} · Zielordner: ${j.dest}`+(j.organize==='date'?' (nach Datum sortiert)':'');
+ sel=new Set([...sel].filter(i=>files.some(f=>f.id===i)));render()}catch(e){showMsg(e.message,true);$('info').textContent='Keine Verbindung'}}
+async function poll(){const j=await api('/api/progress');const p=$('prog');p.style.display='block';
+ const pct=j.bytes_total?100*j.bytes_done/j.bytes_total:0;$('fill').style.width=pct+'%';
+ $('ptext').textContent=j.running?`Lade ${j.current} … (${j.done}/${j.total}, ${hs(j.bytes_done)} von ${hs(j.bytes_total)})`
+  :`${j.cancelled?'Abgebrochen':'Fertig'}: ${j.saved} geladen, ${j.skipped} übersprungen, ${j.errors.length} Fehler`;
+ $('errs').textContent=j.errors.join('\n');$('cancel').style.display=j.running?'':'none';
+ if(!j.running){clearInterval(polling);polling=null;sel.clear();load()}}
+function track(){if(!polling){polling=setInterval(()=>poll().catch(()=>{}),500);poll()}}
+$('dl').onclick=async()=>{try{await api('/api/download',{method:'POST',body:JSON.stringify({ids:[...sel]})});track()}
+ catch(e){alert(e.message||'Ein Download läuft bereits.')}};
+$('cancel').onclick=()=>api('/api/cancel',{method:'POST'});
+$('all').onclick=()=>{visible().forEach(f=>sel.add(f.id));render()};
+$('none').onclick=()=>{sel.clear();render()};
+$('refresh').onclick=async()=>{showMsg('Lese Kamera …');try{await api('/api/refresh',{method:'POST'});await load()}catch(e){showMsg(e.message,true)}};
+load();
+</script></body></html>
+"""
+
+
+# --------------------------------------------------------------------------- #
+# Kommandozeile
+# --------------------------------------------------------------------------- #
+def select_files(files, kinds):
+    return [f for f in files if not kinds or f.kind in kinds]
+
+
+def cmd_list(app: App, kinds):
+    files = select_files(app.files, kinds)
+    for f in files:
+        mark = "✓" if is_downloaded(f, app.dest, app.organize) else " "
+        print(f"{mark} {KIND_LABEL[f.kind]:8} {fmt_time(f.mtime)}  {human(f.size):>10}  {f.id}")
+    print(f"\n{len(files)} Dateien, {human(sum(f.size for f in files))}  (✓ = schon im Zielordner)")
+
+
+def cmd_download(app: App, kinds, dry_run: bool, everything: bool):
+    files = select_files(app.files, kinds)
+    todo = files if everything else [f for f in files if not is_downloaded(f, app.dest, app.organize)]
+    print(f"{len(todo)} von {len(files)} Dateien zu laden ({human(sum(f.size for f in todo))}) → {Path(app.dest).resolve()}")
+    if dry_run:
+        for f in todo:
+            print("  ", f.id)
+        return 0
+    errors = 0
+    for i, f in enumerate(todo, 1):
+        def progress(n, f=f, i=i):
+            pct = 100 * n / f.size if f.size else 100
+            print(f"\r[{i}/{len(todo)}] {f.name}  {pct:5.1f}%  {human(n)}/{human(f.size)}   ", end="", flush=True)
+        try:
+            _, status = download_one(app.backend, f, app.dest, app.organize, progress)
+            print(f"\r[{i}/{len(todo)}] {f.name}  {'ok' if status == 'downloaded' else 'übersprungen'}{' ' * 40}")
+        except KeyboardInterrupt:
+            print("\nAbgebrochen.")
+            return 130
+        except Exception as e:
+            errors += 1
+            print(f"\r[{i}/{len(todo)}] {f.name}  FEHLER: {e}")
+    print("Fertig." if not errors else f"Fertig, aber {errors} Fehler.")
+    return 1 if errors else 0
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description="Fotos und Videos per USB von der Canon EOS 2000D holen.")
+    p.add_argument("--dest", default=str(Path.home() / "Pictures" / "EOS2000D"), help="Zielordner")
+    p.add_argument("--organize", choices=["none", "date"], default="none",
+                   help="'date': Unterordner pro Aufnahmetag (YYYY-MM-DD)")
+    p.add_argument("--demo", action="store_true", help="Demo-Kamera ohne Hardware")
+    sub = p.add_subparsers(dest="cmd")
+    ui = sub.add_parser("ui", help="Weboberfläche starten (Standard)")
+    ui.add_argument("--port", type=int, default=0)
+    ui.add_argument("--no-browser", action="store_true")
+    kinds_kw = dict(nargs="+", choices=["photo", "raw", "video"], help="Nur diese Arten")
+    sub.add_parser("list", help="Dateien auflisten").add_argument("--kind", **kinds_kw)
+    dl = sub.add_parser("download", help="Dateien herunterladen (Standard: nur neue)")
+    dl.add_argument("--kind", **kinds_kw)
+    dl.add_argument("--dry-run", action="store_true")
+    dl.add_argument("--all", action="store_true", help="auch bereits geladene prüfen/überspringen")
+    args = p.parse_args(argv)
+    cmd = args.cmd or "ui"
+
+    try:
+        backend = FakeBackend() if args.demo else GPhotoBackend()
+        app = App(backend, args.dest, args.organize)
+        print("Lese Dateiliste von der Kamera …")
+        app.refresh()
+    except CameraError as e:
+        print(f"Fehler: {e}", file=sys.stderr)
+        return 1
+
+    try:
+        if cmd == "list":
+            cmd_list(app, args.kind)
+            return 0
+        if cmd == "download":
+            return cmd_download(app, args.kind, args.dry_run, args.all)
+        serve(app, getattr(args, "port", 0), not getattr(args, "no_browser", False))
+        return 0
+    except CameraError as e:
+        print(f"Fehler: {e}", file=sys.stderr)
+        return 1
+    finally:
+        backend.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

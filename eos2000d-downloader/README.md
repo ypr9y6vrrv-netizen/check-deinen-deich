@@ -49,6 +49,34 @@ Verhalten:
 - Die Weboberfläche lauscht nur auf `127.0.0.1`, verlangt ein zufälliges Token in der URL und prüft den Host-Header. Der Zielordner lässt sich über sie nicht ändern.
 - Gelöscht wird auf der Kamera nichts.
 
+## WLAN statt USB
+
+Funktioniert auf Windows, Linux und macOS ohne Zusatzpakete. Das Programm spricht dabei selbst PTP/IP (dasselbe Protokoll, das EOS Utility über WLAN nutzt).
+
+**Kamera vorbereiten** (genaue Menünamen siehe Kamerahandbuch):
+1. WLAN an der Kamera einschalten und in der Wi-Fi-Funktion **„Fernsteuerung (EOS Utility)“** wählen.
+2. Kamera und PC ins **selbe Netzwerk** bringen: entweder beide im gleichen Router-WLAN, oder die Kamera spannt ihr eigenes WLAN auf und der PC verbindet sich damit (Netzwerk „Canon…“ in den WLAN-Einstellungen von Windows).
+3. Kamera am besten mit vollem Akku betreiben und die automatische Abschaltung verlängern.
+
+**Starten:**
+
+```bash
+py eos_downloader.py scan                          # Kamera im Netz suchen (Windows; sonst python3)
+py eos_downloader.py --wifi auto                   # suchen und Weboberfläche öffnen
+py eos_downloader.py --wifi 192.168.1.2            # IP der Kamera direkt angeben
+py eos_downloader.py --wifi 192.168.1.2 download   # alles Neue per WLAN holen
+py eos_downloader.py --wifi 192.168.1.2 --verbose list   # mit Protokoll-Details zur Fehlersuche
+```
+
+Beim **ersten Mal** fragt die Kamera meist, ob sie sich mit dem Computer koppeln soll: mit **OK** bestätigen (das Programm wartet bis zu 90 Sekunden). Danach erkennt die Kamera den PC wieder (die Kennung steht in `~/.eos_downloader.json`).
+
+Hinweise:
+- `scan` und `--wifi auto` probieren im lokalen Netz kurz Port 15740 an allen Adressen durch. Findet es nichts, gib die IP an. Sie steht in den Netzwerkinformationen der Kamera oder in der Geräteliste deines Routers.
+- WLAN ist deutlich langsamer als USB. Für große Videos lieber USB nehmen.
+- Es kann immer nur ein Gerät verbunden sein (nicht gleichzeitig Smartphone-App oder EOS Utility).
+- Im WLAN gibt es Vorschaubilder.
+- Funktioniert nur im Modus „Fernsteuerung (EOS Utility)“. Der Modus „Mit Smartphone verbinden“ (Camera Connect) nutzt ein anderes, undokumentiertes Protokoll und wird nicht unterstützt.
+
 ## Probleme
 
 | Meldung | Lösung |
@@ -65,4 +93,6 @@ python3 -m unittest -v     # läuft ohne Kamera; mit PowerShell 7 (`pwsh`) auch 
 
 ## Stand der Prüfung
 
-Nicht getestet ist der Kontakt zu echter Hardware. Geprüft sind: Kernlogik, Webserver und Oberfläche gegen die Demo-Kamera; die libgphoto2-Aufrufe gegen die installierte Bibliothek; die Windows-PowerShell-Skripte auf Syntax und, mit einem Nachbau der Shell-Schnittstelle, in Ablauf, Fortschritt und Abbruch (`test_assets/mock_shell.ps1`). Das echte Windows-COM-Objekt und eine echte EOS 2000D wurden dabei nicht verwendet. Fehlermeldungen bitte melden.
+**Das WLAN-Backend ist nur gegen eine simulierte Kamera getestet** (`test_ptpip.py`), nicht gegen eine echte EOS 2000D. Canon-Kameras haben bei Kopplung und Fernsteuermodus Eigenheiten, die sich nur an der echten Kamera zeigen. `--verbose` liefert dann das Protokoll zur Fehlersuche.
+
+Nicht getestet ist generell der Kontakt zu echter Hardware. Geprüft sind: Kernlogik, Webserver und Oberfläche gegen die Demo-Kamera; die libgphoto2-Aufrufe gegen die installierte Bibliothek; die Windows-PowerShell-Skripte auf Syntax und, mit einem Nachbau der Shell-Schnittstelle, in Ablauf, Fortschritt und Abbruch (`test_assets/mock_shell.ps1`). Das echte Windows-COM-Objekt und eine echte EOS 2000D wurden dabei nicht verwendet. Fehlermeldungen bitte melden.

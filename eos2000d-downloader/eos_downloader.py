@@ -3,6 +3,7 @@
 
 Windows: Zugriff über die Windows-Shell (PowerShell), keine Zusatzpakete nötig.
 Linux/macOS: PTP über libgphoto2 (Python-Paket "gphoto2").
+WLAN (alle Systeme): --wifi auto oder --wifi <IP>, reine Python-Implementierung von PTP/IP.
 
   python3 eos_downloader.py                 # Weboberfläche mit Vorschaubildern
   python3 eos_downloader.py list            # Dateien auf der Kamera auflisten
@@ -22,6 +23,8 @@ import os
 import posixpath
 import secrets
 import shutil
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -29,6 +32,7 @@ import threading
 import time
 import urllib.parse
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -67,6 +71,7 @@ class CamFile:
     size: int
     mtime: int
     kind: str
+    handle: int = 0  # PTP-Objekt-Handle (nur WLAN-Backend)
 
     @property
     def id(self) -> str:
@@ -410,6 +415,382 @@ class WindowsShellBackend:
 
     def close(self):
         pass
+
+
+# --- WLAN: PTP/IP (Kamera-WLAN "Fernsteuerung (EOS Utility)") -----------------------
+# PTP/IP (CIPA DC-005) ist dasselbe Protokoll wie PTP über USB, nur über TCP (Port 15740).
+# Reine Python-Implementierung ohne Zusatzpakete, läuft auf Windows, Linux und macOS.
+PTPIP_PORT = 15740
+(IP_INIT_CMD_REQ, IP_INIT_CMD_ACK, IP_INIT_EVT_REQ, IP_INIT_EVT_ACK, IP_INIT_FAIL, IP_CMD_REQ,
+ IP_CMD_RESP, IP_EVENT, IP_START_DATA, IP_DATA, IP_CANCEL, IP_END_DATA, IP_PING, IP_PONG) = range(1, 15)
+OC_GET_DEVICE_INFO, OC_OPEN_SESSION, OC_CLOSE_SESSION = 0x1001, 0x1002, 0x1003
+OC_GET_STORAGE_IDS, OC_GET_OBJECT_HANDLES, OC_GET_OBJECT_INFO = 0x1004, 0x1007, 0x1008
+OC_GET_OBJECT, OC_GET_THUMB = 0x1009, 0x100A
+OC_EOS_SET_REMOTE_MODE, OC_EOS_SET_EVENT_MODE = 0x9114, 0x9115
+RC_OK, RC_SESSION_ALREADY_OPEN, FORMAT_ASSOCIATION = 0x2001, 0x201E, 0x3001
+RC_TEXT = {0x2002: "allgemeiner Fehler", 0x2003: "Sitzung nicht geöffnet", 0x2005: "Operation nicht unterstützt",
+           0x2009: "ungültiges Objekt", 0x2019: "Kamera beschäftigt", 0x201D: "ungültiger Parameter"}
+WIFI_HELP = ("Prüfe: Kamera eingeschaltet, im WLAN-Modus 'Fernsteuerung (EOS Utility)' und mit dem selben "
+             "Netzwerk wie der PC verbunden? Kein Smartphone/EOS Utility gleichzeitig verbunden? "
+             "Frage an der Kamera ggf. mit OK bestätigen. Mit --verbose siehst du die Details.")
+
+
+class ConnectionLost(CameraError):
+    """Verbindung wurde getrennt (z. B. Kamera nach Leerlauf) – ein Neuaufbau ist sinnvoll."""
+
+
+def _ptp_str(buf, off):
+    n = buf[off]
+    off += 1
+    return bytes(buf[off:off + 2 * n]).decode("utf-16-le", "replace").rstrip("\0"), off + 2 * n
+
+
+def _ptp_arr(buf, off, code, size):
+    (n,) = struct.unpack_from("<I", buf, off)
+    off += 4
+    return list(struct.unpack_from("<%d%s" % (n, code), buf, off)), off + n * size
+
+
+def _ptp_date(s: str) -> int:
+    try:
+        return int(time.mktime(time.strptime(s[:15], "%Y%m%dT%H%M%S")))
+    except ValueError:
+        return 0
+
+
+def _guid(state_dir=None) -> bytes:
+    """Feste Kennung dieses Programms: so erkennt die Kamera den PC beim nächsten Mal wieder."""
+    path = Path(state_dir or Path.home()) / ".eos_downloader.json"
+    try:
+        return bytes.fromhex(json.loads(path.read_text())["guid"])[:16].ljust(16, b"\0")
+    except (OSError, ValueError, KeyError):
+        pass
+    import uuid
+    raw = uuid.uuid4().bytes
+    try:
+        path.write_text(json.dumps({"guid": raw.hex()}))
+    except OSError:
+        pass
+    return raw
+
+
+class PTPIPBackend:
+    def __init__(self, host: str, port: int = PTPIP_PORT, name: str = "EOS-Downloader",
+                 verbose: bool = False, state_dir=None):
+        if host.count(":") == 1:
+            host, p = host.split(":")
+            port = int(p)
+        self.host, self.port, self.name, self.verbose = host, port, name, verbose
+        self.guid = _guid(state_dir)
+        self.cmd = self.evt = None
+        self.tid = 0
+        self.model = ""
+        self.ops: list[int] = []
+        self.remote_mode = False
+        self._connect()
+
+    # -- Hilfen ---------------------------------------------------------------
+    def _log(self, msg):
+        if self.verbose:
+            print(f"[ptpip] {msg}", file=sys.stderr)
+
+    @staticmethod
+    def _read_exact(sock, n):
+        buf = bytearray(n)
+        view, got = memoryview(buf), 0
+        while got < n:
+            r = sock.recv_into(view[got:], n - got)
+            if r == 0:
+                raise ConnectionError("Die Kamera hat die Verbindung geschlossen.")
+            got += r
+        return bytes(buf)
+
+    def _recv(self, sock):
+        length, ptype = struct.unpack("<II", self._read_exact(sock, 8))
+        if length < 8 or length > 256 * 1024 * 1024:
+            raise CameraError("Ungültige Antwort der Kamera (kein PTP/IP?).")
+        return ptype, self._read_exact(sock, length - 8)
+
+    @staticmethod
+    def _send(sock, ptype, payload=b""):
+        sock.sendall(struct.pack("<II", 8 + len(payload), ptype) + payload)
+
+    def _net_error(self, e: OSError) -> CameraError:
+        if isinstance(e, ConnectionRefusedError):
+            return CameraError(f"Keine Verbindung zu {self.host}:{self.port} (abgelehnt).\n" + WIFI_HELP)
+        if isinstance(e, (ConnectionError, BrokenPipeError)):
+            return ConnectionLost(f"Verbindung zur Kamera verloren ({e}).")
+        if isinstance(e, socket.timeout):
+            return CameraError(f"Zeitüberschreitung bei der Verbindung zur Kamera ({self.host}).\n" + WIFI_HELP)
+        return CameraError(f"Netzwerkfehler bei der Verbindung zur Kamera ({self.host}): {e}\n" + WIFI_HELP)
+
+    @staticmethod
+    def _init_fail(pl) -> CameraError:
+        reason = struct.unpack_from("<I", pl, 0)[0] if len(pl) >= 4 else 0
+        if reason == 2:
+            return CameraError("Die Kamera ist belegt (schon mit einem anderen Gerät verbunden?).\n" + WIFI_HELP)
+        return CameraError("Die Kamera hat die Verbindung abgelehnt. Bei der ersten Verbindung muss sie an der "
+                           "Kamera bestätigt werden (Kopplung mit dem Computer).\n" + WIFI_HELP)
+
+    # -- Verbindung -----------------------------------------------------------
+    def _drop(self):
+        for s in (self.cmd, self.evt):
+            if s is not None:
+                try:
+                    s.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                try:
+                    s.close()
+                except OSError:
+                    pass
+        self.cmd = self.evt = None
+
+    def _connect(self):
+        self._drop()
+        try:
+            self._log(f"verbinde {self.host}:{self.port}")
+            cmd = self.cmd = socket.create_connection((self.host, self.port), timeout=8)
+            cmd.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            hello = self.guid + self.name.encode("utf-16-le") + b"\0\0" + struct.pack("<I", 0x00010000)
+            self._send(cmd, IP_INIT_CMD_REQ, hello)
+            cmd.settimeout(90)  # beim ersten Mal wartet die Kamera auf die Bestätigung des Benutzers
+            ptype, pl = self._recv(cmd)
+            if ptype == IP_INIT_FAIL:
+                raise self._init_fail(pl)
+            if ptype != IP_INIT_CMD_ACK:
+                raise CameraError("Unerwartete Antwort der Kamera beim Verbinden.")
+            (conn,) = struct.unpack_from("<I", pl, 0)
+            evt = self.evt = socket.create_connection((self.host, self.port), timeout=8)
+            self._send(evt, IP_INIT_EVT_REQ, struct.pack("<I", conn))
+            evt.settimeout(20)
+            ptype, pl = self._recv(evt)
+            if ptype != IP_INIT_EVT_ACK:
+                raise self._init_fail(pl) if ptype == IP_INIT_FAIL else CameraError("Ereigniskanal abgelehnt.")
+            evt.settimeout(None)
+            threading.Thread(target=self._drain_events, args=(evt,), daemon=True).start()
+            cmd.settimeout(30)
+
+            self.tid = 0
+            code, _, data = self._txn(OC_GET_DEVICE_INFO)
+            if code == RC_OK and data:
+                self._parse_device_info(data)
+            self.tid = 0  # OpenSession beginnt wieder bei Transaktion 0
+            code, _, _ = self._txn(OC_OPEN_SESSION, (1,))
+            if code not in (RC_OK, RC_SESSION_ALREADY_OPEN):
+                raise self._response_error(code, "Sitzung öffnen")
+            self.remote_mode = False
+            self._log(f"verbunden: {self.model or 'unbekanntes Modell'}")
+        except OSError as e:
+            self._drop()
+            raise self._net_error(e)
+        except BaseException:
+            self._drop()
+            raise
+
+    def _drain_events(self, sock):
+        """Ereigniskanal leerlesen (die Kamera erwartet das) und Pings beantworten."""
+        try:
+            while True:
+                ptype, _ = self._recv(sock)
+                if ptype == IP_PING:
+                    self._send(sock, IP_PONG)
+        except Exception:
+            pass
+
+    def _parse_device_info(self, d):
+        try:
+            off = 2 + 4 + 2
+            _, off = _ptp_str(d, off)
+            off += 2
+            self.ops, off = _ptp_arr(d, off, "H", 2)
+            for _ in range(4):  # Ereignisse, Eigenschaften, Aufnahme- und Bildformate
+                _, off = _ptp_arr(d, off, "H", 2)
+            maker, off = _ptp_str(d, off)
+            model, off = _ptp_str(d, off)
+            self.model = f"{maker} {model}".strip()
+        except (struct.error, IndexError):
+            self._log("DeviceInfo nicht lesbar")
+
+    # -- Transaktionen --------------------------------------------------------
+    def _txn(self, op, params=(), sink=None):
+        tid, self.tid = self.tid, (self.tid + 1) & 0xFFFFFFFF
+        self._log(f"-> 0x{op:04x} {tuple(hex(p) for p in params)}")
+        self._send(self.cmd, IP_CMD_REQ,
+                   struct.pack("<IHI", 1, op, tid) + b"".join(struct.pack("<I", p) for p in params))
+        data = bytearray() if sink is None else None
+        while True:
+            ptype, pl = self._recv(self.cmd)
+            if ptype in (IP_DATA, IP_END_DATA):
+                if sink is None:
+                    data += pl[4:]
+                else:
+                    sink(pl[4:])
+            elif ptype == IP_CMD_RESP:
+                code = struct.unpack_from("<H", pl, 0)[0]
+                rparams = list(struct.unpack_from("<%dI" % ((len(pl) - 6) // 4), pl, 6))
+                self._log(f"<- 0x{code:04x}" + (f" ({len(data)} Bytes)" if data else ""))
+                return code, rparams, (bytes(data) if data is not None else None)
+            elif ptype == IP_PING:
+                self._send(self.cmd, IP_PONG)
+            elif ptype in (IP_INIT_FAIL, IP_CANCEL):
+                raise CameraError("Die Kamera hat die Übertragung abgebrochen.")
+            # IP_START_DATA, IP_EVENT: nichts zu tun
+
+    def _call(self, op, params=(), sink=None):
+        """Eine Transaktion; nach jedem Abbruch ist die Verbindung unbrauchbar und wird verworfen."""
+        if self.cmd is None:
+            self._connect()
+        try:
+            return self._txn(op, params, sink)
+        except OSError as e:
+            self._drop()
+            raise self._net_error(e)
+        except BaseException:
+            self._drop()
+            raise
+
+    def _retry(self, fn):
+        try:
+            return fn()
+        except ConnectionLost:
+            self._log("Verbindung war weg, baue neu auf")
+            self._connect()
+            return fn()
+
+    @staticmethod
+    def _response_error(code, what) -> CameraError:
+        return CameraError(f"Kamera meldet Fehler bei '{what}': 0x{code:04x} {RC_TEXT.get(code, '')}".rstrip())
+
+    # -- Backend-Schnittstelle -------------------------------------------------
+    def _storage_ids(self):
+        for attempt in (1, 2):
+            code, _, data = self._call(OC_GET_STORAGE_IDS)
+            ids = _ptp_arr(data, 0, "I", 4)[0] if code == RC_OK and data else []
+            if ids:
+                return ids
+            if attempt == 1 and OC_EOS_SET_REMOTE_MODE in self.ops and not self.remote_mode:
+                # Canon EOS: Zugriff teils erst nach Einschalten des Fernsteuermodus
+                self._log("kein Speicher gemeldet, aktiviere EOS-Fernsteuermodus")
+                self._call(OC_EOS_SET_REMOTE_MODE, (1,))
+                self._call(OC_EOS_SET_EVENT_MODE, (1,))
+                self.remote_mode = True
+            else:
+                break
+        raise CameraError("Die Kamera meldet keinen Speicher. Ist eine Karte eingelegt?")
+
+    def list_files(self) -> list[CamFile]:
+        return self._retry(self._list)
+
+    def _list(self):
+        out, seen = [], set()
+
+        def walk(storage, parent, path):
+            code, _, data = self._call(OC_GET_OBJECT_HANDLES, (storage, 0, parent))
+            if code != RC_OK:
+                raise self._response_error(code, "Dateiliste lesen")
+            for h in _ptp_arr(data, 0, "I", 4)[0] if data else []:
+                if h in seen:
+                    continue
+                seen.add(h)
+                code, _, info = self._call(OC_GET_OBJECT_INFO, (h,))
+                if code != RC_OK or not info:
+                    continue
+                fmt, size = struct.unpack_from("<HxxI", info, 4)
+                name, off = _ptp_str(info, 52)
+                captured, off = _ptp_str(info, off)
+                modified, _ = _ptp_str(info, off)
+                if fmt == FORMAT_ASSOCIATION:
+                    walk(storage, h, f"{path}/{name}")
+                elif name:
+                    mtime = _ptp_date(captured) or _ptp_date(modified)
+                    out.append(CamFile(path, name, size, mtime, classify(name), h))
+
+        for st in self._storage_ids():
+            walk(st, 0xFFFFFFFF, f"/store_{st:08x}")
+        return out
+
+    def thumbnail(self, f: CamFile):
+        if not f.handle:
+            return None
+        try:
+            code, _, data = self._retry(lambda: self._call(OC_GET_THUMB, (f.handle,)))
+        except CameraError:
+            return None
+        return (data, "image/jpeg") if code == RC_OK and data else None
+
+    def fetch(self, f: CamFile, path: str, progress) -> None:
+        got = 0
+
+        def attempt():
+            nonlocal got
+            got = 0
+            with open(path, "wb") as out:
+                def sink(chunk):
+                    nonlocal got
+                    out.write(chunk)
+                    got += len(chunk)
+                    progress(got)
+
+                code, _, _ = self._call(OC_GET_OBJECT, (f.handle,), sink)
+            if code != RC_OK:
+                raise self._response_error(code, f"{f.name} laden")
+
+        try:
+            attempt()
+        except ConnectionLost:
+            if got:
+                raise
+            self._connect()
+            attempt()
+
+    def close(self):
+        if self.cmd is not None:
+            try:
+                self.cmd.settimeout(3)
+                if self.remote_mode:
+                    self._txn(OC_EOS_SET_REMOTE_MODE, (0,))
+                self._txn(OC_CLOSE_SESSION)
+            except Exception:
+                pass
+        self._drop()
+
+
+def local_prefixes() -> list[str]:
+    """Die /24-Netze, in denen der PC hängt (plus der typische Bereich des Kamera-WLANs)."""
+    ips = set()
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("10.255.255.255", 1))  # sendet nichts, ermittelt nur die lokale Adresse
+        ips.add(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    try:
+        ips.update(i[4][0] for i in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET))
+    except OSError:
+        pass
+    prefixes = sorted({ip.rsplit(".", 1)[0] for ip in ips if not ip.startswith(("127.", "169.254."))})
+    if "192.168.1" not in prefixes:
+        prefixes.append("192.168.1")
+    return prefixes
+
+
+def scan_hosts(hosts, port=PTPIP_PORT, timeout=0.6) -> list[str]:
+    """Welche der Adressen nehmen auf dem PTP/IP-Port Verbindungen an?"""
+    def probe(h):
+        try:
+            socket.create_connection((h, port), timeout=timeout).close()
+            return h
+        except OSError:
+            return None
+
+    with ThreadPoolExecutor(64) as ex:
+        return [h for h in ex.map(probe, list(hosts)) if h]
+
+
+def find_cameras() -> list[str]:
+    return scan_hosts(f"{p}.{i}" for p in local_prefixes() for i in range(1, 255))
 
 
 class FakeBackend:
@@ -768,6 +1149,20 @@ def cmd_download(app: App, kinds, dry_run: bool, everything: bool):
 def make_backend(args):
     if args.demo:
         return FakeBackend()
+    if args.wifi:
+        host = args.wifi
+        if host.lower() == "auto":
+            print("Suche Kamera im WLAN …")
+            found = find_cameras()
+            if not found:
+                raise CameraError("Keine Kamera im Netzwerk gefunden.\n" + WIFI_HELP +
+                                  "\nOder die IP-Adresse direkt angeben: --wifi 192.168.x.x")
+            if len(found) > 1:
+                raise CameraError("Mehrere Geräte gefunden: " + ", ".join(found) + ". Bitte eines mit --wifi <IP> wählen.")
+            host = found[0]
+            print(f"Kamera gefunden: {host}")
+        print("Verbinde per WLAN … (falls die Kamera fragt: mit OK bestätigen)")
+        return PTPIPBackend(host, verbose=args.verbose)
     kind = args.backend
     if kind == "auto":
         kind = "windows" if sys.platform == "win32" else "gphoto"
@@ -787,9 +1182,13 @@ def main(argv=None) -> int:
     p.add_argument("--demo", action="store_true", help="Demo-Kamera ohne Hardware")
     p.add_argument("--backend", choices=["auto", "windows", "gphoto"], default="auto",
                    help="Kamerazugriff: 'windows' (Shell/PowerShell, Standard unter Windows) oder 'gphoto' (libgphoto2)")
+    p.add_argument("--wifi", metavar="IP|auto", help="Kamera per WLAN statt USB verbinden: IP-Adresse (optional :Port) "
+                   "oder 'auto' zum Suchen. Kamera muss im WLAN-Modus 'Fernsteuerung (EOS Utility)' sein.")
+    p.add_argument("--verbose", action="store_true", help="WLAN: Protokoll-Details auf stderr (zur Fehlersuche)")
     p.add_argument("--device", default="Canon|EOS",
                    help="Windows: Namensmuster (Regex) des Geräts unter 'Dieser PC'")
     sub = p.add_subparsers(dest="cmd")
+    sub.add_parser("scan", help="Kameras im WLAN-Netz suchen (Port 15740)")
     ui = sub.add_parser("ui", help="Weboberfläche starten (Standard)")
     ui.add_argument("--port", type=int, default=0)
     ui.add_argument("--no-browser", action="store_true")
@@ -801,6 +1200,11 @@ def main(argv=None) -> int:
     dl.add_argument("--all", action="store_true", help="auch bereits geladene prüfen/überspringen")
     args = p.parse_args(argv)
     cmd = args.cmd or "ui"
+    if cmd == "scan":
+        print("Suche …")
+        found = find_cameras()
+        print("\n".join(found) if found else "Nichts gefunden.\n" + WIFI_HELP)
+        return 0 if found else 1
 
     try:
         backend = make_backend(args)

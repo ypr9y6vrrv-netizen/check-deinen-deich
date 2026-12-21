@@ -10,15 +10,15 @@ export function nodeSignal(n) {
   let sig = null;
   const L = n.links;
   if (L.length >= 3 && !n.clip) {
-    let big = 0, ok = 0, top = null, bad = false;
+    // Ampel nur, wo sich in der Stadt mindestens drei größere Straßen treffen (dieselbe Regel wie für die Haltelinien im Kachel-Bau)
+    let arms = 0, top = null, bad = false;
     for (const l of L) {
       const r = l.e.rank;
       if (r >= 8 || l.e.ramp || l.e.brunnel === 'tunnel') bad = true;
-      if (r >= 4) ok++;
-      if (r >= 6) big++;
+      if ((l.atStart ? l.e.ctlA : l.e.ctlB) === 1) arms++;
       if (!top || r > top.e.rank) top = l;
     }
-    if (!bad && big >= 1 && ok >= 3) {
+    if (!bad && arms >= 2) {
       const d = linkDir(top);
       // Cluster (z. B. getrennte Richtungsfahrbahnen) teilen sich die Phase
       const gx = Math.round(n.x / 45), gz = Math.round(n.z / 45);
@@ -29,6 +29,9 @@ export function nodeSignal(n) {
   n._sig = sig;
   return sig;
 }
+
+// Kurzes Stück zwischen zwei Ampelknoten derselben Kreuzung (getrennte Richtungsfahrbahnen): dort wird nicht gehalten
+export const innerEdge = (e) => !!(e.len < 24 && e.nodeA && e.nodeB && nodeSignal(e.nodeA) && nodeSignal(e.nodeB));
 
 // Richtung, aus der ein Fahrzeug auf den Knoten zufährt (Einheitsvektor in Fahrtrichtung)
 export function linkDir(l) {
@@ -82,7 +85,8 @@ export class Signals {
         if (l.e.oneway === 1 && l.atStart) continue; // Einbahnstraße weg vom Knoten: keine Zufahrt
         if (l.e.oneway === -1 && !l.atStart) continue;
         const d = linkDir(l);
-        const back = Math.min(l.e.len * 0.45, (l.e.width || 7) / 2 + 5);
+        if (l.e.len < 24 && innerEdge(l.e)) continue;   // Verbindungsstück innerhalb einer großen Kreuzung
+        const back = Math.min(l.e.len * 0.45, (l.atStart ? l.e.stopA : l.e.stopB) || (l.e.width || 7) / 2 + 5);
         const side = lht ? -1 : 1;
         const rx = -d.z * side, rz = d.x * side;
         const off = (l.e.width || 7) / 2 + 1.0;

@@ -70,7 +70,6 @@ const PERF_PRESET = { quality: 'minimal', radius: 1, renderScale: 0.75, shadows:
 const PERF_KEYS = Object.keys(PERF_PRESET);
 const STORE = 'weltfahrt.einstellungen.v1';
 const PHYS_DT = 1 / 120;
-const MASS = { limousine: 1550, kompakt: 1250, kombi: 1650, suv: 2100, transporter: 2800, sattelzug: 32000, bus: 15000, busG: 26000, busDD: 18000, zug: 250000 };
 const pad2 = (n) => String(n).padStart(2, '0');
 
 class App {
@@ -103,7 +102,7 @@ class App {
     this.signals = new Signals(this.scene, this.world);
     this.turbines = new Turbines(this.world);
     this.osm = new OsmExtra(this.world, this.world.veg, this.turbines, params.get('overpass') || undefined);
-    this.traffic.signals = this.signals;
+    this.traffic.signals = this.signals; this.traffic.camera = this.camera;
     this.input = new Input();
     this.input.attachCanvas(r.domElement);
     this.rig = new CameraRig(this.camera);
@@ -223,7 +222,7 @@ class App {
     this.env.setViewDistance(this.world.tileW ? this.world.tileW * (S.radius + 0.2) : 4000);
     this.env.setQuality(S.quality);
     this.rain.setQuality(S.quality);
-    this.traffic.cap = S.perf ? 40 : Infinity;
+    this.traffic.cap = S.perf ? 40 : Infinity; this.traffic.lodNear = S.perf ? 12 : S.quality === 'sparsam' || S.quality === 'minimal' ? 18 : 34; this.traffic.lodFar = S.perf ? 75 : 170;
     // Kino-Effekte: Nachbearbeitung statt einfachem Nebel und Tonwertkurve des Renderers
     this.postOn = S.fx !== false;
     this.scene.fog = this.postOn ? null : this.env.fogObj;
@@ -848,7 +847,7 @@ class App {
     const list = rl.length ? tl.concat(rl) : tl;
     for (const hit of list) {
       const v = hit.v;
-      const m1 = car.m, m2 = MASS[v.type.name] || 1600;
+      const m1 = car.m, m2 = v.type.mass || (v.type.name === 'zug' ? 250000 : 1600);
       // Spieler aus dem Fahrzeug schieben
       const share = m2 / (m1 + m2);
       car.x += hit.nx * hit.pen * share; car.z += hit.nz * hit.pen * share;

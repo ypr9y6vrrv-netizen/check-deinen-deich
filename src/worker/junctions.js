@@ -233,7 +233,7 @@ export function buildJunctionMeshes(J, road, marks, pave, opts) {
   }
   // Linien an den Zufahrten: Haltelinie (Ampelkreuzung), Wartelinie (Einmündung in eine größere Straße), Zebrastreifen
   const major = E.filter(q => q.rank >= 5).length;
-  const signal = major >= 3;
+  const signal = major >= 3 && J.urban > 0.35;
   for (const q of E) {
     const G = q.G;
     if (!G || !marks) continue;
@@ -260,6 +260,8 @@ export function buildJunctionMeshes(J, road, marks, pave, opts) {
     }
     if (hi - lo < 0.5 || pr.rank < 3) continue;
     const at = zebra ? 6.0 : 0.6;
+    // Für den Verkehr: Regelung der Zufahrt (1 Ampel, 2 Vorfahrt gewähren) und Abstand der Linie vom Knoten
+    const ctl = signal && pr.rank >= 5 ? 1 : q.rank < J.maxRank && pr.rank >= 4 ? 2 : 0; q.e[q.atStart ? 'ctlA' : 'ctlB'] = ctl; if (ctl) q.e[q.atStart ? 'stopA' : 'stopB'] = (q.trim || 0) + at + 0.5;
     if (signal && pr.rank >= 5) bar(marks, G, dAt(at), dAt(at + 0.4), lo, hi, q.e.lift + 0.02, MARK_COLORS.WHITE);
     else if (q.rank < J.maxRank && pr.rank >= 4) {
       // Wartelinie: Haifischzähne (Dreiecke mit der Spitze zum Fahrer)

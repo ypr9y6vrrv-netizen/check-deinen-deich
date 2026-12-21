@@ -22,6 +22,7 @@ export class Edge {
       lanes: d.lanes, laneW: d.laneW, groupOff: d.groupOff, width: d.width, speed: d.speed, traffic: d.traffic, brunnel: d.brunnel, bt: d.bt || '',
       urban: d.urban || 0, sw: d.sw || null, bays: d.bays || null,
       kind: d.kind, tunnel: d.tunnel, bridge: d.bridge, service: d.service, emb: d.emb, dirRule: d.dirRule || 0, crossD: d.cross,
+      stopA: d.stopA || 0, stopB: d.stopB || 0, ctlA: d.ctlA || 0, ctlB: d.ctlB || 0,
     });
     this.nodeA = null; this.nodeB = null;
     // Kurvigkeit: Geschwindigkeitslimit pro Punkt (aus Richtungsänderung)
@@ -44,7 +45,13 @@ export class Edge {
     }
     this.vmax = v2;
   }
-  // Position (+Tangente) an Distanz d entlang der Geometrie
+  // Rechte Normale je Punkt, an Knicken auf Gehrung (Spurlinien bleiben dadurch durchgehend): Paare rx, rz
+  _miter() {
+    const n = this.n, p = this.pts, m = new Float32Array(n * 2), dir = (i) => { const dx = p[i * 3 + 3] - p[i * 3], dz = p[i * 3 + 5] - p[i * 3 + 2], l = Math.hypot(dx, dz) || 1; return [-dz / l, dx / l]; };
+    let a = dir(0); for (let i = 0; i < n; i++) { const b = i < n - 1 ? dir(i) : a; let x = a[0] + b[0], z = a[1] + b[1]; const l = Math.hypot(x, z); if (l < 0.6) { x = b[0]; z = b[1]; } else { const k = Math.min(1.7, 2 / l) / l; x *= k; z *= k; } m[i * 2] = x; m[i * 2 + 1] = z; a = b; }
+    return (this.mit = m);
+  }
+  // Position (+Tangente, rechte Normale rx/rz für Querversatz) an Distanz d entlang der Geometrie
   sample(d, out) {
     const c = this.cum, n = this.n;
     if (d <= 0) d = 0; if (d >= this.len) d = this.len;
@@ -60,6 +67,7 @@ export class Edge {
     const tl = Math.hypot(tx, tz) || 1;
     out.tx = tx / tl; out.tz = tz / tl;
     out.slope = l > 0 ? (p[hi * 3 + 1] - p[lo * 3 + 1]) / l : 0;
+    const m = this.mit || this._miter(); out.rx = m[lo * 2] + (m[hi * 2] - m[lo * 2]) * t; out.rz = m[lo * 2 + 1] + (m[hi * 2 + 1] - m[lo * 2 + 1]) * t;
     out.seg = lo;
     return out;
   }

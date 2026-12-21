@@ -88,7 +88,7 @@ export class Projector {
   }
 
   // 2D-Formen auf die Fläche legen. shapes: [[u,v],...] oder { outer, holes }
-  // opts: off (Abstand über der Fläche), maxLen (Unterteilung), mirror (x spiegeln; Seitenansicht: beide Seiten)
+  // opts: off (Abstand über der Fläche), maxLen (Unterteilung), fit (größte Kantenlänge im Raum), mirror (x spiegeln; Seitenansicht: beide Seiten)
   decal(view, shapes, opts = {}) {
     const off = opts.off ?? 0.004, maxLen = opts.maxLen ?? 0.05;
     const mirror = opts.mirror ?? (view === 'side' || view === 'top');
@@ -107,9 +107,15 @@ export class Projector {
     for (const sh of (Array.isArray(shapes) && Array.isArray(shapes[0]) && typeof shapes[0][0] === 'number' ? [shapes] : shapes)) {
       const outer = sh.outer || sh, holes = sh.holes || [];
       for (const tri of triangulate(outer, holes)) {
-        for (const tr of subdivide(tri, maxLen)) {
-          const h = tr.map(proj);
+        const list = subdivide(tri, maxLen);
+        // opts.fit: an stark gekrümmten Stellen weiter teilen, bis die Kanten auch im Raum kurz genug sind
+        for (let i = 0; i < list.length; i++) {
+          const tr = list[i], h = tr.map(proj);
           if (!h[0] || !h[1] || !h[2]) continue;
+          if (opts.fit && list.length < 4000) {
+            const l = [0, 1, 2].map(k => Math.hypot(h[k].p[0] - h[(k + 1) % 3].p[0], h[k].p[1] - h[(k + 1) % 3].p[1], h[k].p[2] - h[(k + 1) % 3].p[2])), m = Math.max(...l), k = l.indexOf(m);
+            if (m > opts.fit && Math.sqrt(dist2(tr[k], tr[(k + 1) % 3])) > 0.004) { const a = tr[k], b = tr[(k + 1) % 3], c = tr[(k + 2) % 3], mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; list.push([a, mid, c], [mid, b, c]); continue; }
+          }
           const v = h.map(x => [x.p[0] + x.n[0] * off, x.p[1] + x.n[1] * off, x.p[2] + x.n[2] * off]);
           // Ausrichtung nach der Flächennormale
           const ax = v[1][0] - v[0][0], ay = v[1][1] - v[0][1], az = v[1][2] - v[0][2];

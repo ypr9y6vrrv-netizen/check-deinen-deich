@@ -24,15 +24,74 @@ export function walkSpec(p, urb, brunnel, R, seed) {
 
 // Mittellinien der Gehwege und Wege, gepackt für den Hauptthread
 export class Walks {
-  constructor() { this.l = []; }
+  constructor() { this.l = []; this.wait = []; }
   // pts: x, y, z je Punkt; w: nutzbare Breite; g: Gewicht (wie belebt der Weg ist)
   add(pts, w, g) { if (pts.length >= 6) this.l.push([pts, w, g]); }
-  pack() {
+  // Stellen, an denen Leute stehen und warten (Haltestellen, Bahnsteige): Blickrichtung (hx, hz), g: wie voll es dort ist
+  stand(x, y, z, hx, hz, g) { this.wait.push(x, y, z, Math.atan2(-hx, -hz), g); }
+  pack(wide) {
+    this.l = unbury(this.l);
     let n = 0; for (const [p] of this.l) n += p.length;
     const pts = new Float32Array(n), off = new Uint32Array(this.l.length + 1), meta = new Float32Array(this.l.length * 2); let o = 0;
     this.l.forEach(([p, w, g], i) => { pts.set(p, o); off[i] = o / 3; meta[i * 2] = w; meta[i * 2 + 1] = g; o += p.length; });
     off[this.l.length] = o / 3;
-    return { pts, off, meta };
+    return { pts, off, meta, links: linkWalks(this.l, wide), wait: this.wait.length ? new Float32Array(this.wait) : null };
+  }
+}
+
+// Raster über alle Linienabschnitte: Zelle → [Linie, Stelle der Koordinate …]
+function lineGrid(l) {
+  const C = 8, G = new Map(), cum = [], key = (a, b) => (a + 512) * 4096 + b + 512;
+  l.forEach(([p], li) => {
+    const c = [0]; for (let i = 3; i < p.length; i += 3) {
+      c.push(c[c.length - 1] + Math.hypot(p[i] - p[i - 3], p[i + 2] - p[i - 1])); const x0 = Math.floor(Math.min(p[i], p[i - 3]) / C), x1 = Math.floor(Math.max(p[i], p[i - 3]) / C), z0 = Math.floor(Math.min(p[i + 2], p[i - 1]) / C), z1 = Math.floor(Math.max(p[i + 2], p[i - 1]) / C);
+      for (let a = x0; a <= x1; a++) for (let b = z0; b <= z1; b++) { const k = key(a, b), q = G.get(k); if (q) q.push(li, i - 3); else G.set(k, [li, i - 3]); }
+    } cum.push(c);
+  });
+  return { G, cum, C, key };
+}
+// Wo zwei Gehwege übereinander liegen (dicht benachbarte Straßen auf verschiedener Höhe), endet der untere: dort würde man im Pflaster stecken
+function unbury(l) {
+  const { G, C, key } = lineGrid(l), out = [];
+  const under = (li, x, y, z) => { for (let a = Math.floor((x - 2.2) / C); a <= Math.floor((x + 2.2) / C); a++) for (let b = Math.floor((z - 2.2) / C); b <= Math.floor((z + 2.2) / C); b++) { const q = G.get(key(a, b)); if (q) for (let i = 0; i < q.length; i += 2) { const j = q[i]; if (j === li) continue; const P = l[j][0], v = q[i + 1], ax = P[v], az = P[v + 2], dx = P[v + 3] - ax, dz = P[v + 5] - az, l2 = dx * dx + dz * dz, t = l2 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0; if (t < 0 || t > 1) continue; const h = P[v + 1] + (P[v + 4] - P[v + 1]) * t - y; if (h < 0.1 || h > 1.4) continue; const w = Math.min(2.2, l[j][1] / 2 + 0.35), ex = ax + dx * t - x, ez = az + dz * t - z; if (ex * ex + ez * ez < w * w) return true; } } return false; };
+  l.forEach((q, li) => {
+    const [p, w, g] = q; let cur = null, cut = false; const parts = [];
+    for (let i = 0; i + 3 < p.length; i += 3) { let bad = false; for (const t of [0.05, 0.5, 0.95]) if (!bad && under(li, p[i] + (p[i + 3] - p[i]) * t, p[i + 1] + (p[i + 4] - p[i + 1]) * t, p[i + 2] + (p[i + 5] - p[i + 2]) * t)) bad = true; if (bad) { cut = true; cur = null; continue; } if (!cur) parts.push(cur = [p[i], p[i + 1], p[i + 2]]); cur.push(p[i + 3], p[i + 4], p[i + 5]); }
+    if (!cut) out.push(q); else for (const c of parts) out.push([c, w, g]);
+  });
+  return out;
+}
+// Übergänge zwischen den Gehlinien: je Linienende die nächsten anderen Linien, wenn dazwischen keine Fahrbahn liegt.
+// Ergebnis: je Übergang [Linie, Ende (0 Anfang, 1 Ende), Ziellinie, Meter auf der Ziellinie]
+export function linkWalks(l, wide) {
+  const R = 3.4, out = [], { G, cum, C, key } = lineGrid(l);
+  const crosses = (x0, z0, x1, z1, y) => { let hit = false; const d = Math.hypot(x1 - x0, z1 - z0); if (!wide || d < 0.5) return false; for (let q = 0.3; q < d && !hit; q += 0.4) wide.each(x0 + (x1 - x0) * q / d, z0 + (z1 - z0) * q / d, (e, i, u, ds, h) => { if (e.prof.rank > 1 && !(e.props && e.props.service === 'driveway') && ds < e.prof.width / 2 - 0.05 && Math.abs(h - y) < 2.4) hit = true; }); return hit; };
+  l.forEach(([p], li) => {
+    for (const e of [0, 1]) {
+      const o = e ? p.length - 3 : 0, x = p[o], y = p[o + 1], z = p[o + 2], best = new Map();
+      for (let a = Math.floor((x - R) / C); a <= Math.floor((x + R) / C); a++) for (let b = Math.floor((z - R) / C); b <= Math.floor((z + R) / C); b++) {
+        const q = G.get(key(a, b)); if (!q) continue;
+        for (let i = 0; i < q.length; i += 2) {
+          const j = q[i], v = q[i + 1], P = l[j][0], ax = P[v], az = P[v + 2], dx = P[v + 3] - ax, dz = P[v + 5] - az, l2 = dx * dx + dz * dz, t = l2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)) : 0, qx = ax + dx * t, qz = az + dz * t, d = Math.hypot(qx - x, qz - z); if (d > R) continue;
+          const s = cum[j][v / 3] + Math.sqrt(l2) * t, L = cum[j][cum[j].length - 1]; if (j === li && (L < 9 || (e ? s > 1 : s < L - 1))) continue;   // auf derselben Linie zählt nur der Ringschluss
+          if (Math.abs(P[v + 1] + (P[v + 4] - P[v + 1]) * t - y) > 0.8) continue; const m = best.get(j); if (!m || d < m[0]) best.set(j, [d, s, qx, qz]);
+        }
+      }
+      const c = [...best].sort((a, b) => a[1][0] - b[1][0]); let n = 0;
+      for (const [j, [d, s, qx, qz]] of c) { if (n >= 4) break; if (crosses(x, z, qx, qz, y)) continue; out.push(li, e, j, s); n++; }
+    }
+  });
+  return new Float32Array(out);
+}
+
+// Höhe der Vorplätze (Pflaster zwischen Gehweg und Hauswand), damit Fußwege und Gehlinien darüber statt darunter liegen
+export class Front {
+  constructor() { this.g = new Map(); }
+  add(q) { const x0 = Math.min(q[0], q[3], q[6], q[9]), x1 = Math.max(q[0], q[3], q[6], q[9]), z0 = Math.min(q[2], q[5], q[8], q[11]), z1 = Math.max(q[2], q[5], q[8], q[11]); for (let a = Math.floor(x0 / 10); a <= Math.floor(x1 / 10); a++) for (let b = Math.floor(z0 / 10); b <= Math.floor(z1 / 10); b++) { const k = a * 65536 + b, l = this.g.get(k); if (l) l.push(q); else this.g.set(k, [q]); } }
+  at(x, z) {
+    const l = this.g.get(Math.floor(x / 10) * 65536 + Math.floor(z / 10)); if (!l) return null; let best = null;
+    for (const q of l) for (const [i, j, k] of [[0, 3, 6], [0, 6, 9]]) { const ax = q[i], az = q[i + 2], ux = q[j] - ax, uz = q[j + 2] - az, vx = q[k] - ax, vz = q[k + 2] - az, d = ux * vz - vx * uz; if (Math.abs(d) < 1e-9) continue; const px = x - ax, pz = z - az, u = (px * vz - vx * pz) / d, v = (ux * pz - px * uz) / d; if (u < 0 || v < 0 || u + v > 1) continue; const y = q[i + 1] + (q[j + 1] - q[i + 1]) * u + (q[k + 1] - q[i + 1]) * v; if (best === null || y > best) best = y; }
+    return best;
   }
 }
 
@@ -217,7 +276,7 @@ function frontage(mb, G, D, W, T, s, c, e, blocked) {
     if (T[i] !== 1 || T[i + 1] !== 1) return null;
     const t = Math.max(0, Math.min(1, (d - D[i].d) / (D[i + 1].d - D[i].d || 1))), w = W[i] + (W[i + 1] - W[i]) * t; at(G, d, q);
     const px = (o) => q.x + q.rx * o * s, pz = (o) => q.z + q.rz * o * s;
-    for (let o = w + 0.2; o < w + 8.6; o += 0.65) {
+    for (let o = w + 0.2; o < w + (e.urb > 0.7 ? 12.5 : 8.6); o += 0.65) {
       if (blocked(px(o), pz(o))) {
         let a = Math.max(w, o - 0.65), b = o; for (let k = 0; k < 3; k++) { const m = (a + b) / 2; if (blocked(px(m), pz(m))) b = m; else a = m; }
         const f = b + 0.12, x1 = px(f), z1 = pz(f), yt = q.h + KERB;
@@ -248,7 +307,7 @@ function frontage(mb, G, D, W, T, s, c, e, blocked) {
         const r = R[m], n = R[m + 1]; if (r.d - p.d < 0.02 && Math.abs(r.f - p.f) < 0.05) continue;
         if (m < k && n) { const t = (r.d - p.d) / (n.d - p.d || 1); if (n.d - p.d < 14 && Math.abs(p.f + (n.f - p.f) * t - r.f) < 0.1 && Math.abs(p.y1 + (n.y1 - p.y1) * t - r.y1) < 0.03 && Math.abs(p.x0 + (n.x0 - p.x0) * t - r.x0) + Math.abs(p.z0 + (n.z0 - p.z0) * t - r.z0) < 0.08) continue; }
         const v1 = put(r); if (s > 0) mb.i.push(v0[0], v0[1], v1[0], v0[1], v1[1], v1[0]); else mb.i.push(v0[1], v0[0], v1[1], v0[0], v1[0], v1[1]);
-        c.paved.push([p.x0, p.z0, p.x1, p.z1, r.x1, r.z1, r.x0, r.z0]);
+        c.paved.push([p.x0, p.z0, p.x1, p.z1, r.x1, r.z1, r.x0, r.z0]); c.front.add([p.x0, p.y0, p.z0, p.x1, p.y1, p.z1, r.x1, r.y1, r.z1, r.x0, r.y0, r.z0]);
         p = r; v0 = v1;
       }
     }
@@ -376,7 +435,7 @@ export function buildPaths(mb, T, k, c) {
   // Streifen auf dem Gelände: nur so viele Stützpunkte, wie Richtung und Höhe brauchen
   function strip(R, w, lift, mat, col, g) {
     const n = R.length / 2, y = new Float64Array(n), keep = [0]; let L = 0;
-    for (let i = 0; i < n; i++) { y[i] = hAt(R[i * 2], R[i * 2 + 1]); if (i) L += Math.hypot(R[i * 2] - R[i * 2 - 2], R[i * 2 + 1] - R[i * 2 - 1]); }
+    for (let i = 0; i < n; i++) { const fy = c.front ? c.front.at(R[i * 2], R[i * 2 + 1]) : null; y[i] = fy !== null ? Math.max(fy - lift, hAt(R[i * 2], R[i * 2 + 1])) : hAt(R[i * 2], R[i * 2 + 1]); if (i) L += Math.hypot(R[i * 2] - R[i * 2 - 2], R[i * 2 + 1] - R[i * 2 - 1]); }
     if (L < 2.5) return;
     for (let a = 0, j = 2; j < n; j++) {
       const dx = R[j * 2] - R[a * 2], dz = R[j * 2 + 1] - R[a * 2 + 1], l2 = dx * dx + dz * dz; let bad = l2 > 26 * 26;
@@ -406,7 +465,7 @@ export function buildPaths(mb, T, k, c) {
       const rp = (q) => [(x0 + (x1 - x0) * hash32(Math.round(x0) + q, Math.round(z0), t + 7)) * k, (z0 + (z1 - z0) * hash32(Math.round(x0) + q, Math.round(z0), t + 57)) * k];
       const a = rp(1), b = rp(2), l = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.ceil(l / 2.5); if (l < 9 || l > 90) continue;
       const line = []; let ok = true;
-      for (let q = 0; q <= m && ok; q++) { const x = a[0] + (b[0] - a[0]) * q / m, z = a[1] + (b[1] - a[1]) * q / m; if (!inside(x, z)) ok = false; else line.push(x, hAt(x, z) + 0.02, z); }
+      for (let q = 0; q <= m && ok; q++) { const x = a[0] + (b[0] - a[0]) * q / m, z = a[1] + (b[1] - a[1]) * q / m; if (!inside(x, z)) ok = false; else { const fy = c.front ? c.front.at(x, z) : null; line.push(x, Math.max(fy ?? -1e9, hAt(x, z) + 0.02), z); } }
       if (ok) { c.walks.add(line, 3, 4); want--; }
     }
   }

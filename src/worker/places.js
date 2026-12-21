@@ -62,7 +62,7 @@ export function planPlaces(T, plots) {
 // c: { T, k, size, edges, rails (Gleiskanten), plots, plan, near (RoadNear), wide (RoadIndex, weiter Umkreis), hAt, R (regionOf), lht,
 //      pave, marks, lights, dt, mb (Häuser), coll ({pts, off, h}), parked, lamps, trees, walks, paved }  →  { lots, signs }
 export function buildPlaces(c) {
-  const { T, k, size, edges, plots, plan, near, wide, hAt, R, lht, pave, marks, lights, dt, coll, parked, lamps, trees, walks, paved } = c;
+  const { T, k, size, edges, plots, plan, near, wide, hAt, dem, R, lht, pave, marks, lights, dt, coll, parked, lamps, trees, walks, paved } = c;
   const lots = [], signs = [], WHITE = MARK_COLORS.WHITE;
   const house = (x, z) => { const b = plots.at(x, z); return !!b && b.minH < 2.6 && !b.skip; };
   const own = (x, z, m = 1) => x > m && z > m && x < size - m && z < size - m;
@@ -76,17 +76,18 @@ export function buildPlaces(c) {
   const road = (x, z, minR = 2, grow = 0.3, not = null) => { let hit = false; const g = hAt(x, z); wide.each(x, z, (e, i, u, d, h) => { if (hit || e === not || e.prof.rank < minR || h - g > 3.6) return; const w = e.sw && e.sw.length ? Math.max(e.sw[0], e.sw[1]) : 0; if (d < e.prof.width / 2 + Math.max(grow, w ? w + 0.2 : 0)) hit = true; }); return hit; };
   const free = (x, z, minR = 2, grow = 0.3, not = null) => own(x, z) && !house(x, z) && !rail(x, z) && !road(x, z, minR, grow, not) && !water(x, z);
   // belegte Fläche (Raster 1,2 m): Stellplätze und Anlagen überlappen nie
-  const CN = Math.ceil(size / 1.2), used = new Uint8Array(CN * CN), ci = (x, z) => Math.max(0, Math.min(CN - 1, Math.floor(z / 1.2))) * CN + Math.max(0, Math.min(CN - 1, Math.floor(x / 1.2)));
-  const mark = (F, a0, a1, b0, b1) => { for (let a = a0 + 0.3; a < a1; a += 0.9) for (let b = b0 + 0.3; b < b1; b += 0.9) { const p = P(F, a, b); used[ci(p[0], p[1])] = 1; } };
+  const CN = Math.ceil(size / 1.2), used = new Uint16Array(CN * CN), ci = (x, z) => Math.max(0, Math.min(CN - 1, Math.floor(z / 1.2))) * CN + Math.max(0, Math.min(CN - 1, Math.floor(x / 1.2)));
+  const mark = (F, a0, a1, b0, b1, id = 1) => { for (let a = a0 + 0.3; a < a1; a += 0.9) for (let b = b0 + 0.3; b < b1; b += 0.9) { const p = P(F, a, b); used[ci(p[0], p[1])] = id; } };
   const P = (F, a, b) => [F.x + F.ux * a - F.uz * b, F.z + F.uz * a + F.ux * b];   // a längs, b quer (rechts)
   const rot = (hx, hz) => Math.atan2(-hx, -hz);
-  const lotY = (x, z) => hAt(x, z) + 0.07;
+  // Beläge dürfen etwas über die Kachel hinausreichen: dort zählt der Höhenunterschied des Geländemodells
+  const lotY = (x, z) => { if (own(x, z, 0)) return hAt(x, z) + 0.07; const a = Math.max(0, Math.min(size, x)), b = Math.max(0, Math.min(size, z)); return hAt(a, b) + dem(x, z) - dem(a, b) + 0.09; };
   const rect = (F, a0, a1, b0, b1, y0, y1) => { const r = [P(F, a0, b0), P(F, a1, b0), P(F, a1, b1), P(F, a0, b1)]; coll.off.push(coll.pts.length / 2); for (const p of r) coll.pts.push(p[0], p[1]); coll.h.push(y0, y1); };
 
   // Belag: Viereck (Ecken im Uhrzeigersinn von oben) mit Höhen; gilt auch für die Fahrphysik
   function quad(p, y, mat, col, uv) {
     pave.mat = mat; const n = pave.count; for (let i = 0; i < 4; i++) pave.v(p[i][0], y[i], p[i][1], 0, 1, 0, uv ? uv[i][0] : p[i][0], uv ? uv[i][1] : p[i][1], col[0], col[1], col[2]);
-    pave.i.push(n, n + 1, n + 2, n, n + 2, n + 3);
+    pave.i.push(n, n + 2, n + 1, n, n + 3, n + 2);
     const q = p.map(v => [v[0], v[1]]).flat(); paved.push(q); lots.push(p[0][0], y[0], p[0][1], p[1][0], y[1], p[1][1], p[2][0], y[2], p[2][1], p[3][0], y[3], p[3][1]);
   }
   // Fläche im Rahmen F, in Felder geteilt; ok(x, z): nur freie Felder
@@ -126,7 +127,7 @@ export function buildPlaces(c) {
       if (!F) continue;
     }
     const [, c1, c2, fg] = f.br, main = H(c1), sec = H(c2); hl = Math.min(hl, 26); hw = Math.min(hw, 13);
-    const ok = (x, z) => own(x, z, 0) && !house(x, z) && !rail(x, z) && !road(x, z, 4, 0.1) && !water(x, z);
+    const ok = (x, z) => own(x, z, -14) && !house(x, z) && !rail(x, z) && !road(x, z, 4, 0.1) && !water(x, z);
     let y = -1e9; for (const u of [-1, 0, 1]) for (const v of [-1, 0, 1]) { const p = P(F, u * hl, v * hw); y = Math.max(y, hAt(p[0], p[1]) + 0.07); }
     area(F, -hl - 9, hl + 9, -hw - 9, hw + 9, M.ASPHALT, [0.47, 0.47, 0.47], ok); mark(F, -hl - 6, hl + 6, -hw - 6, hw + 6);
     // Dach
@@ -190,9 +191,12 @@ export function buildPlaces(c) {
       mb.mat = M.PLAIN; wall(mb, a[0], a[1], b[0], b[1], nx, nz, top - 0.6, top, 0, l, 0, 0.6, col);
       if (front) sign({ x: (a[0] + b[0]) / 2 + nx * 0.06, y: top - 0.3, z: (a[1] + b[1]) / 2 + nz * 0.06, nx, nz, w: Math.min(6, name.length * 0.4 + 1), h: 0.5, t: name, bg, fg, k: 'T' });
     }
-    mb.mat = M.FLATROOF; const n = mb.count; for (const p of q) mb.v(p[0], top - 0.1, p[1], 0, 1, 0, p[0], p[1], 0.6, 0.59, 0.57); mb.i.push(n, n + 1, n + 2, n, n + 2, n + 3);
+    mb.mat = M.FLATROOF; const n = mb.count; for (const p of q) mb.v(p[0], top - 0.1, p[1], 0, 1, 0, p[0], p[1], 0.6, 0.59, 0.57); mb.i.push(n, n + 2, n + 1, n, n + 3, n + 2);
     rect(K, -L, L, -W, W, g - 0.5, top); mark(K, -L - 1, L + 1, -W - 1, W + 1);
   }
+
+  // Tankstellen knapp jenseits der Kachelgrenze: ihr Vorplatz reicht herüber, hier wächst nichts
+  for (const p of T.pois) if (p.cls === 'fuel' && p.sub === 'fuel') { const x = p.u * k, z = p.v * k; if (!own(x, z, 0) && own(x, z, -28)) paved.push([x - 17, z - 17, x + 17, z - 17, x + 17, z + 17, x - 17, z + 17]); }
 
   // ------------------------------------------------------------------ Stellplätze entlang der Parkgassen
   const BAY = 2.5, DEP = 4.9, IN = 2.95;
@@ -204,14 +208,14 @@ export function buildPlaces(c) {
     const S = sampler(e), L = S.L; if (L < 6) continue;
     const sd = Math.round(e.x[0] * 2) * 13 + Math.round(e.z[0] * 2), fill = 0.3 + hash32(sd, 1, 86) * 0.55, m = S.at(L / 2); aisleAt.push([m.x, m.z, L]);
     for (const s of [-1, 1]) {
-      const n = Math.floor((L - 1.6) / BAY), d0 = (L - n * BAY) / 2, kind = new Uint8Array(n);   // 1 quer, 2 längs
+      const id = 2 + aisleAt.length * 2 + (s > 0 ? 1 : 0), n = Math.floor((L - 1.6) / BAY), d0 = (L - n * BAY) / 2, kind = new Uint8Array(n);   // 1 quer, 2 längs
       const F0 = (d) => { const a = S.at(d); return { x: a.x, z: a.z, ux: a.tx * s, uz: a.tz * s, h: a.h, tx: a.tx, tz: a.tz }; };   // quer nach außen: b > 0
       const test = (d, len, w) => {
         const F = F0(d + w / 2), A = S.at(d), B = S.at(d + w); if (A.tx * B.tx + A.tz * B.tz < 0.985) return false;
-        for (const a of [-w / 2 + 0.25, 0, w / 2 - 0.25]) for (const b of [IN + 0.3, IN + len * 0.5, IN + len - 0.25]) { const p = P(F, a, b); if (used[ci(p[0], p[1])] || !free(p[0], p[1], 2, 0.25, e)) return false; }
+        for (const a of [-w / 2 + 0.25, 0, w / 2 - 0.25]) for (const b of [IN + 0.3, IN + len * 0.5, IN + len - 0.25]) { const p = P(F, a, b), u = used[ci(p[0], p[1])]; if ((u && u !== id) || !free(p[0], p[1], 2, 0.25, e)) return false; }
         const o = P(F, 0, IN + len); return Math.abs(hAt(o[0], o[1]) - F.h) < 0.9;
       };
-      const claim = (d, len, w) => { const F = F0(d + w / 2); mark(F, -w / 2, w / 2, IN, IN + len); };
+      const claim = (d, len, w) => { const F = F0(d + w / 2); mark(F, -w / 2, w / 2, IN, IN + len, id); };
       for (let i = 0; i < n; i++) if (test(d0 + i * BAY, DEP, BAY)) { kind[i] = 1; claim(d0 + i * BAY, DEP, BAY); }
       // wo quer kein Platz ist: Längsparker (je 5,8 m ≈ zwei Felder)
       for (let i = 0; i + 1 < n; i++) if (!kind[i] && !kind[i + 1] && test(d0 + i * BAY, 2.1, BAY * 2)) { kind[i] = kind[i + 1] = 2; claim(d0 + i * BAY, 2.1, BAY * 2); i++; }
@@ -236,7 +240,7 @@ export function buildPlaces(c) {
       pr = r;
     }
     const yL = (F, b) => { const t = Math.max(0, Math.min(1, (b - IN) / len)); return F.h - 0.025 + (yo(F, P(F, 0, IN + len)) - F.h + 0.025) * t; };
-    for (let q = 0; q <= n; q += kind === 2 ? 2 : 1) { const F = F0(d + q * w), a = P(F, 0, IN), b = P(F, 0, IN + len), n0 = [F.ux * 0.055, F.uz * 0.055], c0 = marks.count; marks.v(a[0] - n0[0], yL(F, IN) + 0.018, a[1] - n0[1], 0, 1, 0, 0, 0, ...WHITE); marks.v(a[0] + n0[0], yL(F, IN) + 0.018, a[1] + n0[1], 0, 1, 0, 0, 0, ...WHITE); marks.v(b[0] + n0[0], yL(F, IN + len) + 0.018, b[1] + n0[1], 0, 1, 0, 0, 0, ...WHITE); marks.v(b[0] - n0[0], yL(F, IN + len) + 0.018, b[1] - n0[1], 0, 1, 0, 0, 0, ...WHITE); marks.i.push(c0, c0 + 1, c0 + 2, c0, c0 + 2, c0 + 3); }
+    for (let q = 0; q <= n; q += kind === 2 ? 2 : 1) { const F = F0(d + q * w), a = P(F, 0, IN), b = P(F, 0, IN + len), n0 = [F.ux * 0.055, F.uz * 0.055], c0 = marks.count; marks.v(a[0] - n0[0], yL(F, IN) + 0.018, a[1] - n0[1], 0, 1, 0, 0, 0, ...WHITE); marks.v(a[0] + n0[0], yL(F, IN) + 0.018, a[1] + n0[1], 0, 1, 0, 0, 0, ...WHITE); marks.v(b[0] + n0[0], yL(F, IN + len) + 0.018, b[1] + n0[1], 0, 1, 0, 0, 0, ...WHITE); marks.v(b[0] - n0[0], yL(F, IN + len) + 0.018, b[1] - n0[1], 0, 1, 0, 0, 0, ...WHITE); marks.i.push(c0, c0 + 2, c0 + 1, c0, c0 + 3, c0 + 2); }
     for (let q = 0; q < n; q += kind === 2 ? 2 : 1) {
       const h = hash32(sd, q, 87), F = F0(d + (q + (kind === 2 ? 1 : 0.5)) * w);
       if (kind === 1 && L > 34 && q % 9 === 7 && h < 0.75) {   // Bauminsel

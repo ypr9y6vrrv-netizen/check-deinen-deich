@@ -21,7 +21,8 @@ export function cellsNear(g, x, z, r, fn) {
 
 // Höhe befestigter Flächen (Vierecke aus je 4 × x, y, z) an einem Punkt; null, wenn dort keine liegt. Bei mehreren zählt die nächste an yRef
 export function quadHeight(g, L, x, z, yRef) {
-  const c = cellAt(g, x, z); if (c < 0) return null; let best = null;
+  // etwas außerhalb der Kachel gelten die Randzellen (Beläge dürfen überstehen)
+  const c = Math.max(0, Math.min(g.n - 1, Math.floor(z / g.cell))) * g.n + Math.max(0, Math.min(g.n - 1, Math.floor(x / g.cell))); let best = null;
   for (let q = g.off[c]; q < g.off[c + 1]; q++) {
     const o = g.items[q] * 12;
     for (let k = 1; k < 3; k++) {   // Dreiecke 0-1-2 und 0-2-3

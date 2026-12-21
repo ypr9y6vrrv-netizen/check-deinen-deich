@@ -511,7 +511,7 @@ export function patchSurface(mat, tex, kind) {
       .replace('#include <common>', `#include <common>
 flat varying int vLay;
 varying vec3 vLp;
-${bld ? 'varying vec2 vSuv;' : 'varying vec3 vLn;'}`)
+${bld ? 'centroid varying vec2 vSuv;' : 'varying vec3 vLn;'}`)
       .replace('#include <color_vertex>', `vColor = vec4(pow(color.rgb, vec3(2.2)), 1.0);
 vLay = int(color.a * 255.0 + 0.5);
 vLp = position;
@@ -523,13 +523,19 @@ uniform sampler2DArray uSurf;
 uniform float uSurfNight, uSurfLit;
 flat varying int vLay;
 varying vec3 vLp;
-${bld ? 'varying vec2 vSuv;' : 'varying vec3 vLn;'}
+${bld ? 'centroid varying vec2 vSuv;' : 'varying vec3 vLn;'}
 ${SIZES}
 float sfHash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }`)
       .replace('#include <color_fragment>', `float sfFac = float(vLay >= ${FACADE0});
 ${bld ? `vec2 sfUv = vLay >= ${FACADE0} ? vSuv : vSuv / SURF_M[vLay];` : `vec2 sfHd = length(vLn.xz) > 1e-3 ? normalize(vLn.xz) : vec2(1.0, 0.0);
 vec2 sfUv = (abs(vLn.y) > 0.6 ? vLp.xz : vec2(vLp.x * -sfHd.y + vLp.z * sfHd.x, vLp.y)) / SURF_M[min(vLay, ${FACADE0 - 1})];`}
-vec4 sfT = texture(uSurf, vec3(sfUv, float(vLay)));
+vec2 sfDx = dFdx(sfUv), sfDy = dFdy(sfUv);
+${bld ? `// Erdgeschosse liegen in vier Varianten übereinander: nie in die Nachbarvariante hineinfiltern (sonst helle Linien zwischen den Geschossen)
+if (vLay >= ${M.G_HOME} || vLay == ${M.F_HALL}) {
+  float sfN = vLay == ${M.F_HALL} ? 1.0 : 0.25, sfV = floor(vSuv.y / sfN) * sfN, sfH = min(sfN * 0.4, 0.0008 + 0.6 * (abs(sfDx.y) + abs(sfDy.y)) + 0.25 * (abs(sfDx.x) + abs(sfDy.x)));
+  sfUv.y = clamp(sfUv.y, sfV + sfH, sfV + sfN - sfH);
+}
+` : ''}vec4 sfT = textureGrad(uSurf, vec3(sfUv, float(vLay)), sfDx, sfDy);
 float sfGlass = sfFac * (1.0 - smoothstep(0.08, 0.2, sfT.a));
 float sfTint = mix(1.0, smoothstep(0.44, 0.54, sfT.a), sfFac);
 diffuseColor.rgb *= sfT.rgb * mix(vec3(1.0), vColor.rgb, sfTint);`)

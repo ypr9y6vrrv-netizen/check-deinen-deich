@@ -40,15 +40,22 @@ export function pickCar(lat, lon, edge) {
   if (name === 'wohnmobil' && urban > 0.7) name = 'transporter';
   return { name, color: carColor(name, R) };
 }
-export const carNames = (lat, lon) => { const R = regionAt(lat, lon); return [...CARS[R]].sort((a, b) => b[1] - a[1]).map(q => q[0]); };
+// Geparkte Wagen: weniger Bauarten als im fließenden Verkehr (weniger Zeichenaufrufe)
+const PARK = {
+  eu: [['kompakt', 0.23], ['klein', 0.14], ['limousine', 0.1], ['kombi', 0.19], ['suv', 0.12], ['crossover', 0.14], ['estrom', 0.05], ['kasten', 0.05]],
+  us: [['limousine', 0.24], ['suv', 0.26], ['crossover', 0.2], ['pickup', 0.2], ['kompakt', 0.06], ['estrom', 0.04]],
+  jp: [['klein', 0.36], ['kompakt', 0.24], ['limousine', 0.1], ['van', 0.17], ['crossover', 0.13]],
+};
+PARK.uk = PARK.eu;
+export function parkCar(region, r1, r2) { const name = pickW(PARK[region], r1); return { name, color: carColor(name, region, r2) }; }
 
 const FAR = [['eu+plane', 0.26], ['eu+nordlog', 0.1], ['eu+hansa', 0.09], ['eu+alpen', 0.09], ['eu+kuehl', 0.13], ['eu+container', 0.13], ['eu+tank', 0.06], ['eu+mulde', 0.05], ['koffer', 0.09]];
 const CITY = [['koffer', 0.42], ['eu+plane', 0.13], ['eu+container', 0.07], ['muell', 0.13], ['kipper', 0.12], ['beton', 0.06], ['eu+kuehl', 0.05], ['feuerwehr', 0.02]];
 const US = [['us+vanUS', 0.68], ['us+container', 0.14], ['us+tank', 0.08], ['koffer', 0.1]];
-export function pickTruck(lat, lon, edge) {
-  const R = regionAt(lat, lon), name = R === 'us' ? pickW(US) : pickW(edge.rank >= 8 || (edge.urban || 0) < 0.35 ? FAR : CITY), [a, b] = name.split('+');
-  const cab = FIXED[a] || pickW(CAB_COLORS), c2 = !b ? null : FIXED[b] || (b === 'container' ? pickW(BOXES) : Math.random() < 0.4 ? cab : pickW(CURTAINS));
-  return { name, color: a === 'kipper' && Math.random() < 0.5 ? '#e0b010' : b === 'nordlog' || b === 'alpen' ? FIXED[b] : cab, color2: c2 };
+export function pickTruck(lat, lon, edge, rnd = Math.random) {
+  const R = regionAt(lat, lon), name = pickW(R === 'us' ? US : edge.rank >= 8 || (edge.urban || 0) < 0.35 ? FAR : CITY, rnd()), [a, b] = name.split('+');
+  const cab = FIXED[a] || pickW(CAB_COLORS, rnd()), c2 = !b ? null : FIXED[b] || (b === 'container' ? pickW(BOXES, rnd()) : rnd() < 0.4 ? cab : pickW(CURTAINS, rnd()));
+  return { name, color: a === 'kipper' && rnd() < 0.5 ? '#e0b010' : b === 'nordlog' || b === 'alpen' ? FIXED[b] : cab, color2: c2 };
 }
 
 // ---------- Busse: Lackierung nach Verkehrsunternehmen, Modell nach Straße und Größe der Stadt
@@ -68,11 +75,11 @@ function lineAt(lat, lon, R, k) {
   const nr = String(R === 'us' ? 1 + h % 98 : R === 'uk' ? 3 + h % 180 : 1 + h % 99 + (h % 3 === 0 ? 100 : 0)); return [nr + ' ' + Z[h % Z.length], nr];
 }
 // { model, accent, line, nr, color }; mode 'linie' | 'reise' | 'schule' | 'land'
-export function pickBus(lat, lon, edge, mode = 'linie') {
-  const R = regionAt(lat, lon), { city, pal } = busPalette(lat, lon), r = Math.random();
+export function pickBus(lat, lon, edge, mode = 'linie', rnd = Math.random) {
+  const R = regionAt(lat, lon), { city, pal } = busPalette(lat, lon), r = rnd();
   if (mode === 'schule') return { model: 'schul', accent: '#1a1a1a', line: '', nr: '', color: '#e8a400' };
   if (mode === 'reise') { const c = [['#d9dadb', '#a01818'], ['#f4f4f2', '#1f4f9a'], ['#1f3f7a', '#e0b010'], ['#2f9e44', '#f2f2f0'], ['#8a1c1c', '#e3d9b3']][Math.floor(r * 5)]; return { model: 'reise', accent: c[1], line: 'REISEBUS', nr: '', color: c[0] }; }
-  const big = edge && (edge.cls === 'primary' || edge.cls === 'secondary' || edge.cls === 'trunk'), [line, nr] = lineAt(lat, lon, R, Math.floor(Math.random() * 2)); let model;
+  const big = edge && (edge.cls === 'primary' || edge.cls === 'secondary' || edge.cls === 'trunk'), [line, nr] = lineAt(lat, lon, R, Math.floor(rnd() * 2)); let model;
   if (R === 'us') model = 'xcel'; else if (R === 'jp') model = 'erga'; else if (R === 'uk') model = r < 0.8 ? 'dd' : 'ecitaro';
   else if (city && city.id === 'lo') model = 'dd';
   else if (mode === 'land' || (!city && edge && (edge.urban || 0) < 0.45)) model = r < 0.7 ? 'intouro' : 'citaro';

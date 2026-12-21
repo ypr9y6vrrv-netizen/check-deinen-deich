@@ -121,6 +121,9 @@ export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false,
   const L = T.layers;
   const fields = FIELD[biome] || FIELD.temperate;
   const polysOf = (f) => (f.type === 3 && f.geom) ? classifyRings(f.geom) : null;
+  // Dichte Stadt ohne eingetragene Nutzung: Pflaster statt Wiese (Parks und Grünflächen kommen darüber)
+  const pave = plots && biome !== 'arctic' ? pavedMask(plots, [115, 114, 111]) : null;
+  if (pave) { ctx.globalAlpha = 0.95; ctx.drawImage(pave, 0, 0, E, E); ctx.globalAlpha = 1; }
 
   // Landbedeckung
   if (L.landcover) for (const f of L.landcover.features) {
@@ -132,7 +135,6 @@ export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false,
     if (sub === 'vineyard' || sub === 'orchard' || sub === 'plant_nursery') for (const p of polys) rows(ctx, p, (sub === 'vineyard' ? 2.4 : 5) * mU, sub === 'vineyard' ? '#4f6a2f' : '#5d7a3a', 0.6);
   }
   // Landnutzung (Wohngebiete zuerst, kleinere Nutzungen darüber)
-  const pave = plots && biome !== 'arctic' ? pavedMask(plots, [126, 122, 115]) : null;
   const arid = biome !== 'temperate' && biome !== 'arctic';
   if (L.landuse) for (const f of L.landuse.features) {
     const polys = polysOf(f); if (!polys) continue;
@@ -191,7 +193,7 @@ export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false,
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   for (const [u0, extra, al] of [[0.6, 2.2, 0.55], [0.7, 6, 0.95]]) {
     ctx.beginPath(); let any = false, lw = 0;
-    const flush = () => { if (any) { ctx.globalAlpha = al; ctx.strokeStyle = arid ? '#a3977f' : '#87837b'; ctx.lineWidth = lw * mU; ctx.stroke(); } ctx.beginPath(); any = false; };
+    const flush = () => { if (any) { ctx.globalAlpha = al; ctx.strokeStyle = arid ? '#a3977f' : '#7d7b77'; ctx.lineWidth = lw * mU; ctx.stroke(); } ctx.beginPath(); any = false; };
     for (const e of [...edges].sort((a, b) => a.prof.width - b.prof.width)) {
       if (!e.sw || e.urb < u0) continue;
       const w = Math.round(e.prof.width + 2 * (Math.max(e.sw[0], e.sw[1]) + extra)); if (w !== lw) { flush(); lw = w; }
@@ -201,13 +203,13 @@ export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false,
   }
   // Plätze: helles Pflaster
   ctx.globalAlpha = 1;
-  if (T.plazas.length) { pathPolys(ctx, T.plazas); ctx.fillStyle = arid ? '#b9ab8e' : '#9c968b'; ctx.fill('evenodd'); ctx.strokeStyle = 'rgba(70,66,60,0.35)'; ctx.lineWidth = 0.7 * mU; ctx.stroke(); }
+  if (T.plazas.length) { pathPolys(ctx, T.plazas); ctx.fillStyle = arid ? '#b9ab8e' : '#908c85'; ctx.fill('evenodd'); ctx.strokeStyle = 'rgba(70,66,60,0.35)'; ctx.lineWidth = 0.7 * mU; ctx.stroke(); }
   // Um die Häuser: gepflasterte Wege und Terrassen, Zufahrten zur Straße, dunkler Rand an der Wand
   if (plots) {
     const U = mU;
     const ringPath = (r) => { ctx.moveTo(r[0] * U, r[1] * U); for (let i = 2; i < r.length; i += 2) ctx.lineTo(r[i] * U, r[i + 1] * U); ctx.closePath(); };
     ctx.lineJoin = 'miter'; ctx.lineCap = 'butt';
-    const pv = arid ? '#a3977f' : '#817d75';
+    const pv = arid ? '#a3977f' : '#7a7873';
     ctx.strokeStyle = pv; ctx.fillStyle = pv; ctx.globalAlpha = 0.85; ctx.lineWidth = 3.2 * U;
     ctx.beginPath(); for (const b of plots.list) if (!b.minH && b.area > 30) ringPath(b.outer); ctx.stroke();
     // Zufahrten (yards.js legt das Pflaster darüber; hier nur für die Ferne)
@@ -244,10 +246,10 @@ export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false,
 
 // Pflasteranteil als kleines Bild (weich vergrößert): nach Bebauungsdichte, mit Flecken
 export function pavedMask(plots, col) {
-  const S = 96, cv = new OffscreenCanvas(S, S), c = cv.getContext('2d'), img = c.createImageData(S, S), st = plots.size / S;
+  const S = 192, cv = new OffscreenCanvas(S, S), c = cv.getContext('2d'), img = c.createImageData(S, S), st = plots.size / S, ox = (plots.tx || 0) * S, oy = (plots.ty || 0) * S;
   for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
-    const u = plots.urbanAt((i + 0.5) * st, (j + 0.5) * st), n = (hash32(i >> 1, j >> 1, 5) - 0.5) * 0.34;
-    const t = Math.max(0, Math.min(1, (u + n - 0.62) / 0.33)), q = (j * S + i) * 4, v = (hash32(i, j, 9) - 0.5) * 10;
+    const u = plots.urbanAt((i + 0.5) * st, (j + 0.5) * st), n = (hash32((ox + i) >> 2, (oy + j) >> 2, 5) - 0.5) * 0.36;
+    const t = Math.max(0, Math.min(1, (u + n - 0.7) / 0.08)), q = (j * S + i) * 4, v = (hash32(ox + i, oy + j, 9) - 0.5) * 9;
     img.data[q] = col[0] + v; img.data[q + 1] = col[1] + v; img.data[q + 2] = col[2] + v; img.data[q + 3] = 255 * t * t * (3 - 2 * t);
   }
   c.putImageData(img, 0, 0);

@@ -587,7 +587,8 @@ export class World {
     if (lvE) { out.h = lvH; out.edge = lvE; out.lateral = lvLat; out.seg = lvSeg; out.t = lvT; return out; }
     if (swE) { out.h = swH; out.edge = swE; out.lateral = swLat; out.seg = swSeg; out.t = swT; return out; }
     // Parkplatz, Tankstelle, Busbahnhof: gezeichneter Belag statt Gelände
-    const tl = this.tileAt(x, z), lot = tl.lots ? quadHeight(tl.lotIdx, tl.lots, x - tl.ox, z - tl.oz, yRef) : null;
+    const tl = this.tileAt(x, z), lx = x - tl.ox, lz = z - tl.oz; let lot = tl.lots ? quadHeight(tl.lotIdx, tl.lots, lx, lz, yRef) : null;
+    if (lot === null && (lx < 15 || lz < 15 || lx > tl.size - 15 || lz > tl.size - 15)) for (const [a, b] of [[lx < 15 ? -16 : lx > tl.size - 15 ? 16 : 0, 0], [0, lz < 15 ? -16 : lz > tl.size - 15 ? 16 : 0]]) { const t = a || b ? this.tileAt(x + a, z + b) : null; if (t && t !== tl && t.lots && lot === null) lot = quadHeight(t.lotIdx, t.lots, x - t.ox, z - t.oz, yRef); }
     if (lot !== null && lot > th - 0.6 && (Math.abs(lot - yRef) < 1.3 || yRef > lot) && (bestH === null || bestH < lot || bestH > yRef + 1.3)) { out.h = lot; out.paved = true; return out; }
     // Gelände als Kandidat (in Tunneln liegt es über dem Fahrzeug)
     consider(th, null, 0, -1, 0);

@@ -2,6 +2,9 @@
 import * as THREE from 'three';
 import { World } from './world/world.js';
 import { Traffic, trafficFactor } from './traffic/traffic.js';
+import { Parked } from './traffic/parked.js';
+import { Signs } from './world/signs.js';
+import { Peds } from './people/peds.js';
 import { Transit } from './transit/transit.js';
 import { Vehicle } from './vehicles/physics.js';
 import { buildCar } from './vehicles/models.js';
@@ -62,7 +65,7 @@ function guessSettings() {
 }
 const DEFAULTS = {
   quality: 'medium', radius: 2, renderScale: 1, autoRes: true, fov: 62, shadows: true, fx: true, trees: true, hud: true, units: 'kmh',
-  gearbox: 'auto', tc: true, esc: true, abs: true, rails: true, collide: true, volume: 0.7, osm: true, perf: false, transit: true, transitDensity: 1,
+  gearbox: 'auto', tc: true, esc: true, abs: true, rails: true, collide: true, volume: 0.7, osm: true, perf: false, transit: true, transitDensity: 1, parked: true, peds: true,
 };
 // Performance-Modus (für schwache PCs): ein Schalter stellt alles auf schnell; die vorherigen Werte kommen beim Ausschalten zurück.
 // Dazu: Pixeldichte höchstens 1, keine Kantenglättung (ab dem nächsten Start), höchstens 40 Verkehrsfahrzeuge, Himmel in halber Auflösung.
@@ -98,8 +101,11 @@ class App {
     WET_NOISE.value = this.env.skyR.noise;
     this._camPrev = new THREE.Vector3(); this._camVel = new THREE.Vector3();
     this.traffic = new Traffic(this.scene, this.world);
+    this.parked = new Parked(this.scene, this.world);
+    this.peds = new Peds(this.scene, this.world);
     this.transit = new Transit(this.scene, this.world);
     this.signals = new Signals(this.scene, this.world);
+    this.signs = new Signs(this.scene, this.world, r);
     this.turbines = new Turbines(this.world);
     this.osm = new OsmExtra(this.world, this.world.veg, this.turbines, params.get('overpass') || undefined);
     this.traffic.signals = this.signals; this.traffic.camera = this.camera;
@@ -223,6 +229,7 @@ class App {
     this.env.setQuality(S.quality);
     this.rain.setQuality(S.quality);
     this.traffic.cap = S.perf ? 40 : Infinity; this.traffic.lodNear = S.perf ? 12 : S.quality === 'sparsam' || S.quality === 'minimal' ? 18 : 34; this.traffic.lodFar = S.perf ? 75 : 170;
+    const pk = this.parked, low = S.quality === 'sparsam' || S.quality === 'minimal'; pk.enabled = S.parked !== false; pk.capNear = S.perf ? 0 : low ? 5 : 12; pk.capFar = S.perf ? 14 : low ? 30 : 60; pk.far = S.perf ? 26 : low ? 40 : 56; pk.range = S.perf ? 130 : low ? 220 : 320; pk.cap = S.perf ? 120 : low ? 260 : 520; pk.dirty = true; const pd = this.peds; pd.enabled = S.peds !== false; pd.cap = S.perf ? 26 : low ? 60 : 130; pd.range = S.perf ? 85 : low ? 110 : 150; pd.near = S.perf ? 9 : low ? 16 : 28; this.signs.range = S.perf ? 100 : low ? 140 : 210; this.signs.dirty = true;
     // Kino-Effekte: Nachbearbeitung statt einfachem Nebel und Tonwertkurve des Renderers
     this.postOn = S.fx !== false;
     this.scene.fog = this.postOn ? null : this.env.fogObj;
@@ -426,7 +433,7 @@ class App {
     if (place.car && place.car !== this.carId) this.toast('Tipp: Für diese Strecke passt der ' + carById(place.car).name + ' (Menü → Fahrzeug).');
     if (this.menu && this.menu.isOpen) this.closeMenu();
     else if (this.started) { this.audio.start(); this.resumeFromMap(); }
-    this.traffic.clear(); this.transit.clear();
+    this.traffic.clear(); this.transit.clear(); this.parked.clear(); this.peds.clear();
     this.hud.setLoading(true, 'Verbinde mit Kartenserver …', 0);
     await this.worldReady;
     if (this.worldError) { this.hud.setLoading(true, 'Fehler: ' + this.worldError.message + ' – Internetverbindung prüfen und Seite neu laden.', 0); return; }
@@ -451,7 +458,7 @@ class App {
     const dx = p.x - ox, dz = p.z - oz;
     this.car.x += dx; this.car.z += dz;
     for (const t of this.car.trailers) { t.ax += dx; t.az += dz; t.hx += dx; t.hz += dz; }
-    this.traffic.clear(); this.transit.clear();
+    this.traffic.clear(); this.transit.clear(); this.parked.clear(); this.peds.clear();
     this.env.setViewDistance(this.world.tileW * (this.settings.radius + 0.2));
     this.freeze = { t0: performance.now(), msg };
   }
@@ -609,6 +616,12 @@ class App {
     if (force || this.frame % 60 === 0) this.cache.place = this.world.placeName(c.x, c.z);
   }
 
+  // Fußgänger: Auto, Wetter, Jahreszeit und Kamera in Weltkoordinaten
+  _updatePeds(dt, live) {
+    const c = this.car, o = this.world.origin, d = this.camera.getWorldDirection(this._pd || (this._pd = new THREE.Vector3())), l = Math.hypot(d.x, d.z) || 1;
+    this.peds.update(dt, { x: c.x, y: c.y, z: c.z, fx: c.fx, fz: c.fz, v: c.u, speed: Math.abs(c.u), w: c.spec.dims.W, l: c.spec.dims.L }, { hour: this.time.hour, month: this.time.mo, lat: this.cache.lat, lon: this.cache.lon, rain: this.env.fogInfo.rain || 0 }, o, { x: this.camera.position.x + o.x, y: this.camera.position.y, z: this.camera.position.z + o.z, dx: d.x / l, dz: d.z / l }, live);
+  }
+
   _loop() {
     const now = performance.now();
     const rawDt = (now - this.last) / 1000;
@@ -689,6 +702,8 @@ class App {
       this.transit.update(dt, pl, tctx, W.origin, this.env.nightF);
       this.traffic.blockers = this.transit.closed; this.traffic.busService = this.transit.enabled; this.traffic.busShare = this.transit.density;
       this.traffic.update(dt, pl, tctx, W.origin, this.env.nightF);
+      this.parked.update(dt, pl, tctx, W.origin, this.camera);
+      this._updatePeds(dt, true);
       this.signals.update(dt, car.x, car.z, W.origin, this.traffic.lht);
       P.traffic = P.traffic * 0.9 + (performance.now() - tC) * 0.1;
       this._trafficCollisions();
@@ -709,9 +724,11 @@ class App {
       }
     } else if (this.started && this.pending == null && !this.freeze) {
       this.traffic._render(W.origin, this.env.nightF); this.transit._render(W.origin, this.env.nightF);
+      this.parked.place({ x: car.x, z: car.z, speed: 0 }, { lon: this.cache.lon, lat: this.cache.lat }, W.origin, this.camera); this._updatePeds(0, false);
     }
     // Darstellung
     if (this.started) {
+      this.signs.update(car.x, car.z, W.origin, this.camera);
       // Zwischen zwei Physikschritten interpolieren (gleichmäßige Bewegung bei jeder Bildrate)
       const pv = this._prev, live = active && pv && pv.ok && Math.hypot(car.x - pv.x, car.z - pv.z) < 5;
       let sx, sy, sz, st, sp, sr;
@@ -844,7 +861,7 @@ class App {
   _trafficCollisions() {
     const car = this.car;
     const tl = this.traffic.collisions || [], rl = this.transit.collisions;
-    const list = rl.length ? tl.concat(rl) : tl;
+    const list = rl.length || this.parked.hits.length ? tl.concat(rl, this.parked.hits) : tl;
     for (const hit of list) {
       const v = hit.v;
       const m1 = car.m, m2 = v.type.mass || (v.type.name === 'zug' ? 250000 : 1600);
@@ -860,7 +877,7 @@ class App {
         car.yawRate += (Math.random() - 0.5) * Math.min(2, -vn * 0.08);
         const dvT = j / m2;
         v.v = Math.max(0, v.v - dvT * Math.max(0, -(v.hx * hit.nx + v.hz * hit.nz)) - dvT * 0.3);
-        v.crashed = 5;
+        v.crashed = 5; if (v.push) v.push(-hit.nx * dvT, -hit.nz * dvT);
         if (-vn > 1.5) { this.audio.event({ type: 'crash', v: -vn }); this.rig.shake = Math.max(this.rig.shake, -vn * 0.02); car.crash = Math.max(car.crash, -vn); }
       }
     }

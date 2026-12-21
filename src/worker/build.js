@@ -42,7 +42,7 @@ export async function buildTile(req) {
 
   // Grundstücke: Gebäude, Bebauungsdichte (Gehwege, Laternen, Verkehr), Landnutzung
   const plots = preparePlots(T, E, k, far ? (opts.farMinArea || 140) : 0);
-  const urban = plots.urban;
+  const urban = plots.urban; plots.tx = x; plots.ty = y;
 
   const edges = net.roads;
   // Öffentlicher Nahverkehr: Gleisnetz mit Höhen (das Gelände folgt den Gleisen), danach Meshes
@@ -56,7 +56,7 @@ export async function buildTile(req) {
   let nWalk = 0;
   if (R) {
     nWalk = R.walks.l.length;
-    buildPaths(R.pave, T, k, { hAt, wide: R.wide, plots, walks: R.walks, size: E * k, R: region });
+    buildPaths(R.pave, T, k, { hAt, wide: R.wide, plots, walks: R.walks, front: R.front, size: E * k, R: region });
     // Laternen nicht unter dem Gelände beginnen lassen
     for (let i = 0; i < R.lamps.length; i += 4) R.lamps[i + 1] = Math.max(R.lamps[i + 1] - 0.05, hAt(R.lamps[i], R.lamps[i + 2]));
   }
@@ -76,7 +76,7 @@ export async function buildTile(req) {
   let places3d = null;
   if (R) {
     driveways(plots);
-    places3d = buildPlaces({ T, k, size: E * k, edges, plots, plan, near: roadsNear, wide: R.wide, hAt, R: region, lht, pave: R.pave, marks: R.marks, lights: R.lights, dt: bld.dt, mb: bld.mb, coll: bld.coll, parked: R.parked, lamps: R.lamps, trees: R.streetTrees, walks: R.walks, paved: R.paved });
+    places3d = buildPlaces({ T, k, size: E * k, edges, plots, plan, near: roadsNear, wide: R.wide, hAt, dem: (lx, lz) => demHeight(mx0 + lx / s, my0 + lz / s), R: region, lht, pave: R.pave, marks: R.marks, lights: R.lights, dt: bld.dt, mb: bld.mb, coll: bld.coll, parked: R.parked, lamps: R.lamps, trees: R.streetTrees, walks: R.walks, paved: R.paved });
     buildYards(bld.dt, R.pave, { plots, borders: R.borders, edges, occ: R.occ, paths: R.walks.l.slice(nWalk), hAt, R: region, size: E * k, detail: opts.detail !== false });
   }
 
@@ -137,7 +137,7 @@ export async function buildTile(req) {
     terrain: terrainMesh(terr, edges), heights: terr.heights, N: terr.N, cs: terr.cs, size: terr.size,
     ground,
     road: R && R.road.out(true, true), marks: R && R.marks.out(true, false), struct: R && R.struct.out(true, false), lights: R && R.lights.out(true, false), pave: R && R.pave.out(true, true),
-    lamps: R ? new Float32Array(R.lamps) : null, junctions: R && R.junctions, walks: R && R.walks.pack(), parked,
+    lamps: R ? new Float32Array(R.lamps) : null, junctions: R && R.junctions, walks: R && R.walks.pack(R.wide), parked,
     buildings: bld.mb.out(true, true), bldDetail: far ? null : bld.dt.out(true, true),
     coll: far || !bld.coll.off.length ? null : { pts: new Float32Array(bld.coll.pts), off: new Uint32Array(bld.coll.off), h: new Float32Array(bld.coll.h) },
     lots, lotIdx, parkIdx, signs: places3d ? [...bld.signs, ...places3d.signs] : null, land: region.de ? 'de' : region.na ? 'us' : region.uk ? 'uk' : region.jp ? 'jp' : region.eu ? 'eu' : '',

@@ -7,7 +7,7 @@ import { MeshBuf } from './meshbuf.js';
 import { RoadIndex } from './overlap.js';
 import { M } from '../shared/surf.js';
 import { hash32 } from '../shared/geo.js';
-import { walkSpec, buildSides, Walks } from './walks.js';
+import { walkSpec, buildSides, Walks, Front } from './walks.js';
 
 const COL_CONCRETE = [0.72, 0.71, 0.68];
 const COL_RAIL = [0.76, 0.78, 0.8];
@@ -51,7 +51,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
   // Wo eine andere Fahrbahn derselben Ebene anschließt oder sich überdeckt (Auffahrt, Abzweig, Kreuzung), keine Geländer,
   // Schutzwände, Leitplanken, Böschungen oder Gehwege – sonst stehen sie quer über der Fahrbahn
   const occ = new RoadIndex(edges), wide = new RoadIndex(edges, 24, 14);
-  const sides = { occ, wide, plots, lht, walks, trees: streetTrees, lamps, parked, hAt: hAt || terrainFn, paved: [], borders: [] };
+  const sides = { occ, wide, plots, lht, walks, trees: streetTrees, lamps, parked, hAt: hAt || terrainFn, paved: [], borders: [], front: new Front() };
   const sideOpen = (e, G, V, i, side, off) => {
     const o = off * V.sc[i] * side;
     const j = Math.min(i + 1, G.x.length - 1), i0 = j - 1, ow = e.prof.oneway || 0;
@@ -243,7 +243,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
     if (r) { jout.push(r.x, r.z, r.h, r.r, edges.indexOf(r.e), r.ring.length); for (const p of r.ring) jout.push(p[0], p[1], p[2]); }
   }
   for (const e of edges) { e.Gl = null; e.cutA = e.cutB = null; }
-  return { road, marks, struct, pave, lights, lamps, streetTrees, parked, walks, occ, wide, paved: sides.paved, borders: sides.borders, junctions: new Float32Array(jout) };
+  return { road, marks, struct, pave, lights, lamps, streetTrees, parked, walks, occ, wide, paved: sides.paved, borders: sides.borders, front: sides.front, junctions: new Float32Array(jout) };
 }
 
 // Kanten-Daten für den Hauptthread (Verkehr, Fahrphysik)

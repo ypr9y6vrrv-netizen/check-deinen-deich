@@ -728,6 +728,8 @@ export class Menu {
     chk(L, 'Schatten', 'shadows');
     chk(L, 'Kino-Effekte', 'fx', 'Leuchten, Lichtstrahlen, Dunst und Filmlook – auf schwachen Rechnern ausschalten');
     chk(L, 'Bäume, Büsche und Gras', 'trees');
+    chk(L, 'Geparkte Autos', 'parked', 'Am Straßenrand und auf Parkplätzen – lassen sich wegschieben');
+    chk(L, 'Fußgänger', 'peds', 'Auf Gehwegen, Fußwegen und Plätzen – nie auf der Fahrbahn');
     if (!OFFLINE || OFFLINE.osm) chk(L, 'Windräder, Einzelbäume und Hecken laden', 'osm', OFFLINE ? 'Zusatzdaten aus OpenStreetMap (im Ausschnitt enthalten)' : 'Zusatzdaten aus OpenStreetMap (Overpass-API)');
     else el('div', 'muted', L, 'Windräder, Einzelbäume und Hecken (OpenStreetMap/Overpass) sind in dieser Offline-Fassung nicht enthalten.');
     chk(L, 'HUD anzeigen', 'hud', 'Taste O');

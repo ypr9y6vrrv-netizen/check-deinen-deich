@@ -622,6 +622,7 @@ export class Vegetation {
 // Wasserflächen (im Bodenbild in fester Farbe gemalt) erkennen: spiegelnd, bewegte Wellen
 float wM = 1.0 - smoothstep(0.02, 0.06, distance(diffuseColor.rgb, vec3(0.0452, 0.1441, 0.2384)));
 {
+  float hLum = dot(diffuseColor.rgb, vec3(0.3333));   // Helligkeit des Bodenbilds: unterscheidet Asphalt, Pflaster und Platten
   float dNear = 1.0 - smoothstep(25.0, 170.0, length(vViewPosition));
   float dFine = texture2D(uDetail, vDet * 0.25).r;
   float dMid = texture2D(uDetail, vDet * 0.0625 + 0.31).g;
@@ -639,8 +640,8 @@ ${near ? `  float dK = 1.0 - smoothstep(14.0, 70.0, length(vViewPosition));
   if (dK > 0.0 && wM < 0.5) {
     float mxC = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), mnC = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
     float hard = 1.0 - smoothstep(0.16, 0.42, (mxC - mnC) / max(mxC, 1e-3));   // graue Flächen: Pflaster, Asphalt, Beton
-    vec3 dt = mix(mix(${lay(M.SOIL, 4)}, ${lay(M.GRASS, 3.2)}, dVeg), ${lay(M.ASPHALT, 2.56)}, hard);
-    diffuseColor.rgb *= mix(vec3(1.0), dt, dK * mix(0.85, 0.6, hard));
+    vec3 dt = mix(mix(${lay(M.SOIL, 4)}, ${lay(M.GRASS, 3.2)}, dVeg), mix(mix(${lay(M.ASPHALT, 2.56)}, ${lay(M.PAVERS, 1.6)}, smoothstep(0.125, 0.15, hLum)), ${lay(M.SLABS, 2.4)}, smoothstep(0.2, 0.225, hLum)), hard);
+    diffuseColor.rgb *= mix(vec3(1.0), dt, dK * mix(0.85, 0.8, hard));
   }
 ` : ''}  // Hangneigung aus der Geländefläche: steile Hänge erdig, sehr steile felsig
   vec3 gN = normalize(cross(dFdx(vWPos), dFdy(vWPos)));

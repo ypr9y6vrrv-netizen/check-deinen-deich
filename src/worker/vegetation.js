@@ -3,24 +3,25 @@
 import { classifyRings } from './mvt.js';
 import { hash32 } from '../shared/geo.js';
 import { VT, GRASS_S } from '../shared/veg.js';
+import { pavedMask } from './ground.js';
 
 // [Bäume, Büsche, Gras] je Klasse, 0–255
 const LC = {
   wood: [255, 34, 70], forest: [255, 34, 70],
   scrub: [24, 235, 170], heath: [8, 130, 150], fell: [0, 25, 90], tundra: [0, 18, 80],
-  grassland: [3, 10, 235], grass: [3, 7, 225], meadow: [4, 9, 255], wet_meadow: [3, 30, 255], village_green: [12, 8, 215], recreation_ground: [12, 10, 200],
-  park: [42, 48, 215], garden: [36, 95, 190], allotments: [32, 120, 170], golf_course: [20, 22, 130], flowerbed: [0, 50, 120],
+  grassland: [3, 10, 235], grass: [3, 7, 225], meadow: [4, 9, 255], wet_meadow: [3, 30, 255], village_green: [12, 8, 110], recreation_ground: [12, 10, 90],
+  park: [42, 48, 90], garden: [36, 95, 70], allotments: [32, 120, 170], golf_course: [20, 22, 130], flowerbed: [0, 50, 120],
   farmland: [0, 0, 95], farm: [0, 4, 95], orchard: [1, 0, 170], vineyard: [0, 0, 70], plant_nursery: [10, 70, 90],
   wetland: [6, 70, 255], bog: [5, 55, 220], swamp: [95, 90, 200], marsh: [0, 22, 255], reedbed: [0, 0, 255], saltmarsh: [0, 6, 180], mangrove: [200, 70, 90],
   tidalflat: [0, 0, 0], saltern: [0, 0, 0],
   sand: [0, 4, 15], beach: [0, 0, 4], dune: [0, 28, 70],
   rock: [0, 2, 10], bare_rock: [0, 2, 10], scree: [0, 3, 18], glacier: [0, 0, 0], ice: [0, 0, 0],
 };
-const RES = [17, 36, 115];
+const RES = [17, 36, 34];   // Gärten: kurzer Rasen, nur wenige Büschel
 const LU = {
   residential: RES, suburb: RES, neighbourhood: RES, quarter: RES,
-  commercial: [3, 6, 30], retail: [3, 6, 25], industrial: [4, 8, 45], railway: [2, 10, 60], garages: [0, 0, 8], bus_station: [0, 0, 5],
-  cemetery: [72, 62, 170], school: [14, 20, 115], university: [18, 24, 115], college: [14, 20, 115], kindergarten: [14, 30, 105], hospital: [14, 20, 105], library: [8, 10, 60],
+  commercial: [3, 6, 10], retail: [3, 6, 6], industrial: [4, 8, 16], railway: [2, 10, 60], garages: [0, 0, 8], bus_station: [0, 0, 5],
+  cemetery: [72, 62, 170], school: [14, 20, 30], university: [18, 24, 34], college: [14, 20, 34], kindergarten: [14, 30, 34], hospital: [14, 20, 34], library: [8, 10, 60],
   military: [4, 15, 160], quarry: [0, 4, 15], stadium: [0, 4, 30], pitch: [0, 0, 0], playground: [12, 20, 70], track: [0, 0, 0], theme_park: [14, 30, 100], zoo: [30, 50, 120], dam: [0, 0, 30],
 };
 const BASE = { temperate: [2, 5, 200], arid: [1, 6, 70], outback: [3, 12, 80], desert: [0, 1, 6], arctic: [0, 0, 25] };
@@ -64,7 +65,7 @@ function vnoise(x, z, seed) {
   return (a * (1 - sx) + b * sx) * (1 - sz) + (c * (1 - sx) + d * sx) * sz;
 }
 
-// c: { tileM, biome, lat, wx0, wz0, hAt(lx,lz), rnd, maxTrees, streetTrees }
+// c: { tileM, biome, lat, wx0, wz0, hAt(lx,lz), rnd, maxTrees, streetTrees, plots, edges, paved (Vierecke in Metern) }
 export function buildVegetation(T, E, k, c) {
   const S = GRASS_S, N = S * S;
   const cv = new OffscreenCanvas(S, S);
@@ -77,6 +78,8 @@ export function buildVegetation(T, E, k, c) {
   const L = T.layers;
   const fill = (f, d) => { const polys = classifyRings(f.geom); if (!polys.length) return null; pathPolys(g, polys); g.fillStyle = rgb(d); g.fill('evenodd'); return polys; };
   if (L.landuse) for (const f of L.landuse.features) { if (f.type === 3 && f.geom) { const d = LU[f.props.class]; if (d) fill(f, d); } }
+  // Gepflasterte Höfe der dichten Stadt: kaum Gras und Büsche
+  if (c.plots && biome !== 'arctic') { g.globalCompositeOperation = 'multiply'; g.drawImage(pavedMask(c.plots, [200, 120, 0]), 0, 0, E, E); g.globalCompositeOperation = 'source-over'; }
   const orchards = [];
   if (L.landcover) for (const f of L.landcover.features) {
     if (f.type !== 3 || !f.geom) continue;
@@ -93,11 +96,21 @@ export function buildVegetation(T, E, k, c) {
   const GRASS_ONLY = 'rgb(0,0,255)', NONE = 'rgb(0,0,0)';
   for (const r of T.roads) {
     if (r.brunnel === 'tunnel') continue;
-    const w = r.prof ? r.prof.width : (r.props.class === 'path' ? 1.6 : 3);
+    const w = r.prof ? r.prof.width : r.props.class !== 'path' ? 3 : r.props.subclass === 'pedestrian' ? 5 : r.props.subclass === 'path' ? 1.7 : 2.4;
     pathLines(g, r.parts);
     g.strokeStyle = GRASS_ONLY; g.lineWidth = (w + (r.prof ? 7 : 3.5)) * mU; g.stroke();
     if (r.brunnel === 'bridge') continue;
     g.strokeStyle = NONE; g.lineWidth = (w + 0.9) * mU; g.stroke();
+  }
+  // Gehwege, Radwege und Parkstreifen neben der Fahrbahn; Plätze
+  for (const e of c.edges || []) if (e.sw) {
+    g.beginPath(); g.moveTo(e.x[0] * mU, e.z[0] * mU); for (let i = 1; i < e.x.length; i++) g.lineTo(e.x[i] * mU, e.z[i] * mU);
+    g.strokeStyle = NONE; g.lineWidth = (e.prof.width + 2 * Math.max(e.sw[0], e.sw[1]) + 0.4) * mU; g.stroke();
+  }
+  if (T.plazas.length) { pathPolys(g, T.plazas); g.fillStyle = 'rgb(20,0,0)'; g.fill('evenodd'); }
+  if (c.paved && c.paved.length) {
+    g.beginPath(); for (const q of c.paved) { g.moveTo(q[0] * mU, q[1] * mU); g.lineTo(q[2] * mU, q[3] * mU); g.lineTo(q[4] * mU, q[5] * mU); g.lineTo(q[6] * mU, q[7] * mU); g.closePath(); }
+    g.fillStyle = g.strokeStyle = NONE; g.lineWidth = 1.2 * mU; g.fill(); g.stroke();
   }
   for (const st of c.shallowTunnels || []) {
     g.beginPath(); g.moveTo(st.ax * mU, st.az * mU); g.lineTo(st.bx * mU, st.bz * mU);

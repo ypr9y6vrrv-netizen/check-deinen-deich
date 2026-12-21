@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { VT, VT_COUNT, VT_ASPECT, GRASS_S } from '../shared/veg.js';
 import { junctionHeight } from '../shared/junction.js';
+import { M } from '../shared/surf.js';
 import { hash32 } from '../shared/geo.js';
 import { WET } from '../env/wet.js';
 
@@ -14,7 +15,7 @@ const DITHER = 'fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0
 const CELL = 64;      // Raster des Nahbereich-Index (m)
 const GC = 8;         // Kantenlänge eines Gras-Chunks (m)
 
-const LEAF = [74, 104, 44], DARKC = [38, 66, 40], PINEC = [60, 88, 50], BIRCHC = [108, 138, 58], OAKC = [66, 92, 40], FRUITC = [86, 118, 50], BUSHC = [70, 100, 44], POPC = [70, 104, 46];
+const LEAF = [92, 116, 54], DARKC = [50, 74, 48], PINEC = [74, 96, 58], BIRCHC = [122, 144, 70], OAKC = [82, 102, 50], FRUITC = [98, 122, 60], BUSHC = [86, 110, 54], POPC = [86, 114, 56];
 const BARK = [88, 72, 58], BARK2 = [108, 84, 62], PBARK = [112, 86, 70], WBARK = [214, 210, 200];
 
 // ---------------------------------------------------------------- Texturen
@@ -146,7 +147,7 @@ function makeAtlas(renderer) {
       const lean = Math.max(-0.45 - x0, Math.min(0.45 - x0, (R() - 0.5) * 0.6 + x0 * 0.8));
       const [ax, ay] = P(i, x0, 0), [bx, by] = P(i, x0 + lean, h), [cx, cy] = P(i, x0 + lean * 0.3, h * 0.6);
       const w = 2.2 + R() * 3.2, l = 0.55 + R() * 0.75;
-      const grd = g.createLinearGradient(0, ay, 0, by); grd.addColorStop(0, col(base, l * 0.55)); grd.addColorStop(1, col(base, l * 1.15));
+      const grd = g.createLinearGradient(0, ay, 0, by); grd.addColorStop(0, col(base, l * 0.78)); grd.addColorStop(1, col(base, l * 1.18));
       g.fillStyle = grd; g.beginPath(); g.moveTo(ax - w / 2, ay); g.quadraticCurveTo(cx - w / 4, cy, bx, by); g.quadraticCurveTo(cx + w / 4, cy, ax + w / 2, ay); g.closePath(); g.fill();
       if (flowers && R() < 0.35) {
         const fc = R() < 0.5 ? '#f4f1e6' : R() < 0.6 ? '#f2d33c' : '#b07ad8';
@@ -154,27 +155,31 @@ function makeAtlas(renderer) {
       }
     }
   };
-  inCell(8, () => tuft(8, 90, [100, 136, 58], 0.45, 0.98, false));
-  inCell(9, () => tuft(9, 120, [88, 122, 52], 0.3, 0.75, false));
-  inCell(10, () => tuft(10, 80, [96, 130, 56], 0.4, 0.95, true));
+  inCell(8, () => tuft(8, 90, [110, 134, 70], 0.45, 0.98, false));
+  inCell(9, () => tuft(9, 120, [100, 124, 64], 0.3, 0.75, false));
+  inCell(10, () => tuft(10, 80, [106, 130, 68], 0.4, 0.95, true));
   inCell(11, () => tuft(11, 90, [150, 140, 84], 0.5, 1.0, false));
   // 12 Blattbüschel, 14 Birkenlaub (Karten der 3D-Kronen)
   const cluster = (i, n, l0, l1, base, spread) => {
-    const [x0, y0] = P(i, -0.5, 1);
-    g.fillStyle = col(base, 0.75, 0.1); g.beginPath(); g.arc(x0 + C / 2, y0 + C / 2, C * 0.47, 0, 6.283); g.fill();
+    const [x0, y0] = P(i, -0.5, 1), mx = x0 + C / 2, my = y0 + C / 2;
+    g.fillStyle = col(base, 0.75, 0.1); g.beginPath(); g.arc(mx, my, C * 0.47, 0, 6.283); g.fill();
+    // Zweige vom Ansatz (unten) nach außen, daran die Blätter in Gruppen
+    const tw = [];
+    g.strokeStyle = 'rgba(70,58,44,0.95)'; g.lineCap = 'round';
+    for (let q = 0; q < 15; q++) { const a = q / 15 * 6.283 + R() * 0.4, l = C * spread * (0.75 + R() * 0.35), bx = mx + Math.cos(a) * l * 0.12, by = my + Math.sin(a) * l * 0.12, ex = mx + Math.cos(a) * l, ey = my + Math.sin(a) * l; g.lineWidth = 1.6; g.beginPath(); g.moveTo(bx, by); g.quadraticCurveTo((bx + ex) / 2 + (R() - 0.5) * 20, (by + ey) / 2 + (R() - 0.5) * 20, ex, ey); g.stroke(); tw.push([bx, by, ex, ey]); }
     for (let j = 0; j < n; j++) {
-      const a = R() * 6.283, d = Math.pow(R(), 0.7) * spread;
-      const x = x0 + C / 2 + Math.cos(a) * d * C, y = y0 + C / 2 + Math.sin(a) * d * C;
-      const L = (l0 + R() * (l1 - l0)) * C, rot = a + (R() - 0.5) * 1.4;
-      const sh = 0.6 + 0.55 * (1 - (y - y0) / C) + (R() - 0.5) * 0.3;
+      const q = tw[Math.floor(R() * tw.length)], t = 0.12 + Math.pow(R(), 0.75) * 0.92, sp = C * 0.075 * (0.5 + t * 0.7);
+      const x = q[0] + (q[2] - q[0]) * t + (R() - 0.5) * 2 * sp, y = q[1] + (q[3] - q[1]) * t + (R() - 0.5) * 2 * sp;
+      const L = (l0 + R() * (l1 - l0)) * C, rot = Math.atan2(q[3] - q[1], q[2] - q[0]) + (R() - 0.5) * 2.2;
+      const sh = 0.72 + 0.42 * j / n + (R() - 0.5) * 0.34, yel = R() < 0.12 ? 1.12 : 1;
       g.save(); g.translate(x, y); g.rotate(rot);
-      const grd = g.createLinearGradient(-L / 2, 0, L / 2, 0); grd.addColorStop(0, col(base, sh * 0.8)); grd.addColorStop(1, col(base, sh * 1.15));
-      g.fillStyle = grd; g.beginPath(); g.ellipse(0, 0, L / 2, L * 0.24, 0, 0, 6.283); g.fill();
+      const cc = [base[0] * yel, base[1], base[2] * (2 - yel)], grd = g.createLinearGradient(0, -L * 0.22, 0, L * 0.22); grd.addColorStop(0, col(cc, sh * 1.18)); grd.addColorStop(0.48, col(cc, sh)); grd.addColorStop(0.52, col(cc, sh * 0.82)); grd.addColorStop(1, col(cc, sh * 0.92));
+      g.fillStyle = grd; g.beginPath(); g.ellipse(0, 0, L / 2, L * 0.27, 0, 0, 6.283); g.fill();
       g.restore();
     }
   };
-  inCell(12, () => cluster(12, 170, 0.07, 0.12, LEAF, 0.4));
-  inCell(14, () => cluster(14, 200, 0.045, 0.075, BIRCHC, 0.42));
+  inCell(12, () => cluster(12, 560, 0.036, 0.062, LEAF, 0.42));
+  inCell(14, () => cluster(14, 520, 0.026, 0.044, BIRCHC, 0.43));
   // 13 Nadelzweig (waagerecht, Stamm links)
   inCell(13, () => {
     const [x0, y0] = P(13, -0.5, 1);
@@ -261,7 +266,7 @@ class GeoBuilder {
     for (let s = 0; s < seg; s++) { const a = b + s * 2; this.i.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
   }
   // dunkles, geschlossenes Innenvolumen der Krone (damit sie nicht durchsichtig wirkt)
-  core(cx, cy, cz, rx, ry, rz, col, f = 0.55) {
+  core(cx, cy, cz, rx, ry, rz, col, f = 0.74) {
     const g = new THREE.IcosahedronGeometry(1, 0), p = g.attributes.position, lc = srgbToLin(col), b = this.p.length / 3;
     const [u0, v0, u1, v1] = UV_SOLID, um = (u0 + u1) / 2, vm = (v0 + v1) / 2;
     for (let i = 0; i < p.count; i++) {
@@ -270,6 +275,16 @@ class GeoBuilder {
     }
     for (let i = 0; i < p.count; i++) this.i.push(b + i);
     g.dispose();
+  }
+  // Kegel als Innenvolumen (Nadelbäume)
+  cone(y0, y1, r, col, f, seg = 7) {
+    const lc = srgbToLin(col), b = this.p.length / 3, [u0, v0, u1, v1] = UV_SOLID, um = (u0 + u1) / 2, vm = (v0 + v1) / 2;
+    for (let s = 0; s <= seg; s++) {
+      const a = s / seg * Math.PI * 2, c = Math.cos(a), q = Math.sin(a);
+      this.v(c * r, y0, q * r, c * 0.85, 0.5, q * 0.85, lc[0] * f * 0.7, lc[1] * f * 0.7, lc[2] * f * 0.7, um, vm);
+      this.v(0, y1, 0, c * 0.7, 0.7, q * 0.7, lc[0] * f, lc[1] * f, lc[2] * f, um, vm);
+    }
+    for (let s = 0; s < seg; s++) { const a = b + s * 2; this.i.push(a, a + 1, a + 2); }
   }
   // Viereck mit Textur aus dem Atlas, Normale = Beleuchtungsrichtung (kugelig um die Krone)
   card(c, t1, t2, nrm, uv, col) {
@@ -327,13 +342,13 @@ function makeTreeGeos() {
   b.stem(0, 0.4, 0, -0.14, 0.62, 0.06, 0.012, 0.005, BARK); b.stem(0, 0.42, 0, 0.13, 0.64, -0.05, 0.012, 0.005, BARK);
   for (const [x, y, z, r, s] of [[0, 0.63, 0, 0.27, 1], [0.15, 0.53, 0.07, 0.17, 2], [-0.13, 0.55, -0.1, 0.17, 3], [0.02, 0.79, -0.04, 0.16, 4]]) {
     b.core(x, y, z, r * 0.62, r * 0.55, r * 0.62, LEAF);
-    b.foliage(x, y, z, r, r * 0.9, r, Math.round(10 + r * 60), r * 0.95, 12, W1, s);
+    b.foliage(x, y, z, r, r * 0.9, r, Math.round(16 + r * 90), r * 0.92, 12, W1, s);
   }
   G[VT.BROAD] = b.geo();
   // Fichte
   b = new GeoBuilder();
   b.stem(0, 0, 0, 0, 0.97, 0, 0.018, 0.004, BARK);
-  b.core(0, 0.52, 0, 0.1, 0.4, 0.1, DARKC, 0.45);
+  b.cone(0.14, 0.93, 0.075, DARKC, 0.8);
   for (let t = 0; t < 11; t++) {
     const y = 0.16 + t * 0.077, r = 0.215 * Math.pow(1 - (y - 0.1) / 0.92, 0.95) + 0.02;
     b.tier(y, r, r * 0.45, Math.max(5, Math.round(9 - t * 0.35)), W1, t + 1);
@@ -345,7 +360,7 @@ function makeTreeGeos() {
   b.stem(0, 0, 0, 0.03, 0.88, 0, 0.022, 0.01, PBARK);
   b.stem(0.02, 0.66, 0, -0.14, 0.78, 0.04, 0.008, 0.004, PBARK); b.stem(0.025, 0.72, 0, 0.13, 0.85, -0.04, 0.008, 0.004, PBARK);
   for (const [x, y, z, r, s] of [[-0.1, 0.79, 0.03, 0.15, 5], [0.11, 0.86, -0.05, 0.14, 6], [0.02, 0.93, 0.06, 0.11, 7], [-0.01, 0.7, -0.08, 0.11, 8]]) {
-    b.core(x, y, z, r * 0.6, r * 0.3, r * 0.6, PINEC, 0.5);
+    b.core(x, y, z, r * 0.5, r * 0.26, r * 0.5, PINEC, 0.72);
     b.foliage(x, y, z, r, r * 0.5, r, 14, r * 0.85, 13, W1, s, 0.6);
   }
   G[VT.PINE] = b.geo();
@@ -353,8 +368,8 @@ function makeTreeGeos() {
   b = new GeoBuilder();
   b.stem(0, 0, 0, 0.025, 0.94, 0, 0.016, 0.005, WBARK);
   for (const [x, y, z, r, ry, s] of [[0.01, 0.63, 0, 0.17, 0.24, 9], [0.08, 0.77, 0.05, 0.12, 0.15, 10], [-0.07, 0.5, -0.05, 0.12, 0.13, 11]]) {
-    b.core(x, y, z, r * 0.5, ry * 0.5, r * 0.5, BIRCHC, 0.5);
-    b.foliage(x, y, z, r, ry, r, Math.round(12 + r * 70), r * 0.8, 14, W1, s);
+    b.core(x, y, z, r * 0.42, ry * 0.42, r * 0.42, BIRCHC, 0.7);
+    b.foliage(x, y, z, r, ry, r, Math.round(18 + r * 110), r * 0.8, 14, W1, s);
   }
   G[VT.BIRCH] = b.geo();
   // Pappel
@@ -377,7 +392,7 @@ function makeTreeGeos() {
   b.stem(0, 0.36, 0, -0.24, 0.55, -0.08, 0.018, 0.008, BARK); b.stem(0, 0.38, 0, 0.24, 0.53, 0.1, 0.018, 0.008, BARK);
   for (const [x, y, z, r, ry, s] of [[0, 0.62, 0, 0.3, 0.21, 17], [0.23, 0.53, 0.12, 0.2, 0.15, 18], [-0.21, 0.56, -0.12, 0.21, 0.16, 19], [0.05, 0.76, -0.08, 0.2, 0.13, 20], [-0.1, 0.5, 0.2, 0.18, 0.13, 21]]) {
     b.core(x, y, z, r * 0.62, ry * 0.6, r * 0.62, OAKC);
-    b.foliage(x, y, z, r, ry, r, Math.round(8 + r * 50), r * 0.85, 12, [236, 236, 224], s);
+    b.foliage(x, y, z, r, ry, r, Math.round(12 + r * 78), r * 0.84, 12, [236, 236, 224], s);
   }
   G[VT.OAK] = b.geo();
   // Obstbaum
@@ -452,7 +467,11 @@ varying vec3 vTint;`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
 if (${DITHER} >= vFade) discard;`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-diffuseColor.rgb *= vTint;`);
+diffuseColor.rgb *= vTint;`)
+      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+#if NUM_DIR_LIGHTS > 0
+normal = normalize(normal + directionalLights[0].direction * 0.42);
+#endif`);
   };
   m.customProgramCacheKey = () => 'veg-billboard';
   return m;
@@ -482,7 +501,10 @@ varying float vFade;`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
 if (${DITHER} < vFade) discard;`)
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
-normal *= faceDirection;`);
+normal *= faceDirection;
+#if NUM_DIR_LIGHTS > 0
+normal = normalize(normal + directionalLights[0].direction * 0.42);
+#endif`);
   };
   m.customProgramCacheKey = () => bush ? 'veg-3d-bush' : 'veg-3d-tree';
   return m;
@@ -521,8 +543,10 @@ varying float vGy;
 varying float vGr;`)
       .replace('#include <map_fragment>', `#include <map_fragment>
 // Halme: unten dunkler, Spitzen heller und je Büschel etwas anders getönt (sattgrün bis strohgelb)
-diffuseColor.rgb *= mix(0.78, 1.22, smoothstep(0.0, 1.0, vGy));
-diffuseColor.rgb *= mix(vec3(0.92, 1.06, 0.9), vec3(1.12, 1.05, 0.78), vGr);`);
+diffuseColor.rgb *= mix(0.95, 1.25, smoothstep(0.0, 1.0, vGy));
+diffuseColor.rgb *= mix(vec3(0.92, 1.06, 0.9), vec3(1.12, 1.05, 0.78), vGr);`)
+      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+normal *= faceDirection;   // Halme bekommen von beiden Seiten Licht (sonst sind die Rückseiten fast schwarz)`);
   };
   m.customProgramCacheKey = () => 'veg-grass';
   return m;
@@ -583,14 +607,17 @@ export class Vegetation {
 
   // Bodenmaterial einer Kachel um feine Struktur ergänzen (nah: Grashalme, fern: großflächige Variation)
   patchTerrain(mat) {
-    const tex = this.detailTex, off = this.detailOff;
+    const tex = this.detailTex, off = this.detailOff, surf = this.world.surfTex, near = this.world.relief !== false;
+    // Bodendetail im Nahbereich: Gras, Erde oder Belag je nach Farbe des Bodenbilds
+    const lay = (id, m) => `texture(uSurf, vec3(vDet / ${m.toFixed(2)}, ${id}.0)).rgb * ${(1 / surf.userData.mean[id]).toFixed(3)}`;
     mat.onBeforeCompile = (sh) => {
+      if (near) sh.uniforms.uSurf = { value: surf };
       sh.uniforms.uDetail = { value: tex }; sh.uniforms.uDetOff = off; sh.uniforms.uTime = this.U.uTime; sh.uniforms.uWet = WET; sh.uniforms.uSnow = SNOW_LINE;
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec2 vDet;\nvarying vec3 vWPos;\nuniform vec2 uDetOff;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvDet = vWPos.xz + uDetOff;');
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vDet;\nvarying vec3 vWPos;\nuniform sampler2D uDetail;\nuniform float uTime;\nuniform float uWet;\nuniform float uSnow;')
+        .replace('#include <common>', '#include <common>\nvarying vec2 vDet;\nvarying vec3 vWPos;\nuniform sampler2D uDetail;\nuniform float uTime;\nuniform float uWet;\nuniform float uSnow;' + (near ? '\nprecision highp sampler2DArray;\nuniform sampler2DArray uSurf;' : ''))
         .replace('#include <map_fragment>', `#include <map_fragment>
 // Wasserflächen (im Bodenbild in fester Farbe gemalt) erkennen: spiegelnd, bewegte Wellen
 float wM = 1.0 - smoothstep(0.02, 0.06, distance(diffuseColor.rgb, vec3(0.0452, 0.1441, 0.2384)));
@@ -604,11 +631,18 @@ float wM = 1.0 - smoothstep(0.02, 0.06, distance(diffuseColor.rgb, vec3(0.0452, 
   diffuseColor.rgb *= 1.0 + det * (1.0 - wM);
   // Wiesen und Felder: großflächig wechselnde Farbtöne (sattgrün, gelblich, oliv) statt einer einheitlichen Fläche
   float hv = (texture2D(uDetail, vDet * 0.0025 + 0.53).g - 0.5) * 1.3 + (texture2D(uDetail, vDet * 0.011 + 0.17).r - 0.5) * 0.8;
-  vec3 tintV = hv > 0.0 ? vec3(1.17, 1.07, 0.70) : vec3(0.80, 0.99, 0.82);
-  diffuseColor.rgb *= mix(vec3(1.0), tintV, min(1.0, abs(hv) * 2.6) * 0.85 * dVeg * (1.0 - wM));
+  vec3 tintV = hv > 0.0 ? vec3(1.13, 1.03, 0.80) : vec3(0.84, 0.96, 0.88);
+  diffuseColor.rgb *= mix(vec3(1.0), tintV, min(1.0, abs(hv) * 2.2) * 0.75 * dVeg * (1.0 - wM));
   // kleinere Flecken (≈ 25 m): mal dichter und dunkler, mal lichter
   diffuseColor.rgb *= 1.0 + (texture2D(uDetail, vDet * 0.04 + 0.29).g - 0.5) * 0.34 * dVeg * (1.0 - wM);
-  // Hangneigung aus der Geländefläche: steile Hänge erdig, sehr steile felsig
+${near ? `  float dK = 1.0 - smoothstep(14.0, 70.0, length(vViewPosition));
+  if (dK > 0.0 && wM < 0.5) {
+    float mxC = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), mnC = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
+    float hard = 1.0 - smoothstep(0.16, 0.42, (mxC - mnC) / max(mxC, 1e-3));   // graue Flächen: Pflaster, Asphalt, Beton
+    vec3 dt = mix(mix(${lay(M.SOIL, 4)}, ${lay(M.GRASS, 3.2)}, dVeg), ${lay(M.ASPHALT, 2.56)}, hard);
+    diffuseColor.rgb *= mix(vec3(1.0), dt, dK * mix(0.85, 0.6, hard));
+  }
+` : ''}  // Hangneigung aus der Geländefläche: steile Hänge erdig, sehr steile felsig
   vec3 gN = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
   float up = abs(gN.y);
   float rockN = texture2D(uDetail, vDet * 0.05 + 0.71).r;
@@ -642,7 +676,7 @@ if (wM > 0.01) {
   normal = normalize(mix(normal, normalize((viewMatrix * vec4(nW, 0.0)).xyz), wM));
 }`);
     };
-    mat.customProgramCacheKey = () => 'terrain-detail-water-wet-slope-snow';
+    mat.customProgramCacheKey = () => 'terrain-detail-water-wet-slope-snow' + near;
   }
 
   // Kachel eingebaut: Billboards für alle Bäume/Büsche, Index für den Nahbereich

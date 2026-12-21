@@ -90,7 +90,7 @@ class App {
     this.scene.add(this.camera);
     // Welt
     const q = QUALITY[this.settings.quality];
-    this.worldSettings = { radius: this.settings.radius, quality: { terrainN: q.terrainN, texSize: q.texSize, trees: this.settings.trees, maxTrees: q.maxTrees, nearR: q.nearR, grassR: q.grassR, shadows: this.settings.shadows, nearTiles: q.nearTiles, farTerrainN: q.farTerrainN, farTexSize: q.farTexSize, farMinArea: q.farMinArea }, transit: this.settings.transit !== false };
+    this.worldSettings = { radius: this.settings.radius, lite: !!this.settings.perf || this.settings.quality === 'minimal' || this.settings.quality === 'sparsam', quality: { terrainN: q.terrainN, texSize: q.texSize, trees: this.settings.trees, maxTrees: q.maxTrees, nearR: q.nearR, grassR: q.grassR, shadows: this.settings.shadows, nearTiles: q.nearTiles, farTerrainN: q.farTerrainN, farTexSize: q.farTexSize, farMinArea: q.farMinArea }, transit: this.settings.transit !== false };
     this.world = new World(r, this.scene, this.worldSettings);
     this.env = new Environment(r, this.scene);
     this.post = new PostFX(r, this.env);
@@ -213,6 +213,7 @@ class App {
     if (this.env.sun.shadow.map) { this.env.sun.shadow.map.dispose(); this.env.sun.shadow.map = null; }
     this.env.followShadow(null, S.shadows, q.shadowBox);
     this.world.setShadows(S.shadows);
+    this.world.setRelief(!S.perf && S.quality !== 'minimal' && S.quality !== 'sparsam');
     this.osm.setEnabled(S.osm !== false);
     this.rig.baseFov = S.fov;
     this.hud.units = S.units;
@@ -754,7 +755,7 @@ class App {
       ambient: fi.ambient, sunCol: fi.sunCol, inTunnel: this.tunnelF > 0.5,
       car: this.started ? { x: focus.x, y: focus.y, z: focus.z, fx: car.fx, fz: car.fz, vx: car.vx, vz: car.vz, u: car.u, pitch: car.pitch || 0, rearOff: car.spec.dims.L * 0.33, width: car.spec.dims.W } : null,
     });
-    W.setNight(envInfo.night);
+    W.setNight(envInfo.night, this.time.hour);
     if (this.started) {
       // Wind (Rotorausrichtung): je Tag eine Richtung, meist aus West
       const day = Math.floor(this.utcMs() / 86400000);

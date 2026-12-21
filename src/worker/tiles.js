@@ -1,5 +1,5 @@
 // Laden + Dekodieren der Vektorkacheln im Worker (mit Cache)
-import { decodeTile } from './mvt.js';
+import { decodeTile, classifyRings } from './mvt.js';
 import { roadProfile } from '../shared/roadclasses.js';
 import { TILE_Z } from '../shared/geo.js';
 import { unwrapTile, packBlob, hasPack } from '../offline.js';
@@ -10,8 +10,11 @@ export function setTileUrl(u, bounds) { TILE_URL = u; BOUNDS = bounds || null; }
 export const tileSource = () => ({ url: TILE_URL, bounds: BOUNDS });
 
 export const WANTED = new Set(['transportation', 'transportation_name', 'building', 'water', 'waterway', 'landcover', 'landuse', 'park', 'aeroway', 'place', 'poi']);
-// poi: nur Haltestellen (Bus, Bahnhöfe, Haltepunkte, Straßenbahn, U-Bahn); der Rest der Ebene ist riesig und wird nie gebraucht
-export const FILTERS = { poi: (p) => p.class === 'bus' || p.class === 'railway' };
+// poi: Haltestellen und alles, was Häuser oder Plätze erkennbar macht (Läden, Tankstellen, Parkplätze, Supermärkte, Kirchen …);
+// der Rest der Ebene ist riesig und wird nie gebraucht. tools/artifact.mjs benutzt denselben Filter.
+export const SHOP_POI = new Set(['shop', 'grocery', 'restaurant', 'fast_food', 'cafe', 'bar', 'beer', 'bakery', 'ice_cream', 'pharmacy', 'bank', 'clothing_store', 'alcohol_shop', 'laundry', 'post', 'hairdresser', 'music', 'lodging', 'cinema', 'theatre', 'library', 'art_gallery']);
+export const PLACE_POI = new Set(['bus', 'railway', 'parking', 'fuel', 'place_of_worship', 'car', 'campsite', 'entrance', 'fire_station', 'police', 'town_hall', 'school', 'hospital', 'castle']);
+export const FILTERS = { poi: (p) => PLACE_POI.has(p.class) || SHOP_POI.has(p.class) };
 // Schienenarten, die als Gleisnetz gebaut und befahren werden (class: rail | transit)
 const RAIL_KINDS = new Set(['rail', 'light_rail', 'subway', 'tram']);
 // 0 Fernbahn/Regionalbahn · 1 S-Bahn/Stadtbahn · 2 U-Bahn · 3 Straßenbahn
@@ -55,6 +58,7 @@ function prepare(buf, wanted = WANTED) {
   const rails = [];       // alle oberirdischen Gleise (Bodentextur, Brücken-Lichtraum)
   const railNet = [];     // Gleisnetz für Fahrzeuge und 3D-Gleise (auch Tunnel)
   const platforms = [];   // Bahnsteige (Flächen und Linien)
+  const plazas = [];      // Plätze und Fußgängerflächen
   const tr = layers.transportation;
   if (tr) {
     for (const f of tr.features) {
@@ -64,6 +68,7 @@ function prepare(buf, wanted = WANTED) {
         if (p.brunnel !== 'tunnel') platforms.push({ parts: f.geom, type: f.type, props: p });
         if (f.type === 3) continue;
       }
+      if (p.class === 'path' && f.type === 3 && (p.subclass === 'pedestrian' || p.subclass === 'footway') && !p.brunnel && !p.indoor) { for (const q of classifyRings(f.geom)) plazas.push(q); continue; }
       if (f.type !== 2) continue;
       if (p.class === 'rail' || p.class === 'transit') {
         const net = RAIL_KINDS.has(p.subclass) && p.service !== 'yard';
@@ -79,16 +84,18 @@ function prepare(buf, wanted = WANTED) {
     }
   }
   // Haltestellen (Bus, Bahnhof, Haltepunkt, Straßenbahn, U-Bahn) als Punkte in Kacheleinheiten
-  const stops = [];
+  const stops = [], pois = [];
   if (layers.poi) {
     for (const f of layers.poi.features) {
       if (f.type !== 1 || !f.geom || !f.geom[0]) continue;
       const p = f.props;
-      stops.push({ u: f.geom[0][0], v: f.geom[0][1], cls: p.class, sub: p.subclass || '', name: p['name:de'] || p.name_de || p.name || '', rank: p.rank || 99 });
+      const q = { u: f.geom[0][0], v: f.geom[0][1], cls: p.class, sub: p.subclass || '', name: p['name:de'] || p.name_de || p.name || '', rank: p.rank || 99 };
+      if (q.cls === 'bus' || q.cls === 'railway') stops.push(q);
+      if (q.cls !== 'bus' || q.sub === 'bus_station') pois.push(q);
     }
     layers.poi.features = [];   // nicht doppelt halten
   }
-  return { extent, layers, roads, rails, railNet, platforms, stops };
+  return { extent, layers, roads, rails, railNet, platforms, plazas, stops, pois };
 }
 
 export function getTileData(x, y) {

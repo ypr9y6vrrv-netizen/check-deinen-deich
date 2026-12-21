@@ -20,6 +20,7 @@ export class Edge {
     Object.assign(this, {
       keyA: d.keyA, keyB: d.keyB, clipA: d.clipA, clipB: d.clipB, cls: d.cls, rank: d.rank, oneway: d.oneway, ramp: d.ramp,
       lanes: d.lanes, laneW: d.laneW, groupOff: d.groupOff, width: d.width, speed: d.speed, traffic: d.traffic, brunnel: d.brunnel, bt: d.bt || '',
+      urban: d.urban || 0, sw: d.sw || null, bays: d.bays || null,
       kind: d.kind, tunnel: d.tunnel, bridge: d.bridge, service: d.service, emb: d.emb, dirRule: d.dirRule || 0, crossD: d.cross,
     });
     this.nodeA = null; this.nodeB = null;

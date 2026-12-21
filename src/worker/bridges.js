@@ -3,12 +3,13 @@
 // Fachwerk, Bogen unter der Fahrbahn). Alles wird aus der Brückenkette abgeleitet und ist damit über
 // Kachelgrenzen hinweg gleich; jedes Bauteil baut genau die Kachel, in der sein Ankerpunkt liegt.
 import { profileAt } from './brunnel.js';
+import { M } from '../shared/surf.js';
 
 const C = {
-  concrete: [0.67, 0.66, 0.63], fascia: [0.74, 0.73, 0.7], under: [0.4, 0.4, 0.39], walk: [0.58, 0.57, 0.55],
-  rail: [0.6, 0.63, 0.66], post: [0.35, 0.37, 0.39], barrier: [0.7, 0.7, 0.67], cable: [0.8, 0.82, 0.84], abut: [0.6, 0.59, 0.56], portal: [0.55, 0.55, 0.53],
+  concrete: [0.75, 0.74, 0.71], fascia: [0.82, 0.81, 0.78], under: [0.56, 0.56, 0.54], walk: [0.68, 0.67, 0.64],
+  rail: [0.66, 0.69, 0.72], post: [0.5, 0.53, 0.56], barrier: [0.78, 0.78, 0.75], cable: [0.9, 0.91, 0.92], abut: [0.7, 0.69, 0.66], portal: [0.68, 0.68, 0.65],
 };
-const STEEL = [[0.22, 0.42, 0.33], [0.62, 0.17, 0.13], [0.45, 0.5, 0.55], [0.2, 0.32, 0.5], [0.85, 0.86, 0.84]];
+const STEEL = [[0.3, 0.5, 0.41], [0.68, 0.24, 0.19], [0.55, 0.6, 0.65], [0.28, 0.41, 0.6], [0.88, 0.89, 0.87]];
 
 // ------------------------------------------------------------------ Grundkörper
 // Balken zwischen zwei Punkten, Querschnitt w (waagerecht quer) × t (senkrecht dazu), vier Seiten
@@ -77,6 +78,7 @@ export function bridgeDeck(buf, G, V, pr, st, steelCol, open = null) {
   const W = deckWidth(st, hw), cap = W - hw;
   const T = st.deckT, box = st.type === 'slab' || st.type === 'arch' || st.type === 'truss' ? 0.96 : 0.66;
   const { rx, rz, sc } = V;
+  buf.mat = M.CONCRETE;
   const P = (i, off, dy) => [G.x[i] + rx[i] * off * sc[i], G.h[i] + dy, G.z[i] + rz[i] * off * sc[i]];
   const op = open ? Array.from({ length: n }, (_, i) => [open(i, -1), open(i, 1)]) : null;
   const shut = (i, j, s) => op && (op[i][s > 0 ? 1 : 0] || op[j][s > 0 ? 1 : 0]);
@@ -85,7 +87,9 @@ export function bridgeDeck(buf, G, V, pr, st, steelCol, open = null) {
     for (const s of [-1, 1]) {
       if (shut(i, j, s)) continue;
       // Kappe (Gehweg bzw. Bankett) mit Bordstein
+      buf.mat = st.walk ? M.SLABS : M.CONCRETE;
       quad(buf, P(i, s * (hw + 0.02), 0.2), P(j, s * (hw + 0.02), 0.2), P(j, s * W, 0.2), P(i, s * W, 0.2), st.walk ? C.walk : C.concrete, [0, 1, 0]);
+      buf.mat = M.CONCRETE;
       quad(buf, P(i, s * (hw + 0.02), -0.05), P(j, s * (hw + 0.02), -0.05), P(j, s * (hw + 0.02), 0.2), P(i, s * (hw + 0.02), 0.2), C.concrete, null);
       // Gesims (Außenkante) und Steg schräg nach unten zum Hohlkasten
       quad(buf, P(i, s * W, 0.2), P(j, s * W, 0.2), P(j, s * W, -0.45), P(i, s * W, -0.45), C.fascia, null);
@@ -102,10 +106,13 @@ export function bridgeDeck(buf, G, V, pr, st, steelCol, open = null) {
     for (const s of [-1, 1]) {
       if (shut(i, j, s)) continue;
       const a = P(i, s * (W - 0.12), 1.3), b = P(j, s * (W - 0.12), 1.3);
+      buf.mat = M.METAL;
       beam(buf, a, b, 0.08, 0.1, C.rail, null);
       beam(buf, P(i, s * (W - 0.12), 0.75), P(j, s * (W - 0.12), 0.75), 0.05, 0.06, C.rail, null);
+      buf.mat = M.CONCRETE;
       if (st.barrier) beam(buf, P(i, s * (hw + 0.35), 0.62), P(j, s * (hw + 0.35), 0.62), 0.45, 0.85, C.barrier, null);
     }
+    buf.mat = M.METAL;
     for (let d = (2.5 - acc) % 2.5; d < seg; d += 2.5) {
       const t = seg > 0 ? d / seg : 0;
       for (const s of [-1, 1]) {
@@ -145,6 +152,7 @@ export function bridgeStructures(buf, c, ranges, ctx, lift) {
   const terrain = (x, z) => ctx.terrainFn(x, z);
   const steel = STEEL[Math.floor(st.seed * 997) % STEEL.length];
   const deckY = (d) => profileAt(c, d) + lift;
+  buf.mat = M.CONCRETE;
   // Bogen unter der Fahrbahn (Talbrücke): Höhe des Bogens bei d
   let archUnder = null;
   if (st.type === 'archDeck' && st.main) {
@@ -234,7 +242,9 @@ export function bridgeStructures(buf, c, ranges, ctx, lift) {
           for (const s of [-1, 1]) {
             const f = 1 - (H0 + hTop) / (Hp + H0);   // Lage auf dem schrägen Pylonbein in dieser Höhe
             const topX = p.x + p.rx * s * b * f, topZ = p.z + p.rz * s * b * f;
-            beam(buf, [a.x + a.rx * s * (Wt - 0.4), ya, a.z + a.rz * s * (Wt - 0.4)], [topX, y0 + hTop, topZ], 0.22, 0.22, C.cable, null);
+            buf.mat = M.PLAIN;
+            beam(buf, [a.x + a.rx * s * (Wt - 0.4), ya, a.z + a.rz * s * (Wt - 0.4)], [topX, y0 + hTop, topZ], 0.34, 0.34, C.cable, null);
+            buf.mat = M.CONCRETE;
           }
         }
       }
@@ -253,6 +263,7 @@ export function bridgeStructures(buf, c, ranges, ctx, lift) {
       return yT0 + (yT1 - yT0) * u - 4 * f * u * (1 - u);
     };
     const col = st.seed < 0.35 ? STEEL[1] : C.concrete;
+    if (st.seed < 0.35) buf.mat = M.PLAIN;
     for (const dp of st.pylons) {
       if (!mine(dp)) continue;
       const p = chainAtS(c, dp, ctx);
@@ -262,6 +273,7 @@ export function bridgeStructures(buf, c, ranges, ctx, lift) {
       for (const s of [-1, 1]) beam(buf, [p.x + p.rx * s * sideOff, base, p.z + p.rz * s * sideOff], [p.x + p.rx * s * sideOff, top + 2, p.z + p.rz * s * sideOff], 3.4, 4.2, col, [p.dx, p.dz]);
       for (const yy of [top + 1, deckY(dp) + Ht * 0.55, deckY(dp) - st.deckT - 1]) beam(buf, [p.x + p.rx * sideOff, yy, p.z + p.rz * sideOff], [p.x - p.rx * sideOff, yy, p.z - p.rz * sideOff], 2.6, 2.6, col, null);
     }
+    buf.mat = M.PLAIN;
     for (let d = a0; d < a1; d += 10) {
       const d2 = Math.min(a1, d + 10);
       if (!mine(d)) continue;
@@ -279,6 +291,7 @@ export function bridgeStructures(buf, c, ranges, ctx, lift) {
     const Ha = Math.max(8, Math.min(60, span * 0.19));
     const ay = (d) => { const u = (d - m.d0) / span; return deckY(d) + Ha * 4 * u * (1 - u); };
     const step = Math.max(4, span / 24);
+    buf.mat = M.PLAIN;
     for (let d = m.d0; d < m.d1 - 0.01; d += step) {
       const d2 = Math.min(m.d1, d + step);
       if (!mine(d)) continue;
@@ -297,6 +310,7 @@ export function bridgeStructures(buf, c, ranges, ctx, lift) {
   if (st.type === 'truss') {
     const Ht = Math.max(6, Math.min(12, span * 0.12));
     const N = Math.max(3, Math.round(span / 8)), P = span / N;
+    buf.mat = M.PLAIN;
     for (let q = 0; q < N; q++) {
       const d = m.d0 + q * P, d2 = d + P;
       if (!mine(d)) continue;
@@ -359,6 +373,7 @@ export function pairTwins(chains, unitM) {
 export function tunnelPortal(buf, p, dx, dz, y, hw, H) {
   const rx = -dz, rz = dx, W = hw + 1.0, wall = 2.6, top = H + 2.4;
   const at = (s, back) => [p.x + rx * s - dx * back, p.z + rz * s - dz * back];
+  buf.mat = M.CONCRETE;
   // Seitenpfeiler und Sturz (Stirnfläche nach außen)
   for (const s of [-1, 1]) {
     const [cx, cz] = at(s * (W + wall / 2), 0.6);

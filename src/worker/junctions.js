@@ -2,6 +2,7 @@
 // an einfachen Übergängen (zwei Kanten) eine gemeinsame Tangente setzen (keine Lücken/Überlappungen in Kurven),
 // Kreuzungsflächen mit abgerundeten Ecken, Halte- und Wartelinien, Zebrastreifen und Gehwegecken.
 import { SURF_COUNT, SURF_PERIOD, sampleAt, MARK_COLORS } from './roadlayout.js';
+import { cornerWalk } from './walks.js';
 
 const left = (dx, dz) => [-dz, dx];
 const right = (dx, dz) => [dz, -dx];
@@ -18,7 +19,7 @@ function endDir(e, atStart) {
 
 // Knoten analysieren: setzt e.trimA/e.trimB (Meter), e.tanA/e.tanB (Tangente in Kantenrichtung am Ende) und
 // e.jA/e.jB (Kreuzung am Ende); liefert die Liste der Kreuzungen
-export function analyzeJunctions(edges, urban) {
+export function analyzeJunctions(edges) {
   const nodes = new Map();
   for (const e of edges) {
     const n = e.x.length;
@@ -78,7 +79,9 @@ export function analyzeJunctions(edges, urban) {
     const trim = new Float64Array(k);
     const corners = new Array(k).fill(null);
     const maxRank = Math.max(...E.map(q => q.rank));
-    const rad = urban > 0.35 && maxRank <= 8 ? 2.5 : maxRank >= 8 ? 4 : 1.6;   // Eckausrundung
+    const urban = Math.max(...E.map(q => q.e.urb || 0));
+    // Eckausrundung: Hauptstraßen großzügig, Wohnstraßen eng, Zufahrten knapp
+    const radOf = (a, b) => { const lo = Math.min(a.rank, b.rank); return maxRank >= 8 ? 5 : lo <= 3 ? 2 : lo >= 6 ? 5.5 : lo >= 5 ? 4.2 : 3.2; };
     const x0 = E[0].x, z0 = E[0].z;
     for (let i = 0; i < k; i++) {
       const a = E[i], b = E[(i + 1) % k];
@@ -92,6 +95,7 @@ export function analyzeJunctions(edges, urban) {
       const t = (rhsx * -b.dz + b.dx * rhsz) / det;
       const s = (a.dx * rhsz - a.dz * rhsx) / det;
       if (!isFinite(t) || !isFinite(s)) continue;
+      const rad = radOf(a, b);
       trim[i] = Math.max(trim[i], t + rad);
       trim[(i + 1) % k] = Math.max(trim[(i + 1) % k], s + rad);
       corners[i] = [x0 + a.dx * t + lax * a.hw, z0 + a.dz * t + laz * a.hw];
@@ -105,7 +109,7 @@ export function analyzeJunctions(edges, urban) {
     if (!any) continue;
     let hs = 0, ws = 0, lift = 0;
     for (const q of E) { const w = q.rank; hs += q.h * w; ws += w; lift = Math.max(lift, 0.06 + q.rank * 0.012); }
-    const J = { x: x0, z: z0, h: hs / ws, lift, ends: E, trim, corners, maxRank, urban, rad };
+    const J = { x: x0, z: z0, h: hs / ws, lift, ends: E, trim, corners, maxRank, urban };
     for (let i = 0; i < k; i++) {
       const q = E[i];
       q.trim = trim[i];
@@ -171,8 +175,8 @@ export function axisVectors(G, tanA, tanB) {
 }
 
 // Kreuzungsflächen (Belag), Linien und Gehwegecken. ends[i].cut = { L: [x,y,z], R: [x,y,z] } (Bandenden in Kantenrichtung)
-export function buildJunctionMeshes(J, road, marks, struct, opts) {
-  const { lht, surfOf, colWalk, colKerb } = opts;
+export function buildJunctionMeshes(J, road, marks, pave, opts) {
+  const { lht, surfOf, walks, wear, occ } = opts;
   const E = J.ends, k = E.length;
   const cy = J.h + J.lift;
   // Randpunkte im Gegenuhrzeigersinn (Winkel atan2(dz, dx) aufsteigend): je Arm rechte, dann linke Ecke (vom Knoten aus gesehen)
@@ -197,6 +201,9 @@ export function buildJunctionMeshes(J, road, marks, struct, opts) {
       pts.push(bR);
       for (let s = 1; s < pts.length - 1; s++) ring.push(pts[s]);
       curbs.push({ pts, a, b });
+    } else {
+      let gap = b.ang - a.ang; if (gap <= 0) gap += Math.PI * 2;
+      if (gap > Math.PI - 0.3) curbs.push({ pts: [aL, bR], a, b });   // durchgehende Seite einer Einmündung
     }
   }
   // Belag: Fächer vom Knoten aus (Oberseite nach oben)
@@ -208,32 +215,21 @@ export function buildJunctionMeshes(J, road, marks, struct, opts) {
   const u0 = sf / SURF_COUNT + half, u1 = (sf + 1) / SURF_COUNT - half;
   const U = (x) => u0 + (u1 - u0) * ((x - bx0) / Math.max(1, bx1 - bx0));
   const V = (z) => z / SURF_PERIOD;
-  const c = road.v(J.x, cy, J.z, 0, 1, 0, U(J.x), V(J.z), 1, 1, 1);
-  const idx = ring.map(p => road.v(p[0], p[1], p[2], 0, 1, 0, U(p[0]), V(p[2]), 1, 1, 1));
+  const vert = (x, y, z) => { const a = wear(x, z); return road.v(x, y, z, 0, 1, 0, U(x), V(z), a, a, a); };
+  const c = vert(J.x, cy, J.z);
+  const idx = ring.map(p => vert(p[0], p[1], p[2]));
   for (let i = 0; i < idx.length; i++) road.i.push(c, idx[(i + 1) % idx.length], idx[i]);
   let rMax = 0;
   for (const p of ring) rMax = Math.max(rMax, Math.hypot(p[0] - J.x, p[2] - J.z));
-  // Gehwegecken mit Bordstein entlang der Ausrundung (in Städten)
-  if (struct && J.urban > 0.3) {
-    const kh = 0.14;
-    for (const cb of curbs) {
-      if (!walkable(cb.a) || !walkable(cb.b)) continue;
-      const sw = Math.min(walkW(cb.a), walkW(cb.b));
-      const P = cb.pts;
-      let pI = -1, pO = -1;
-      for (let s = 0; s < P.length; s++) {
-        const p0 = P[Math.max(0, s - 1)], p1 = P[Math.min(P.length - 1, s + 1)];
-        let tx = p1[0] - p0[0], tz = p1[2] - p0[2];
-        const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
-        const [ox, oz] = right(tx, tz);   // nach außen (Inneres der Fläche liegt links)
-        const y = P[s][1] + kh;
-        const I = struct.v(P[s][0], y, P[s][2], 0, 1, 0, 0, 0, ...colWalk);
-        const O = struct.v(P[s][0] + ox * sw, y, P[s][2] + oz * sw, 0, 1, 0, 0, 0, ...colWalk);
-        if (pI >= 0) struct.i.push(pI, I, O, pI, O, pO);
-        if (s > 0) struct.wall(P[s - 1][0], P[s - 1][2], P[s][0], P[s][2], P[s - 1][1] - 0.1, P[s - 1][1] + kh, P[s][1] - 0.1, P[s][1] + kh, colKerb, 0, 0, 0, true);
-        pI = I; pO = O;
-      }
-    }
+  // Gehwegecken mit Bordstein entlang der Ausrundung
+  for (const cb of curbs) {
+    const { a, b, pts } = cb, sp = a.e.walk || b.e.walk;
+    if (!sp || a.e.brunnel || b.e.brunnel) continue;
+    // Seite der Kante, die zur Ecke zeigt: bei a die nächste, bei b die vorige (aufsteigender Winkel)
+    const wA = a.e.wEnd ? a.e.wEnd[a.atStart ? 0 : 1][a.atStart ? 1 : 0] : 0, wB = b.e.wEnd ? b.e.wEnd[b.atStart ? 0 : 1][b.atStart ? 0 : 1] : 0;
+    if (wA < 0.9 && wB < 0.9) continue;
+    const across = (q, side) => { const c = q.cut, d = side > 0 ? [c.R[0] - c.L[0], c.R[2] - c.L[2]] : [c.L[0] - c.R[0], c.L[2] - c.R[2]], l = Math.hypot(d[0], d[1]) || 1; return [d[0] / l, d[1] / l]; };
+    cornerWalk(pave, pts, wA, wB, across(a, a.atStart ? 1 : -1), across(b, b.atStart ? -1 : 1), wA >= wB && a.e.walk ? a.e.walk : b.e.walk || sp, walks, J.urban, occ);
   }
   // Linien an den Zufahrten: Haltelinie (Ampelkreuzung), Wartelinie (Einmündung in eine größere Straße), Zebrastreifen
   const major = E.filter(q => q.rank >= 5).length;
@@ -273,9 +269,6 @@ export function buildJunctionMeshes(J, road, marks, struct, opts) {
   // Für die Fahrphysik: genau die gezeichnete Fläche (Fächer vom Knoten zum Rand, Rand auf Höhe der Fahrbahnen)
   return { x: J.x, z: J.z, h: cy, r: rMax + 0.05, e: top.e, ring };
 }
-
-const walkable = (q) => !q.e.brunnel && q.e.prof.rank >= 4 && q.e.prof.rank <= 8;
-const walkW = (q) => (q.e.prof.rank <= 5 ? 2.8 : 2.2);
 
 // Rechteck auf der Fahrbahn zwischen zwei Kantendistanzen, quer von w0 bis w1 (Kantenkoordinaten)
 function bar(buf, G, dA, dB, w0, w1, dy, col) {

@@ -1,9 +1,10 @@
 // Einfacher Geometrie-Puffer für das Erzeugen von Meshes im Worker
 
 export class MeshBuf {
-  constructor() { this.p = []; this.n = []; this.uv = []; this.c = []; this.i = []; this.count = 0; }
+  // mat: Flächenart (shared/surf.js) der folgenden Vertices; sie steht im Alphawert der Farbe
+  constructor() { this.p = []; this.n = []; this.uv = []; this.c = []; this.i = []; this.count = 0; this.mat = 0; }
   v(x, y, z, nx, ny, nz, u, w, r, g, b) {
-    this.p.push(x, y, z); this.n.push(nx, ny, nz); this.uv.push(u, w); this.c.push(r, g, b);
+    this.p.push(x, y, z); this.n.push(nx, ny, nz); this.uv.push(u, w); this.c.push(r, g, b, this.mat / 255);
     return this.count++;
   }
   tri(a, b, c) { this.i.push(a, b, c); }
@@ -22,8 +23,10 @@ export class MeshBuf {
   get empty() { return this.count === 0; }
   out(withColor = true, withUV = true) {
     if (this.count === 0) return null;
-    const n = new Int8Array(this.n.length);
-    for (let i = 0; i < n.length; i++) n[i] = Math.max(-127, Math.min(127, Math.round(this.n[i] * 127)));
+    // Normalen und Farben je vier Bytes (ausgerichtet; manche Grafiktreiber wandeln 3-Byte-Daten langsam um)
+    const N = this.n, q = (v) => Math.max(-127, Math.min(127, Math.round(v * 127)));
+    const n = new Int8Array(this.count * 4);
+    for (let i = 0; i < this.count; i++) { n[i * 4] = q(N[i * 3]); n[i * 4 + 1] = q(N[i * 3 + 1]); n[i * 4 + 2] = q(N[i * 3 + 2]); }
     const r = { position: new Float32Array(this.p), normal: n, index: this.count > 65535 ? new Uint32Array(this.i) : new Uint16Array(this.i) };
     if (withUV) r.uv = new Float32Array(this.uv);
     if (withColor) { const c = new Uint8Array(this.c.length); for (let i = 0; i < c.length; i++) c[i] = Math.max(0, Math.min(255, Math.round(this.c[i] * 255))); r.color = c; }

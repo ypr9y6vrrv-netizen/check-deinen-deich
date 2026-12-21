@@ -191,7 +191,7 @@ void main() {
   c = mix(vec3(l), c, uSat);
   vec3 sc = c * c * (3.0 - 2.0 * c);
   c = mix(c, sc, uContrast);
-  vec3 cool = vec3(0.985, 1.0, 1.03), warm = vec3(1.035, 1.0, 0.95);
+  vec3 cool = vec3(0.995, 1.0, 1.012), warm = vec3(1.03, 1.0, 0.955);
   c *= mix(cool, warm, smoothstep(0.15, 0.75, l)) * uWarm + (1.0 - uWarm);
   // Vignette
   vec2 q = vUv - 0.5;
@@ -277,7 +277,7 @@ export class PostFX {
     if (w !== this.w || h !== this.h || !this.sceneRT) this._alloc(w, h);
     this.time += dt;
     // Leuchtmaterialien: im Bild etwa so hell wie ohne Nachbearbeitung (unabhängig von der Belichtung), etwas über Weiß zum Schimmern
-    GLOW.value = 1.7 * 0.6 / Math.max(0.3, this.env.exposure);
+    GLOW.value = 1.7 * 0.6 / Math.max(0.2, this.env.exposure);
     // 1) Szene in HDR
     r.setRenderTarget(this.sceneRT);
     r.render(scene, camera);

@@ -1,6 +1,8 @@
 // Straßenklassen nach dem OpenMapTiles-Schema (Layer "transportation")
 // Breiten, Spuren, Profil-Slots und Verkehrsgewichte (Beläge und Markierungen: worker/roadlayout.js)
 
+export const KERB = 0.13;       // Bordsteinhöhe der Gehwege über der Fahrbahn
+export const PARK_W = 2.1;      // Breite der Parkstreifen am Straßenrand
 export const SLOT = { MW3: 0, MW2: 1, TWO: 2, DUAL: 3, MINOR: 4, DIRT: 5, RAMP: 6, RACE: 7 };
 export const DRIVABLE = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service', 'track', 'raceway', 'busway']);
 

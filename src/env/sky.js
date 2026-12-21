@@ -311,7 +311,9 @@ varying vec3 vDir;
 varying vec2 vUv;
 void main() {
   vec3 dir = normalize(vDir);
-  gl_FragColor = vec4(skyFinal(dir, texture(uClouds, vUv), true), 1.0);
+  // Unter dem Horizont (dort, wo keine Kachel mehr geladen ist) geht die Dunstfarbe des Horizonts weiter: genau die Farbe,
+  // in die das ferne Gelände ausläuft. Ohne das stünde dort ein dunkelblauer Streifen mit ausgefransten hellen Kanten.
+  gl_FragColor = vec4(skyFinal(normalize(vec3(dir.x, max(dir.y, 0.012), dir.z)), texture(uClouds, vUv), dir.y > -0.02), 1.0);
 }
 `;
 const SKY_DOME_FRAG = /* glsl */`
@@ -320,7 +322,10 @@ ${SKY_GLSL}
 varying vec3 vDir;
 void main() {
   vec3 dir = normalize(vDir);
-  gl_FragColor = vec4(skyFinal(dir, cloudLayer(dir, 0.5, 5, 1), false), 1.0);
+  dir = normalize(vec3(dir.x, max(dir.y, 0.012), dir.z));
+  // Umgebungslicht: Blau des Himmels abgemildert (Weißabgleich wie bei Auge und Kamera, sonst sind alle Schatten tiefblau)
+  vec3 c = skyFinal(dir, cloudLayer(dir, 0.5, 5, 1), false);
+  gl_FragColor = vec4(mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 0.62), 1.0);
 }
 `;
 const SKY_DOME_VERT = /* glsl */`

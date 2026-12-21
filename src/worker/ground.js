@@ -3,22 +3,26 @@ import { hash32 } from '../shared/geo.js';
 import { classifyRings } from './mvt.js';
 
 const BASE = {
-  temperate: '#7f9358', outback: '#b5653a', desert: '#d2b07a', arid: '#b9a678', arctic: '#e9eef0',
+  temperate: '#74864c', outback: '#b0683f', desert: '#d0b07c', arid: '#b3a075', arctic: '#e4eaec',
 };
 const FIELD = {
-  temperate: ['#a5a15e', '#8f9f52', '#b8a96c', '#7e994e', '#c4b47a', '#9aa85a', '#6f8c47', '#b39d5f', '#8a7552', '#9b8458', '#77914a', '#a8995c'],
+  temperate: ['#9b9a58', '#84934c', '#b0a266', '#71894a', '#b9a970', '#8d9b54', '#647f42', '#a8945a', '#7f6b4c', '#8e7a53', '#6c8546', '#9e9156', '#75603f'],
   outback: ['#b9743f', '#a9653a', '#c08048'],
   desert: ['#cfb27d', '#c7a570'],
   arid: ['#b8a676', '#a99c6c', '#c2ae7c'],
   arctic: ['#d9e0e2'],
 };
-const LANDCOVER = { wood: '#3d5a2c', forest: '#3d5a2c', grass: '#86a35a', wetland: '#6c8b66', sand: '#d9c89a', beach: '#e2d3a5', ice: '#eef4f7', rock: '#8e8b85', bare_rock: '#8e8b85', scree: '#a29d95', farmland: null };
+const LANDCOVER = { wood: '#474d2c', forest: '#474d2c', scrub: '#667341', heath: '#75704a', grass: '#748948', grassland: '#7c8c4c', meadow: '#7b8e4b', park: '#6b8545', garden: '#6b8448', recreation_ground: '#738a49', village_green: '#718949', allotments: '#6d7f48', golf_course: '#6a8a45', flowerbed: '#77804e', wetland: '#66794f', sand: '#d6c69b', beach: '#dccda3', ice: '#eef4f7', glacier: '#eef4f7', rock: '#8b8882', bare_rock: '#8b8882', scree: '#9d988f', farmland: null, orchard: '#76884a', vineyard: '#7f8850', plant_nursery: '#6f7f4a' };
+// Siedlungsflächen: Grünflächen; wie viel davon gepflastert ist, richtet sich nach der Bebauungsdichte (siehe paved)
+const LAWN = '#6d8147';
 const LANDUSE = {
-  residential: '#a9a497', suburb: '#a9a497', neighbourhood: '#a9a497', commercial: '#a39f9c', retail: '#a89c99', industrial: '#9b9aa0',
-  railway: '#8f8a82', cemetery: '#7f9e6a', military: '#9a9b86', quarry: '#b2aca2', stadium: '#7aa660', pitch: '#6ea85a',
-  school: '#b1a998', university: '#b1a998', college: '#b1a998', hospital: '#b3a8a4', playground: '#8bb06a', theme_park: '#9cb57a',
-  zoo: '#8aa96a', garages: '#9a978f', dam: '#8f8f8f', track: '#9c7d5e', bus_station: '#9a978f', library: '#b1a998', kindergarten: '#b1a998',
+  residential: LAWN, suburb: LAWN, neighbourhood: LAWN, quarter: LAWN, commercial: '#6b6965', retail: '#696763', industrial: '#6c6a65',
+  railway: '#6f675c', cemetery: '#6d8450', military: '#838668', quarry: '#8f8877', stadium: '#6f8c4c', pitch: '#5f8a46',
+  school: '#7b8559', university: '#7a8658', college: '#7a8658', hospital: '#76855a', playground: '#a39a72', theme_park: '#8a8f68',
+  zoo: '#768856', garages: '#6e6c67', dam: '#8f8f8f', track: '#a4664e', bus_station: '#6b6965', library: '#838570', kindergarten: '#7b8a55', community_centre: '#848470',
 };
+// Anteil Pflaster je Nutzung: [ab Dichte, voll bei Dichte, höchstens]
+const PAVED = { residential: [0.62, 0.95, 0.92], suburb: [0.62, 0.95, 0.92], neighbourhood: [0.62, 0.95, 0.92], quarter: [0.62, 0.95, 0.92], school: [0.3, 0.8, 0.6], university: [0.4, 0.9, 0.7], college: [0.4, 0.9, 0.7], hospital: [0.4, 0.9, 0.7] };
 
 let noiseCanvas = null;
 function noise() {
@@ -67,7 +71,46 @@ function pathLines(ctx, parts) {
   }
 }
 
-export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false) {
+// Hauptrichtung (längste Kante) und Ausdehnung quer/längs dazu
+function frame(p) {
+  const o = p.outer; let best = 0, ax = 1, ay = 0;
+  for (let i = 0; i < o.length; i += 2) { const j = (i + 2) % o.length, dx = o[j] - o[i], dy = o[j + 1] - o[i + 1], l = dx * dx + dy * dy; if (l > best) { best = l; const q = Math.sqrt(l); ax = dx / q; ay = dy / q; } }
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+  for (let i = 0; i < o.length; i += 2) { const u = o[i] * ax + o[i + 1] * ay, v = -o[i] * ay + o[i + 1] * ax; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
+  return { ax, ay, u0, u1, v0, v1 };
+}
+// Pflanzreihen (Wein, Obst, Baumschule)
+function rows(ctx, p, gap, col, a) {
+  const f = frame(p); if ((f.v1 - f.v0) / gap > 900) return;
+  ctx.save(); pathPolys(ctx, [p]); ctx.clip('evenodd'); ctx.globalAlpha = a; ctx.strokeStyle = col; ctx.lineWidth = gap * 0.5; ctx.lineCap = 'butt'; ctx.beginPath();
+  for (let v = f.v0; v < f.v1; v += gap) { ctx.moveTo(f.u0 * f.ax - v * f.ay, f.u0 * f.ay + v * f.ax); ctx.lineTo(f.u1 * f.ax - v * f.ay, f.u1 * f.ay + v * f.ax); }
+  ctx.stroke(); ctx.restore();
+}
+// Ackerland: in Flurstücke geteilt, je Feld eigene Frucht, Saatrichtung, Fahrgassen; Raine dazwischen
+function farmland(ctx, p, fields, mU, tx, ty) {
+  const f = frame(p), h = (a, b, c = 0) => hash32(Math.round(p.outer[0]) + a * 131 + tx, Math.round(p.outer[1]) + b * 97 + ty, c), { ax, ay } = f;
+  const P = (u, v) => [u * ax - v * ay, u * ay + v * ax];
+  const quad = (u0, u1, v0, v1) => { ctx.beginPath(); ctx.moveTo(...P(u0, v0)); ctx.lineTo(...P(u1, v0)); ctx.lineTo(...P(u1, v1)); ctx.lineTo(...P(u0, v1)); ctx.closePath(); };
+  ctx.save(); pathPolys(ctx, [p]); ctx.clip('evenodd'); ctx.lineCap = 'butt';
+  const small = (f.u1 - f.u0) * (f.v1 - f.v0) < 9e4 * mU * mU;
+  for (let v = f.v0, i = 0; v < f.v1 && i < 60; i++) {
+    const dv = small ? f.v1 - f.v0 + 1 : (60 + h(i, 1) * 150) * mU;
+    for (let u = f.u0, j = 0; u < f.u1 && j < 40; j++) {
+      const du = small ? f.u1 - f.u0 + 1 : (170 + h(i, j, 2) * 330) * mU, q = h(i, j, 3), g = h(i, j, 4);
+      ctx.globalAlpha = 1; ctx.fillStyle = fields[Math.floor(q * fields.length)]; quad(u, u + du, v, v + dv); ctx.fill();
+      const lines = (gap, w, col, a) => { ctx.globalAlpha = a; ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath(); for (let o = v + gap / 2; o < v + dv; o += gap) { ctx.moveTo(...P(u, o)); ctx.lineTo(...P(u + du, o)); } ctx.stroke(); };
+      const row = (2.6 + g * 3.4) * mU; lines(row, row * 0.42, '#2b2410', 0.12);
+      if (g > 0.3) lines(24 * mU, 0.9 * mU, '#5b4a33', 0.3);
+      ctx.globalAlpha = 0.55; ctx.strokeStyle = '#66733f'; ctx.lineWidth = 2.6 * mU; quad(u, u + du, v, v + dv); ctx.stroke();
+      u += du;
+    }
+    v += dv;
+  }
+  ctx.restore();
+  pathPolys(ctx, [p]); ctx.globalAlpha = 0.5; ctx.strokeStyle = '#5c6a38'; ctx.lineWidth = 3.4 * mU; ctx.stroke(); ctx.globalAlpha = 1;
+}
+
+export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false, plots = null, edges = []) {
   const cv = new OffscreenCanvas(size, size);
   const ctx = cv.getContext('2d');
   const sc = size / E;
@@ -83,49 +126,34 @@ export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false)
   if (L.landcover) for (const f of L.landcover.features) {
     const polys = polysOf(f); if (!polys) continue;
     const cls = f.props.class, sub = f.props.subclass;
-    let col = LANDCOVER[sub] !== undefined ? LANDCOVER[sub] : LANDCOVER[cls];
-    if (cls === 'farmland' || col === null) col = fields[Math.floor(hash32(f.id || polys[0].outer[0], polys[0].outer[1], tileX) * fields.length)];
-    if (!col) col = '#86a35a';
-    pathPolys(ctx, polys); ctx.fillStyle = col; ctx.fill('evenodd');
-    if (cls === 'farmland') {
-      // Feldstruktur: Saatreihen bzw. Furchen (je Feld eigene Richtung und Abstand), Fahrgassen, dunklerer Ackerrand
-      ctx.save(); ctx.clip('evenodd');
-      const hf = hash32(f.id || 1, 3), hg = hash32(f.id || 1, 11);
-      const ang = hf * Math.PI;
-      const ca = Math.cos(ang), sa = Math.sin(ang);
-      const b = polys[0].outer; let mnx = Infinity, mny = Infinity, mxx = -Infinity, mxy = -Infinity;
-      for (let i = 0; i < b.length; i += 2) { mnx = Math.min(mnx, b[i]); mxx = Math.max(mxx, b[i]); mny = Math.min(mny, b[i + 1]); mxy = Math.max(mxy, b[i + 1]); }
-      const cx = (mnx + mxx) / 2, cy = (mny + mxy) / 2, R = Math.hypot(mxx - mnx, mxy - mny) / 2 + 1;
-      const row = (3 + hg * 5) * mU;
-      const lines = (gap, w, col, a) => {
-        ctx.globalAlpha = a; ctx.strokeStyle = col; ctx.lineWidth = w;
-        ctx.beginPath();
-        for (let o = -R; o < R; o += gap) { ctx.moveTo(cx + ca * -R - sa * o, cy + sa * -R + ca * o); ctx.lineTo(cx + ca * R - sa * o, cy + sa * R + ca * o); }
-        ctx.stroke();
-      };
-      lines(row, row * 0.45, '#000', 0.13);                          // Reihen/Furchen
-      lines(row * 6, row * 0.4, '#fff', 0.06);                        // hellere Bänder
-      if (hg > 0.35) lines(18 * mU, 0.9 * mU, '#5b4a33', 0.25);       // Fahrgassen (Traktorspuren)
-      ctx.restore();
-      pathPolys(ctx, polys); ctx.globalAlpha = 0.28; ctx.strokeStyle = '#4f5a32'; ctx.lineWidth = 3.5 * mU; ctx.stroke();   // Ackerrand
-      ctx.globalAlpha = 1;
-    }
+    const col = LANDCOVER[sub] !== undefined ? LANDCOVER[sub] : LANDCOVER[cls];
+    if (cls === 'farmland' && !(sub === 'orchard' || sub === 'vineyard' || sub === 'plant_nursery') || col === null) { for (const p of polys) farmland(ctx, p, fields, mU, tileX, tileY); continue; }
+    pathPolys(ctx, polys); ctx.fillStyle = col || '#748948'; ctx.fill('evenodd');
+    if (sub === 'vineyard' || sub === 'orchard' || sub === 'plant_nursery') for (const p of polys) rows(ctx, p, (sub === 'vineyard' ? 2.4 : 5) * mU, sub === 'vineyard' ? '#4f6a2f' : '#5d7a3a', 0.6);
   }
-  // Landnutzung
+  // Landnutzung (Wohngebiete zuerst, kleinere Nutzungen darüber)
+  const pave = plots && biome !== 'arctic' ? pavedMask(plots, [126, 122, 115]) : null;
+  const arid = biome !== 'temperate' && biome !== 'arctic';
   if (L.landuse) for (const f of L.landuse.features) {
     const polys = polysOf(f); if (!polys) continue;
-    const col = LANDUSE[f.props.class];
+    const cls = f.props.class; let col = LANDUSE[cls];
     if (!col) continue;
+    if (arid && col === LAWN) col = '#b5a27c';
     pathPolys(ctx, polys); ctx.fillStyle = col; ctx.fill('evenodd');
+    const pv = pave && PAVED[cls];
+    if (pv) { ctx.save(); ctx.clip('evenodd'); ctx.globalAlpha = pv[2]; ctx.drawImage(pave, 0, 0, E, E); ctx.restore(); }
+    if (cls === 'pitch') {   // Spielfeld: Mähstreifen und Linien
+      const o = polys[0].outer; if (polys[0].area * k * k > 1500) { ctx.save(); pathPolys(ctx, polys); ctx.clip('evenodd'); let ax = o[2] - o[0], ay = o[3] - o[1]; const l = Math.hypot(ax, ay) || 1; ax /= l; ay /= l; ctx.globalAlpha = 0.1; ctx.strokeStyle = '#fff'; ctx.lineWidth = 5 * mU; ctx.beginPath(); for (let q = -30; q < 30; q++) { const x = o[0] + ax * q * 10 * mU, y = o[1] + ay * q * 10 * mU; ctx.moveTo(x + ay * 300 * mU, y - ax * 300 * mU); ctx.lineTo(x - ay * 300 * mU, y + ax * 300 * mU); } ctx.stroke(); ctx.restore(); ctx.globalAlpha = 0.75; pathPolys(ctx, polys); ctx.strokeStyle = '#eee'; ctx.lineWidth = 0.5 * mU; ctx.stroke(); ctx.globalAlpha = 1; }
+    }
   }
   // Parks
   if (L.park) for (const f of L.park.features) {
     const polys = polysOf(f); if (!polys) continue;
-    pathPolys(ctx, polys); ctx.fillStyle = f.props.class === 'national_park' || f.props.class === 'nature_reserve' ? 'rgba(80,120,60,0.15)' : '#7da55c'; ctx.fill('evenodd');
+    pathPolys(ctx, polys); ctx.fillStyle = f.props.class === 'national_park' || f.props.class === 'nature_reserve' ? 'rgba(80,120,60,0.12)' : '#6c8747'; ctx.fill('evenodd');
   }
   // Flughafen
   if (L.aeroway) for (const f of L.aeroway.features) {
-    if (f.type === 3) { const polys = polysOf(f); if (!polys) continue; pathPolys(ctx, polys); ctx.fillStyle = f.props.class === 'aerodrome' ? '#97a874' : '#707274'; ctx.fill('evenodd'); }
+    if (f.type === 3) { const polys = polysOf(f); if (!polys) continue; pathPolys(ctx, polys); ctx.fillStyle = f.props.class === 'aerodrome' ? '#7f9058' : '#7a7a78'; ctx.fill('evenodd'); }
     else if (f.type === 2) { pathLines(ctx, f.geom); ctx.strokeStyle = '#6a6c6e'; ctx.lineWidth = (f.props.class === 'runway' ? 45 : 22) * mU; ctx.lineCap = 'butt'; ctx.stroke(); }
   }
   // Rauschen für Struktur
@@ -159,13 +187,36 @@ export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false)
       pathLines(ctx, f.geom); ctx.strokeStyle = '#3c6a86'; ctx.lineWidth = w * mU; ctx.stroke();
     }
   }
-  // Gebäudeschatten (Ambient Occlusion am Boden)
-  if (L.building) {
-    ctx.fillStyle = 'rgba(40,38,35,0.45)'; ctx.strokeStyle = 'rgba(40,38,35,0.25)'; ctx.lineWidth = 2.5 * mU;
-    for (const f of L.building.features) {
-      const polys = polysOf(f); if (!polys) continue;
-      pathPolys(ctx, polys); ctx.fill('evenodd'); ctx.stroke();
+  // Dichte Stadt: zwischen Gehweg und Hauswand ist alles gepflastert
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (const [u0, extra, al] of [[0.6, 2.2, 0.55], [0.7, 6, 0.95]]) {
+    ctx.beginPath(); let any = false, lw = 0;
+    const flush = () => { if (any) { ctx.globalAlpha = al; ctx.strokeStyle = arid ? '#a3977f' : '#87837b'; ctx.lineWidth = lw * mU; ctx.stroke(); } ctx.beginPath(); any = false; };
+    for (const e of [...edges].sort((a, b) => a.prof.width - b.prof.width)) {
+      if (!e.sw || e.urb < u0) continue;
+      const w = Math.round(e.prof.width + 2 * (Math.max(e.sw[0], e.sw[1]) + extra)); if (w !== lw) { flush(); lw = w; }
+      any = true; ctx.moveTo(e.x[0] * mU, e.z[0] * mU); for (let i = 1; i < e.x.length; i++) ctx.lineTo(e.x[i] * mU, e.z[i] * mU);
     }
+    flush();
+  }
+  // Plätze: helles Pflaster
+  ctx.globalAlpha = 1;
+  if (T.plazas.length) { pathPolys(ctx, T.plazas); ctx.fillStyle = arid ? '#b9ab8e' : '#9c968b'; ctx.fill('evenodd'); ctx.strokeStyle = 'rgba(70,66,60,0.35)'; ctx.lineWidth = 0.7 * mU; ctx.stroke(); }
+  // Um die Häuser: gepflasterte Wege und Terrassen, Zufahrten zur Straße, dunkler Rand an der Wand
+  if (plots) {
+    const U = mU;
+    const ringPath = (r) => { ctx.moveTo(r[0] * U, r[1] * U); for (let i = 2; i < r.length; i += 2) ctx.lineTo(r[i] * U, r[i + 1] * U); ctx.closePath(); };
+    ctx.lineJoin = 'miter'; ctx.lineCap = 'butt';
+    const pv = arid ? '#a3977f' : '#817d75';
+    ctx.strokeStyle = pv; ctx.fillStyle = pv; ctx.globalAlpha = 0.85; ctx.lineWidth = 3.2 * U;
+    ctx.beginPath(); for (const b of plots.list) if (!b.minH && b.area > 30) ringPath(b.outer); ctx.stroke();
+    // Zufahrten (yards.js legt das Pflaster darüber; hier nur für die Ferne)
+    ctx.globalAlpha = 0.9; ctx.lineWidth = 2.6 * U; ctx.beginPath();
+    for (const b of plots.list) if (b.drive) { ctx.moveTo(b.drive[0] * U, b.drive[1] * U); ctx.lineTo(b.drive[2] * U, b.drive[3] * U); }
+    ctx.stroke(); ctx.globalAlpha = 1;
+    ctx.fillStyle = 'rgba(46,42,36,0.5)'; ctx.strokeStyle = 'rgba(40,38,34,0.3)'; ctx.lineWidth = 1.7 * U;
+    ctx.beginPath(); for (const b of plots.list) if (!b.minH) ringPath(b.outer); ctx.fill(); ctx.stroke();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   }
   // Bahnstrecken
   ctx.lineCap = 'butt';
@@ -180,50 +231,25 @@ export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false)
   const byRank = T.roads.filter(r => r.brunnel !== 'tunnel' && r.brunnel !== 'bridge').sort((a, b) => (a.prof ? a.prof.rank : 0) - (b.prof ? b.prof.rank : 0));
   for (const r of byRank) {
     if (!r.prof) {
-      if (r.props.class === 'path') { pathLines(ctx, r.parts); ctx.strokeStyle = 'rgba(190,175,140,0.9)'; ctx.lineWidth = 1.6 * mU; ctx.stroke(); }
+      if (r.props.class === 'path') { pathLines(ctx, r.parts); ctx.strokeStyle = 'rgba(158,148,126,0.85)'; ctx.lineWidth = 2 * mU; ctx.stroke(); }
       else if (r.props.class === 'pier') { pathLines(ctx, r.parts); ctx.strokeStyle = '#9b9488'; ctx.lineWidth = 5 * mU; ctx.stroke(); }
       continue;
     }
     pathLines(ctx, r.parts);
-    ctx.strokeStyle = r.prof.slot === 5 ? '#9f8a66' : '#4b4d50';
+    ctx.strokeStyle = r.prof.slot === 5 ? '#94825f' : '#5e5d5a';
     ctx.lineWidth = (r.prof.width + 1.2) * mU; ctx.stroke();
   }
   return cv;
 }
 
-// Maske für Baumstandorte (Wald + Parks, ohne Straßen/Gebäude/Wasser)
-export function treeMask(T, E, k) {
-  const S = 256;
-  const cv = new OffscreenCanvas(S, S);
-  const ctx = cv.getContext('2d', { willReadFrequently: true });
-  ctx.setTransform(S / E, 0, 0, S / E, 0, 0);
-  const L = T.layers;
-  const mU = 1 / k;
-  let any = false;
-  if (L.landcover) for (const f of L.landcover.features) {
-    if (f.type !== 3 || !f.geom || f.props.class !== 'wood' && f.props.class !== 'forest') continue;
-    pathPolys(ctx, classifyRings(f.geom)); ctx.fillStyle = '#fff'; ctx.fill('evenodd'); any = true;
+// Pflasteranteil als kleines Bild (weich vergrößert): nach Bebauungsdichte, mit Flecken
+export function pavedMask(plots, col) {
+  const S = 96, cv = new OffscreenCanvas(S, S), c = cv.getContext('2d'), img = c.createImageData(S, S), st = plots.size / S;
+  for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+    const u = plots.urbanAt((i + 0.5) * st, (j + 0.5) * st), n = (hash32(i >> 1, j >> 1, 5) - 0.5) * 0.34;
+    const t = Math.max(0, Math.min(1, (u + n - 0.62) / 0.33)), q = (j * S + i) * 4, v = (hash32(i, j, 9) - 0.5) * 10;
+    img.data[q] = col[0] + v; img.data[q + 1] = col[1] + v; img.data[q + 2] = col[2] + v; img.data[q + 3] = 255 * t * t * (3 - 2 * t);
   }
-  if (L.park) for (const f of L.park.features) {
-    if (f.type !== 3 || !f.geom) continue;
-    if (f.props.class === 'national_park' || f.props.class === 'nature_reserve' || f.props.class === 'protected_area') continue;
-    pathPolys(ctx, classifyRings(f.geom)); ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.fill('evenodd'); any = true;
-  }
-  if (L.landuse) for (const f of L.landuse.features) {
-    if (f.type !== 3 || !f.geom || f.props.class !== 'cemetery') continue;
-    pathPolys(ctx, classifyRings(f.geom)); ctx.fillStyle = 'rgba(255,255,255,0.3)'; ctx.fill('evenodd'); any = true;
-  }
-  if (!any) return null;
-  ctx.globalCompositeOperation = 'destination-out';
-  ctx.lineCap = 'round';
-  for (const r of T.roads) {
-    pathLines(ctx, r.parts); ctx.strokeStyle = '#000'; ctx.lineWidth = ((r.prof ? r.prof.width : 2) + 5) * mU; ctx.stroke();
-  }
-  for (const rl of T.rails) { pathLines(ctx, rl.parts); ctx.lineWidth = 8 * mU; ctx.stroke(); }
-  if (L.building) for (const f of L.building.features) { if (f.type === 3 && f.geom) { pathPolys(ctx, classifyRings(f.geom)); ctx.fillStyle = '#000'; ctx.fill('evenodd'); ctx.lineWidth = 3 * mU; ctx.stroke(); } }
-  if (L.water) for (const f of L.water.features) { if (f.type === 3 && f.geom) { pathPolys(ctx, classifyRings(f.geom)); ctx.fill('evenodd'); } }
-  const data = ctx.getImageData(0, 0, S, S).data;
-  const out = new Uint8Array(S * S);
-  for (let i = 0; i < out.length; i++) out[i] = data[i * 4 + 3];
-  return { S, data: out };
+  c.putImageData(img, 0, 0);
+  return cv;
 }

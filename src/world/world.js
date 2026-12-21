@@ -2,8 +2,11 @@
 import * as THREE from 'three';
 import { TILE_M, lonLatToMerc, mercToLonLat, RAD } from '../shared/geo.js';
 import { junctionHeight } from '../shared/junction.js';
+import { quadHeight } from '../shared/grid.js';
 import { RoadGraph } from './roadgraph.js';
-import { makeRoadAtlas, makeRailTexture, makeFacade, patchFacadeMaterial, makeLampGeometry, makeGlowTexture } from './assets.js';
+import { KERB, PARK_W } from '../shared/roadclasses.js';
+import { makeRoadAtlas, makeRailTexture, makeLampGeometry, makeGlowTexture } from './assets.js';
+import { makeSurfaceArray, patchSurface, patchVertexSrgb, patchRoadDetail, setSurfaceBump, SURF_NIGHT, SURF_LIT } from './surfaces.js';
 import { Vegetation, SNOW_LINE } from './vegetation.js';
 import { OFFLINE, absPath, loadEmbeddedPack, getPack } from '../offline.js';
 import { hdrGlow } from '../env/glow.js';
@@ -18,9 +21,9 @@ function bufGeo(d, opts = {}) {
   if (!d) return null;
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(d.position, 3));
-  if (d.normal) g.setAttribute('normal', new THREE.BufferAttribute(d.normal, 3, true));
+  if (d.normal) g.setAttribute('normal', new THREE.BufferAttribute(d.normal, d.normal.length / (d.position.length / 3), true));
   if (d.uv) g.setAttribute('uv', new THREE.BufferAttribute(d.uv, 2));
-  if (d.color && !opts.noColor) g.setAttribute('color', new THREE.BufferAttribute(d.color, 3, true));
+  if (d.color && !opts.noColor) g.setAttribute('color', new THREE.BufferAttribute(d.color, 4, true));
   g.setIndex(new THREE.BufferAttribute(d.index, 1));
   g.computeBoundingSphere();
   g.computeBoundingBox();
@@ -40,6 +43,15 @@ class CellGrid {
 }
 
 const _OFFS = [0, 0, -8, 0, 8, 0, 0, -8, 0, 8];
+
+// Bordstein neben der Fahrbahn: Höhe über der Straße, o Meter neben dem Rand, d Meter entlang der Kante (−1: kein Gehweg).
+// Auf Parkstreifen beginnt der Gehweg erst dahinter; die Kante ist auf 35 cm verschliffen, damit das Auto weich hinauffährt.
+function kerbUp(e, side, o, d) {
+  const w = e.sw ? e.sw[side > 0 ? 1 : 0] : 0;
+  if (o > w || !w) return -1;
+  if (e.bays) for (let q = 0; q < e.bays.length; q += 3) if (e.bays[q] === side && d > e.bays[q + 1] + 0.8 && d < e.bays[q + 2] - 0.8) { o -= PARK_W; break; }
+  return KERB * Math.max(0, Math.min(1, o / 0.35));
+}
 
 export class World {
   constructor(renderer, scene, settings) {
@@ -71,19 +83,26 @@ export class World {
     const r = this.renderer;
     this.roadTex = makeRoadAtlas(r);
     this.railTex = makeRailTexture(r);
-    const fac = makeFacade(r);
+    // Fassaden, Dächer, Beläge: ein Texturfeld für alles (schwache Rechner: halbe Auflösung, ohne Relief)
+    this.surfTex = makeSurfaceArray(r, this.settings.lite ? 256 : 512);
+    const std = (o) => new THREE.MeshStandardMaterial(o);
     this.mats = {
-      road: patchWet(new THREE.MeshStandardMaterial({ map: this.roadTex, roughness: 0.92, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), 'road'),
-      marks: patchWet(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }), 'marks'),
-      rail: patchWet(new THREE.MeshStandardMaterial({ map: this.railTex, vertexColors: true, roughness: 0.95, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }), 'struct'),
-      struct: patchWet(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide }), 'struct'),
+      road: patchWet(patchRoadDetail(std({ map: this.roadTex, vertexColors: true, roughness: 0.92, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), this.surfTex), 'road'),
+      marks: patchWet(patchVertexSrgb(std({ vertexColors: true, roughness: 0.55, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 })), 'marks'),
+      rail: patchWet(patchVertexSrgb(std({ map: this.railTex, vertexColors: true, roughness: 0.95, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })), 'struct'),
+      struct: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.88, metalness: 0, side: THREE.DoubleSide }), this.surfTex, 'struct'), 'struct'),
       lights: hdrGlow(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false })),
-      building: patchWet(patchFacadeMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, map: fac.map, emissiveMap: fac.emissive, emissive: new THREE.Color(1, 0.85, 0.6), emissiveIntensity: 0, roughness: 0.82, metalness: 0.05 })), 'facade'),
-      lamp: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.4 }),
+      building: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.86, metalness: 0 }), this.surfTex, 'building'), 'facade'),
+      pave: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.9, metalness: 0 }), this.surfTex, 'building'), 'struct'),
+      lamp: std({ vertexColors: true, roughness: 0.6, metalness: 0.4 }),
       glow: hdrGlow(new THREE.PointsMaterial({ size: 9, map: makeGlowTexture(), color: new THREE.Color(1.0, 0.78, 0.48), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true, toneMapped: false }), 0.45),
     };
+    this.setRelief(!this.settings.lite);
     this.lampGeo = makeLampGeometry();
   }
+
+  // Relief und feine Fahrbahnkörnung (für schwache Rechner abschaltbar)
+  setRelief(on) { this.relief = on; for (const k of ['road', 'struct', 'building', 'pave']) setSurfaceBump(this.mats[k], on); }
 
   async init(params = {}) {
     let tileUrl = params.tiles, demUrl = params.dem || DEFAULT_DEM, tileBounds = null, demBounds = null, pack = null;
@@ -172,7 +191,15 @@ export class World {
     const nowT = performance.now();
     const P = this._plan;
     const replan = !P || P.ctx !== ctx || P.cty !== cty || P.R !== R || P.Rn !== Rn || nowT - P.t > 250 || this.ready.length === 0 && nowT - P.t > 120;
-    if (replan) this._plan = this._planTiles(focus, vel, ctx, cty, R, Rn, TW, nowT);
+    if (replan) {
+      this._plan = this._planTiles(focus, vel, ctx, cty, R, Rn, TW, nowT);
+      // Kleinteile weit entfernter Kacheln ausblenden
+      const D = this.settings.detailR || 520;
+      for (const t of this.tiles.values()) if (t.detail) {
+        const dx = Math.max(t.ox - focus.x, 0, focus.x - t.ox - TW), dz = Math.max(t.oz - focus.z, 0, focus.z - t.oz - TW), on = Math.hypot(dx, dz) < D;
+        for (const m of t.detail) m.visible = on;
+      }
+    }
     this._integrateReady(ctx, cty);
   }
 
@@ -260,7 +287,7 @@ export class World {
     const q = this.settings.quality;
     const opts = far
       ? { far: true, terrainN: q.farTerrainN || 28, texSize: q.farTexSize || 512, farMinArea: q.farMinArea || 140 }
-      : { terrainN: q.terrainN, texSize: q.texSize, trees: q.trees, maxTrees: q.maxTrees, transit: this.settings.transit !== false };
+      : { terrainN: q.terrainN, texSize: q.texSize, trees: q.trees, maxTrees: q.maxTrees, transit: this.settings.transit !== false, detail: !this.settings.lite };
     w.postMessage({ type: 'build', id, x: tx, y: ty, s: this.s, opts });
   }
 
@@ -269,6 +296,7 @@ export class World {
     if (t.edges) { for (const fn of this.listeners.tileRemoved) fn(t); this.graph.removeTile(t); t.edges = null; }
     this.veg.removeTile(t);
     t.segGrid = new CellGrid(24); t.bGrid = new CellGrid(20);
+    t.lots = t.parked = t.signs = t.walks = null;
     t.far = true; t.stale = true;
   }
 
@@ -351,6 +379,9 @@ export class World {
     if (d.marks) { const m = new THREE.Mesh(bufGeo(d.marks), this.mats.marks); m.receiveShadow = true; m.renderOrder = 2; m.name = 'marks'; g.add(m); }
     if (d.struct) { const m = new THREE.Mesh(bufGeo(d.struct), this.mats.struct); m.castShadow = q.shadows; m.receiveShadow = true; g.add(m); }
     if (d.lights) { g.add(new THREE.Mesh(bufGeo(d.lights), this.mats.lights)); }
+    if (d.pave) { const m = new THREE.Mesh(bufGeo(d.pave), this.mats.pave); m.receiveShadow = true; m.name = 'pave'; g.add(m); }
+    tile.walks = d.walks; tile.parked = d.parked; tile.parkIdx = d.parkIdx; tile.signs = d.signs; tile.land = d.land;   // Wegenetz der Fußgänger, geparkte Autos, Schilder
+    tile.lots = d.lots; tile.lotIdx = d.lotIdx;   // befahrbare Plätze (Parkplätze, Tankstellen, Busbahnhöfe)
     // Gleise, Bahnsteige, Haltestellen
     const tr = d.transit;
     if (tr) {
@@ -358,6 +389,8 @@ export class World {
       if (tr.struct) { const m = new THREE.Mesh(bufGeo(tr.struct), this.mats.struct); m.castShadow = q.shadows; m.receiveShadow = true; m.name = 'transit'; g.add(m); }
     }
     if (d.buildings) { const m = new THREE.Mesh(bufGeo(d.buildings), this.mats.building); m.castShadow = q.shadows; m.receiveShadow = true; g.add(m); }
+    // Kleinteile der Häuser (Kamine, Gauben, Dachrinnen …): nur in der Nähe zeichnen
+    if (d.bldDetail) { const m = new THREE.Mesh(bufGeo(d.bldDetail), this.mats.building); m.castShadow = q.shadows; m.receiveShadow = true; m.name = 'bld-detail'; g.add(m); tile.detail = [m]; } else tile.detail = null;
     // Laternen
     if (d.lamps && d.lamps.length) {
       const n = d.lamps.length / 4;
@@ -392,7 +425,7 @@ export class World {
     tile.transit = tr || null;   // Gleise/Haltestellen für Züge und Busse (siehe transit/transit.js)
     tile.segGrid = new CellGrid(24);
     for (const e of tile.edges) {
-      const hw = e.width / 2 + 2;
+      const hw = e.width / 2 + Math.max(2, e.sw ? Math.max(e.sw[0], e.sw[1]) + 0.5 : 0);
       for (let i = 0; i < e.n - 1; i++) {
         const ax = e.pts[i * 3] - tile.ox, az = e.pts[i * 3 + 2] - tile.oz, bx = e.pts[i * 3 + 3] - tile.ox, bz = e.pts[i * 3 + 5] - tile.oz;
         tile.segGrid.add(Math.min(ax, bx) - hw, Math.min(az, bz) - hw, Math.max(ax, bx) + hw, Math.max(az, bz) + hw, { e, i });
@@ -483,7 +516,7 @@ export class World {
   // Fahrbahnoberfläche/Gelände unter einem Punkt
   groundAt(x, z, yRef, out = {}, prefer = null) {
     const th = this.terrainAt(x, z);
-    out.h = th; out.edge = null; out.lateral = 0; out.known = th !== null; out.seg = -1; out.t = 0; out.terrain = th;
+    out.h = th; out.edge = null; out.lateral = 0; out.known = th !== null; out.seg = -1; out.t = 0; out.terrain = th; out.paved = false;
     if (th === null) return out;
     const segs = this._segsNear(x, z, this._tmpSegs || (this._tmpSegs = []));
     let bestH = null, bestE = null, bestLat = 0, bestSeg = -1, bestT = 0;
@@ -505,16 +538,20 @@ export class World {
       const sc = Math.abs(dh) - (e === prefer ? 0.4 : linked ? 0.3 : 0) + (edgeZone ? 0.25 : 0);
       if (sc < lvScore) { lvScore = sc; lvH = h; lvE = e; lvLat = lat; lvSeg = seg; lvT = t; }
     };
+    // Gehweg, Parkstreifen, Mittelinsel: gilt nur, wo keine Fahrbahn liegt
+    let swH = null, swE = null, swLat = 0, swSeg = -1, swT = 0;
+    const walk = (h, e, lat, seg, t) => { if (Math.abs(h - yRef) < 1.2 && (swH === null || Math.abs(h - yRef) < Math.abs(swH - yRef))) { swH = h; swE = e; swLat = lat; swSeg = seg; swT = t; } };
     for (let q = 0; q < segs.length; q++) {
       const { e, i, J, ring } = segs[q];
       if (J) {
-        if (Math.hypot(x - J[0], z - J[1]) > J[3] + 2) continue;
+        if (Math.hypot(x - J[0], z - J[1]) > J[3] + 4) continue;
         const jh = junctionHeight(J, ring, x, z, 0);
         if (jh !== null) { consider(jh, e, 0, 0, 0); level(jh, e, 0, 0, 0, false); }
         else {
           // knapp neben einer erhöhten Kreuzung: auf ihrer Randhöhe bleiben statt abzustürzen
           const nh = junctionHeight(J, ring, x, z, 2);
           if (nh !== null && nh - th > 1.5) level(nh, e, 0, 0, 0, true);
+          else if (e.sw) { const ch = nh !== null ? nh : junctionHeight(J, ring, x, z, 3.4); if (ch !== null) walk(ch + KERB, e, 0, 0, 0); }
         }
         continue;
       }
@@ -527,10 +564,15 @@ export class World {
       const hw = e.width / 2;
       // Hinter dem Ende einer Kante übernimmt die Anschlusskante: keine breite runde „Kappe“ über das Ende hinaus
       // (sonst hält sie das Auto am Tunnelmund oder Brückenende auf der alten Höhe fest)
-      if (over > 1.5 || dist > hw + 2.2) continue;
+      if (over > 1.5 || (dist > hw + 2.2 && !e.sw)) continue;
       const h = p[i * 3 + 1] + (p[i * 3 + 4] - p[i * 3 + 1]) * t;
       // Seite bestimmen (rechts positiv)
       const side = (dx * (z - az) - dz * (x - ax)) > 0 ? 1 : -1;
+      if (e.sw && dist > hw) {
+        const up = kerbUp(e, side, dist - hw, e.cum[i] + (e.cum[i + 1] - e.cum[i]) * t);
+        if (up >= 0) { walk(h + up, e, dist * side, i, t); continue; }
+        if (dist > hw + 2.2) continue;
+      }
       if (dist > hw + 0.6) {
         // knapp neben einer erhöhten Fahrbahn (Rampe, Brückenkopf, Kreuzungsecke): auf ihrer Höhe bleiben statt abzustürzen
         if (h - th > 1.5) level(h, e, dist * side, i, t, true);
@@ -543,6 +585,10 @@ export class World {
     // Hysterese: auf der bisherigen Fahrbahn bleiben (verhindert Springen an Kreuzungen/Überlappungen)
     if (prefH !== null && prefOver < 0.5 && Math.abs(prefH - yRef) < 0.9) { out.h = prefH; out.edge = prefer; out.lateral = prefLat; out.seg = prefSeg; out.t = prefT; return out; }
     if (lvE) { out.h = lvH; out.edge = lvE; out.lateral = lvLat; out.seg = lvSeg; out.t = lvT; return out; }
+    if (swE) { out.h = swH; out.edge = swE; out.lateral = swLat; out.seg = swSeg; out.t = swT; return out; }
+    // Parkplatz, Tankstelle, Busbahnhof: gezeichneter Belag statt Gelände
+    const tl = this.tileAt(x, z), lot = tl.lots ? quadHeight(tl.lotIdx, tl.lots, x - tl.ox, z - tl.oz, yRef) : null;
+    if (lot !== null && lot > th - 0.6 && (Math.abs(lot - yRef) < 1.3 || yRef > lot) && (bestH === null || bestH < lot || bestH > yRef + 1.3)) { out.h = lot; out.paved = true; return out; }
     // Gelände als Kandidat (in Tunneln liegt es über dem Fahrzeug)
     consider(th, null, 0, -1, 0);
     if (bestE && bestE.brunnel !== 'tunnel' && bestE.brunnel !== 'bridge' && bestH < th - 0.5 && yRef > th - 1) { bestH = th; bestE = null; }
@@ -673,15 +719,17 @@ export class World {
     return best;
   }
 
-  setNight(f, tunnelGlow) {
+  // f: Dunkelheit 0…1, hour: Ortszeit (abends brennt in vielen Wohnungen Licht, tief in der Nacht nur in wenigen)
+  setNight(f, hour = 21) {
     this.night = f;
-    this.mats.building.emissiveIntensity = f * 1.6;
+    SURF_NIGHT.value = f;
+    const h = (hour + 24) % 24;
+    SURF_LIT.value = h >= 17 && h < 22 ? 0.55 : h >= 22 ? 0.55 - (h - 22) * 0.2 : h < 5 ? 0.07 : h < 9 ? 0.32 : 0.4;
     this.mats.glow.opacity = Math.min(1, f * 1.2);
-    void tunnelGlow;
   }
 
   setShadows(on) {
-    for (const t of this.tiles.values()) if (t.group) t.group.traverse(o => { if (o.isMesh && o.name !== 'terrain' && o.name !== 'far-bld' && o.name !== 'veg-bb' && o.material !== this.mats.road && o.material !== this.mats.marks && o.material !== this.mats.lights) o.castShadow = on; });
+    for (const t of this.tiles.values()) if (t.group) t.group.traverse(o => { if (o.isMesh && o.name !== 'terrain' && o.name !== 'pave' && o.name !== 'far-bld' && o.name !== 'veg-bb' && o.material !== this.mats.road && o.material !== this.mats.marks && o.material !== this.mats.lights) o.castShadow = on; });
     this.veg.setShadows(on);
   }
 

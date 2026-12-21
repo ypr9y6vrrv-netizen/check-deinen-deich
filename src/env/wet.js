@@ -8,7 +8,7 @@ export const WET_NOISE = { value: null };
 // kind: 'road' (Pfützen), 'marks', 'struct', 'facade'
 export function patchWet(mat, kind) {
   const prev = mat.onBeforeCompile;
-  const prevKey = prev ? prev.toString() : '';
+  const prevKey = mat.customProgramCacheKey();   // unterscheidet auch Varianten derselben Funktion (Ersatz: ihr Quelltext)
   const dark = { road: 0.42, marks: 0.25, struct: 0.3, facade: 0.18 }[kind] || 0.25;
   const rough = { road: 0.3, marks: 0.25, struct: 0.45, facade: 0.55 }[kind] || 0.4;
   const puddles = kind === 'road';

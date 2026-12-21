@@ -231,7 +231,8 @@ export class Vehicle {
     const onRoad = gnd.edge;
     this.onRoad = onRoad;
     let muS = this.mu;
-    if (!onRoad && (this._offT = (this._offT || 0) + dt) > 0.4) { muS *= this.isTruck ? 0.7 : 0.75; this.surface = 'grass'; }
+    if (!onRoad && gnd.paved) { this._offT = 0; this.surface = 'road'; }   // Parkplatz, Tankstelle
+    else if (!onRoad && (this._offT = (this._offT || 0) + dt) > 0.4) { muS *= this.isTruck ? 0.7 : 0.75; this.surface = 'grass'; }
     else if (!onRoad) this.surface = 'road';
     else if ((this._offT = 0, onRoad.slot === 5)) { muS *= 0.75; this.surface = 'gravel'; } else this.surface = 'road';
     // Steigung entlang der Fahrtrichtung

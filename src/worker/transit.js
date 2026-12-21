@@ -8,6 +8,8 @@ import earcut from 'earcut';
 import { MeshBuf } from './meshbuf.js';
 import { classifyRings } from './mvt.js';
 import { beam, tunnelPortal } from './bridges.js';
+import { M } from '../shared/surf.js';
+import { KERB } from '../shared/roadclasses.js';
 
 // Gleisarten: 0 Fernbahn/Regionalbahn · 1 S-Bahn/Stadtbahn · 2 U-Bahn · 3 Straßenbahn
 const HW = [2.1, 2.0, 1.8, 1.45];                 // halbe Breite des Gleiskörpers
@@ -18,10 +20,10 @@ const BALLAST_Y = 0.03;                           // Schotteroberfläche über P
 const RAIL_Y = 0.2;                               // Schienenoberkante über Planum
 
 const C = {
-  concrete: [0.66, 0.65, 0.62], under: [0.38, 0.38, 0.38], dark: [0.26, 0.26, 0.27], steel: [0.5, 0.53, 0.56], rail: [0.62, 0.64, 0.67],
-  platform: [0.64, 0.63, 0.6], platEdge: [0.9, 0.78, 0.1], roof: [0.55, 0.57, 0.6], post: [0.3, 0.32, 0.34], slope: [0.43, 0.41, 0.35],
-  mast: [0.5, 0.52, 0.55], wire: [0.1, 0.1, 0.1], glass: [0.3, 0.44, 0.5], bench: [0.38, 0.28, 0.2], signY: [0.96, 0.8, 0.04], signG: [0.04, 0.45, 0.2],
-  tram: [0.34, 0.34, 0.35], white: [0.9, 0.9, 0.88],
+  concrete: [0.74, 0.73, 0.7], under: [0.54, 0.54, 0.53], dark: [0.4, 0.4, 0.41], steel: [0.62, 0.65, 0.68], rail: [0.74, 0.75, 0.77],
+  platform: [0.72, 0.71, 0.68], platEdge: [0.93, 0.92, 0.88], roof: [0.68, 0.7, 0.73], post: [0.45, 0.47, 0.5], slope: [0.5, 0.52, 0.36],
+  mast: [0.6, 0.62, 0.64], wire: [0.2, 0.2, 0.2], glass: [0.46, 0.58, 0.63], bench: [0.56, 0.42, 0.31], signY: [0.98, 0.84, 0.1], signG: [0.08, 0.5, 0.26],
+  tram: [0.36, 0.36, 0.37], white: [0.92, 0.92, 0.9],
 };
 
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -141,6 +143,7 @@ export function buildTransitMeshes(prep, ctx) {
       pl = L; pr = R;
     }
     // Schienen als erhabene Bänder (Spurweite 1,435 m, Kopfbreite ~9 cm); je Schnitt vier Punkte mit gemeinsamen Normalen
+    st.mat = M.PLAIN;
     for (const side of [-1, 1]) {
       let p0 = null;
       for (let i = 0; i < n; i++) {
@@ -160,6 +163,7 @@ export function buildTransitMeshes(prep, ctx) {
     }
     // Böschung, wo das Gleis über dem Gelände liegt (Damm); Brücke: Überbau
     if (e.bridge) {
+      st.mat = M.CONCRETE;
       const hd = hw + 0.35;
       for (let i = 0; i < n - 1; i++) {
         const j = i + 1;
@@ -190,6 +194,7 @@ export function buildTransitMeshes(prep, ctx) {
       }
     } else {
       // Dammböschung 1:1,5 an beiden Seiten, wo das Gleis über dem Gelände liegt
+      st.mat = M.GRASS;
       for (let i = 0; i < n - 1; i++) {
         const j = i + 1;
         for (const sd of [-1, 1]) {
@@ -208,6 +213,7 @@ export function buildTransitMeshes(prep, ctx) {
     }
     // Fahrleitung: Masten alle ~55 m und Fahrdraht (Fernbahn, wo weder Tunnel noch Nebengleis)
     if ((e.kind === 0 && !e.service) || e.kind === 3) {
+      st.mat = M.PLAIN;
       const L = cum[n - 1];
       const wireY = e.kind === 3 ? 5.6 : 5.5;
       if (e.kind === 0) {
@@ -359,7 +365,9 @@ export function buildTransitMeshes(prep, ctx) {
     placed.push([cx, cz, plen]);
     // Oberfläche und Wände
     const flat = Array.from(ring);
+    st.mat = M.SLABS;
     polyFill(st, flat, top, C.platform, true);
+    st.mat = M.CONCRETE;
     for (let i = 0; i < nv; i++) {
       const j = (i + 1) % nv;
       const x0 = ring[i * 2], z0 = ring[i * 2 + 1], x1 = ring[j * 2], z1 = ring[j * 2 + 1];
@@ -511,8 +519,8 @@ export function buildTransitMeshes(prep, ctx) {
     let py;
     if (isBus) {
       const r = best.r;
-      py = r.h[best.i] + (r.h[best.i + 1] - r.h[best.i]) * best.t + roadLift(r) + (urban > 0.3 && r.prof.rank >= 4 && r.prof.rank <= 8 ? 0.14 : 0);
-      if (urban <= 0.3 || r.prof.rank > 8) py = Math.max(py - 0.06, hAt(px, pz));
+      py = r.h[best.i] + (r.h[best.i + 1] - r.h[best.i]) * best.t + roadLift(r) + (r.walk ? KERB : 0);
+      if (!r.walk) py = Math.max(py - 0.06, hAt(px, pz));
       if (off > hwRoad + 3) py = hAt(px, pz);
     } else py = hAt(px, pz);
     // Fahrtrichtung, in der Busse hier halten: rechts der Fahrbahn (Linksverkehr: links)
@@ -526,6 +534,7 @@ export function buildTransitMeshes(prep, ctx) {
       busStops.push({ edge: best.r, s: acc, dir, name: p.name, x: px, z: pz });
     }
     // Mast mit Haltestellenschild (gelbe Scheibe, grünes H) und – in der Stadt – Wartehäuschen
+    st.mat = M.PLAIN;
     post(st, px, pz, py, py + 3.1, 0.07, C.post);
     const sx = px - rxv * sgn * 0.0, sz = pz - rzv * sgn * 0.0;
     // Scheibe zur Fahrbahn bzw. zum Verkehr hin ausgerichtet: Fläche in Fahrtrichtung
@@ -546,7 +555,7 @@ export function buildTransitMeshes(prep, ctx) {
       };
       hOff(-0.1, 0, 0.05, 0.28); hOff(0.1, 0, 0.05, 0.28); hOff(0, 0, 0.2, 0.05);
     }
-    if (isBus && urban > 0.25 && rnd() < 0.7 && off < hwRoad + 5) {
+    if (isBus && best.r.urb > 0.36 && rnd() < 0.7 && off < hwRoad + 5) {
       // Wartehäuschen hinter dem Mast, Rückwand zur Straße abgewandt
       const sh = -sgn;   // Richtung zur Straße = sh * r
       const cxs = px + rxv * sgn * 0.9 + dx * 2.2, czs = pz + rzv * sgn * 0.9 + dz * 2.2;

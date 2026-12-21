@@ -2,7 +2,7 @@
 // Bahnsteigen und halten Abstand (Blockbelegung). Darstellung als InstancedMesh je Wagentyp.
 import * as THREE from 'three';
 import { RoadGraph } from '../world/roadgraph.js';
-import { trafficMaterial } from '../vehicles/models.js';
+import { trafficMaterial } from '../vehicles/street.js';
 import { makeGlowTexture } from '../world/assets.js';
 import { hdrGlow } from '../env/glow.js';
 import { buildRailCar } from './stock.js';

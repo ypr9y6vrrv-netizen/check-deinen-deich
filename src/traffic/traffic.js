@@ -1,7 +1,7 @@
 // KI-Verkehr auf dem echten Straßennetz (Intelligent Driver Model + Spurwechsel)
 import * as THREE from 'three';
 import { laneOffset } from '../shared/roadclasses.js';
-import { buildTrafficTypes, trafficMaterial, buildBusModel } from '../vehicles/models.js';
+import { buildTrafficTypes, trafficMaterial, buildBusModel } from '../vehicles/street.js';
 import { cityAt, countryAt } from '../transit/fleet.js';
 import { contactShadowParts } from '../vehicles/textures.js';
 import { makeGlowTexture } from '../world/assets.js';
@@ -208,7 +208,7 @@ export class Traffic {
 
   _desired(e, truck, bus) {
     let v = e.speed / 3.6;
-    const urban = e.tile && e.tile.urban > 0.55;
+    const urban = e.urban > 0.5;
     if (urban && e.cls !== 'motorway' && e.cls !== 'trunk') v = Math.min(v, 50 / 3.6);
     if (e.cls === 'motorway' && !e.ramp && e.speed >= 130) {
       // Autobahn ohne Tempolimit: breite Verteilung
@@ -222,7 +222,7 @@ export class Traffic {
     const tLon = timeCtx.lon, tLat = timeCtx.lat;
     const truckW = (TRUCK_SHARE[edge.cls] || 0.02) * trafficFactor(timeCtx.hour, timeCtx.weekday, true, tLon, tLat) / Math.max(0.15, trafficFactor(timeCtx.hour, timeCtx.weekday, false, tLon, tLat));
     const isTruck = Math.random() < Math.min(0.5, truckW);
-    const urban = edge.tile && edge.tile.urban > 0.6;
+    const urban = edge.urban > 0.6;
     // Linienbusse: bevorzugt auf Straßen mit Haltestellen (aus den Kartendaten), nachts seltener
     let isBus = false, bs = null;
     if (this.busService && !isTruck && !edge.service && edge.cls !== 'motorway' && !edge.ramp && !edge.tunnel) {
@@ -302,7 +302,6 @@ export class Traffic {
     for (const t of this.world.tiles.values()) {
       if (t.state !== 'ready' || !t.edges) continue;
       if (px < t.ox - R || px > t.ox + t.size + R || pz < t.oz - R || pz > t.oz + t.size + R) continue;
-      const urbanF = 0.35 + 0.9 * t.urban;
       for (const e of t.edges) {
         if (!e.traffic) continue;
         const mx = e.pts[Math.floor(e.n / 2) * 3], mz = e.pts[Math.floor(e.n / 2) * 3 + 2];
@@ -313,7 +312,7 @@ export class Traffic {
         const f = fCar * (1 - share) + fTruck * share;
         const lanesTotal = e.oneway ? e.lanes : e.lanes * 2;
         let w = e.len / 1000 * dens * lanesTotal * f;
-        if (e.cls !== 'motorway' && e.cls !== 'trunk') w *= urbanF;
+        if (e.cls !== 'motorway' && e.cls !== 'trunk') w *= 0.35 + 0.9 * e.urban;
         if (e.busStops && this.busService) w *= 2.5;   // Linienstraßen mit Haltestellen: mehr Busse
         target += w;
         total += w;

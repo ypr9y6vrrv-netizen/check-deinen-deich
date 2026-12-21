@@ -1,31 +1,21 @@
-// Schienenverkehr einer Kachel (Worker): Gleisnetz mit Höhenprofil (Rampen, Brücken, Tunnel), 3D-Gleise,
-// Bahnsteige mit Dächern, Bushaltestellen, dazu die Daten für Züge und Busse im Hauptthread.
+// Schienenverkehr einer Kachel (Worker): 3D-Gleise, Brücken und Bahnsteige mit Dächern, Bushaltestellen, dazu die Daten für
+// Züge und Busse im Hauptthread. Die Gleiskanten mit ihren Höhen (Rampen, Brücken, Tunnel) kommen aus net.js.
 //
 // Zwei Stufen, weil das Gelände den Gleisen folgt (Einschnitte/Dämme), die Meshes aber auf das fertige Gelände wollen:
-//   prepareTransit  → Kanten mit Höhen, Gleis-Segmente fürs Gelände, Haltestellen
+//   prepareTransit  → Feinabgleich mit den Straßen, Gleis-Segmente fürs Gelände
 //   buildTransitMeshes (nach buildTerrain) → Meshes + gepackte Daten
 import earcut from 'earcut';
 import { MeshBuf } from './meshbuf.js';
-import { clipPolyline, segIntersect } from './roads.js';
-import { waterOf, waterKind } from './brunnel.js';
 import { classifyRings } from './mvt.js';
 import { beam, tunnelPortal } from './bridges.js';
 
-const MAX_SEG = 10;          // m, Stützpunktabstand der Gleise
-const G_RAMP = 0.04;         // Rampenneigung zu Brücken
-const TUNNEL_DEPTH = 9;      // m unter Gelände
-const TUNNEL_RAMP = 150;     // m vom Portal bis zur vollen Tiefe
-
-// 0 Fernbahn/Regionalbahn · 1 S-Bahn/Stadtbahn · 2 U-Bahn · 3 Straßenbahn
-export const KIND = { rail: 0, light: 1, subway: 2, tram: 3 };
+// Gleisarten: 0 Fernbahn/Regionalbahn · 1 S-Bahn/Stadtbahn · 2 U-Bahn · 3 Straßenbahn
 const HW = [2.1, 2.0, 1.8, 1.45];                 // halbe Breite des Gleiskörpers
 const SPEED = [38, 27, 21, 12];                   // m/s Streckenhöchstgeschwindigkeit
 const LATACC = [1.7, 1.4, 1.3, 1.0];             // m/s² Querbeschleunigung in Kurven
 const PLAT_H = [0.76, 0.96, 1.0, 0.3];            // m Bahnsteighöhe über Schienenoberkante
 const BALLAST_Y = 0.03;                           // Schotteroberfläche über Planum
 const RAIL_Y = 0.2;                               // Schienenoberkante über Planum
-
-export const kindOf = (p) => p.subclass === 'subway' ? 2 : p.subclass === 'tram' ? 3 : p.subclass === 'light_rail' ? 1 : 0;
 
 const C = {
   concrete: [0.66, 0.65, 0.62], under: [0.38, 0.38, 0.38], dark: [0.26, 0.26, 0.27], steel: [0.5, 0.53, 0.56], rail: [0.62, 0.64, 0.67],
@@ -37,238 +27,29 @@ const C = {
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const roadLift = (e) => 0.06 + (e.prof.rank - (e.prof.ramp ? 3 : 0)) * 0.012;
 
-// ------------------------------------------------------------------ Kanten aus den Kachelgeometrien
-function buildEdges(T, tx, ty, E, k) {
-  const pieces = [];
-  for (const rl of T.railNet) {
-    const p = rl.props, kind = kindOf(p);
-    const tunnel = p.brunnel === 'tunnel', bridge = p.brunnel === 'bridge';
-    for (const part of rl.parts) {
-      const n = part.length / 2;
-      if (n < 2) continue;
-      for (const c of clipPolyline(part, new Float64Array(n), E)) pieces.push({ u: c.u, v: c.v, clip: c.clip, kind, tunnel, bridge, service: p.service || '' });
-    }
-  }
-  const keyOf = (u, v) => Math.round((tx * E + u) * 8) + ',' + Math.round((ty * E + v) * 8);
-  const count = new Map();
-  for (const pc of pieces) {
-    pc.keys = pc.u.map((u, i) => keyOf(u, pc.v[i]));
-    const n = pc.u.length;
-    for (let i = 0; i < n; i++) count.set(pc.keys[i], (count.get(pc.keys[i]) || 0) + (i === 0 || i === n - 1 ? 2 : 1));
-  }
-  const edges = [];
-  for (const pc of pieces) {
-    const n = pc.u.length;
-    let start = 0;
-    for (let i = 1; i < n; i++) {
-      if (i !== n - 1 && count.get(pc.keys[i]) < 2) continue;
-      const xs = [], zs = [];
-      for (let j = start; j <= i; j++) {
-        const x = pc.u[j] * k, z = pc.v[j] * k;
-        if (j > start) {
-          const px = xs[xs.length - 1], pz = zs[zs.length - 1];
-          const L = Math.hypot(x - px, z - pz);
-          if (L < 0.05) continue;
-          const ns = Math.ceil(L / MAX_SEG);
-          for (let q = 1; q < ns; q++) { xs.push(px + (x - px) * q / ns); zs.push(pz + (z - pz) * q / ns); }
-        }
-        xs.push(x); zs.push(z);
-      }
-      if (xs.length >= 2) {
-        edges.push({ x: xs, z: zs, kind: pc.kind, tunnel: pc.tunnel, bridge: pc.bridge, service: pc.service,
-          keyA: pc.keys[start], keyB: pc.keys[i], clipA: pc.clip[start], clipB: pc.clip[i] });
-      }
-      start = i;
-    }
-  }
-  for (const e of edges) {
-    let L = 0;
-    for (let i = 1; i < e.x.length; i++) L += Math.hypot(e.x[i] - e.x[i - 1], e.z[i] - e.z[i - 1]);
-    e.len = L;
-  }
-  return edges.filter(e => e.len >= 1);
-}
-
-// ------------------------------------------------------------------ Höhenprofile
-// Gleise bilden Ketten (Kanten, die an Knoten mit genau zwei Anschlüssen aneinanderstoßen). Über jede Kette wird das
-// Längsprofil gelegt: geglättetes Gelände; Brücken über Straßen/Wasser werden mit Rampen angehoben; Tunnel tauchen ab.
-// Kettenenden (Weichen, Kachelränder) behalten die reine Geländehöhe – dort passen alle Anschlüsse zusammen.
-function solveHeights(edges, ctx) {
-  const { demL, roadEdges, T, k, E } = ctx;
-  const waters = waterOf(T);
-  const at = new Map();
-  const addLink = (key, e, end) => { let a = at.get(key); if (!a) at.set(key, a = []); a.push({ e, end }); };
-  for (const e of edges) { addLink(e.keyA, e, 0); addLink(e.keyB, e, 1); }
-  const nextOf = (e, fwd) => {
-    const key = fwd ? e.keyB : e.keyA, end = fwd ? 1 : 0;
-    const ls = at.get(key).filter(l => !(l.e === e && l.end === end));
-    if (ls.length !== 1) return null;
-    const o = ls[0];
-    if (o.e === e || seen.has(o.e)) return null;
-    return { e: o.e, forward: o.end === 0 };
-  };
-  const seen = new Set();
-  const chains = [];
-  for (const e0 of edges) {
-    if (seen.has(e0)) continue;
-    seen.add(e0);
-    const list = [{ e: e0, forward: true }];
-    for (let cur = list[0]; ;) { const n = nextOf(cur.e, cur.forward); if (!n) break; seen.add(n.e); list.push(n); cur = n; }
-    for (let cur = list[0]; ;) { const n = nextOf(cur.e, !cur.forward); if (!n) break; seen.add(n.e); list.unshift({ e: n.e, forward: !n.forward }); cur = list[0]; }
-    chains.push(list);
-  }
-  for (const e of edges) { e.h = new Float32Array(e.x.length); e.depth = new Float32Array(e.x.length); e.hT = new Float32Array(e.x.length); }
-
-  for (const list of chains) {
-    // Kettenpunkte
-    const X = [], Z = [], refs = [], BR = [], TN = [];
-    list.forEach((it, idx) => {
-      const e = it.e, n = e.x.length;
-      for (let q = 0; q < n; q++) {
-        const i = it.forward ? q : n - 1 - q;
-        if (idx > 0 && q === 0) { refs[refs.length - 1].push({ e, i }); BR[BR.length - 1] = BR[BR.length - 1] || e.bridge; TN[TN.length - 1] = TN[TN.length - 1] || e.tunnel; continue; }
-        X.push(e.x[i]); Z.push(e.z[i]); refs.push([{ e, i }]); BR.push(e.bridge); TN.push(e.tunnel);
-      }
-    });
-    const n = X.length;
-    const d = new Float32Array(n);
-    for (let i = 1; i < n; i++) d[i] = d[i - 1] + Math.hypot(X[i] - X[i - 1], Z[i] - Z[i - 1]);
-    const L = d[n - 1];
-    const hr = new Float32Array(n);
-    for (let i = 0; i < n; i++) hr[i] = demL(X[i], Z[i]);
-    // Glätten (Dreieckskern), Enden bleiben
-    const W = 55;
-    const hs = Float32Array.from(hr);
-    for (let i = 1; i < n - 1; i++) {
-      let sw = 0, sh = 0;
-      for (let j = i; j >= 0 && d[i] - d[j] <= W; j--) { const w = 1 - (d[i] - d[j]) / W; sw += w; sh += w * hr[j]; }
-      for (let j = i + 1; j < n && d[j] - d[i] <= W; j++) { const w = 1 - (d[j] - d[i]) / W; sw += w; sh += w * hr[j]; }
-      const f = smooth(0, Math.min(W, L / 2 || 1), Math.min(d[i], L - d[i]));
-      hs[i] = hr[i] + (sw > 0 ? sh / sw - hr[i] : 0) * f;
-    }
-    // Anforderungen: Brücken über Straßen (6,4 m) und Wasser (5,5 m)
-    const reqs = [];
-    for (let i = 0; i < n - 1; i++) {
-      if (!(BR[i] || BR[i + 1])) continue;
-      const ax = X[i], az = Z[i], bx = X[i + 1], bz = Z[i + 1];
-      for (const r of roadEdges) {
-        if (r.brunnel === 'tunnel' || r.brunnel === 'bridge' || r.bb[0] > Math.max(ax, bx) || r.bb[2] < Math.min(ax, bx) || r.bb[1] > Math.max(az, bz) || r.bb[3] < Math.min(az, bz)) continue;
-        for (let j = 0; j < r.x.length - 1; j++) {
-          const hit = segIntersect(ax, az, bx, bz, r.x[j], r.z[j], r.x[j + 1], r.z[j + 1]);
-          if (hit) reqs.push({ d: d[i] + (d[i + 1] - d[i]) * hit.t, h: r.h[j] + (r.h[j + 1] - r.h[j]) * hit.u + 6.4 });
-        }
-      }
-      const seg = d[i + 1] - d[i], steps = Math.max(1, Math.ceil(seg / 6));
-      for (let q = 0; q <= steps; q++) {
-        const t = q / steps, x = ax + (bx - ax) * t, z = az + (bz - az) * t;
-        if (waterKind(waters, x / k, z / k)) reqs.push({ d: d[i] + seg * t, h: demL(x, z) + 5.5 });
-      }
-    }
-    // Tunnel: Abstand zum nächsten Portal (Kettenende an einer Weiche mit oberirdischem Anschluss zählt als Portal)
-    let tunnelAny = false;
-    for (let i = 0; i < n; i++) if (TN[i]) { tunnelAny = true; break; }
-    const dp = new Float32Array(n).fill(1e9);
-    if (tunnelAny) {
-      const open = (it, atEnd) => {   // Ende der Kette: schließt oberirdisch an?
-        const e = it.e, key = (atEnd ? it.forward : !it.forward) ? e.keyB : e.keyA;
-        const ls = at.get(key) || [];
-        return ls.some(l => l.e !== e && !l.e.tunnel);
-      };
-      const openA = open(list[0], false), openB = open(list[list.length - 1], true);
-      for (let i = 0; i < n; i++) {
-        let m = 1e9;
-        if (!TN[i]) m = 0;
-        dp[i] = m;
-      }
-      // Vorwärts-/Rückwärtsdurchlauf: Entfernung zum nächsten oberirdischen Punkt
-      for (let i = 1; i < n; i++) dp[i] = Math.min(dp[i], dp[i - 1] + (d[i] - d[i - 1]));
-      for (let i = n - 2; i >= 0; i--) dp[i] = Math.min(dp[i], dp[i + 1] + (d[i + 1] - d[i]));
-      if (openA) for (let i = 0; i < n; i++) dp[i] = Math.min(dp[i], d[i]);
-      if (openB) for (let i = 0; i < n; i++) dp[i] = Math.min(dp[i], L - d[i]);
-    }
-    for (let i = 0; i < n; i++) {
-      let h = hs[i];
-      if (reqs.length) {
-        let up = 0;
-        for (const q of reqs) up = Math.max(up, q.h - G_RAMP * Math.abs(d[i] - q.d) - hs[i]);
-        const f = smooth(0, 40, Math.min(d[i], L - d[i]));
-        h += Math.min(12, up) * f;
-      }
-      let depth = 0;
-      if (TN[i]) depth = TUNNEL_DEPTH * smooth(0, TUNNEL_RAMP, dp[i]);
-      for (const r of refs[i]) { r.e.h[r.i] = h - depth; r.e.hT[r.i] = hr[i]; r.e.depth[r.i] = depth; }
-    }
-  }
-}
-
-// Gleise im Straßenraum: Kreuzungen auf gleicher Ebene (Bahnübergang) – Gleis auf Straßenhöhe –, Straßenbahn in der Fahrbahn
-function roadInteraction(edges, ctx) {
-  const { roadEdges } = ctx;
-  for (const e of edges) {
-    e.cross = [];
-    if (e.tunnel || e.bridge) continue;
-    const n = e.x.length;
-    let bx0 = Infinity, bz0 = Infinity, bx1 = -Infinity, bz1 = -Infinity;
-    for (let i = 0; i < n; i++) { bx0 = Math.min(bx0, e.x[i]); bx1 = Math.max(bx1, e.x[i]); bz0 = Math.min(bz0, e.z[i]); bz1 = Math.max(bz1, e.z[i]); }
-    for (const r of roadEdges) {
-      if (r.brunnel || r.bb[0] > bx1 + 3 || r.bb[2] < bx0 - 3 || r.bb[1] > bz1 + 3 || r.bb[3] < bz0 - 3) continue;
-      for (let i = 0; i < n - 1; i++) {
-        for (let j = 0; j < r.x.length - 1; j++) {
-          const hit = segIntersect(e.x[i], e.z[i], e.x[i + 1], e.z[i + 1], r.x[j], r.z[j], r.x[j + 1], r.z[j + 1]);
-          if (!hit) continue;
-          e.cross.push({ x: e.x[i] + (e.x[i + 1] - e.x[i]) * hit.t, z: e.z[i] + (e.z[i + 1] - e.z[i]) * hit.t,
-            h: r.h[j] + (r.h[j + 1] - r.h[j]) * hit.u + roadLift(r), w: r.prof.width / 2, r });
-        }
-      }
-    }
-  }
-}
-
 // ------------------------------------------------------------------ Vorbereitung
-export function prepareTransit(T, tx, ty, s, k, roadEdges, demL) {
-  const E = T.extent;
-  if (!T.railNet || !T.railNet.length) return { edges: [], segs: [], crossings: [] };
-  const edges = buildEdges(T, tx, ty, E, k);
-  if (!edges.length) return { edges: [], segs: [], crossings: [] };
-  const roads = roadEdges.map(r => {
+// edges: Gleiskanten mit Höhen aus net.js; roads: Straßenkanten derselben Kachel
+export function prepareTransit(edges, roads) {
+  for (const r of roads) {
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (let i = 0; i < r.x.length; i++) { x0 = Math.min(x0, r.x[i]); x1 = Math.max(x1, r.x[i]); z0 = Math.min(z0, r.z[i]); z1 = Math.max(z1, r.z[i]); }
     r.bb = [x0 - 8, z0 - 8, x1 + 8, z1 + 8];
-    return r;
-  });
-  const ctx = { demL, roadEdges: roads, T, k, E, s };
-  roadInteraction(edges, ctx);
-  solveHeights(edges, ctx);
-  // Straßenbahn in der Fahrbahn: liegt ein Gleis dicht an einer Straßenmitte, folgt es der Fahrbahnhöhe
+  }
+  // Straßenbahn in der Fahrbahn: das Netz hat sie schon auf Straßenhöhe gelegt, hier nur noch die Belagdicke
   for (const e of edges) {
-    e.emb = false;
-    if (e.kind !== 3 || e.tunnel) continue;
-    let near = 0;
-    const n = e.x.length;
-    const hh = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-      let best = 2.4, bh = null;
+    if (!e.emb) continue;
+    for (let i = 0; i < e.x.length; i++) {
+      let best = 9, lift = 0.1;
       for (const r of roads) {
-        if (r.brunnel || e.x[i] < r.bb[0] || e.x[i] > r.bb[2] || e.z[i] < r.bb[1] || e.z[i] > r.bb[3]) continue;
+        if (r.brunnel === 'tunnel' || e.x[i] < r.bb[0] || e.x[i] > r.bb[2] || e.z[i] < r.bb[1] || e.z[i] > r.bb[3]) continue;
         for (let j = 0; j < r.x.length - 1; j++) {
           const dx = r.x[j + 1] - r.x[j], dz = r.z[j + 1] - r.z[j], l2 = dx * dx + dz * dz;
-          let t = l2 > 0 ? ((e.x[i] - r.x[j]) * dx + (e.z[i] - r.z[j]) * dz) / l2 : 0;
-          t = Math.max(0, Math.min(1, t));
+          const t = l2 > 0 ? Math.max(0, Math.min(1, ((e.x[i] - r.x[j]) * dx + (e.z[i] - r.z[j]) * dz) / l2)) : 0;
           const dd = Math.hypot(r.x[j] + dx * t - e.x[i], r.z[j] + dz * t - e.z[i]);
-          if (dd < best && dd < r.prof.width / 2) { best = dd; bh = r.h[j] + (r.h[j + 1] - r.h[j]) * t + roadLift(r); }
+          if (dd < best && Math.abs(r.h[j] + (r.h[j + 1] - r.h[j]) * t - e.h[i]) < 1) { best = dd; lift = roadLift(r); }
         }
       }
-      if (bh !== null) { near++; hh[i] = bh; } else hh[i] = NaN;
-    }
-    if (near >= n * 0.6) {
-      e.emb = true;
-      for (let i = 0; i < n; i++) if (!Number.isNaN(hh[i])) e.h[i] = hh[i] - 0.02;
-      // Lücken (kein Straßenpunkt in Reichweite) aus den Nachbarn füllen
-      for (let i = 0; i < n; i++) if (Number.isNaN(hh[i])) {
-        let a = i - 1; while (a >= 0 && Number.isNaN(hh[a])) a--;
-        let b = i + 1; while (b < n && Number.isNaN(hh[b])) b++;
-        if (a >= 0 && b < n) e.h[i] = e.h[a] + (e.h[b] - e.h[a]) * (i - a) / (b - a); else if (a >= 0) e.h[i] = e.h[a]; else if (b < n) e.h[i] = e.h[b];
-      }
+      e.h[i] += lift - 0.02;
     }
   }
   // Bahnübergang: Gleis auf die Höhe der Straße ziehen (±10 m)
@@ -277,7 +58,7 @@ export function prepareTransit(T, tx, ty, s, k, roadEdges, demL) {
     for (const c of e.cross) {
       for (let i = 0; i < e.x.length; i++) {
         const dd = Math.hypot(e.x[i] - c.x, e.z[i] - c.z), w = 1 - smooth(c.w + 1, c.w + 11, dd);
-        if (w > 0) e.h[i] += (c.h - 0.05 - e.h[i]) * w;
+        if (w > 0) e.h[i] += (c.h + roadLift(c.r) - 0.05 - e.h[i]) * w;
       }
     }
   }

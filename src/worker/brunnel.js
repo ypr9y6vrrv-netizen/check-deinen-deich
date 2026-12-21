@@ -1,10 +1,16 @@
 // Brücken & Tunnel: Ketten über Kachelgrenzen hinweg verfolgen und Höhenprofile berechnen
-import { getTileData } from './tiles.js';
+import { getNetTile } from './tiles.js';
 import { ensureDem, demHeight } from './dem.js';
 import { classifyRings } from './mvt.js';
 import { TILE_M, hash32 } from '../shared/geo.js';
 
 const STEP = 10; // Meter zwischen Profilstützpunkten
+
+// Größte Steigung, die das Gelände einer Strecke geben darf. Steilere Stellen sind Fehler der Höhendaten: Hochhäuser,
+// Baumkronen und Böschungskanten stehen darin als Buckel.
+const SLOPE = { motorway: 0.07, trunk: 0.08, primary: 0.1, secondary: 0.12, tertiary: 0.14, raceway: 0.12, minor: 0.18, busway: 0.12, service: 0.22, track: 0.28 };
+const RAIL_SLOPE = [0.04, 0.05, 0.05, 0.08];
+export const maxSlope = (prof) => prof.cls === 'rail' ? RAIL_SLOPE[prof.kind] : prof.ramp ? 0.09 : SLOPE[prof.cls] || 0.18;
 
 function partGlobal(part, tx, ty, E) {
   const out = new Float64Array(part.length);
@@ -27,20 +33,23 @@ function nearestOnLine(g, px, py) {
   return best;
 }
 
+// Ketten gibt es für Straßen (T.roads) und Gleise (T.railNet); NL nennt die Liste
+const partKey = (NL, tx, ty, ri, pi) => (NL === 'roads' ? '' : 's') + tx + '/' + ty + ':' + ri + ':' + pi;
+
 const TOUCH2 = 2.25;   // (1,5 Kacheleinheiten)² – Teilstücke, die sich so nah kommen, gelten als verbunden
 
 // Alle Teilstücke derselben Art (Brücke/Tunnel), die den Punkt P berühren, als „Arme“ (Richtung vom Punkt weg).
 // Ein Teilstück, das durch P hindurchläuft (P liegt mitten darauf), ergibt zwei Arme, die zusammengehören.
-function armsAt(T, tx, ty, E, brunnel, P) {
-  const arms = [];
-  for (let ri = 0; ri < T.roads.length; ri++) {
-    const r = T.roads[ri];
+function armsAt(NL, T, tx, ty, E, brunnel, P) {
+  const arms = [], list = T[NL];
+  for (let ri = 0; ri < list.length; ri++) {
+    const r = list[ri];
     if (r.brunnel !== brunnel || !r.prof) continue;
     for (let pi = 0; pi < r.parts.length; pi++) {
       const g = partGlobal(r.parts[pi], tx, ty, E);
       const npt = g.length / 2;
       if (npt < 2) continue;
-      const key = tx + '/' + ty + ':' + ri + ':' + pi;
+      const key = partKey(NL, tx, ty, ri, pi);
       const d2s = (g[0] - P[0]) ** 2 + (g[1] - P[1]) ** 2, d2e = (g[npt * 2 - 2] - P[0]) ** 2 + (g[npt * 2 - 1] - P[1]) ** 2;
       const dir = (ax, ay, bx, by) => { const l = Math.hypot(bx - ax, by - ay) || 1; return [(bx - ax) / l, (by - ay) / l]; };
       if (d2s <= TOUCH2 || d2e <= TOUCH2) {
@@ -73,14 +82,14 @@ function armsAt(T, tx, ty, E, brunnel, P) {
 // Kette am Ende „end“ fortsetzen. cur = { key, kind }: das Teilstück, auf dem man an end ankommt, und welches seiner Enden.
 // Ergebnis: weitere Punkte, ob die Kette dort ins Gelände übergeht (portal) oder an eine andere Brücke/einen Tunnel
 // anschließt (branch: deren Teilstück und Punkt – dort gilt deren Höhe).
-async function extend(end, prev, tx, ty, E, brunnel, visited, depth, cur) {
+async function extend(NL, end, prev, tx, ty, E, brunnel, visited, depth, cur) {
   const none = (portal) => ({ pts: [], portal, branch: null });
   if (depth > 12) return none(false);
   const lu = end[0] - tx * E, lv = end[1] - ty * E;
   const inside = lu >= 0 && lu <= E && lv >= 0 && lv <= E;
   const ntx = inside ? tx : Math.floor(end[0] / E), nty = inside ? ty : Math.floor(end[1] / E);
   let T;
-  try { T = await getTileData(ntx, nty); } catch (e) { return none(false); }
+  try { T = await getNetTile(ntx, nty); } catch (e) { return none(false); }
   if (!T || T.extent !== E) return none(false);
   // Ob „end“ ein echter Knoten ist, entscheidet die Kachel, in der er liegt (gleiches Ergebnis von beiden Seiten einer
   // Kachelgrenze). Nur ein Punkt direkt auf dem Rand dieser Kachel ist ein bloßer Schnitt der Kachelgrenze.
@@ -99,11 +108,11 @@ async function extend(end, prev, tx, ty, E, brunnel, visited, depth, cur) {
     const dirx = end[0] - prev[0], diry = end[1] - prev[1];
     const dl = Math.hypot(dirx, diry) || 1;
     let best = null;
-    for (let ri = 0; ri < T.roads.length; ri++) {
-      const r = T.roads[ri];
+    for (let ri = 0; ri < T[NL].length; ri++) {
+      const r = T[NL][ri];
       if (r.brunnel !== brunnel || !r.prof) continue;
       for (let pi = 0; pi < r.parts.length; pi++) {
-        const vk = ntx + '/' + nty + ':' + ri + ':' + pi;
+        const vk = partKey(NL, ntx, nty, ri, pi);
         if (visited.has(vk)) continue;
         const g = partGlobal(r.parts[pi], ntx, nty, E);
         const n = nearestOnLine(g, end[0], end[1]);
@@ -121,7 +130,7 @@ async function extend(end, prev, tx, ty, E, brunnel, visited, depth, cur) {
     take = { g: best.g, seg: best.n.seg, forward: atStart ? true : atEnd ? false : best.dot >= 0, key: best.vk };
   } else {
     // Echter Knoten (oder Ende eines Randstücks der Nachbarkachel, das hier mitten auf der Straße liegt)
-    const arms = armsAt(T, ntx, nty, E, brunnel, end);
+    const arms = armsAt(NL, T, ntx, nty, E, brunnel, end);
     let me;
     if (ntx === tx && nty === ty) me = arms.find(a => a.key === cur.key && a.kind === cur.kind) || arms.find(a => a.key === cur.key && a.kind !== 'mid');
     else {
@@ -157,7 +166,7 @@ async function extend(end, prev, tx, ty, E, brunnel, visited, depth, cur) {
   if (pts.length === 0) return none(true);
   const last = pts[pts.length - 1];
   const prevP = pts.length > 1 ? pts[pts.length - 2] : end;
-  const rec = await extend(last, prevP, ntx, nty, E, brunnel, visited, depth + 1, { key: take.key, kind: take.forward ? 'end' : 'start' });
+  const rec = await extend(NL, last, prevP, ntx, nty, E, brunnel, visited, depth + 1, { key: take.key, kind: take.forward ? 'end' : 'start' });
   return { pts: pts.concat(rec.pts), portal: rec.portal, branch: rec.branch };
 }
 
@@ -251,7 +260,7 @@ async function waterAlong(pos, ns, step, E, terr) {
     const tx = Math.floor(gx / E), ty = Math.floor(gy / E);
     const key = tx + '/' + ty;
     let T = tiles.get(key);
-    if (T === undefined) { try { T = await getTileData(tx, ty); } catch (e) { T = null; } tiles.set(key, T); }
+    if (T === undefined) { try { T = await getNetTile(tx, ty); } catch (e) { T = null; } tiles.set(key, T); }
     if (T && T.extent === E) kind[i] = waterKind(waterOf(T), gx - tx * E, gy - ty * E);
   }
   const runs = [];
@@ -272,43 +281,42 @@ async function waterAlong(pos, ns, step, E, terr) {
   return { kind, runs, main };
 }
 
-// Straßen und Bahnen unter einer Brückenkette: je Kreuzung der Bereich (Kettenmeter) und die nötige Höhe der Fahrbahn
-// (Gelände dort + 4,5 m Lichtraum über Straßen bzw. 5,5 m über Bahnen + Überbau). Anschlussstraßen an den Enden zählen nicht.
-async function crossingsAlong(chain, cum, L, E, mPerUnit) {
+// Straßen und Gleise unter einer Brückenkette: Bereiche (Kettenmeter), in denen kein Pfeiler stehen darf
+async function crossingsAlong(NL, self, chain, cum, L, E, unitM) {
   let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
   for (const p of chain) { minx = Math.min(minx, p[0]); miny = Math.min(miny, p[1]); maxx = Math.max(maxx, p[0]); maxy = Math.max(maxy, p[1]); }
-  const out = [];
-  const test = (g, need, half) => {
-    // g: globale Punkte (x, y, ...) eines Linienzugs
+  const out = [], hwU = self.prof.width / 2 + 1, lvU = self.props.layer !== undefined ? +self.props.layer : 1;
+  const test = (part, ox, oy, hw) => {
     let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
-    for (let i = 0; i < g.length; i += 2) { bx0 = Math.min(bx0, g[i]); bx1 = Math.max(bx1, g[i]); by0 = Math.min(by0, g[i + 1]); by1 = Math.max(by1, g[i + 1]); }
+    for (let i = 0; i < part.length; i += 2) { const x = part[i] + ox, y = part[i + 1] + oy; if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; }
     if (bx1 < minx || bx0 > maxx || by1 < miny || by0 > maxy) return;
-    for (let j = 0; j + 3 < g.length; j += 2) {
-      const cx = g[j], cy = g[j + 1], dx2 = g[j + 2] - cx, dy2 = g[j + 3] - cy;
+    for (let j = 0; j + 3 < part.length; j += 2) {
+      const cx = part[j] + ox, cy = part[j + 1] + oy, dx2 = part[j + 2] - part[j], dy2 = part[j + 3] - part[j + 1], l2 = Math.hypot(dx2, dy2) || 1;
       for (let i = 0; i < chain.length - 1; i++) {
         const ax = chain[i][0], ay = chain[i][1], dx1 = chain[i + 1][0] - ax, dy1 = chain[i + 1][1] - ay;
         const den = dx1 * dy2 - dy1 * dx2;
         if (Math.abs(den) < 1e-9) continue;
         const t = ((cx - ax) * dy2 - (cy - ay) * dx2) / den, u = ((cx - ax) * dy1 - (cy - ay) * dx1) / den;
         if (t < 0 || t > 1 || u < 0 || u > 1) continue;
-        const d = cum[i] + (cum[i + 1] - cum[i]) * t;
-        if (d < 10 || d > L - 10) continue;   // Anschluss an den Enden, keine Unterführung
-        const h = demHeight((ax + dx1 * t) * mPerUnit, (ay + dy1 * t) * mPerUnit) + need;
-        out.push({ d0: d - half - 6, d1: d + half + 6, h });
+        const sin = Math.max(0.18, Math.abs(den) / (l2 * (Math.hypot(dx1, dy1) || 1))), cot = Math.sqrt(Math.max(0, 1 - sin * sin)) / sin;
+        const d = cum[i] + (cum[i + 1] - cum[i]) * t, half = Math.min(48, (hw + 2.4) / sin + hwU * 0.62 * cot);
+        out.push([d - half, d + half]);
       }
     }
   };
   for (let ty = Math.floor(miny / E); ty <= Math.floor(maxy / E); ty++) for (let tx = Math.floor(minx / E); tx <= Math.floor(maxx / E); tx++) {
     let T;
-    try { T = await getTileData(tx, ty); } catch (e) { continue; }
+    try { T = await getNetTile(tx, ty); } catch (e) { continue; }
     if (!T || T.extent !== E) continue;
-    for (const r of T.roads) {
-      if (!r.prof || r.brunnel) continue;   // Brücken darüber/daneben und Tunnel darunter brauchen keinen Lichtraum
-      for (const part of r.parts) test(partGlobal(part, tx, ty, E), 4.5 + 1.4, r.prof.width / 2);
-    }
-    for (const rl of T.rails || []) for (const part of rl.parts) test(partGlobal(part, tx, ty, E), 5.5 + 1.4, 3);
+    const below = (r) => !r.brunnel || (r.brunnel === 'bridge' && (r.props.layer !== undefined ? +r.props.layer : 1) < lvU);
+    for (const r of T.roads) if (r.prof && below(r)) for (const part of r.parts) test(part, tx * E, ty * E, r.prof.width / 2);
+    for (const r of T.rails) if (below(r)) for (const part of r.parts) test(part, tx * E, ty * E, 2.2);
   }
-  return out;
+  // Überschneidungen zusammenfassen
+  out.sort((a, b) => a[0] - b[0]);
+  const res = [];
+  for (const q of out) { const l = res[res.length - 1]; if (l && q[0] < l[1] + 2.5) l[1] = Math.max(l[1], q[1]); else res.push([q[0], q[1]]); }
+  return res;
 }
 
 // Lichte Höhe über dem Wasser: schiffbare Gewässer je nach Breite (Seehäfen bis ~55 m), Seen, Teiche
@@ -356,21 +364,32 @@ function bridgeStyle(c, maxH) {
   } else if (m && W > 8) {
     place(0, m.d0 - 2, S); st.piers.push(m.d0 - 2, m.d1 + 2); place(m.d1 + 2, L, S);
   } else place(0, L, S);
-  st.piers = st.piers.filter(d => d > 3 && d < L - 3).sort((x, y) => x - y);
+  st.piers.sort((x, y) => x - y);
+  // Pfeiler nicht auf Fahrbahnen oder Gleise unter der Brücke stellen: an den nächsten freien Rand rücken
+  const blocked = c.under || [], fixed = new Set(st.main && type !== 'archDeck' ? [st.main.d0, st.main.d1] : []), out = [];
+  for (const d of st.piers) {
+    let q = d;
+    const b = blocked.find(o => d > o[0] && d < o[1]);
+    if (b) q = d - b[0] < b[1] - d ? (b[0] > 5 ? b[0] : b[1]) : (b[1] < L - 5 ? b[1] : b[0]);
+    if (q <= 3 || q >= L - 3) continue;
+    if (!fixed.has(d) && out.some(o => Math.abs(o - q) < 9)) continue;
+    out.push(q);
+  }
+  st.piers = out;
   return st;
 }
 
-async function buildChain(tx, ty, T, ri, pi, s, onMembers, stack) {
-  const E = T.extent;
-  const r = T.roads[ri];
+async function buildChain(NL, tx, ty, T, ri, pi, s, onMembers, stack) {
+  const E = T.extent, rail = NL !== 'roads';
+  const r = T[NL][ri];
   const g = partGlobal(r.parts[pi], tx, ty, E);
   const n = g.length / 2;
-  const selfKey = tx + '/' + ty + ':' + ri + ':' + pi;
+  const selfKey = partKey(NL, tx, ty, ri, pi);
   const visited = new Set([selfKey]);
   const P = []; for (let i = 0; i < n; i++) P.push([g[i * 2], g[i * 2 + 1]]);
   if (n < 2) return null;
-  const fwd = await extend(P[n - 1], P[n - 2], tx, ty, E, r.brunnel, visited, 0, { key: selfKey, kind: 'end' });
-  const bwd = await extend(P[0], P[1], tx, ty, E, r.brunnel, visited, 0, { key: selfKey, kind: 'start' });
+  const fwd = await extend(NL, P[n - 1], P[n - 2], tx, ty, E, r.brunnel, visited, 0, { key: selfKey, kind: 'end' });
+  const bwd = await extend(NL, P[0], P[1], tx, ty, E, r.brunnel, visited, 0, { key: selfKey, kind: 'start' });
   if (onMembers) onMembers([...visited]);
   let chain = bwd.pts.slice().reverse().concat(P, fwd.pts);
   // Doppelte Punkte entfernen
@@ -408,11 +427,15 @@ async function buildChain(tx, ty, T, ri, pi, s, onMembers, stack) {
   // Enden: im Gelände die Geländehöhe; an einem Abzweig die Höhe der durchgehenden Brücke bzw. des Tunnels dort.
   // Solange sich die abzweigende Fahrbahn noch mit der durchgehenden überdeckt, bekommt sie deren Höhe (pins) – sonst
   // stünde zwischen beiden eine Stufe quer über der Fahrbahn.
+  // Hochhäuser stehen in den Höhendaten als Buckel: sie heben weder die Enden noch die Fahrbahn dazwischen an.
+  const ground = openTerrain(terr, step, 60);
   let hA = terr[0], hB = terr[ns - 1];
+  if (!endA.branch) hA = await portalGround(NL, chain[0], E, unitM, hA);
+  if (!endB.branch) hB = await portalGround(NL, chain[chain.length - 1], E, unitM, hB);
   const pins = new Array(ns).fill(null);
   for (const [br, set, fromA] of [[endA.branch, (h) => { hA = h; }, true], [endB.branch, (h) => { hB = h; }, false]]) {
     if (!br) continue;
-    const other = await getChain(br.tx, br.ty, br.ri, br.pi, s, stack);
+    const other = await getChain(NL, br.tx, br.ty, br.ri, br.pi, s, stack);
     if (!other) continue;
     const at = chainDistance(other, br.P[0], br.P[1]);
     if (at.d2 < TOUCH2 * 4) set(profileAt(other, at.d));
@@ -425,20 +448,20 @@ async function buildChain(tx, ty, T, ri, pi, s, onMembers, stack) {
     }
   }
   const prof = new Float32Array(ns);
-  const G = 0.05;
-  let water = null;
+  const G = rail ? 0.03 : 0.05;
+  let water = null, under = null;
   if (r.brunnel === 'bridge') {
     // Grundlinie gerade von Ende zu Ende – kein pauschaler Buckel mehr (er wirkte wie eine Rampe); nur über dem Gelände
     for (let i = 0; i < ns; i++) {
       const t = i / (ns - 1);
-      prof[i] = Math.max(hA + (hB - hA) * t, terr[i] + 0.6 * Math.sin(Math.PI * t));
+      prof[i] = Math.max(hA + (hB - hA) * t, Math.min(terr[i], ground[i]) + 0.6 * Math.sin(Math.PI * t));
     }
-    // Lichte Höhe über Gewässern (Schifffahrt) sowie über kreuzenden Straßen und Bahnen, begrenzt durch die erreichbare
-    // Rampenneigung von den Enden aus
+    // Lichte Höhe über Gewässern (Schifffahrt), begrenzt durch die erreichbare Rampenneigung von den Enden aus.
+    // Die Durchfahrtshöhe über Straßen und Bahnen stellt net.js her (dort steigen auch die Auffahrten mit).
     water = await waterAlong(pos, ns, step, E, terr);
-    const Gw = 0.045;
+    const Gw = rail ? 0.025 : 0.045;
     const needs = water.runs.map(run => ({ d0: run.d0 - 8, d1: run.d1 + 8, h: run.level + clearanceOf(run) + 1.5 }));
-    for (const q of await crossingsAlong(chain, cum, L, E, mPerUnit)) needs.push(q);
+    under = await crossingsAlong(NL, r, chain, cum, L, E, unitM);
     for (const q of needs) {
       for (let i = 0; i < ns; i++) {
         const d = i * step;
@@ -450,23 +473,76 @@ async function buildChain(tx, ty, T, ri, pi, s, onMembers, stack) {
     anchorProfile(prof, hA, hB, step, G, true);
     pinProfile(prof, pins, step, G);
   } else {
-    const dip = Math.min(L * 0.03, 30);
+    // Tunnel liegen dicht unter dem Gelände (Stadttunnel gut 7 m); nur unter Gewässern tauchen sie tief ab
+    water = await waterAlong(pos, ns, step, E, ground);
+    const dip = Math.min(L * 0.006, 5);
     for (let i = 0; i < ns; i++) {
       const t = i / (ns - 1);
       const dEnd = Math.min(i * step, L - i * step);
       const clear = 7.5 * smoothstep(0, 70, dEnd);
-      prof[i] = Math.min(hA + (hB - hA) * t - dip * Math.sin(Math.PI * t), terr[i] - clear);
+      prof[i] = Math.min(hA + (hB - hA) * t - dip * Math.sin(Math.PI * t), ground[i] - clear);
+    }
+    for (const q of water.runs) {
+      const W = q.d1 - q.d0, deep = q.kind === 1 ? (W > 150 ? 24 : W > 50 ? 15 : 10.5) : 9.5;
+      for (let i = 0; i < ns; i++) if (i * step > q.d0 - 10 && i * step < q.d1 + 10) prof[i] = Math.min(prof[i], q.level - deep);
     }
     anchorProfile(prof, hA, hB, step, G, false);
   }
-  const c = { chain, cum, L, step, prof, terr, pos, brunnel: r.brunnel, portalA: endA.portal, portalB: endB.portal, prof0: r.prof, water, members: visited };
-  c.prof = prof; c.profRoad = r.prof;
+  const c = { chain, cum, L, step, prof, terr, pos, brunnel: r.brunnel, portalA: endA.portal, portalB: endB.portal, prof0: r.prof, water, under, rail, members: visited };
+  c.profRoad = r.prof;
   if (r.brunnel === 'bridge') {
     let maxH = 0;
-    for (let i = 0; i < ns; i++) maxH = Math.max(maxH, prof[i] - terr[i]);
+    for (let i = 0; i < ns; i++) maxH = Math.max(maxH, prof[i] - ground[i]);
     c.style = bridgeStyle({ ...c, prof: r.prof }, maxH);
   }
   return c;
+}
+
+// Kurze Buckel (Häuser) aus einem Geländeverlauf entfernen: Öffnung mit dem Radius r (m); Hügel bleiben
+function openTerrain(terr, step, r) {
+  const n = terr.length, w = Math.max(1, Math.round(r / step)), lo = new Float32Array(n), out = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let m = Infinity; for (let j = Math.max(0, i - w); j <= Math.min(n - 1, i + w); j++) m = Math.min(m, terr[j]); lo[i] = m; }
+  for (let i = 0; i < n; i++) { let m = -Infinity; for (let j = Math.max(0, i - w); j <= Math.min(n - 1, i + w); j++) m = Math.max(m, lo[j]); out[i] = m; }
+  return out;
+}
+
+// Geländehöhe am Brückenkopf bzw. Tunnelmund: höchstens so hoch, wie sie über die Anschlussstrecken (bis 130 m) mit deren
+// größter Steigung erreichbar ist
+async function portalGround(NL, P, E, unitM, h0) {
+  const tx = Math.floor(P[0] / E), ty = Math.floor(P[1] / E), mPerUnit = TILE_M / E, REACH = 130;
+  let T;
+  try { T = await getNetTile(tx, ty); } catch (e) { return h0; }
+  if (!T || T.extent !== E) return h0;
+  const r = REACH / unitM, near = [];
+  for (const q of T[NL]) if (q.prof && !q.brunnel) for (const part of q.parts) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < part.length; i += 2) { const x = part[i] + tx * E, y = part[i + 1] + ty * E; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (x1 > P[0] - r && x0 < P[0] + r && y1 > P[1] - r && y0 < P[1] + r) near.push({ g: partGlobal(part, tx, ty, E), slope: maxSlope(q.prof), seen: false });
+  }
+  if (!near.length) return h0;
+  await ensureDem((P[0] - r) * mPerUnit, (P[1] - r) * mPerUnit, (P[0] + r) * mPerUnit, (P[1] + r) * mPerUnit);
+  let h = h0;
+  const queue = [[P[0], P[1], 0, 0]];   // Punkt, Strecke (m), dafür erlaubter Höhenunterschied
+  while (queue.length) {
+    const [px, py, d0, a0] = queue.shift();
+    for (const q of near) {
+      if (q.seen) continue;
+      const n = nearestOnLine(q.g, px, py);
+      if (n.d2 > TOUCH2) continue;
+      q.seen = true;
+      const last = q.g.length / 2 - 1;
+      for (const dir of [1, -1]) {
+        let x = px, y = py, d = d0, a = a0;
+        for (let i = dir > 0 ? n.seg + 1 : n.seg; i >= 0 && i <= last && d < REACH; i += dir) {
+          const bx = q.g[i * 2], by = q.g[i * 2 + 1], l = Math.hypot(bx - x, by - y) * unitM, k = Math.max(1, Math.ceil(l / 10));
+          for (let j = 1; j <= k && d + l * j / k < REACH; j++) h = Math.min(h, demHeight((x + (bx - x) * j / k) * mPerUnit, (y + (by - y) * j / k) * mPerUnit) + a + q.slope * l * j / k);
+          x = bx; y = by; d += l; a += q.slope * l;
+          if (d < REACH && queue.length < 60) queue.push([x, y, d, a]);
+        }
+      }
+    }
+  }
+  return h;
 }
 
 // Höhe aus einem Profil an Kettendistanz d
@@ -497,8 +573,8 @@ export function chainDistance(c, gx, gy) {
 // über einen Abzweig von einer anderen ab, wird diese zuerst berechnet; Kreise (Abhängigkeit von sich selbst) brechen ab.
 let CHAIN_ID = 0;
 const chainReg = new Map();   // "tx/ty:ri:pi" → { id, p }
-function getChain(tx, ty, ri, pi, s, stack = new Set()) {
-  const key = tx + '/' + ty + ':' + ri + ':' + pi;
+function getChain(NL, tx, ty, ri, pi, s, stack = new Set()) {
+  const key = partKey(NL, tx, ty, ri, pi);
   const reg = chainReg.get(key);
   if (reg) return stack.has(reg.id) ? Promise.resolve(null) : reg.p;
   const id = ++CHAIN_ID;
@@ -508,8 +584,8 @@ function getChain(tx, ty, ri, pi, s, stack = new Set()) {
   (async () => {
     let c = null;
     try {
-      const T = await getTileData(tx, ty);
-      c = await buildChain(tx, ty, T, ri, pi, s, (members) => { for (const m of members) if (!chainReg.has(m)) chainReg.set(m, entry); }, new Set([...stack, id]));
+      const T = await getNetTile(tx, ty);
+      c = await buildChain(NL, tx, ty, T, ri, pi, s, (members) => { for (const m of members) if (!chainReg.has(m)) chainReg.set(m, entry); }, new Set([...stack, id]));
     } catch (e) { console.warn('Kettenfehler', e); }
     resolve(c);
   })();
@@ -517,21 +593,10 @@ function getChain(tx, ty, ri, pi, s, stack = new Set()) {
   return entry.p;
 }
 
-// Alle Brücken/Tunnel einer Kachel auflösen: Map "ri:pi" -> Kette
-export async function resolveBrunnels(tx, ty, T, s) {
-  const result = new Map();
-  const chains = [];
-  for (let ri = 0; ri < T.roads.length; ri++) {
-    const r = T.roads[ri];
-    if (!r.brunnel || !r.prof) continue;
-    for (let pi = 0; pi < r.parts.length; pi++) {
-      let c = await getChain(tx, ty, ri, pi, s);
-      // Gehört das Teilstück wirklich zu dieser Kette? (sonst eigene Kette, z. B. bei einem abweichenden Randstück)
-      if (c && !c.members.has(tx + '/' + ty + ':' + ri + ':' + pi)) {
-        try { c = await buildChain(tx, ty, T, ri, pi, s, null, new Set()); } catch (e) { c = null; }
-      }
-      if (c) { result.set(ri + ':' + pi, c); if (!chains.includes(c)) chains.push(c); }
-    }
-  }
-  return { map: result, chains };
+// Kette eines Teilstücks (NL: 'roads' oder 'railNet'). Gehört es nicht wirklich zur gemerkten Kette (z. B. ein abweichendes
+// Randstück), bekommt es eine eigene.
+export async function chainOf(NL, tx, ty, T, ri, pi, s) {
+  const c = await getChain(NL, tx, ty, ri, pi, s);
+  if (!c || c.members.has(partKey(NL, tx, ty, ri, pi))) return c;
+  try { return await buildChain(NL, tx, ty, T, ri, pi, s, null, new Set()); } catch (e) { return null; }
 }

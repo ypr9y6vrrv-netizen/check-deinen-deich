@@ -5,8 +5,7 @@ import { junctionHeight } from '../shared/junction.js';
 const G = 9.81, RHO = 1.225;
 const B_TIRE = 14, C_TIRE = 1.45, C_TIRE_R = 1.3;
 const ALPHA_PEAK = Math.tan(Math.PI / (2 * C_TIRE)) / B_TIRE;
-const BRAKE_GRIP = 1.3;
-const GRIP_SECRET = 50;   // Faktor auf die Längshaftung in den Geheimstufen   // Längsreibung beim Bremsen relativ zur Reifenhaftung (stärkere Bremsen, nicht beim F1)
+const BRAKE_GRIP = 1.3;   // Längsreibung beim Bremsen relativ zur Reifenhaftung (stärkere Bremsen, nicht beim F1)
 
 const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -118,9 +117,12 @@ export class Vehicle {
     if (opts.limitKmh && this.u * 3.6 > opts.limitKmh - 3) throttle = Math.min(throttle, Math.max(0, (opts.limitKmh - this.u * 3.6) / 3));
     // Lenkung: geschwindigkeitsabhängige Begrenzung an der Haftgrenze (inkl. Abtrieb)
     const uAbs = Math.abs(this.u);
-    const muEff = this.mu * this.latMu * (1 + this.fdPrev / (this.m * G));
+    // Formel 1: mehr Seitenhaftung (spec.grip bzw. gripSecret in den Geheimstufen), weich ab Schritttempo eingeblendet.
+    // Die Reifen bauen sie über etwas mehr Schräglauf auf (gB), damit das Auto gutmütig bleibt.
+    const gLat = s.grip ? 1 + ((SX ? s.gripSecret : s.grip) - 1) * smooth(3, 9, uAbs) : 1, gB = Math.sqrt(gLat);
+    const muEff = this.mu * this.latMu * gLat * (1 + this.fdPrev / (this.m * G));
     const kL = this.f1 ? 0.95 : 1.0;
-    const dLim = Math.min(this.maxSteer, Math.atan(this.L * kL * muEff * G / Math.max(1, uAbs * uAbs)) + ALPHA_PEAK * 0.95);
+    const dLim = Math.min(this.maxSteer, Math.atan(this.L * kL * muEff * G / Math.max(1, uAbs * uAbs)) + ALPHA_PEAK * gB * 0.95);
     const target = clamp(inp.steer, -1, 1);
     const back = Math.abs(target) < Math.abs(this.steer) || Math.sign(target) !== Math.sign(this.steer);
     // Tastatur: bei hohem Tempo langsamer einlenken (sonst zu ruckartig)
@@ -289,20 +291,21 @@ export class Vehicle {
     const vft = -uE * sd + (this.v + this.a * this.yawRate) * cd;
     const alphaF = -Math.atan2(vft, Math.abs(vfl));
     const alphaR = -Math.atan2(this.v - this.b * this.yawRate, Math.abs(uE));
-    const pf = Math.sin(C_TIRE * Math.atan(B_TIRE * alphaF));
-    const pr = Math.sin(C_TIRE_R * Math.atan(B_TIRE * this.stiffR * alphaR)); // Hinterreifen: gutmütiger Abfall nach dem Grenzbereich
+    const pf = Math.sin(C_TIRE * Math.atan(B_TIRE / gB * alphaF));
+    const pr = Math.sin(C_TIRE_R * Math.atan(B_TIRE / gB * this.stiffR * alphaR)); // Hinterreifen: gutmütiger Abfall nach dem Grenzbereich
     const qF = Math.abs(pf), qR = Math.abs(pr);
 
     // --- Antriebskräfte pro Achse
     const frontShare = s.drive === 'AWD' ? (s.front || 0.35) : s.drive === 'FWD' ? 1 : 0;
+    // Geheimstufen: Beschleunigung gedrosselt (höchstens spec.secretAcc in g, bei hohem Tempo etwas weniger)
+    if (SX && s.secretAcc) Fdrive = Math.min(Fdrive, this.m * G * (s.secretAcc - 0.3 * smooth(80, SX.vmax / 3.6, uAbs)) + 0.5 * RHO * cdA * this.u * this.u);
     let FdF = Fdrive * frontShare, FdR = Fdrive * (1 - frontShare);
     if (this.escCut > 0 && Fdrive > 0) { FdF *= 1 - this.escCut; FdR *= 1 - this.escCut; } // ESP nimmt Leistung zurück
     this.tcActive = false;
-    const gk = SX ? GRIP_SECRET : 1;                 // Geheimstufen: 50-fache Längshaftung (Antrieb, Bremsen), Seitenführung bleibt
-    const muL = muS * 1.12 * (s.tf || 1) * gk;           // Längsreibung (Reifen + Launch-Control)
+    const muL = muS * 1.12 * (s.tf || 1);           // Längsreibung (Reifen + Launch-Control)
     // Bremsen: eigene, höhere Längsreibung (unabhängig von der Launch-Abstimmung tf) – außer Formel 1
-    const muB = (this.f1 ? muL : muS * 1.12 * BRAKE_GRIP) * gk;
-    const limF = muS * this.latMu * Fzf, limR = muS * this.latMu * this.gripR * Fzr;
+    const muB = this.f1 ? muL : muS * 1.12 * BRAKE_GRIP;
+    const limF = muS * this.latMu * gLat * Fzf, limR = muS * this.latMu * this.gripR * gLat * (1 + 0.1 * (gLat - 1)) * Fzr;   // Heck etwas mehr: ruhiges Fahrverhalten
     const limFL = muL * Fzf, limRL = muL * Fzr; // Längsrichtung: Herstellerwerte (0–100) bleiben stimmig
     const limBF = muB * Fzf, limBR = muB * Fzr; // Bremsen
     // Traktionskontrolle mit kombiniertem Schlupf: lässt nur so viel Vortrieb zu, dass die Seitenführung bleibt
@@ -352,12 +355,12 @@ export class Vehicle {
 
     // --- Querkräfte (Pacejka, Reibungskreis)
     // Reibungskreis: beim Bremsen mit der Brems-Längsreibung (sonst bliebe beim Vollbremsen keine Seitenführung)
-    const kxF = Math.min(1, Math.abs(FxF) / Math.max(1, FxF * sgnU < 0 ? limBF / gk : limFL)), kxR = Math.min(1, Math.abs(FxR) / Math.max(1, FxR * sgnU < 0 ? limBR / gk : limRL));
+    const kxF = Math.min(1, Math.abs(FxF) / Math.max(1, (FxF * sgnU < 0 ? limBF : limFL) * gB)), kxR = Math.min(1, Math.abs(FxR) / Math.max(1, (FxR * sgnU < 0 ? limBR : limRL) * gB));
     const availF = limF * Math.sqrt(Math.max(0, 1 - kxF * kxF));
     const availR = limR * hbGrip * Math.sqrt(Math.max(0, 1 - kxR * kxR)) * (spinR ? 0.55 : 1);
     const FyF = availF * pf * (spinF ? 0.6 : 1) * (this.locked ? 0.25 : 1); // blockierte Vorderräder: kaum Lenkwirkung
     const FyR = availR * pr;
-    this.slipF = Math.abs(alphaF) / ALPHA_PEAK; this.slipR = Math.abs(alphaR) * this.stiffR / ALPHA_PEAK;
+    this.slipF = Math.abs(alphaF) / (ALPHA_PEAK * gB); this.slipR = Math.abs(alphaR) * this.stiffR / (ALPHA_PEAK * gB);
 
     // --- Widerstände
     const drag = 0.5 * RHO * cdA * this.u * Math.abs(this.u);

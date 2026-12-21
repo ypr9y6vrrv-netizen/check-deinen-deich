@@ -49,7 +49,7 @@ export class Traffic {
     this.radius = 900;
     this.spawnTimer = 0;
     this.lht = false;
-    this.cap = 220;
+    this.slots = 220;      // Instanzen je Fahrzeugtyp (fest, unabhängig von der Obergrenze)
     this.group = new THREE.Group();
     scene.add(this.group);
     this.bodyMat = trafficMaterial();
@@ -65,7 +65,7 @@ export class Traffic {
     const glow = makeGlowTexture();
     const mkPts = (color, size) => {
       const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.cap * 2 * 3), 3));
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.slots * 2 * 3), 3));
       g.setDrawRange(0, 0);
       const m = hdrGlow(new THREE.PointsMaterial({ size, map: glow, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, toneMapped: false }));
       const p = new THREE.Points(g, m); p.frustumCulled = false; this.group.add(p); return p;
@@ -80,7 +80,7 @@ export class Traffic {
 
   // Instanzen (Nah-/Fern-Modell, Leuchten, Kontaktschatten) für einen Fahrzeugtyp
   _makeMeshes(t) {
-    const cap = this.cap;
+    const cap = this.slots;
     const mk = (geo, shadow) => {
       const m = new THREE.InstancedMesh(geo, t.material || this.bodyMat, cap);
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -320,7 +320,7 @@ export class Traffic {
         out.push({ e, w, d });
       }
     }
-    return { list: out, target: Math.min(this.maxVehicles, this.cap, target * this.density), total };
+    return { list: out, target: Math.min(this.maxVehicles, this.cap, this.slots, target * this.density), total };
   }
 
   update(dt, player, timeCtx, origin, nightF) {
@@ -559,7 +559,7 @@ export class Traffic {
       M.lights.setMatrixAt(M.used, m4);
       if (M.shadow) M.shadow.setMatrixAt(M.used, m4);
       M.used++;
-      if (night && nh < this.cap) {
+      if (night && nh < this.slots) {
         const t = v.type, hw = t.W * 0.32;
         const rx = -v.hz, rz = v.hx;
         const fx = v.x + v.hx * t.L / 2, fz = v.z + v.hz * t.L / 2, bx = v.x - v.hx * t.L / 2, bz = v.z - v.hz * t.L / 2;

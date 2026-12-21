@@ -14,8 +14,15 @@ export const WANTED = new Set(['transportation', 'transportation_name', 'buildin
 export const FILTERS = { poi: (p) => p.class === 'bus' || p.class === 'railway' };
 // Schienenarten, die als Gleisnetz gebaut und befahren werden (class: rail | transit)
 const RAIL_KINDS = new Set(['rail', 'light_rail', 'subway', 'tram']);
+// 0 Fernbahn/Regionalbahn · 1 S-Bahn/Stadtbahn · 2 U-Bahn · 3 Straßenbahn
+export const railKind = (p) => p.subclass === 'subway' ? 2 : p.subclass === 'tram' ? 3 : p.subclass === 'light_rail' ? 1 : 0;
+const railProfile = (p) => { const k = railKind(p); return { cls: 'rail', kind: k, rank: p.service ? 5 : 8 - k, width: [4.2, 4, 3.6, 2.9][k], ramp: false, oneway: 0 }; };
 const cache = new Map();
 const MAX = 90;
+// Nur Verkehrsnetz und Wasser: reicht für die Höhen von Brücken und Rampen, die aus Nachbarkacheln herüberreichen
+const NET_ONLY = new Set(['transportation', 'water']);
+const netCache = new Map();
+const NET_MAX = 70;
 
 async function fetchTile(x, y) {
   if (BOUNDS && (x < BOUNDS.x0 || x > BOUNDS.x1 || y < BOUNDS.y0 || y > BOUNDS.y1)) return null;
@@ -39,8 +46,8 @@ async function fetchTile(x, y) {
   throw lastErr;
 }
 
-function prepare(buf) {
-  const layers = buf ? decodeTile(buf, WANTED, FILTERS) : {};
+function prepare(buf, wanted = WANTED) {
+  const layers = buf ? decodeTile(buf, wanted, FILTERS) : {};
   let extent = 4096;
   for (const k in layers) { extent = layers[k].extent; break; }
   // Straßen vorbereiten
@@ -60,7 +67,7 @@ function prepare(buf) {
       if (f.type !== 2) continue;
       if (p.class === 'rail' || p.class === 'transit') {
         const net = RAIL_KINDS.has(p.subclass) && p.service !== 'yard';
-        const rl = { parts: f.geom, props: p, net };
+        const rl = { parts: f.geom, props: p, net, prof: net ? railProfile(p) : null, brunnel: (p.brunnel === 'bridge' || p.brunnel === 'tunnel') ? p.brunnel : '' };
         if (net) railNet.push(rl);
         if (p.brunnel === 'tunnel') continue;
         rails.push(rl);
@@ -94,5 +101,21 @@ export function getTileData(x, y) {
   e.catch(() => cache.delete(k));
   cache.set(k, e);
   while (cache.size > MAX) { const first = cache.keys().next().value; cache.delete(first); }
+  return e;
+}
+
+// Verkehrsnetz einer (Nachbar-)Kachel: die vollständige Kachel, falls schon geladen, sonst nur Straßen, Gleise und Wasser.
+// Reihenfolge der Straßen ist in beiden Fällen gleich (die Brückenketten merken sich Teilstücke über ihre Nummer).
+export function getNetTile(x, y) {
+  const n = Math.pow(2, TILE_Z);
+  x = ((x % n) + n) % n;
+  const k = x + '/' + y;
+  if (cache.has(k)) return getTileData(x, y);
+  let e = netCache.get(k);
+  if (e) { netCache.delete(k); netCache.set(k, e); return e; }
+  e = fetchTile(x, y).then(b => prepare(b, NET_ONLY));
+  e.catch(() => netCache.delete(k));
+  netCache.set(k, e);
+  while (netCache.size > NET_MAX) netCache.delete(netCache.keys().next().value);
   return e;
 }

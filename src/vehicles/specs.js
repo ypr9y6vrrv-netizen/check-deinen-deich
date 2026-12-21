@@ -260,6 +260,8 @@ export const CARS = [
     vmax: 350, vmaxNote: 'ca., Gerade-Modus', z100: '≈ 2,5 s', z200: '≈ 4,8 s',
     // Grenzen wie beim echten Auto: Bremsen höchstens ≈ 6 g, Abtrieb höchstens 3-faches Gewicht
     brakeMaxG: 6, fdMaxG: 3,
+    // Seitenhaftung: Faktor auf die Kurvenhaftung (normal / Geheimstufen); Beschleunigung der Geheimstufen höchstens secretAcc g
+    grip: 1.6, gripSecret: 2.4, secretAcc: 1.35,
     // Kurven kosten kein Tempo: beim Abbiegen fährt der Wagen so schnell weiter wie mit denselben Pedalen geradeaus
     cornerHold: true,
     // Geheimmodus (im Spiel 6-0-0 tippen): bis 600 km/h, Energie unbegrenzt, lange Übersetzung, flacherer Heckflügel

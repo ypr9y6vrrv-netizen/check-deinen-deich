@@ -2,8 +2,8 @@
 import { TILE_M, mercToLonLat, isLeftHandTraffic, biomeAt, mulberry32, hash32 } from '../shared/geo.js';
 import { getTileData } from './tiles.js';
 import { ensureDem, demHeight } from './dem.js';
-import { resolveBrunnels } from './brunnel.js';
-import { buildRoads, buildRoadMeshes, packEdges } from './roads.js';
+import { buildNetwork } from './net.js';
+import { buildRoadMeshes, packEdges } from './roads.js';
 import { markRegion } from './roadlayout.js';
 import { buildTerrain, terrainMesh, gridHeight, TUBE_COVER } from './terrain.js';
 import { paintGround } from './ground.js';
@@ -33,7 +33,8 @@ export async function buildTile(req) {
   // Ferne Kachel (opts.far): nur grobes Gelände mit Bodentextur und größere Gebäude – keine Straßenmodelle,
   // Brücken/Tunnel, Laternen, Bäume, Straßengraph. Spart Rechenzeit, Speicher und Zeichenaufrufe.
   const far = !!opts.far;
-  const brun = far ? null : await resolveBrunnels(x, y, T, s);
+  // Straßen- und Gleisnetz mit Höhen (rechnet ein Stück in die Nachbarkacheln hinein, damit nichts an der Grenze springt)
+  const net = far ? { roads: [], rails: [] } : await buildNetwork(T, x, y, s);
   if (req.cancelled && req.cancelled()) return null;
 
   // Bebauungsdichte (für Verkehr & Laternen)
@@ -42,11 +43,10 @@ export async function buildTile(req) {
   const tileKm2 = (TILE_M * s / 1000) ** 2;
   const urban = Math.max(0, Math.min(1, Math.log10(1 + bcount / tileKm2) / 3.1));
 
-  const edges = far ? [] : buildRoads(T, x, y, s, brun, lht, urban).edges;
+  const edges = net.roads;
   // Öffentlicher Nahverkehr: Gleisnetz mit Höhen (das Gelände folgt den Gleisen), danach Meshes
   const withTransit = !far && opts.transit !== false;
-  const demL = (lx, lz) => demHeight(mx0 + lx / s, my0 + lz / s);
-  const tprep = withTransit ? prepareTransit(T, x, y, s, k, edges, demL) : null;
+  const tprep = withTransit ? prepareTransit(net.rails, edges) : null;
   const terr = buildTerrain(x, y, s, opts.terrainN || 96, edges, tprep ? tprep.segs : null);
   const hAt = (lx, lz) => gridHeight(terr, lx, lz);
   const meshes = far ? { road: null, marks: null, struct: null, lights: null, lamps: [], junctions: [], streetTrees: [] }

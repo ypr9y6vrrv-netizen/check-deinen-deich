@@ -12,7 +12,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { decodeTile } from '../src/worker/mvt.js';
 import { PRESETS } from '../src/ui/places.js';
-import { WANTED } from '../src/worker/tiles.js';
+import { WANTED, FILTERS } from '../src/worker/tiles.js';
 import { DEM_PACK } from '../src/offline.js';
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
@@ -291,6 +291,41 @@ async function renderMap() {
 const varintAt = (b, p) => { let v = 0, s = 0, c; do { c = b[p.i++]; v += (c & 0x7f) * 2 ** s; s += 7; } while (c & 0x80); return v; };
 const skipField = (b, p, w) => { if (w === 0) varintAt(b, p); else if (w === 1) p.i += 8; else if (w === 5) p.i += 4; else throw new Error('Unbekannter Wire-Typ ' + w); };
 
+const putVarint = (n) => { const b = []; while (n > 127) { b.push((n & 127) | 128); n = Math.floor(n / 128); } b.push(n); return Buffer.from(b); };
+
+// poi-Ebene auf Haltestellen kürzen (class bus | railway): einzelne Objekte fallen weg, Schlüssel-/Wertetabellen bleiben.
+// Entspricht FILTERS.poi aus src/worker/tiles.js (wird beim Packen per Probe gegen die volle Kachel geprüft).
+function filterPoiLayer(raw) {
+  const p = { i: 0 }, fields = [], keys = [], values = [];
+  while (p.i < raw.length) {
+    const start = p.i, tag = varintAt(raw, p), f = tag >> 3, w = tag & 7;
+    if (w === 2) {
+      const len = varintAt(raw, p), s = p.i; p.i += len;
+      fields.push({ f, start, s, e: p.i });
+      if (f === 3) keys.push(raw.toString('utf8', s, p.i));
+      else if (f === 4) {   // Value: string_value = Feld 1
+        const q = { i: s }; let val = null;
+        while (q.i < p.i) { const t = varintAt(raw, q), ff = t >> 3, ww = t & 7; if (ww === 2) { const l = varintAt(raw, q); if (ff === 1) val = raw.toString('utf8', q.i, q.i + l); q.i += l; } else skipField(raw, q, ww); }
+        values.push(val);
+      }
+    } else { skipField(raw, p, w); fields.push({ f, start, s: start, e: p.i }); }
+  }
+  const classKey = keys.indexOf('class'), out = [];
+  for (const fl of fields) {
+    if (fl.f !== 2) { out.push(raw.subarray(fl.start, fl.e)); continue; }
+    const q = { i: fl.s }; let keep = false;
+    while (q.i < fl.e) {
+      const t = varintAt(raw, q), ff = t >> 3, ww = t & 7;
+      if (ff === 2 && ww === 2) {
+        const l = varintAt(raw, q), e2 = q.i + l;
+        while (q.i < e2) { const k = varintAt(raw, q), v = varintAt(raw, q); if (k === classKey && (values[v] === 'bus' || values[v] === 'railway')) keep = true; }
+      } else if (ww === 2) { const l = varintAt(raw, q); q.i += l; } else skipField(raw, q, ww);
+    }
+    if (keep) out.push(raw.subarray(fl.start, fl.e));
+  }
+  return Buffer.concat(out);
+}
+
 // Kachel auf die Layer kürzen, die das Spiel liest (Layer = Feld 3 der Kachel, ihr Name = Feld 1 des Layers)
 function filterMvt(raw, keep) {
   const p = { i: 0 }, out = [];
@@ -305,7 +340,9 @@ function filterMvt(raw, keep) {
       const t = varintAt(raw, q), ff = t >> 3, ww = t & 7;
       if (ww === 2) { const l = varintAt(raw, q); if (ff === 1) { name = raw.toString('utf8', q.i, q.i + l); break; } q.i += l; } else skipField(raw, q, ww);
     }
-    if (keep.has(name)) out.push(raw.subarray(start, p.i));
+    if (!keep.has(name)) continue;
+    if (name === 'poi') { const c = filterPoiLayer(raw.subarray(s0, p.i)); out.push(Buffer.from([26]), putVarint(c.length), c); }
+    else out.push(raw.subarray(start, p.i));
   }
   return Buffer.concat(out);
 }
@@ -358,7 +395,7 @@ function buildPack(osm) {
   for (let x = T.x0; x <= T.x1; x++) for (let y = T.y0; y <= T.y1; y++) {
     const raw = readTile(x, y), kept = filterMvt(raw, WANTED);
     // Probe: mit gekürzter Kachel entsteht beim Dekodieren (nur benötigte Layer) exakt dasselbe wie mit der vollen
-    if (JSON.stringify(decodeTile(raw, WANTED)) !== JSON.stringify(decodeTile(kept, WANTED))) throw new Error(`Kachel ${x}/${y}: Kürzen verändert den Inhalt`);
+    if (JSON.stringify(decodeTile(raw, WANTED, FILTERS)) !== JSON.stringify(decodeTile(kept, WANTED, FILTERS))) throw new Error(`Kachel ${x}/${y}: Kürzen verändert den Inhalt`);
     rawBytes += raw.length; keptBytes += kept.length;
     items.push([`t/${x}_${y}`, gz(kept)]);
   }

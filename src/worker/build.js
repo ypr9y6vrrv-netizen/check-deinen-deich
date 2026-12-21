@@ -9,6 +9,7 @@ import { buildTerrain, terrainMesh, gridHeight, TUBE_COVER } from './terrain.js'
 import { paintGround } from './ground.js';
 import { buildVegetation } from './vegetation.js';
 import { buildBuildings } from './buildings.js';
+import { prepareTransit, buildTransitMeshes, packTransit } from './transit.js';
 import { transferables } from './meshbuf.js';
 
 export async function buildTile(req) {
@@ -42,7 +43,11 @@ export async function buildTile(req) {
   const urban = Math.max(0, Math.min(1, Math.log10(1 + bcount / tileKm2) / 3.1));
 
   const edges = far ? [] : buildRoads(T, x, y, s, brun, lht, urban).edges;
-  const terr = buildTerrain(x, y, s, opts.terrainN || 96, edges);
+  // Öffentlicher Nahverkehr: Gleisnetz mit Höhen (das Gelände folgt den Gleisen), danach Meshes
+  const withTransit = !far && opts.transit !== false;
+  const demL = (lx, lz) => demHeight(mx0 + lx / s, my0 + lz / s);
+  const tprep = withTransit ? prepareTransit(T, x, y, s, k, edges, demL) : null;
+  const terr = buildTerrain(x, y, s, opts.terrainN || 96, edges, tprep ? tprep.segs : null);
   const hAt = (lx, lz) => gridHeight(terr, lx, lz);
   const meshes = far ? { road: null, marks: null, struct: null, lights: null, lamps: [], junctions: [], streetTrees: [] }
     : buildRoadMeshes(edges, lht, urban, (lx, lz) => demHeight(mx0 + lx / s, my0 + lz / s), rnd, markRegion(center.lon, center.lat), { tx: x, ty: y, E, k });
@@ -50,11 +55,18 @@ export async function buildTile(req) {
   // Laternen auf die Geländehöhe korrigieren
   for (let i = 0; i < meshes.lamps.length; i += 4) meshes.lamps[i + 1] = Math.max(meshes.lamps[i + 1] - 0.15, hAt(meshes.lamps[i], meshes.lamps[i + 2]));
 
+  let transit = null;
+  if (tprep) {
+    const built = buildTransitMeshes(tprep, { hAt, roadEdges: edges, T, tx: x, ty: y, E, k, urban, lht, rnd });
+    const packed = packTransit(tprep, built, (re) => edges.indexOf(re));
+    transit = { track: built.track.out(true, true), struct: built.struct.out(true, false), rails: packed.rails, stops: packed.stops, bus: packed.bus };
+  }
+
   const bld = buildBuildings(T, E, k, hAt, region, rnd, far ? (opts.farMinArea || 140) : 6);
 
   // Bodentextur
   const texSize = opts.texSize || 1024;
-  const groundCanvas = paintGround(T, texSize, E, k, biome, x, y);
+  const groundCanvas = paintGround(T, texSize, E, k, biome, x, y, withTransit);
   const ground = groundCanvas.transferToImageBitmap();
 
   // Vegetation (Wälder, Einzelbäume, Büsche, Obstwiesen, Straßenbäume) und Graskarte
@@ -107,6 +119,7 @@ export async function buildTile(req) {
     buildings: bld.mesh, coll: far ? null : bld.coll,
     veg, grass, places: far ? [] : places, names: far ? [] : names,
     edges: far ? null : packEdges(edges),
+    transit,
     far,
   };
   return { result, transfer: transferables(result) };

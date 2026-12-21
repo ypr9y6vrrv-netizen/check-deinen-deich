@@ -67,7 +67,7 @@ function pathLines(ctx, parts) {
   }
 }
 
-export function paintGround(T, size, E, k, biome, tileX, tileY) {
+export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false) {
   const cv = new OffscreenCanvas(size, size);
   const ctx = cv.getContext('2d');
   const sc = size / E;
@@ -170,6 +170,7 @@ export function paintGround(T, size, E, k, biome, tileX, tileY) {
   // Bahnstrecken
   ctx.lineCap = 'butt';
   for (const rl of T.rails) {
+    if (rails3d && rl.net) continue;   // als 3D-Gleis gebaut (transit.js)
     pathLines(ctx, rl.parts);
     ctx.strokeStyle = '#6a625a'; ctx.lineWidth = 3.2 * mU; ctx.stroke();
     ctx.strokeStyle = '#8e8a86'; ctx.lineWidth = 0.6 * mU; ctx.setLineDash([0.4 * mU, 0.6 * mU]); ctx.stroke(); ctx.setLineDash([]);

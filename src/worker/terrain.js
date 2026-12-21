@@ -42,7 +42,7 @@ export function tunnelPortals(edges) {
   return list;
 }
 
-export function buildTerrain(tx, ty, s, N, edges) {
+export function buildTerrain(tx, ty, s, N, edges, extraSegs) {
   const size = TILE_M * s;
   const cs = size / N;
   const mPerLocal = 1 / s;
@@ -71,6 +71,8 @@ export function buildTerrain(tx, ty, s, N, edges) {
       grid.add({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i], hb: e.h[i + 1], hw, rank: e.prof.rank }, hw + fade);
     }
   }
+  // Gleise (Einschnitte und Dämme, Tunnelrampen) wie Straßen
+  if (extraSegs) for (const sg of extraSegs) grid.add(sg, sg.hw + fade);
   const V = N + 1;
   const heights = new Float32Array(V * V);
   for (let j = 0; j < V; j++) {

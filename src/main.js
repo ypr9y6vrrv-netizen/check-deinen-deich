@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { World } from './world/world.js';
 import { Traffic, trafficFactor } from './traffic/traffic.js';
+import { Transit } from './transit/transit.js';
 import { Vehicle } from './vehicles/physics.js';
 import { buildCar } from './vehicles/models.js';
 import { carById } from './vehicles/specs.js';
@@ -61,7 +62,7 @@ function guessSettings() {
 }
 const DEFAULTS = {
   quality: 'medium', radius: 2, renderScale: 1, autoRes: true, fov: 62, shadows: true, fx: true, trees: true, hud: true, units: 'kmh',
-  gearbox: 'auto', tc: true, esc: true, abs: true, rails: true, collide: true, volume: 0.7, osm: true, perf: false,
+  gearbox: 'auto', tc: true, esc: true, abs: true, rails: true, collide: true, volume: 0.7, osm: true, perf: false, transit: true, transitDensity: 1,
 };
 // Performance-Modus (für schwache PCs): ein Schalter stellt alles auf schnell; die vorherigen Werte kommen beim Ausschalten zurück.
 // Dazu: Pixeldichte höchstens 1, keine Kantenglättung (ab dem nächsten Start), höchstens 40 Verkehrsfahrzeuge, Himmel in halber Auflösung.
@@ -69,7 +70,7 @@ const PERF_PRESET = { quality: 'minimal', radius: 1, renderScale: 0.75, shadows:
 const PERF_KEYS = Object.keys(PERF_PRESET);
 const STORE = 'weltfahrt.einstellungen.v1';
 const PHYS_DT = 1 / 120;
-const MASS = { limousine: 1550, kompakt: 1250, kombi: 1650, suv: 2100, transporter: 2800, sattelzug: 32000, bus: 15000 };
+const MASS = { limousine: 1550, kompakt: 1250, kombi: 1650, suv: 2100, transporter: 2800, sattelzug: 32000, bus: 15000, busG: 26000, busDD: 18000, zug: 250000 };
 const pad2 = (n) => String(n).padStart(2, '0');
 
 class App {
@@ -89,7 +90,7 @@ class App {
     this.scene.add(this.camera);
     // Welt
     const q = QUALITY[this.settings.quality];
-    this.worldSettings = { radius: this.settings.radius, quality: { terrainN: q.terrainN, texSize: q.texSize, trees: this.settings.trees, maxTrees: q.maxTrees, nearR: q.nearR, grassR: q.grassR, shadows: this.settings.shadows, nearTiles: q.nearTiles, farTerrainN: q.farTerrainN, farTexSize: q.farTexSize, farMinArea: q.farMinArea } };
+    this.worldSettings = { radius: this.settings.radius, quality: { terrainN: q.terrainN, texSize: q.texSize, trees: this.settings.trees, maxTrees: q.maxTrees, nearR: q.nearR, grassR: q.grassR, shadows: this.settings.shadows, nearTiles: q.nearTiles, farTerrainN: q.farTerrainN, farTexSize: q.farTexSize, farMinArea: q.farMinArea }, transit: this.settings.transit !== false };
     this.world = new World(r, this.scene, this.worldSettings);
     this.env = new Environment(r, this.scene);
     this.post = new PostFX(r, this.env);
@@ -98,6 +99,7 @@ class App {
     WET_NOISE.value = this.env.skyR.noise;
     this._camPrev = new THREE.Vector3(); this._camVel = new THREE.Vector3();
     this.traffic = new Traffic(this.scene, this.world);
+    this.transit = new Transit(this.scene, this.world);
     this.signals = new Signals(this.scene, this.world);
     this.turbines = new Turbines(this.world);
     this.osm = new OsmExtra(this.world, this.world.veg, this.turbines, params.get('overpass') || undefined);
@@ -200,6 +202,12 @@ class App {
     const rebuild = !initial && (wq.terrainN !== q.terrainN || wq.texSize !== q.texSize || wq.trees !== S.trees || wq.maxTrees !== q.maxTrees);
     Object.assign(wq, { terrainN: q.terrainN, texSize: q.texSize, trees: S.trees, maxTrees: q.maxTrees, nearR: q.nearR, grassR: q.grassR, shadows: S.shadows, nearTiles: q.nearTiles, farTerrainN: q.farTerrainN, farTexSize: q.farTexSize, farMinArea: q.farMinArea });
     this.worldSettings.radius = S.radius;
+    // ÖPNV: Gleise/Haltestellen werden beim Kachelbau erzeugt; wer ihn später einschaltet, braucht neu gebaute Kacheln
+    const wantT = S.transit !== false;
+    const rebuildT = !initial && wantT && this.worldSettings.transit === false;
+    if (this.worldSettings.transit === false) this.worldSettings.transit = wantT;
+    this.transit.enabled = wantT; this.transit.density = S.transitDensity ?? 1;
+    this.transit.maxTrains = S.perf ? 8 : 26; this.transit.lodDist = S.perf ? 160 : 260;
     this.renderer.shadowMap.enabled = S.shadows;
     this.env.sun.shadow.mapSize.set(q.shadowMap, q.shadowMap);
     if (this.env.sun.shadow.map) { this.env.sun.shadow.map.dispose(); this.env.sun.shadow.map = null; }
@@ -218,7 +226,7 @@ class App {
     // Kino-Effekte: Nachbearbeitung statt einfachem Nebel und Tonwertkurve des Renderers
     this.postOn = S.fx !== false;
     this.scene.fog = this.postOn ? null : this.env.fogObj;
-    if (rebuild && this.started) this._reloadRegion('Qualität geändert – lade Kacheln neu …');
+    if ((rebuild || rebuildT) && this.started) this._reloadRegion(rebuildT ? 'ÖPNV wird geladen – lade Kacheln neu …' : 'Qualität geändert – lade Kacheln neu …');
     try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) { void e; }
     if (this.menu) this.menu.refreshSettings();
   }
@@ -418,7 +426,7 @@ class App {
     if (place.car && place.car !== this.carId) this.toast('Tipp: Für diese Strecke passt der ' + carById(place.car).name + ' (Menü → Fahrzeug).');
     if (this.menu && this.menu.isOpen) this.closeMenu();
     else if (this.started) { this.audio.start(); this.resumeFromMap(); }
-    this.traffic.clear();
+    this.traffic.clear(); this.transit.clear();
     this.hud.setLoading(true, 'Verbinde mit Kartenserver …', 0);
     await this.worldReady;
     if (this.worldError) { this.hud.setLoading(true, 'Fehler: ' + this.worldError.message + ' – Internetverbindung prüfen und Seite neu laden.', 0); return; }
@@ -443,7 +451,7 @@ class App {
     const dx = p.x - ox, dz = p.z - oz;
     this.car.x += dx; this.car.z += dz;
     for (const t of this.car.trailers) { t.ax += dx; t.az += dz; t.hx += dx; t.hz += dz; }
-    this.traffic.clear();
+    this.traffic.clear(); this.transit.clear();
     this.env.setViewDistance(this.world.tileW * (this.settings.radius + 0.2));
     this.freeze = { t0: performance.now(), msg };
   }
@@ -569,6 +577,18 @@ class App {
     if (o.max !== undefined) this.traffic.maxVehicles = o.max;
   }
 
+  // ÖPNV (Züge, U-/S-Bahn, Straßenbahn): an/aus und Dichte; wird gespeichert
+  setTransit(o) {
+    const S = this.settings;
+    if (o.enabled !== undefined) {
+      S.transit = o.enabled; this.transit.enabled = o.enabled;
+      this.toast(o.enabled ? 'ÖPNV AN' : 'ÖPNV AUS');
+      if (o.enabled && this.worldSettings.transit === false) { this.worldSettings.transit = true; if (this.started) this._reloadRegion('ÖPNV wird geladen – lade Kacheln neu …'); }
+    }
+    if (o.density !== undefined) { S.transitDensity = o.density; this.transit.density = o.density; }
+    try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) { void e; }
+  }
+
   trafficFactors() {
     const p = this.position() || { lat: 53, lon: 10 };
     const wd = this._weekday(), h = this.time.hour;
@@ -666,6 +686,8 @@ class App {
       const pl = { x: car.x, z: car.z, y: car.y, hx: car.fx, hz: car.fz, speed: car.u, len: car.spec.dims.L, w: car.spec.dims.W };
       const tctx = { hour: this.time.hour, weekday: this._weekday(), lon: this.cache.lon, lat: this.cache.lat };
       const tC = performance.now(); P.phys = P.phys * 0.9 + (tC - tB) * 0.1;
+      this.transit.update(dt, pl, tctx, W.origin, this.env.nightF);
+      this.traffic.blockers = this.transit.closed; this.traffic.busService = this.transit.enabled; this.traffic.busShare = this.transit.density;
       this.traffic.update(dt, pl, tctx, W.origin, this.env.nightF);
       this.signals.update(dt, car.x, car.z, W.origin, this.traffic.lht);
       P.traffic = P.traffic * 0.9 + (performance.now() - tC) * 0.1;
@@ -686,7 +708,7 @@ class App {
         if (this.rig.cine) { this.rig.cine.x -= W.origin.x - ox; this.rig.cine.z -= W.origin.z - oz; }
       }
     } else if (this.started && this.pending == null && !this.freeze) {
-      this.traffic._render(W.origin, this.env.nightF);
+      this.traffic._render(W.origin, this.env.nightF); this.transit._render(W.origin, this.env.nightF);
     }
     // Darstellung
     if (this.started) {
@@ -821,7 +843,8 @@ class App {
 
   _trafficCollisions() {
     const car = this.car;
-    const list = this.traffic.collisions || [];
+    const tl = this.traffic.collisions || [], rl = this.transit.collisions;
+    const list = rl.length ? tl.concat(rl) : tl;
     for (const hit of list) {
       const v = hit.v;
       const m1 = car.m, m2 = MASS[v.type.name] || 1600;

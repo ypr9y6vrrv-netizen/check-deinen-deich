@@ -29,6 +29,8 @@ export class QuickPanel {
     this.wx = WEATHER_CHOICES.map(([k, , n]) => { const b = mk('button', 'segb', wx, n); b.dataset.k = k; b.onclick = () => { app.setWeather(k); this.refresh(); }; return b; });
     const tr = row('Verkehr');
     this.trBtn = mk('button', 'segb', tr); this.trBtn.onclick = () => { app.setTraffic({ enabled: !app.traffic.enabled }); this.refresh(); };
+    const ot = row('ÖPNV');
+    this.otBtn = mk('button', 'segb', ot); this.otBtn.onclick = () => { app.setTransit({ enabled: !app.transit.enabled }); this.refresh(); };
     mk('div', 'quick-lbl', p, 'Verkehrsdichte');
     this.dens = mk('input', 'slider', p); Object.assign(this.dens, { type: 'range', min: 0.1, max: 2.5, step: 0.05 });
     this.dens.oninput = () => app.setTraffic({ density: +this.dens.value });
@@ -55,5 +57,7 @@ export class QuickPanel {
     this.trBtn.textContent = this.app.traffic.enabled ? 'Verkehr AN' : 'Verkehr AUS';
     this.trBtn.classList.toggle('on', this.app.traffic.enabled);
     if (document.activeElement !== this.dens) this.dens.value = this.app.traffic.density;
+    this.otBtn.textContent = this.app.transit.enabled ? 'ÖPNV AN' : 'ÖPNV AUS';
+    this.otBtn.classList.toggle('on', this.app.transit.enabled);
   }
 }

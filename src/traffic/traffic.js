@@ -1,7 +1,8 @@
 // KI-Verkehr auf dem echten Straßennetz (Intelligent Driver Model + Spurwechsel)
 import * as THREE from 'three';
 import { laneOffset } from '../shared/roadclasses.js';
-import { buildTrafficTypes, trafficMaterial } from '../vehicles/models.js';
+import { buildTrafficTypes, trafficMaterial, buildBusModel } from '../vehicles/models.js';
+import { cityAt, countryAt } from '../transit/fleet.js';
 import { contactShadowParts } from '../vehicles/textures.js';
 import { makeGlowTexture } from '../world/assets.js';
 import { hdrGlow } from '../env/glow.js';
@@ -19,6 +20,8 @@ const TRUCK_SHARE = { motorway: 0.24, trunk: 0.13, primary: 0.08, secondary: 0.0
 
 const CAR_COLORS = ['#f2f2f2', '#e8e8e8', '#1a1a1a', '#222428', '#9ea3a8', '#7d8288', '#5b5f64', '#2b3f66', '#1d2e4f', '#8a1c1c', '#b31f24', '#2f4f3a', '#6b4e2e', '#c7b48a', '#3a6ea5', '#e0c341'];
 const TRUCK_COLORS = ['#f4f4f4', '#e6e6e6', '#d0d4d8', '#1f3f7a', '#a01818', '#2a2a2a', '#ffffff', '#f0e6c8'];
+// Regionale Buslackierungen außerhalb der großen Städte [Hauptfarbe, Zweitfarbe]
+const REGIONAL = [['#c8102e', '#f2f2f0'], ['#f4f4f2', '#2f6fb5'], ['#f4f4f2', '#2a8f3f'], ['#f2c800', '#2b2f33'], ['#f4f4f2', '#c8102e']];
 
 export function trafficFactor(hour, weekday, truck, lon, lat) {
   const h = Math.floor(((hour % 24) + 24) % 24), f = hour - Math.floor(hour);
@@ -49,34 +52,15 @@ export class Traffic {
     this.cap = 220;
     this.group = new THREE.Group();
     scene.add(this.group);
-    const bodyMat = trafficMaterial();
-    const lightMat = hdrGlow(new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }));
+    this.bodyMat = trafficMaterial();
+    this.lightMat = hdrGlow(new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }));
     // je Typ: Detailmodell (nah) und vereinfachtes Modell (fern, ohne Schattenwurf)
     this.lodDist = 110;
-    this.meshes = this.types.map(t => {
-      const mk = (geo, shadow) => {
-        const m = new THREE.InstancedMesh(geo, bodyMat, this.cap);
-        m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        m.setColorAt(0, new THREE.Color(1, 1, 1));
-        m.count = 0; m.castShadow = shadow; m.receiveShadow = true; m.frustumCulled = false;
-        this.group.add(m);
-        return m;
-      };
-      const m = mk(t.geo, true), mf = mk(t.geoFar || t.geo, false);
-      const l = new THREE.InstancedMesh(t.lights, lightMat, this.cap);
-      l.instanceMatrix.setUsage(THREE.DynamicDrawUsage); l.count = 0; l.frustumCulled = false;
-      this.group.add(l);
-      // Kontaktschatten unter jedem Fahrzeug (Radflecken nur bei Pkw, Achsen aus Länge geschätzt)
-      const wz = t.L / 2 - 0.97, wx = t.W / 2 - 0.2;
-      const csp = contactShadowParts(t.W, -t.L / 2, t.L / 2, t.truck ? [] : [[wx, -wz, 0.22], [-wx, -wz, 0.22], [wx, wz, 0.22], [-wx, wz, 0.22]]);
-      let cs = null;
-      if (csp) {
-        cs = new THREE.InstancedMesh(csp.geo, csp.mat, this.cap);
-        cs.instanceMatrix.setUsage(THREE.DynamicDrawUsage); cs.count = 0; cs.frustumCulled = false; cs.renderOrder = 1;
-        this.group.add(cs);
-      }
-      return { body: m, far: mf, lights: l, shadow: cs, free: Array.from({ length: this.cap }, (_, i) => this.cap - 1 - i), used: 0, usedFar: 0 };
-    });
+    this.busService = true;     // Linienbusse (gehören zum ÖPNV-Schalter)
+    this.busShare = 1;          // Dichte der Busse (ÖPNV-Dichteregler)
+    this.busTypes = new Map();  // Modell + Zweitfarbe -> Typindex (werden bei Bedarf angelegt)
+    this._cols = new Map();
+    this.meshes = this.types.map(t => this._makeMeshes(t));
     // Leuchtpunkte (Scheinwerfer/Rückleuchten) für die Nacht
     const glow = makeGlowTexture();
     const mkPts = (color, size) => {
@@ -92,6 +76,75 @@ export class Traffic {
     this._smp = {};
     this.hash = new Map();
     world.on('tileRemoved', (t) => { for (const v of this.vehicles) if (v.e && v.e.tile === t) v.dead = true; });
+  }
+
+  // Instanzen (Nah-/Fern-Modell, Leuchten, Kontaktschatten) für einen Fahrzeugtyp
+  _makeMeshes(t) {
+    const cap = this.cap;
+    const mk = (geo, shadow) => {
+      const m = new THREE.InstancedMesh(geo, t.material || this.bodyMat, cap);
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.setColorAt(0, new THREE.Color(1, 1, 1));
+      m.count = 0; m.castShadow = shadow; m.receiveShadow = true; m.frustumCulled = false;
+      this.group.add(m);
+      return m;
+    };
+    const m = mk(t.geo, true), mf = mk(t.geoFar || t.geo, false);
+    const l = new THREE.InstancedMesh(t.lights, this.lightMat, cap);
+    l.instanceMatrix.setUsage(THREE.DynamicDrawUsage); l.count = 0; l.frustumCulled = false;
+    this.group.add(l);
+    // Kontaktschatten unter jedem Fahrzeug (Radflecken nur bei Pkw, Achsen aus Länge geschätzt)
+    const wz = t.L / 2 - 0.97, wx = t.W / 2 - 0.2;
+    const csp = contactShadowParts(t.W, -t.L / 2, t.L / 2, t.truck ? [] : [[wx, -wz, 0.22], [-wx, -wz, 0.22], [wx, wz, 0.22], [-wx, wz, 0.22]]);
+    let cs = null;
+    if (csp) {
+      cs = new THREE.InstancedMesh(csp.geo, csp.mat, cap);
+      cs.instanceMatrix.setUsage(THREE.DynamicDrawUsage); cs.count = 0; cs.frustumCulled = false; cs.renderOrder = 1;
+      this.group.add(cs);
+    }
+    return { body: m, far: mf, lights: l, shadow: cs, free: Array.from({ length: cap }, (_, i) => cap - 1 - i), used: 0, usedFar: 0 };
+  }
+
+  // Bus-Typ (Modell × Zweitfarbe der Lackierung): Geometrie je Modell einmal, Material je Zweitfarbe
+  _busType(model, accent) {
+    const key = model + '|' + accent;
+    let ti = this.busTypes.get(key);
+    if (ti !== undefined) return ti;
+    const base = buildBusModel(model);
+    let mat = this._accMats && this._accMats.get(accent);
+    if (!mat) { (this._accMats ||= new Map()).set(accent, mat = trafficMaterial(accent)); }
+    const t = { ...base, material: mat };
+    this.types.push(t);
+    this.meshes.push(this._makeMeshes(t));
+    ti = this.types.length - 1;
+    this.busTypes.set(key, ti);
+    return ti;
+  }
+
+  _color(hex) { let c = this._cols.get(hex); if (!c) this._cols.set(hex, c = new THREE.Color(hex)); return c; }
+
+  // Linienbus nach Ort wählen: Lackierung des örtlichen Verkehrsunternehmens, Modell nach Straßenklasse
+  _pickBus(edge, tctx) {
+    const city = cityAt(tctx.lat, tctx.lon);
+    let pal;
+    if (city) pal = city.bus;
+    else {
+      const c = countryAt(tctx.lat, tctx.lon);
+      // Land: Postbus/Postauto gelb (AT/CH), sonst regionale Lackierung je ~50-km-Zelle
+      if (c === 'AT' || c === 'CH') pal = ['#f2c800', '#c8102e'];
+      else {
+        const h = Math.abs(Math.floor(tctx.lat * 2) * 7919 + Math.floor(tctx.lon * 2) * 104729) % REGIONAL.length;
+        pal = REGIONAL[h];
+      }
+    }
+    const big = edge.cls === 'primary' || edge.cls === 'secondary' || edge.cls === 'trunk';
+    const r = Math.random();
+    let model;
+    if ((city && city.id === 'lo') || (edge.tile && edge.tile.lht && tctx.lon < 2 && tctx.lat > 49)) model = r < 0.88 ? 'dd' : 'citaro';
+    else if (big && city) model = r < 0.38 ? 'citaroG' : r < 0.72 ? 'citaro' : 'urbino';
+    else if (city) model = r < 0.65 ? 'citaro' : 'urbino';
+    else model = r < 0.85 ? 'citaro' : 'urbino';
+    return { ti: this._busType(model, pal[1]), color: this._color(pal[0]) };
   }
 
   clear() {
@@ -136,6 +189,7 @@ export class Traffic {
       if (cos < -0.3) w *= 0.02;
       if (e.cls === 'motorway' && !e.ramp && ne.ramp) w *= 0.12;
       if (ne.traffic === 0) w *= 0.05;
+      if (v.bus) w *= ne.busStops ? 4 : (ne.cls === 'primary' || ne.cls === 'secondary' || ne.cls === 'tertiary') ? 1 : ne.cls === 'motorway' || ne.cls === 'service' ? 0.03 : 0.2;
       x.cos = cos; total += w; return w;
     });
     let r = Math.random() * total;
@@ -169,25 +223,39 @@ export class Traffic {
     const truckW = (TRUCK_SHARE[edge.cls] || 0.02) * trafficFactor(timeCtx.hour, timeCtx.weekday, true, tLon, tLat) / Math.max(0.15, trafficFactor(timeCtx.hour, timeCtx.weekday, false, tLon, tLat));
     const isTruck = Math.random() < Math.min(0.5, truckW);
     const urban = edge.tile && edge.tile.urban > 0.6;
-    const isBus = !isTruck && urban && (edge.cls === 'primary' || edge.cls === 'secondary') && Math.random() < 0.05;
-    let ti;
+    // Linienbusse: bevorzugt auf Straßen mit Haltestellen (aus den Kartendaten), nachts seltener
+    let isBus = false, bs = null;
+    if (this.busService && !isTruck && !edge.service && edge.cls !== 'motorway' && !edge.ramp && !edge.tunnel) {
+      const h = ((timeCtx.hour % 24) + 24) % 24;
+      const night = h >= 1 && h < 4.5 ? 0.25 : h >= 22 || h < 5.5 ? 0.6 : 1;
+      const stops = edge.busStops;
+      const share = stops && stops.length ? 0.5 : urban && (edge.cls === 'primary' || edge.cls === 'secondary') ? 0.03 : 0;
+      isBus = Math.random() < share * night * this.busShare;
+      if (isBus && stops && stops.length) bs = stops[Math.floor(Math.random() * stops.length)];
+    }
+    let ti, busCol = null;
     if (isTruck) ti = this.types.findIndex(t => t.name === 'sattelzug');
-    else if (isBus) ti = this.types.findIndex(t => t.name === 'bus');
+    else if (isBus) { const b = this._pickBus(edge, timeCtx); ti = b.ti; busCol = b.color; }
     else { const r = Math.random(); ti = r < 0.32 ? 0 : r < 0.6 ? 1 : r < 0.75 ? 2 : r < 0.93 ? 3 : 4; }
     const M = this.meshes[ti];
     if (!M.free.length) return null;
     let dir = edge.oneway === -1 ? -1 : edge.oneway === 1 ? 1 : (Math.random() < 0.5 ? 1 : -1);
+    // Bus: vor der Haltestelle in deren Fahrtrichtung einsetzen
+    if (bs) {
+      dir = bs.dir;
+      const prog = dir > 0 ? bs.s : edge.len - bs.s;
+      s = Math.max(0.5, Math.min(edge.len - 0.5, prog - (40 + Math.random() * 110)));
+    }
     const lanes = edge.lanes;
     let lane = Math.floor(Math.random() * lanes);
     if (isTruck || isBus) lane = Math.min(lane, lanes >= 3 ? 1 : 0);
     const t = this.types[ti];
-    const v = { ti, type: t, e: edge, dir, s, lane, lat: 0, v: 0, a: 0, len: t.L, w: t.W, truck: !!t.truck, bus: !!t.bus, next: null, crashed: 0, timer: Math.random(), dead: false, x: 0, y: 0, z: 0, hx: 0, hz: 1 };
+    const v = { ti, type: t, e: edge, dir, s, lane, lat: 0, v: 0, a: 0, len: t.L, w: t.W, truck: !!t.truck, bus: !!t.bus, next: null, crashed: 0, timer: Math.random(), dead: false, x: 0, y: 0, z: 0, hx: 0, hz: 1, dwell: 0, served: null, stopWait: 0 };
     v.lat = this._laneOff(v);
     v.v0 = this._desired(edge, v.truck, v.bus);
     v.v = v.v0 * 0.85;
     v.slot = M.free.pop();
-    const col = new THREE.Color(v.truck ? TRUCK_COLORS[Math.floor(Math.random() * TRUCK_COLORS.length)] : CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)]);
-    v.color = col;
+    v.color = busCol || new THREE.Color(v.truck ? TRUCK_COLORS[Math.floor(Math.random() * TRUCK_COLORS.length)] : CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)]);
     this._pos(v);
     // Abstand zu anderen prüfen
     for (const o of this.vehicles) { if (Math.abs(o.x - v.x) < 30 && Math.abs(o.z - v.z) < 30 && Math.hypot(o.x - v.x, o.z - v.z) < (v.len + o.len) / 2 + 12) { M.free.push(v.slot); return null; } }
@@ -195,6 +263,34 @@ export class Traffic {
     this._chooseNext(v);
     this.vehicles.push(v);
     return v;
+  }
+
+  // Nächste Haltestelle voraus (eigene Kante, bei Kantenende auch die nächste): { bs, rem } mit rem = Weg bis die
+  // Fahrzeugmitte steht (vordere Tür am Mast); null, wenn keine zu bedienen ist
+  _busStopAhead(v) {
+    const front = 0.95 - v.len / 2;   // Mitte steht so weit vor/hinter dem Mast (vordere Tür ca. 1 m hinter dem Bug)
+    const e = v.e;
+    let best = null;
+    const stops = e.busStops;
+    if (stops) for (const bs of stops) {
+      if (bs.dir !== v.dir || v.served === bs) continue;
+      const prog = v.dir > 0 ? bs.s : e.len - bs.s;
+      const rem = prog + front - v.s;
+      if (rem < -2.5) continue;
+      if (!best || rem < best.rem) best = { bs, rem };
+    }
+    const toEnd = e.len - v.s;
+    if (!best && v.next && toEnd < 110) {
+      const ne = v.next.e, ns = ne.busStops;
+      if (ns) for (const bs of ns) {
+        if (bs.dir !== v.next.dir || v.served === bs) continue;
+        const prog = v.next.dir > 0 ? bs.s : ne.len - bs.s;
+        const rem = toEnd + prog + front;
+        if (rem < -2.5) continue;
+        if (!best || rem < best.rem) best = { bs, rem };
+      }
+    }
+    return best;
   }
 
   // Ziel-Anzahl und Kandidaten-Kanten
@@ -218,6 +314,7 @@ export class Traffic {
         const lanesTotal = e.oneway ? e.lanes : e.lanes * 2;
         let w = e.len / 1000 * dens * lanesTotal * f;
         if (e.cls !== 'motorway' && e.cls !== 'trunk') w *= urbanF;
+        if (e.busStops && this.busService) w *= 2.5;   // Linienstraßen mit Haltestellen: mehr Busse
         target += w;
         total += w;
         out.push({ e, w, d });
@@ -268,6 +365,7 @@ export class Traffic {
     for (const v of this.vehicles) {
       if (v.dead) continue;
       if (Math.hypot(v.x - px, v.z - pz) > this.radius + 280) { v.dead = true; continue; }
+      if (v.bus && !this.busService && Math.hypot(v.x - px, v.z - pz) > 60) { v.dead = true; continue; }   // ÖPNV aus: Busse verschwinden außer Sichtweite
       if (v.crashed > 0) {
         v.crashed -= dt; v.v = Math.max(0, v.v - 7 * dt);
         if (v.crashed <= 0 && Math.hypot(v.x - px, v.z - pz) > 120) v.dead = true;
@@ -313,6 +411,31 @@ export class Traffic {
             if (st === 2 || st === 3 || (st === 1 && v.v * v.v / (2 * Math.max(0.5, stopAt)) < 4)) {
               if (stopAt > -1 && stopAt < gap) { gap = Math.max(0.3, stopAt); vl = 0; }
             }
+          }
+        }
+        // Bushaltestelle: anfahren, Türen öffnen (Wartezeit), weiterfahren
+        if (v.bus) {
+          if (v.dwell > 0) {
+            v.dwell -= dt; gap = Math.min(gap, 0.3); vl = 0;
+          } else {
+            const st = this._busStopAhead(v);
+            if (st && st.rem < 110) {
+              const stopGap = Math.max(0.3, st.rem + 2.5);
+              if (stopGap < gap) { gap = stopGap; vl = 0; }
+              if (v.v < 0.5 && st.rem < 1.2 && st.rem > -2.5) { v.dwell = 9 + Math.random() * 15; v.served = st.bs; v.stopWait = 0; }
+              else if (v.v < 0.3 && st.rem > 1.2 && st.rem < 40) { v.stopWait += dt; if (v.stopWait > 9) { v.served = st.bs; v.stopWait = 0; } }
+              else v.stopWait = 0;
+            }
+          }
+        }
+        // Bahnübergang mit nahendem Zug: vor der Schranke halten
+        if (this.blockers && this.blockers.length) {
+          for (const c of this.blockers) {
+            const rx = c.x - v.x, rz = c.z - v.z, along = rx * v.hx + rz * v.hz;
+            if (along < c.w + 1 || along > 90) continue;
+            if (Math.abs(-rx * v.hz + rz * v.hx) > c.w + 5) continue;
+            const stopAt = along - c.w - 4.5;
+            if (stopAt < gap) { gap = Math.max(0.3, stopAt); vl = 0; }
           }
         }
         if (toEnd < 80) { const vt = this._turnSpeed(v); vLim = Math.min(vLim, Math.sqrt(vt * vt + 2 * 2.2 * toEnd)); }
@@ -400,7 +523,8 @@ export class Traffic {
   _collide(v, P) {
     // Je Fahrzeug 3 Kreise entlang der Längsachse
     const cr = v.w * 0.5, pr = P.w * 0.5;
-    const offs = [-v.len / 2 + cr, 0, v.len / 2 - cr];
+    const nc = Math.max(3, Math.ceil((v.len - 2 * cr) / (1.8 * cr)) + 1);
+    const offs = []; for (let i = 0; i < nc; i++) offs.push(-v.len / 2 + cr + (v.len - 2 * cr) * i / (nc - 1));
     const poffs = [-P.len / 2 + pr, 0, P.len / 2 - pr];
     let best = null;
     for (const o of offs) {

@@ -9,7 +9,11 @@ let TILE_URL = null, BOUNDS = null;
 export function setTileUrl(u, bounds) { TILE_URL = u; BOUNDS = bounds || null; }
 export const tileSource = () => ({ url: TILE_URL, bounds: BOUNDS });
 
-export const WANTED = new Set(['transportation', 'transportation_name', 'building', 'water', 'waterway', 'landcover', 'landuse', 'park', 'aeroway', 'place']);
+export const WANTED = new Set(['transportation', 'transportation_name', 'building', 'water', 'waterway', 'landcover', 'landuse', 'park', 'aeroway', 'place', 'poi']);
+// poi: nur Haltestellen (Bus, Bahnhöfe, Haltepunkte, Straßenbahn, U-Bahn); der Rest der Ebene ist riesig und wird nie gebraucht
+export const FILTERS = { poi: (p) => p.class === 'bus' || p.class === 'railway' };
+// Schienenarten, die als Gleisnetz gebaut und befahren werden (class: rail | transit)
+const RAIL_KINDS = new Set(['rail', 'light_rail', 'subway', 'tram']);
 const cache = new Map();
 const MAX = 90;
 
@@ -36,20 +40,30 @@ async function fetchTile(x, y) {
 }
 
 function prepare(buf) {
-  const layers = buf ? decodeTile(buf, WANTED) : {};
+  const layers = buf ? decodeTile(buf, WANTED, FILTERS) : {};
   let extent = 4096;
   for (const k in layers) { extent = layers[k].extent; break; }
   // Straßen vorbereiten
   const roads = [];
-  const rails = [];
+  const rails = [];       // alle oberirdischen Gleise (Bodentextur, Brücken-Lichtraum)
+  const railNet = [];     // Gleisnetz für Fahrzeuge und 3D-Gleise (auch Tunnel)
+  const platforms = [];   // Bahnsteige (Flächen und Linien)
   const tr = layers.transportation;
   if (tr) {
     for (const f of tr.features) {
-      if (f.type !== 2 || !f.geom) continue;
+      if (!f.geom) continue;
       const p = f.props;
+      if (p.class === 'path' && p.subclass === 'platform') {
+        if (p.brunnel !== 'tunnel') platforms.push({ parts: f.geom, type: f.type, props: p });
+        if (f.type === 3) continue;
+      }
+      if (f.type !== 2) continue;
       if (p.class === 'rail' || p.class === 'transit') {
+        const net = RAIL_KINDS.has(p.subclass) && p.service !== 'yard';
+        const rl = { parts: f.geom, props: p, net };
+        if (net) railNet.push(rl);
         if (p.brunnel === 'tunnel') continue;
-        rails.push({ parts: f.geom, props: p });
+        rails.push(rl);
         continue;
       }
       const prof = roadProfile(p);
@@ -57,7 +71,17 @@ function prepare(buf) {
       roads.push({ parts: f.geom, props: p, prof, brunnel: (p.brunnel === 'bridge' || p.brunnel === 'tunnel') ? p.brunnel : '' });
     }
   }
-  return { extent, layers, roads, rails };
+  // Haltestellen (Bus, Bahnhof, Haltepunkt, Straßenbahn, U-Bahn) als Punkte in Kacheleinheiten
+  const stops = [];
+  if (layers.poi) {
+    for (const f of layers.poi.features) {
+      if (f.type !== 1 || !f.geom || !f.geom[0]) continue;
+      const p = f.props;
+      stops.push({ u: f.geom[0][0], v: f.geom[0][1], cls: p.class, sub: p.subclass || '', name: p['name:de'] || p.name_de || p.name || '', rank: p.rank || 99 });
+    }
+    layers.poi.features = [];   // nicht doppelt halten
+  }
+  return { extent, layers, roads, rails, railNet, platforms, stops };
 }
 
 export function getTileData(x, y) {

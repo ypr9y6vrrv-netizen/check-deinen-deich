@@ -11,7 +11,7 @@ import { RoadIndex, reconcileOverlaps } from './overlap.js';
 const MAX_SEG = 8; // m
 
 // Liang-Barsky-Zuschnitt einer Polylinie auf [0,E]², mit mitgeführter Distanz
-function clipPolyline(part, dist, E) {
+export function clipPolyline(part, dist, E) {
   const out = [];
   let cur = null;
   for (let i = 0; i + 3 < part.length; i += 2) {
@@ -42,7 +42,7 @@ function clipPolyline(part, dist, E) {
   return out.filter(c => c.u.length >= 2);
 }
 
-function segIntersect(ax, ay, bx, by, cx, cy, dx, dy) {
+export function segIntersect(ax, ay, bx, by, cx, cy, dx, dy) {
   const rx = bx - ax, ry = by - ay, sx = dx - cx, sy = dy - cy;
   const den = rx * sy - ry * sx;
   if (Math.abs(den) < 1e-9) return null;

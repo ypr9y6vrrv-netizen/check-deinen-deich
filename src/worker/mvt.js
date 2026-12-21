@@ -98,8 +98,10 @@ export function classifyRings(parts) {
   return polys;
 }
 
-// Dekodiert die gewünschten Layer einer Kachel
-export function decodeTile(arrayBuffer, wanted) {
+// Dekodiert die gewünschten Layer einer Kachel.
+// filters: optional { Layername: (props) => boolean } – Objekte, die der Filter ablehnt, werden samt Geometrie übersprungen
+// (die poi-Ebene hat in Städten mehrere Tausend Einträge, gebraucht werden nur Haltestellen)
+export function decodeTile(arrayBuffer, wanted, filters) {
   const buf = new Uint8Array(arrayBuffer);
   const r = new Reader(buf);
   const out = {};
@@ -112,6 +114,7 @@ export function decodeTile(arrayBuffer, wanted) {
       if (wanted && !wanted.has(layer.name)) continue;
       const feats = [];
       const fr = layer.featRanges;
+      const flt = filters && filters[layer.name];
       for (let i = 0; i < fr.length; i += 2) {
         const fe = fr[i + 1];
         r.p = fr[i];
@@ -130,6 +133,7 @@ export function decodeTile(arrayBuffer, wanted) {
           else if (f2 === 4) { const l2 = r.varint(); gStart = r.p; gEnd = r.p + l2; r.p = gEnd; }
           else r.skip(w2);
         }
+        if (flt && !flt(feat.props)) continue;
         if (gStart >= 0) {
           r.p = gStart;
           feat.geom = decodeGeometry(r, gEnd, feat.type);

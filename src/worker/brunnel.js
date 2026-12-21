@@ -202,7 +202,7 @@ function pinProfile(prof, pins, step, G) {
 // ---------------------------------------------------------------- Wasser unter Brücken
 // Wasserflächen einer Kachel (je Kachel einmal aufbereitet): Art 1 = Fluss/Meer/Hafen/Kanal (schiffbar), 2 = See, 3 = Teich
 const waterCache = new WeakMap();
-function waterOf(T) {
+export function waterOf(T) {
   let w = waterCache.get(T);
   if (w) return w;
   w = [];
@@ -230,7 +230,7 @@ function ringHas(r, x, y) {
   }
   return inside;
 }
-function waterKind(list, x, y) {
+export function waterKind(list, x, y) {
   let best = 0;
   for (const p of list) {
     if (x < p.x0 || x > p.x1 || y < p.y0 || y > p.y1) continue;

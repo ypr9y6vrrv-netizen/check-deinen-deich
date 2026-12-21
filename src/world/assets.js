@@ -115,6 +115,48 @@ export function makeRoadAtlas(renderer) {
   return tex;
 }
 
+// Gleisbett von oben: Schotter mit Betonschwellen (alle 0,6 m) und zwei Schienen (Spur 1,435 m), 4,2 m breit, 6 m lang je
+// Wiederholung. Ganz links ein schmaler einfarbiger Streifen (Straßenbahn in der Fahrbahn, Farbe kommt aus den Vertexfarben).
+export function makeRailTexture(renderer) {
+  const W = 256, H = 256, widthM = 4.2, periodM = 6;
+  const c = canvas(W, H), ctx = c.getContext('2d');
+  const pxX = W / widthM, pxY = H / periodM;
+  let seed = 4711;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  // Schotter
+  ctx.fillStyle = '#6f6a63'; ctx.fillRect(0, 0, W, H);
+  grain(ctx, 0, 0, W, H, 46, 91);
+  for (let q = 0; q < 3200; q++) {
+    const x = rnd() * W, y = rnd() * H, r = 0.8 + rnd() * 2;
+    ctx.fillStyle = rnd() < 0.5 ? 'rgba(210,205,195,0.55)' : 'rgba(40,36,32,0.55)';
+    ctx.fillRect(x, y, r, r);
+  }
+  // Schwellen: 2,6 m lang, 0,26 m breit, alle 0,6 m
+  for (let y = 0; y < H; y += 0.6 * pxY) {
+    const x0 = (widthM - 2.6) / 2 * pxX, w = 2.6 * pxX, h = 0.26 * pxY;
+    ctx.fillStyle = '#8c8a86'; ctx.fillRect(x0, y, w, h);
+    ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.fillRect(x0, y + h * 0.7, w, h * 0.3);
+    ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(x0, y, w, h * 0.2);
+  }
+  // Schienen (Kopf hell, Fuß dunkel) bei ±0,7175 m
+  for (const sd of [-1, 1]) {
+    const cx = (widthM / 2 + sd * 0.7175) * pxX;
+    ctx.fillStyle = '#2d2b29'; ctx.fillRect(cx - 0.09 * pxX, 0, 0.18 * pxX, H);
+    ctx.fillStyle = '#a3a6a9'; ctx.fillRect(cx - 0.04 * pxX, 0, 0.08 * pxX, H);
+  }
+  // Mittelstreifen (verschmutzt, dunkler)
+  ctx.fillStyle = 'rgba(30,25,20,0.16)'; ctx.fillRect(W * 0.38, 0, W * 0.24, H);
+  // einfarbiger Streifen für Straßenbahn-Pflaster
+  ctx.fillStyle = '#8f8f8f'; ctx.fillRect(0, 0, 6, H);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.ClampToEdgeWrapping; tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  return tex;
+}
+
 // Fassaden-Atlas: 4 Stile nebeneinander (je 512 px = 12 m breit, 12,8 m hoch)
 // 0 modern verputzt · 1 Altbau · 2 Glas-Büro · 3 Wohnhaus/Backstein
 export function makeFacade(renderer) {

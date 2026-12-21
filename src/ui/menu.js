@@ -644,6 +644,14 @@ export class Menu {
     el('label', 'lbl', R, 'Max. Fahrzeuge gleichzeitig');
     this.maxSl = el('input', 'slider', R); Object.assign(this.maxSl, { type: 'range', min: 20, max: 220, step: 10 });
     this.maxSl.oninput = () => { this.app.setTraffic({ max: +this.maxSl.value }); this._refreshTime(); };
+    el('h3', '', R, 'ÖPNV – Züge, Bahnen und Busse');
+    const orow = el('div', 'toggle-row', R);
+    this.transitBtn = el('button', 'toggle', orow);
+    this.transitBtn.onclick = () => { this.app.setTransit({ enabled: !this.app.transit.enabled }); this._refreshTime(); };
+    el('span', 'muted', orow, 'S-Bahn, U-Bahn, Straßenbahn, Regional- und Fernzüge fahren auf den echten Gleisen und halten an den Bahnsteigen');
+    el('label', 'lbl', R, 'ÖPNV-Dichte');
+    this.tdensSl = el('input', 'slider', R); Object.assign(this.tdensSl, { type: 'range', min: 0.2, max: 2.5, step: 0.1 });
+    this.tdensSl.oninput = () => { this.app.setTransit({ density: +this.tdensSl.value }); this._refreshTime(); };
     this.trafficInfo = el('div', 'traffic-info', R);
   }
 
@@ -660,10 +668,15 @@ export class Menu {
     this.trafficBtn.textContent = tr.enabled ? 'Verkehr: AN' : 'Verkehr: AUS';
     this.trafficBtn.classList.toggle('on', tr.enabled);
     this.densSl.value = tr.density; this.maxSl.value = tr.maxVehicles;
+    const ts = this.app.transit;
+    this.transitBtn.textContent = ts.enabled ? 'ÖPNV: AN' : 'ÖPNV: AUS';
+    this.transitBtn.classList.toggle('on', ts.enabled);
+    this.tdensSl.value = ts.density;
     const f = this.app.trafficFactors();
     const pct = (x) => Math.round(x * 100) + ' %';
     let txt = `<div><span>Pkw-Aufkommen jetzt</span><b>${pct(f.car)}</b></div><div><span>Lkw-Aufkommen jetzt</span><b>${pct(f.truck)}</b></div>`;
     txt += `<div><span>Dichte</span><b>×${fmt(tr.density, 2)}</b></div><div><span>Max. Fahrzeuge</span><b>${tr.maxVehicles}</b></div>`;
+    txt += `<div><span>Züge/Bahnen in der Nähe</span><b>${ts.enabled ? ts.trains.length : 0}</b></div>`;
     const notes = [];
     if (f.sundayBan) notes.push('Sonntagsfahrverbot: kaum Lkw auf den Autobahnen (ab 22 Uhr wieder mehr).');
     if (t.weekday === 5) notes.push('Samstag: weniger Lkw, Freizeitverkehr ab dem Vormittag.');

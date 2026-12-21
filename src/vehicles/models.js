@@ -6,7 +6,7 @@ import { buildHypercar } from './hypercar.js';
 import { buildFormula } from './formula.js';
 import { contactShadowMesh } from './textures.js';
 
-function box(w, h, d, x, y, z, color, rx = 0) {
+export function box(w, h, d, x, y, z, color, rx = 0) {
   const g = new THREE.BoxGeometry(w, h, d);
   if (rx) g.rotateX(rx);
   g.translate(x, y, z);
@@ -34,7 +34,7 @@ function paint(g, color) {
   return g;
 }
 // Teil mit Farbe und Tönungs-Kennung (Verkehr: 1 Lack, 2 Aufliegerplane, 0 fest, -1 Glas, 3 Metall)
-function tp(g, color, tint) { paint(g, color); g.userData.tint = tint; return g; }
+export function tp(g, color, tint) { paint(g, color); g.userData.tint = tint; return g; }
 
 // ---------- Räder
 function wheelGeos(r, width, rimColor = '#b9bcc2', spokes = 5, opts = {}) {
@@ -300,7 +300,6 @@ export function buildTrafficTypes() {
   });
   // Lkw (Sattelzug) und Bus
   types.push(buildSemi());
-  types.push(buildBus());
   return types;
 }
 
@@ -353,54 +352,163 @@ function buildSemi() {
   return { name: 'sattelzug', L: 16.5, W, H: 4.0, geo: mk(true), geoFar: mk(false), lights, truck: true, cabTint: true, headY: 1.0, tailY: 1.15 };
 }
 
-// Stadtbus (Niederflur): große Fensterbänder mit Säulen, steile Frontscheibe, Türen rechts, Dachaufbau
-function buildBus() {
-  const L = 12, W = 2.55, H = 3.1, hw = W / 2, r = 0.5;
-  const zF = -L / 2, zR = L / 2, zFa = zF + 2.7, zRa = zFa + 5.85;
+// ---------- Stadtbusse nach realen Vorbildern (gerundete öffentliche Maße, vereinfachte Formen)
+// ax: Achsen von vorn (m), doors: [Mitte von vorn, Breite], joint: Gelenkbalg von/bis (m von vorn)
+export const BUS_MODELS = {
+  citaro: { label: 'Mercedes-Benz Citaro (Solobus)', name: 'bus', L: 12.0, W: 2.55, H: 3.0, ax: [2.7, 8.55], doors: [[0.95, 1.1], [5.6, 1.3], [9.95, 1.3]], roof: 'ac', rake: 0.02 },
+  citaroG: { label: 'Mercedes-Benz Citaro G (Gelenkbus)', name: 'busG', L: 18.1, W: 2.55, H: 3.0, ax: [2.7, 8.6, 14.5], joint: [10.5, 11.8], doors: [[0.95, 1.1], [5.6, 1.3], [13.0, 1.3]], roof: 'ac2', rake: 0.02 },
+  urbino: { label: 'Solaris Urbino 12 electric', name: 'bus', L: 12.0, W: 2.55, H: 3.05, ax: [2.65, 8.45], doors: [[0.95, 1.1], [5.5, 1.3], [9.8, 1.3]], roof: 'battery', rake: 0.034 },
+  dd: { label: 'Wright New Routemaster (Doppeldecker)', name: 'busDD', L: 11.2, W: 2.52, H: 4.38, ax: [2.4, 8.3], doors: [[0.95, 0.9], [5.4, 1.2]], dd: true },
+};
+const T_ACC = { c: [1, 1, 1], tint: 4 };
+const BUS_CACHE = {};
+export function buildBusModel(key) {
+  if (BUS_CACHE[key]) return BUS_CACHE[key];
+  const S = BUS_MODELS[key];
+  return (BUS_CACHE[key] = S.dd ? buildDoubleDecker(S) : buildSingleDeck(S));
+}
+
+// Türen: Glasflügel (rechts), Mittelfuge, schwarze Rahmen
+function busDoors(p, S, hw, zF) {
+  for (const [zc, w] of S.doors) {
+    const z = zF + zc;
+    p.push(tp(new THREE.BoxGeometry(0.02, 1.95, w - 0.06).translate(hw + 0.004, 0.42 + 0.975, z), [0.05, 0.06, 0.075], -1));
+    p.push(tp(new THREE.BoxGeometry(0.025, 2.0, 0.035).translate(hw + 0.006, 1.4, z), [0.04, 0.04, 0.04], 0));
+    for (const o of [-w / 2 + 0.015, w / 2 - 0.015]) p.push(tp(new THREE.BoxGeometry(0.024, 2.02, 0.03).translate(hw + 0.005, 1.41, z + o), [0.04, 0.04, 0.04], 0));
+    p.push(tp(new THREE.BoxGeometry(0.024, 0.04, w).translate(hw + 0.005, 2.4, z), [0.04, 0.04, 0.04], 0));
+  }
+}
+
+// Gelenkbalg: dunkler Faltenbalg über die ganze Höhe, Rippen, Dachblech
+function busBellows(p, S, hw, zF) {
+  const z0 = zF + S.joint[0], z1 = zF + S.joint[1], zc = (z0 + z1) / 2, jl = z1 - z0, H = S.H, y0 = 0.45;
+  p.push(tp(roundBox(S.W + 0.03, H - y0 + 0.04, jl, 0.14, 0, y0 + (H - y0 + 0.04) / 2, zc, 0.05), [0.035, 0.035, 0.038], 0));
+  for (const s of [1, -1]) for (let i = 0; i < 7; i++) p.push(tp(new THREE.BoxGeometry(0.03, H - y0 - 0.2, 0.055).translate(s * (hw + 0.016), y0 + (H - y0) / 2 + 0.02, z0 + (i + 0.5) * jl / 7), [0.1, 0.1, 0.105], 0));
+  p.push(tp(new THREE.BoxGeometry(S.W - 0.45, 0.05, jl + 0.5).translate(0, H + 0.065, zc), [0.55, 0.56, 0.58], 3));
+  // Drehscheibe unten
+  p.push(tp(new THREE.BoxGeometry(S.W - 0.5, 0.12, jl + 0.35).translate(0, 0.42, zc), [0.05, 0.05, 0.055], 0));
+}
+
+function buildSingleDeck(S) {
+  const { L, W, H } = S, hw = W / 2, r = 0.5;
+  const zF = -L / 2, zR = L / 2;
+  const axZ = S.ax.map(a => zF + a);
   const pillars = [];
-  for (let z = zF + 1.3; z < zR - 0.8; z += 1.35) { const t = (z - zF) / L; pillars.push([t, t + 0.09 / L]); }
+  const clear = (z) => S.doors.some(([c, w]) => Math.abs(zF + c - z) < w / 2 + 0.25) || (S.joint && z > zF + S.joint[0] - 0.3 && z < zF + S.joint[1] + 0.3);
+  for (let z = zF + 1.95; z < zR - 0.9; z += 1.35) if (!clear(z)) { const t = (z - zF) / L; pillars.push([t, t + 0.09 / L]); }
+  const roofA = S.rake;
   const mk = (near) => {
     const B = buildBody({
       zF, zR, tint: true,
-      axles: [{ z: zFa, r, R: r + 0.06 }, { z: zRa, r, R: r + 0.06 }], xIn: hw - 0.42,
+      axles: axZ.map(z => ({ z, r, R: r + 0.06 })), xIn: hw - 0.42,
       yb: prof([[0, 0.38], [0.02, 0.32], [0.98, 0.32], [1, 0.4]]),
       wS: prof([[0, hw * 0.97], [0.012, hw], [0.99, hw], [1, hw * 0.98]]),
       yWide: () => 1.0, yC: prof([[0, 0.95], [0.03, 1.12], [1, 1.14]]), crown: () => 0.01, pods: [],
       rc: 0.05, rcy: 0.05, tumble: 0.012, tuck: 0.02, skirt: 0, lipT: 0.02, fenderMin: 0.06, sill: 0.02,
       gh: {
-        ws: 0.003, roofA: 0.02, roofB: 0.996, rear: 0.9995, sideEnd: 0.985, pillars,
-        bw: () => hw - 0.012 - 0.05 - 0.02, tw: () => hw - 0.012 - 0.05 - 0.05, yRoof: prof([[0.003, H * 0.97], [0.02, H], [1, H]]), crown: 0.07, rc: 0.2, rcy: 0.9, bulge: 0, wsPow: 0.7,
+        ws: 0.003, roofA, roofB: 0.996, rear: 0.9995, sideEnd: 0.985, pillars,
+        bw: () => hw - 0.012 - 0.05 - 0.02, tw: () => hw - 0.012 - 0.05 - 0.05, yRoof: prof([[0.003, H * 0.97], [roofA, H], [1, H]]), crown: 0.07, rc: 0.2, rcy: 0.9, bulge: 0, wsPow: 0.7,
       },
-      colors: { paint: T_PAINT, glass: T_GLASS, under: T_UNDER, well: T_WELL, skirt: T_PAINT, bPillar: T_BLACK, aPillar: T_BLACK, cPillar: T_PAINT, rail: T_PAINT, rearWin: T_GLASS },
-      res: near ? { n: 40, body: 5, arch: 8, gs: 3, gc: 3, gr: 3 } : { n: 14, body: 3, arch: 4, gs: 2, gc: 2, gr: 2, crisp: false },
+      colors: { paint: T_PAINT, glass: T_GLASS, under: T_UNDER, well: T_WELL, skirt: T_PAINT, bPillar: T_BLACK, aPillar: T_BLACK, cPillar: T_PAINT, rail: T_PAINT, rearWin: T_GLASS, roof: T_ACC },
+      res: near ? { n: Math.round(L * 3.4), body: 5, arch: 8, gs: 3, gc: 3, gr: 3 } : { n: Math.round(L * 1.2), body: 3, arch: 4, gs: 2, gc: 2, gr: 2, crisp: false },
     });
     const p = [B.geo];
-    // Türen (rechts, Glas bis unten), Zielanzeige-Rahmen, Dach-Klimaanlage, Stoßfänger
-    for (const z of [zF + 0.75, zF + 5.6, zF + 9.1]) {
-      p.push(tp(new THREE.BoxGeometry(0.02, 1.95, 1.15).translate(hw + 0.004, 0.42 + 0.975, z), [0.05, 0.06, 0.075], -1));
-      p.push(tp(new THREE.BoxGeometry(0.025, 2.0, 0.035).translate(hw + 0.006, 1.4, z), [0.04, 0.04, 0.04], 0));
+    busDoors(p, S, hw, zF);
+    if (S.joint) busBellows(p, S, hw, zF);
+    // Dachaufbauten
+    const roofP = (w, h, d, x, z, col = [0.9, 0.91, 0.92]) => p.push(tp(roundBox(w, h, d, 0.12, x, H + h / 2 - 0.02, z, 0.05), col, 0));
+    if (S.roof === 'ac') { roofP(1.7, 0.3, 3.6, 0, zR - 3.4); roofP(0.9, 0.13, 1.0, 0, zF + 2.0); }
+    else if (S.roof === 'ac2') {
+      roofP(1.7, 0.3, 3.4, 0, zR - 2.9); roofP(1.7, 0.28, 3.0, 0, zF + S.joint[0] - 3.2); roofP(0.9, 0.13, 1.0, 0, zF + 2.0);
+    } else if (S.roof === 'battery') {
+      for (const [zz, ll] of [[zF + 3.4, 2.1], [zF + 5.65, 2.1], [zF + 7.9, 2.1], [zF + 10.1, 2.0]]) roofP(W - 0.7, 0.34, ll, 0, zz, [0.78, 0.79, 0.81]);
+      roofP(1.4, 0.2, 1.0, 0, zF + 1.8, [0.7, 0.71, 0.73]);
     }
-    p.push(tp(roundBox(1.7, 0.28, 3.4, 0.12, 0, H + 0.12, -1.2, 0.06), [0.92, 0.92, 0.92], 0));
-    p.push(tp(new THREE.BoxGeometry(2.5, 0.3, 0.12).translate(0, 0.5, zF + 0.02), [0.06, 0.06, 0.065], 0));
-    p.push(tp(new THREE.BoxGeometry(2.5, 0.3, 0.12).translate(0, 0.52, zR - 0.02), [0.06, 0.06, 0.065], 0));
-    for (const z of [zFa, zRa]) for (const s of [1, -1]) p.push(...trafficWheel(r, 0.3, s * (hw - 0.22), r, z, s, near));
+    // Stoßfänger, Spiegel, Seitenband in der Zweitfarbe (zwischen den Radausschnitten)
+    p.push(tp(new THREE.BoxGeometry(W - 0.05, 0.3, 0.12).translate(0, 0.5, zF + 0.02), [0.06, 0.06, 0.065], 0));
+    p.push(tp(new THREE.BoxGeometry(W - 0.05, 0.3, 0.12).translate(0, 0.52, zR - 0.02), [0.06, 0.06, 0.065], 0));
+    for (const s of [1, -1]) {
+      p.push(tp(new THREE.BoxGeometry(0.1, 0.55, 0.16).translate(s * (hw + 0.17), 2.35, zF + 0.32), [0.04, 0.04, 0.045], 0));
+      p.push(tp(new THREE.BoxGeometry(0.2, 0.04, 0.05).translate(s * (hw + 0.08), 2.62, zF + 0.3), [0.04, 0.04, 0.045], 0));
+      const cuts = axZ.map(z => [z - r - 0.12, z + r + 0.12]);
+      let a = zF + 0.4;
+      for (const [c0, c1] of [...cuts, [zR, zR]]) { if (c0 - a > 0.3) p.push(tp(new THREE.BoxGeometry(0.012, 0.17, c0 - a - 0.05).translate(s * (hw + 0.002), 0.64, (a + c0) / 2), [1, 1, 1], 4)); a = c1; }
+    }
+    for (const z of axZ) for (const s of [1, -1]) p.push(...trafficWheel(r, 0.3, s * (hw - 0.22), r, z, s, near));
     return mergeTinted(p);
   };
   const lights = mergeGeos([
     box(0.3, 0.14, 0.05, 0.92, 0.78, zF - 0.01, '#fff6e0'), box(0.3, 0.14, 0.05, -0.92, 0.78, zF - 0.01, '#fff6e0'),
-    box(0.25, 0.3, 0.05, 1.05, 0.95, zR + 0.01, '#ff1a10'), box(0.25, 0.3, 0.05, -1.05, 0.95, zR + 0.01, '#ff1a10'),
+    box(0.16, 0.5, 0.05, 1.08, 1.0, zR + 0.01, '#ff1a10'), box(0.16, 0.5, 0.05, -1.08, 1.0, zR + 0.01, '#ff1a10'),
     box(1.9, 0.22, 0.03, 0, H - 0.2, zF + 0.02, '#ffa21a'),
+    box(0.03, 0.2, 0.9, hw + 0.01, H - 0.55, zF + 1.8, '#ffa21a'),
+    box(0.5, 0.16, 0.03, 0, H - 0.3, zR + 0.01, '#ffa21a'),
   ]);
-  return { name: 'bus', L, W, H: 3.2, geo: mk(true), geoFar: mk(false), lights, truck: true, bus: true, headY: 0.78, tailY: 0.95 };
+  return { name: S.name, key: Object.keys(BUS_MODELS).find(k => BUS_MODELS[k] === S), label: S.label, L, W, H: H + 0.3, geo: mk(true), geoFar: mk(false), lights, truck: true, bus: true, headY: 0.78, tailY: 1.0 };
+}
+
+// Doppeldecker (London-Typ): gerundeter Aufbau mit zwei Fensterbändern, Radausschnitten und Doppeltreppen-Fronten
+function buildDoubleDecker(S) {
+  const { L, W, H } = S, hw = W / 2, r = 0.5, zF = -L / 2, zR = L / 2;
+  const axZ = S.ax.map(a => zF + a);
+  const mk = (near) => {
+    const p = [];
+    const y0 = 0.4, yA = 1.15;
+    // Unterbau zwischen den Radausschnitten, darüber durchgehender Aufbau
+    let a = zF;
+    const cuts = axZ.map(z => [z - r - 0.1, z + r + 0.1]);
+    for (const [c0, c1] of [...cuts, [zR, zR]]) {
+      if (c0 - a > 0.05) p.push(tp(roundBox(W, yA - y0 + 0.02, c0 - a, 0.12, 0, (y0 + yA) / 2, (a + c0) / 2, 0.04), [1, 1, 1], 1));
+      a = c1;
+    }
+    p.push(tp(roundBox(W, H - yA, L, 0.4, 0, yA + (H - yA) / 2, 0, 0.2, near ? 4 : 2), [1, 1, 1], 1));
+    // Radhaus-Innenwände
+    for (const z of axZ) for (const s of [1, -1]) p.push(tp(new THREE.BoxGeometry(0.04, yA - y0, 2 * r + 0.3).translate(s * (hw - 0.42), (y0 + yA) / 2, z), [0.014, 0.014, 0.014], 0));
+    // Fensterbänder (zwei Decks) mit Säulen: Lackstreifen zwischen den Scheiben
+    const bays = (y1, y2, zA, zB, sp) => {
+      const n = Math.max(1, Math.round((zB - zA) / sp)), w = (zB - zA) / n;
+      for (let i = 0; i < n; i++) for (const s of [1, -1]) p.push(tp(new THREE.BoxGeometry(0.02, y2 - y1, w - 0.1).translate(s * (hw + 0.004), (y1 + y2) / 2, zA + (i + 0.5) * w), [0.05, 0.06, 0.075], -1));
+    };
+    bays(3.05, 3.95, zF + 0.9, zR - 0.9, 1.15);
+    // Unterdeck: Fenster zwischen Türen
+    const dz = S.doors.map(([c, w]) => [zF + c - w / 2 - 0.05, zF + c + w / 2 + 0.05]);
+    let q = zF + 2.0;
+    for (const [d0, d1] of dz) { if (d0 - q > 0.8) bays(1.3, 2.35, q, d0 - 0.05, 1.15); q = Math.max(q, d1 + 0.05); }
+    if (zR - 0.9 - q > 0.8) bays(1.3, 2.35, q, zR - 0.9, 1.15);
+    busDoors(p, S, hw, zF);
+    // Front: Scheiben unten/oben, Anzeigeband, Stoßfänger
+    p.push(tp(new THREE.BoxGeometry(W - 0.55, 1.0, 0.02).translate(0, 1.75, zF - 0.002), [0.05, 0.06, 0.075], -1));
+    p.push(tp(new THREE.BoxGeometry(W - 0.5, 0.95, 0.02).translate(0, 3.5, zF - 0.002), [0.05, 0.06, 0.075], -1));
+    p.push(tp(new THREE.BoxGeometry(W - 0.05, 0.34, 0.12).translate(0, 0.5, zF + 0.02), [0.06, 0.06, 0.065], 0));
+    p.push(tp(new THREE.BoxGeometry(W - 0.05, 0.34, 0.12).translate(0, 0.52, zR - 0.02), [0.06, 0.06, 0.065], 0));
+    // Heck: Scheiben oben und unten
+    p.push(tp(new THREE.BoxGeometry(W - 0.8, 0.8, 0.02).translate(0, 3.5, zR + 0.002), [0.05, 0.06, 0.075], -1));
+    p.push(tp(new THREE.BoxGeometry(W - 0.9, 0.8, 0.02).translate(0, 1.8, zR + 0.002), [0.05, 0.06, 0.075], -1));
+    // Dach: Klimaanlage
+    p.push(tp(roundBox(1.4, 0.18, 2.4, 0.1, 0, H + 0.04, zR - 3.0, 0.04), [0.9, 0.91, 0.92], 0));
+    for (const s of [1, -1]) p.push(tp(new THREE.BoxGeometry(0.1, 0.55, 0.16).translate(s * (hw + 0.17), 2.6, zF + 0.32), [0.04, 0.04, 0.045], 0));
+    for (const z of axZ) for (const s of [1, -1]) p.push(...trafficWheel(r, 0.3, s * (hw - 0.22), r, z, s, near));
+    return mergeTinted(p);
+  };
+  const lights = mergeGeos([
+    box(0.3, 0.14, 0.05, 0.9, 0.78, zF - 0.01, '#fff6e0'), box(0.3, 0.14, 0.05, -0.9, 0.78, zF - 0.01, '#fff6e0'),
+    box(0.16, 0.6, 0.05, 1.05, 1.15, zR + 0.01, '#ff1a10'), box(0.16, 0.6, 0.05, -1.05, 1.15, zR + 0.01, '#ff1a10'),
+    box(1.6, 0.22, 0.03, 0, 2.62, zF - 0.012, '#ffa21a'), box(0.03, 0.22, 0.9, hw + 0.012, 2.5, zF + 1.8, '#ffa21a'),
+  ]);
+  return { name: S.name, key: 'dd', label: S.label, L, W, H, geo: mk(true), geoFar: mk(false), lights, truck: true, bus: true, headY: 0.78, tailY: 1.15 };
 }
 
 // Material für Verkehrsfahrzeuge: Instanzfarbe nur auf Lack (tint 1) bzw. abgeleitete Planenfarbe (tint 2);
-// Glas spiegelt (glatt), Metall glänzt, Kunststoff/Reifen matt
-export function trafficMaterial() {
+// tint 4 = Zweitfarbe der Lackierung (Uniform je Material, z. B. Busdach/Seitenband), Glas spiegelt (glatt),
+// Metall glänzt, Kunststoff/Reifen matt
+export function trafficMaterial(accent = '#ffffff') {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.3 });
+  const acc = new THREE.Color(accent);
+  mat.userData.accent = acc;
   mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uAccent = { value: acc };
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float tint;\nvarying float vTint;')
+      .replace('#include <common>', '#include <common>\nattribute float tint;\nvarying float vTint;\nuniform vec3 uAccent;')
       .replace('#include <color_vertex>', `
         vColor = vec4(1.0);
         #ifdef USE_COLOR
@@ -415,13 +523,14 @@ export function trafficMaterial() {
                   : h < 0.76 ? vec3(0.04) : h < 0.84 ? vec3(0.6, 0.48, 0.2) : h < 0.92 ? vec3(0.06, 0.22, 0.08) : vec3(0.75, 0.62, 0.05);
           vColor.rgb *= (tint > 0.5 && tint < 1.5) ? ic : (tint > 1.5 && tint < 2.5) ? tc : vec3(1.0);
         }
-        #endif`);
+        #endif
+        if (tint > 3.5) vColor.rgb *= uAccent;`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying float vTint;')
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = vTint < -0.5 ? 0.05 : vTint > 2.5 ? 0.3 : vTint > 1.5 ? 0.7 : vTint > 0.5 ? 0.33 : 0.75;`)
+        roughnessFactor = vTint < -0.5 ? 0.05 : vTint > 3.5 ? 0.33 : vTint > 2.5 ? 0.3 : vTint > 1.5 ? 0.7 : vTint > 0.5 ? 0.33 : 0.75;`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
-        metalnessFactor = vTint < -0.5 ? 0.0 : vTint > 2.5 ? 0.85 : vTint > 1.5 ? 0.0 : vTint > 0.5 ? 0.35 : 0.05;`);
+        metalnessFactor = vTint < -0.5 ? 0.0 : vTint > 3.5 ? 0.35 : vTint > 2.5 ? 0.85 : vTint > 1.5 ? 0.0 : vTint > 0.5 ? 0.35 : 0.05;`);
   };
   return mat;
 }

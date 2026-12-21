@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { TILE_M, lonLatToMerc, mercToLonLat, RAD } from '../shared/geo.js';
 import { junctionHeight } from '../shared/junction.js';
 import { RoadGraph } from './roadgraph.js';
-import { makeRoadAtlas, makeFacade, patchFacadeMaterial, makeLampGeometry, makeGlowTexture } from './assets.js';
+import { makeRoadAtlas, makeRailTexture, makeFacade, patchFacadeMaterial, makeLampGeometry, makeGlowTexture } from './assets.js';
 import { Vegetation, SNOW_LINE } from './vegetation.js';
 import { OFFLINE, absPath, loadEmbeddedPack, getPack } from '../offline.js';
 import { hdrGlow } from '../env/glow.js';
@@ -70,10 +70,12 @@ export class World {
   _makeMaterials() {
     const r = this.renderer;
     this.roadTex = makeRoadAtlas(r);
+    this.railTex = makeRailTexture(r);
     const fac = makeFacade(r);
     this.mats = {
       road: patchWet(new THREE.MeshStandardMaterial({ map: this.roadTex, roughness: 0.92, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), 'road'),
       marks: patchWet(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }), 'marks'),
+      rail: patchWet(new THREE.MeshStandardMaterial({ map: this.railTex, vertexColors: true, roughness: 0.95, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }), 'struct'),
       struct: patchWet(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide }), 'struct'),
       lights: hdrGlow(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false })),
       building: patchWet(patchFacadeMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, map: fac.map, emissiveMap: fac.emissive, emissive: new THREE.Color(1, 0.85, 0.6), emissiveIntensity: 0, roughness: 0.82, metalness: 0.05 })), 'facade'),
@@ -258,7 +260,7 @@ export class World {
     const q = this.settings.quality;
     const opts = far
       ? { far: true, terrainN: q.farTerrainN || 28, texSize: q.farTexSize || 512, farMinArea: q.farMinArea || 140 }
-      : { terrainN: q.terrainN, texSize: q.texSize, trees: q.trees, maxTrees: q.maxTrees };
+      : { terrainN: q.terrainN, texSize: q.texSize, trees: q.trees, maxTrees: q.maxTrees, transit: this.settings.transit !== false };
     w.postMessage({ type: 'build', id, x: tx, y: ty, s: this.s, opts });
   }
 
@@ -349,6 +351,12 @@ export class World {
     if (d.marks) { const m = new THREE.Mesh(bufGeo(d.marks), this.mats.marks); m.receiveShadow = true; m.renderOrder = 2; m.name = 'marks'; g.add(m); }
     if (d.struct) { const m = new THREE.Mesh(bufGeo(d.struct), this.mats.struct); m.castShadow = q.shadows; m.receiveShadow = true; g.add(m); }
     if (d.lights) { g.add(new THREE.Mesh(bufGeo(d.lights), this.mats.lights)); }
+    // Gleise, Bahnsteige, Haltestellen
+    const tr = d.transit;
+    if (tr) {
+      if (tr.track) { const m = new THREE.Mesh(bufGeo(tr.track), this.mats.rail); m.receiveShadow = true; m.renderOrder = 1; m.name = 'track'; g.add(m); }
+      if (tr.struct) { const m = new THREE.Mesh(bufGeo(tr.struct), this.mats.struct); m.castShadow = q.shadows; m.receiveShadow = true; m.name = 'transit'; g.add(m); }
+    }
     if (d.buildings) { const m = new THREE.Mesh(bufGeo(d.buildings), this.mats.building); m.castShadow = q.shadows; m.receiveShadow = true; g.add(m); }
     // Laternen
     if (d.lamps && d.lamps.length) {
@@ -381,6 +389,7 @@ export class World {
     tile.state = 'ready';
     // Straßengraph + Segment-Index (lokal)
     tile.edges = this.graph.addTile(tile, d.edges, tile.ox, tile.oz);
+    tile.transit = tr || null;   // Gleise/Haltestellen für Züge und Busse (siehe transit/transit.js)
     tile.segGrid = new CellGrid(24);
     for (const e of tile.edges) {
       const hw = e.width / 2 + 2;

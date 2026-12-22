@@ -2,6 +2,7 @@
 // Straßen in der Nähe. Grundlage für Häuser, Gehwege, Laternen, Parkplätze, Tankstellen und Fußgänger.
 import { classifyRings } from './mvt.js';
 
+const NONE = [];
 // Punkt in Ring [x0,z0,x1,z1,…]
 export function inRing(r, x, z) {
   let c = false;
@@ -136,7 +137,7 @@ export function preparePlots(T, E, k, minArea = 0, over = null) {
     return null;
   };
   // alle Gebäude an einem Punkt (Grundriss und Bauteile überlappen sich oft)
-  const all = (x, z) => { const c = grid.at(x, z), r = []; if (c) for (const b of c) if (inPoly(b, x, z)) r.push(b); return r; };
+  const all = (x, z) => { const c = grid.at(x, z); let r = NONE; if (c) for (let i = 0; i < c.length; i++) if (inPoly(c[i], x, z)) { if (r === NONE) r = []; r.push(c[i]); } return r; };
   // alle Gebäude, deren Umriss-Rechteck höchstens r entfernt ist
   const around = (x, z, r) => { const s = new Set(); for (let a = -r; ; a = Math.min(r, a + 26)) { for (let b = -r; ; b = Math.min(r, b + 26)) { const c = grid.at(x + a, z + b); if (c) for (const q of c) if (q.x0 - r < x && q.x1 + r > x && q.z0 - r < z && q.z1 + r > z) s.add(q); if (b >= r) break; } if (a >= r) break; } return [...s]; };
   // Steht im Umkreis r ein Gebäude? (Kanten und Inneres)

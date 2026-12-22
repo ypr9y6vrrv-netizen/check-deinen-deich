@@ -46,7 +46,7 @@ export function setBack(T, k, edges) {
   const L = T.layers.building; if (!L || !edges.length) return T; const grid = new Map(), key = (x, z) => Math.floor(x / CELL) * 65536 + Math.floor(z / CELL);
   for (const e of edges) {
     if (e.brunnel === 'tunnel' || e.brunnel === 'bridge' || e.prof.passage || e.prof.rank < 2) continue; const w = e.prof.width / 2 + GAP;
-    for (let i = 0; i < e.x.length - 1; i++) for (let x = Math.floor((Math.min(e.x[i], e.x[i + 1]) - w) / CELL); x <= Math.floor((Math.max(e.x[i], e.x[i + 1]) + w) / CELL); x++) for (let z = Math.floor((Math.min(e.z[i], e.z[i + 1]) - w) / CELL); z <= Math.floor((Math.max(e.z[i], e.z[i + 1]) + w) / CELL); z++) { const q = x * 65536 + z; let a = grid.get(q); if (!a) grid.set(q, a = []); a.push([e, i]); }
+    for (let i = 0; i < e.x.length - 1; i++) for (let x = Math.floor((Math.min(e.x[i], e.x[i + 1]) - w) / CELL); x <= Math.floor((Math.max(e.x[i], e.x[i + 1]) + w) / CELL); x++) for (let z = Math.floor((Math.min(e.z[i], e.z[i + 1]) - w) / CELL); z <= Math.floor((Math.max(e.z[i], e.z[i + 1]) + w) / CELL); z++) { const q = x * 65536 + z; let a = grid.get(q); if (!a) grid.set(q, a = []); a.push(e, i); }
   }
   let feats = null;
   L.features.forEach((f, fi) => {
@@ -55,7 +55,7 @@ export function setBack(T, k, edges) {
       let R = null; const G = p.outer, near = new Set();
       for (let i = 0, j = G.length - 2; i < G.length; j = i, i += 2) {   // Straßen, in deren Streifen eine Wand liegt
         const ax = G[j] * k, az = G[j + 1] * k, bx = G[i] * k, bz = G[i + 1] * k, m = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 1.5));
-        for (let q = 0; q < m; q++) { const x = ax + (bx - ax) * q / m, z = az + (bz - az) * q / m, a = grid.get(key(x, z)); if (a) for (const [e, s] of a) { if (near.has(e)) continue; const dx = e.x[s + 1] - e.x[s], dz = e.z[s + 1] - e.z[s], l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - e.x[s]) * dx + (z - e.z[s]) * dz) / l2)); if (Math.hypot(e.x[s] + dx * t - x, e.z[s] + dz * t - z) < e.prof.width / 2 - 0.1) near.add(e); } }
+        for (let q = 0; q < m; q++) { const x = ax + (bx - ax) * q / m, z = az + (bz - az) * q / m, a = grid.get(key(x, z)); if (a) for (let c = 0; c < a.length; c += 2) { const e = a[c], s = a[c + 1]; if (near.has(e)) continue; const dx = e.x[s + 1] - e.x[s], dz = e.z[s + 1] - e.z[s], l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - e.x[s]) * dx + (z - e.z[s]) * dz) / l2)); if (Math.hypot(e.x[s] + dx * t - x, e.z[s] + dz * t - z) < e.prof.width / 2 - 0.1) near.add(e); } }
       }
       for (const e of near) { const M = R || Array.from(G, v => v * k); if (touches(M, e)) continue; const n = push(M, e); if (n) R = n; }
       if (R) { if (!geom) geom = f.geom.slice(); geom[geom.indexOf(G)] = R.map(v => v / k); }

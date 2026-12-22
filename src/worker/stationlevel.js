@@ -136,11 +136,19 @@ export function levelRamps(net, at, H, fixed, grade, kind = 1) {
   const nodes = []; for (const Q of at.values()) { const J = Q.filter(q => q.e.kind === kind); if (J.length > 1) nodes.push(J.map(q => q.e.p0 + (q.s ? q.e.m : 0))); }
   // An einem Knoten gilt für alle Enden derselbe Wert
   for (const J of nodes) { let a = 0, n = 0; for (const p of J) if (fixed.has(p)) { a += fixed.get(p); n++; } if (n) for (const p of J) { fixed.set(p, a / n); lo[p] = hi[p] = a / n; } }
+  const G = E.map(e => grade(e) * e.ds), tie = []; for (const e of E) if (e.al) for (const [i, t] of e.al) if (t.e.kind === kind) tie.push(e.p0 + i, t.e.p0 + Math.max(0, Math.min(t.e.m, Math.round(t.s / t.e.ds))));
   for (let it = 0; it < 60; it++) {
-    let ch = 0; const put = (p, a, b) => { if (a > lo[p] + 1e-4) { lo[p] = a; ch = 1; } if (b < hi[p] - 1e-4) { hi[p] = b; ch = 1; } };
-    for (const e of E) { const g = grade(e) * e.ds, p = e.p0; for (let i = 1; i <= e.m; i++) put(p + i, lo[p + i - 1] - g, hi[p + i - 1] + g); for (let i = e.m - 1; i >= 0; i--) put(p + i, lo[p + i + 1] - g, hi[p + i + 1] + g); }
-    for (const J of nodes) { let a = -1e9, b = 1e9; for (const p of J) { a = Math.max(a, lo[p]); b = Math.min(b, hi[p]); } for (const p of J) put(p, a, b); }
-    for (const e of E) if (e.al) for (const [i, t] of e.al) if (t.e.kind === kind) { const j = Math.max(0, Math.min(t.e.m, Math.round(t.s / t.e.ds))), p = e.p0 + i, q = t.e.p0 + j; put(p, lo[q], hi[q]); put(q, lo[p], hi[p]); }
+    let ch = 0;
+    for (let k = 0; k < E.length; k++) {
+      const e = E[k], g = G[k], p = e.p0, q = p + e.m;
+      for (let i = p + 1; i <= q; i++) { const a = lo[i - 1] - g, b = hi[i - 1] + g; if (a > lo[i] + 1e-4) { lo[i] = a; ch = 1; } if (b < hi[i] - 1e-4) { hi[i] = b; ch = 1; } }
+      for (let i = q - 1; i >= p; i--) { const a = lo[i + 1] - g, b = hi[i + 1] + g; if (a > lo[i] + 1e-4) { lo[i] = a; ch = 1; } if (b < hi[i] - 1e-4) { hi[i] = b; ch = 1; } }
+    }
+    for (const J of nodes) {
+      let a = -1e9, b = 1e9; for (let i = 0; i < J.length; i++) { a = Math.max(a, lo[J[i]]); b = Math.min(b, hi[J[i]]); }
+      for (let i = 0; i < J.length; i++) { const p = J[i]; if (a > lo[p] + 1e-4) { lo[p] = a; ch = 1; } if (b < hi[p] - 1e-4) { hi[p] = b; ch = 1; } }
+    }
+    for (let k = 0; k < tie.length; k += 2) for (let z = 0; z < 2; z++) { const p = tie[k + z], q = tie[k + 1 - z]; if (lo[q] > lo[p] + 1e-4) { lo[p] = lo[q]; ch = 1; } if (hi[q] < hi[p] - 1e-4) { hi[p] = hi[q]; ch = 1; } }
     if (!ch) break;
   }
   let n = 0; for (let p = 0; p < net.np; p++) { if (lo[p] < -1e8) continue; const a = fixed.get(p), v = a !== undefined ? a : lo[p] > hi[p] ? (lo[p] + hi[p]) / 2 : Math.max(lo[p], Math.min(hi[p], H[p])); if (v < H[p] - 0.02) low[p] = 1; if (Math.abs(v - H[p]) > 0.02) n++; H[p] = v; }

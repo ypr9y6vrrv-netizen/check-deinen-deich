@@ -8,6 +8,7 @@ import { buildPaths } from './walks.js';
 import { markRegion } from './roadlayout.js';
 import { buildTerrain, terrainMesh, gridHeight, tubeCover, tunnelBoxes, approachCuts } from './terrain.js';
 import { sealCuts } from './seal.js';
+import { intoBlocks } from './blocks.js';
 import { paintGround } from './ground.js';
 import { buildVegetation } from './vegetation.js';
 import { buildBuildings } from './buildings.js';
@@ -191,6 +192,10 @@ export async function buildTile(req) {
     transit, jets: jets.length ? new Float32Array(jets) : null, halls: { struct: halls.struct.faced().out(true, false), glass: halls.glass.faced().out(true, false) },
     far,
   };
+  // Große Netze in Blöcke teilen (Kleinteile feiner: Sie werden nur in der Nähe gezeichnet)
+  const { terrain, road, marks, struct, lights, pave, buildings, bldDetail, halls: H } = result;
+  for (const d of [terrain, road, marks, struct, lights, pave, buildings, H.struct, transit && transit.track, transit && transit.struct]) intoBlocks(d);
+  intoBlocks(H.glass, 1e9); intoBlocks(bldDetail, 3000); if (transit) intoBlocks(transit.detail, 3000);
   return { result, transfer: transferables(result) };
 }
 

@@ -129,14 +129,14 @@ export function findGates(plots, edges) {
       const dx = e.x[i + 1] - e.x[i], dz = e.z[i + 1] - e.z[i], l = Math.hypot(dx, dz), m = Math.max(1, Math.ceil(l / 0.8)); if (l < 1e-6) continue; const nx = -dz / l, nz = dx / l;
       for (let q = 0; q < m; q++) {
         const t = (q + 0.5) / m, x = e.x[i] + dx * t, z = e.z[i] + dz * t; step++;
-        for (const o of [0, -0.85 * hw, 0.85 * hw]) {   // auch eine Hausecke über dem Rand der Fahrbahn zählt
+        for (let side = 0; side < 3; side++) { const o = side ? (side === 1 ? -0.85 : 0.85) * hw : 0;   // auch eine Hausecke über dem Rand der Fahrbahn zählt
           for (const b of plots.all(x + nx * o, z + nz * o)) {
             if (b.skip || b.roof) continue; if (b.minH > 2.5) { if (!tube) b.over = Math.max(b.over === undefined ? -Infinity : b.over, e.h[i] + (e.h[i + 1] - e.h[i]) * t); continue; } if (bridge) { b.deck = Math.min(b.deck === undefined ? Infinity : b.deck, e.h[i] + (e.h[i + 1] - e.h[i]) * t); if (o === 0) { b.deckLen = (b.deckLen || 0) + l / m; b.deckCover = (b.deckCover || 0) + l / m * 2 * hw; } } let c = cur.get(b); if (!c) cur.set(b, c = { pts: [], len: 0, step: 0, in: new Map() });
             if (o === 0) c.in.set(i, (c.in.get(i) || 0) + l / m);
             if (c.step !== step) { c.step = step; c.len += l / m; c.pts.push([x, z, e.h[i] + (e.h[i + 1] - e.h[i]) * t + (e.lift || 0.1)]); }
           }
         }
-        for (const [b, c] of cur) if (c.step !== step) flush(b, c);
+        if (cur.size) for (const [b, c] of cur) if (c.step !== step) flush(b, c);
       }
     }
     for (const [b, c] of cur) flush(b, c);

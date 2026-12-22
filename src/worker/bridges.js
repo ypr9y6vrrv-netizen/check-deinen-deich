@@ -13,6 +13,7 @@ export const C = {
 const STEEL = [[0.3, 0.5, 0.41], [0.68, 0.24, 0.19], [0.55, 0.6, 0.65], [0.28, 0.41, 0.6], [0.88, 0.89, 0.87]];
 
 // ------------------------------------------------------------------ Grundkörper
+const FACES = [[1, 1, 1, -1, 1], [-1, 1, -1, -1, -1], [1, 1, -1, 1, 1], [1, -1, -1, -1, -1]];   // Seiten eines Balkens: Eckfaktoren, Vorzeichen der Normale
 // Balken zwischen zwei Punkten, Querschnitt w (waagerecht quer) × t (senkrecht dazu), vier Seiten
 export function beam(buf, a, b, w, t, col, side) {
   let dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
@@ -29,17 +30,14 @@ export function beam(buf, a, b, w, t, col, side) {
   const ul = Math.hypot(ux, uy, uz) || 1; ux /= ul; uy /= ul; uz /= ul;
   if (uy < 0) { ux = -ux; uy = -uy; uz = -uz; }
   const hw = w / 2, ht = t / 2;
-  const corner = (p, a1, a2) => [p[0] + sx * a1 + ux * a2, p[1] + sy * a1 + uy * a2, p[2] + sz * a1 + uz * a2];
-  const faces = [[1, 1, 1, -1, sx, 0, sz], [-1, 1, -1, -1, -sx, 0, -sz], [1, 1, -1, 1, ux, uy, uz], [1, -1, -1, -1, -ux, -uy, -uz]];
-  for (const [s1, t1, s2, t2, nx, ny, nz] of faces) {
-    const p = [corner(a, s1 * hw, t1 * ht), corner(b, s1 * hw, t1 * ht), corner(b, s2 * hw, t2 * ht), corner(a, s2 * hw, t2 * ht)];
-    const i0 = buf.count;
-    for (const q of p) buf.v(q[0], q[1], q[2], nx, ny, nz, 0, 0, col[0], col[1], col[2]);
+  for (let f = 0; f < 4; f++) {
+    const F = FACES[f], s1 = F[0] * hw, t1 = F[1] * ht, s2 = F[2] * hw, t2 = F[3] * ht, k = F[4], nx = f < 2 ? sx * k : ux * k, ny = f < 2 ? 0 : uy * k, nz = f < 2 ? sz * k : uz * k, i0 = buf.count;
+    for (let q = 0; q < 4; q++) { const p = q === 0 || q === 3 ? a : b, a1 = q < 2 ? s1 : s2, a2 = q < 2 ? t1 : t2; buf.v(p[0] + sx * a1 + ux * a2, p[1] + sy * a1 + uy * a2, p[2] + sz * a1 + uz * a2, nx, ny, nz, 0, 0, col[0], col[1], col[2]); }
     buf.i.push(i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3);
   }
   // Stirnflächen dicker Balken (Tunnelrahmen, Pylone, Leitwände): sonst sieht man von oben hinein
-  if (Math.min(w, t) >= 0.3) for (const [p, s] of [[a, -1], [b, 1]]) {
-    const i0 = buf.count; for (const [m, n] of [[1, 1], [1, -1], [-1, -1], [-1, 1]]) { const q = corner(p, m * hw, n * ht); buf.v(q[0], q[1], q[2], dx * s, dy * s, dz * s, 0, 0, col[0], col[1], col[2]); }
+  if (Math.min(w, t) >= 0.3) for (let s = -1; s <= 1; s += 2) {
+    const p = s < 0 ? a : b, i0 = buf.count; for (let q = 0; q < 4; q++) { const a1 = q < 2 ? hw : -hw, a2 = q === 0 || q === 3 ? ht : -ht; buf.v(p[0] + sx * a1 + ux * a2, p[1] + sy * a1 + uy * a2, p[2] + sz * a1 + uz * a2, dx * s, dy * s, dz * s, 0, 0, col[0], col[1], col[2]); }
     buf.i.push(i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3);
   }
 }

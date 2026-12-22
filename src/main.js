@@ -809,6 +809,8 @@ class App {
     this.navi.renderUpdate(dt);
     this.battle.update(dt);
     const tR = performance.now();
+    // Während Kacheln geladen werden, steht das Bild: nur wenige Bilder je Sekunde zeichnen, die Rechenzeit gehört dem Kachelbau
+    if (this.pending || this.freeze) { if (tR - (this._drawn || 0) < 150) return; this._drawn = tR; }
     this.env.renderSky(this.camera);
     if (this.postOn) this.post.render(this.scene, this.camera, dt, { groundY: focus.y });
     else { GLOW.value = 1; this.renderer.render(this.scene, this.camera); }

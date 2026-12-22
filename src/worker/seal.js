@@ -6,7 +6,7 @@ import { tubeHeight } from './terrain.js';
 import { M } from '../shared/surf.js';
 
 const WALL = [0.7, 0.69, 0.66], CAP = [0.8, 0.79, 0.76], RAIL = [0.62, 0.66, 0.69], POST = [0.5, 0.53, 0.56];
-const STEP = 0.5, CELL = 2, IN = 0.6, OUT = 1.2, key = (a, b) => (a + 64) * 8192 + b + 64;
+const STEP = 0.5, CELL = 2, IN = 0.6, OUT = 1.2, REACH = [-IN, 0.3, OUT];
 
 // c: { cuts (Vierecke mit h: Höhe des Bodens, rim: Mauer steht in der Nachbarkachel), lid (Unterkante von Brücken), hAt, size, wide, tubes,
 //      rails, bores (RailGrid der Gleise bzw. Bahntunnel oder null), st (MeshBuf der neuen Mauern), faces [[Punkte, Dreiecke] …], coll }
@@ -16,7 +16,7 @@ export function sealCuts(c) {
   const holds = (C, x, z) => { if (x < C.x0 || x > C.x1 || z < C.z0 || z > C.z1) return false; for (let a = 0; a < 4; a++) { const p = C.q[a], q = C.q[(a + 1) & 3]; if (((q[0] - p[0]) * (z - p[1]) - (q[1] - p[1]) * (x - p[0])) * C.sg < -1e-6) return false; } return true; };
   const other = (x, z, own) => { const L = grid.at(x, z); if (L) for (const C of L) if (C !== own && holds(C, x, z)) return C; return null; };
   // Randstellen, an denen das Gelände deutlich höher liegt
-  const rows = [], cells = new Set();
+  const rows = [], W = Math.ceil(size / CELL) + 16, cells = new Uint8Array(W * W), key = (a, b) => (a + 8) * W + b + 8; let mx0 = W, mx1 = -9, mz0 = W, mz1 = -9;
   for (const C of cuts) {
     if (C.rim || (C.e.tro && C.e.tro.includes(2))) continue;   // 2: Erdböschung, braucht keine Mauer
     for (let a = 0; a < 4; a++) {
@@ -25,31 +25,33 @@ export function sealCuts(c) {
       const row = { C, p, ex, ez, nx, nz, m, s: [] }; let any = false;
       for (let i = 0; i < m; i++) {
         const v = edge((i + 0.5) / m); let g = null; if (v[0] > 0.3 && v[1] > 0.3 && v[0] < size - 0.3 && v[1] < size - 0.3 && !other(v[0], v[1], C)) { const h = hAt(v[0] + nx * 0.1, v[1] + nz * 0.1); if (h - C.h > 0.5) g = h; }
-        row.s.push(g); if (g === null) continue; any = true; for (const o of [-IN, 0.3, OUT]) { const X = Math.floor((v[0] + nx * o) / CELL), Z = Math.floor((v[1] + nz * o) / CELL); for (let x = X - 1; x <= X + 1; x++) for (let z = Z - 1; z <= Z + 1; z++) cells.add(key(x, z)); }
+        row.s.push(g); if (g === null) continue; any = true;
+        for (const o of REACH) { const X = Math.floor((v[0] + nx * o) / CELL), Z = Math.floor((v[1] + nz * o) / CELL); mx0 = Math.min(mx0, X - 1); mx1 = Math.max(mx1, X + 1); mz0 = Math.min(mz0, Z - 1); mz1 = Math.max(mz1, Z + 1); for (let x = X - 1; x <= X + 1; x++) for (let z = Z - 1; z <= Z + 1; z++) cells[key(x, z)] = 1; }
       }
       if (any) rows.push(row);
     }
   }
   if (!rows.length) return 0;
   // vorhandene steile Flächen in deren Nähe
-  const F = new Map();
+  const F = new Map(), X0 = mx0 * CELL, X1 = (mx1 + 1) * CELL, Z0 = mz0 * CELL, Z1 = (mz1 + 1) * CELL; let stamp = 0;
   for (const [P, I] of c.faces) for (let k = 0; k < I.length; k += 3) {
-    const a = I[k] * 3, b = I[k + 1] * 3, d = I[k + 2] * 3, x0 = Math.floor(Math.min(P[a], P[b], P[d]) / CELL), x1 = Math.floor(Math.max(P[a], P[b], P[d]) / CELL), z0 = Math.floor(Math.min(P[a + 2], P[b + 2], P[d + 2]) / CELL), z1 = Math.floor(Math.max(P[a + 2], P[b + 2], P[d + 2]) / CELL); if (x1 - x0 > 40 || z1 - z0 > 40) continue; let f = null;
+    const a = I[k] * 3, b = I[k + 1] * 3, d = I[k + 2] * 3, ax = P[a], bx = P[b], cx = P[d], az = P[a + 2], bz = P[b + 2], cz = P[d + 2], lx = Math.min(ax, bx, cx), hx = Math.max(ax, bx, cx); if (hx < X0 || lx > X1) continue; const lz = Math.min(az, bz, cz), hz = Math.max(az, bz, cz); if (hz < Z0 || lz > Z1) continue;
+    const c0 = Math.floor(lx / CELL), c1 = Math.floor(hx / CELL), d0 = Math.floor(lz / CELL), d1 = Math.floor(hz / CELL); if (c1 - c0 > 40 || d1 - d0 > 40) continue; const x0 = Math.max(c0, mx0), x1 = Math.min(c1, mx1), z0 = Math.max(d0, mz0), z1 = Math.min(d1, mz1); let f = null;
     for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
-      const K = key(x, z); if (!cells.has(K)) continue;
-      if (!f) { const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[d] - P[a], vy = P[d + 1] - P[a + 1], vz = P[d + 2] - P[a + 2], ny = uz * vx - ux * vz, L = Math.hypot(uy * vz - uz * vy, ny, ux * vy - uy * vx); if (L < 1e-7 || Math.abs(ny) > 0.93 * L) { x = x1; break; } f = [P[a], P[a + 1], P[a + 2], ux, uy, uz, vx, vy, vz]; }
+      const K = key(x, z); if (!cells[K]) continue;
+      if (!f) { const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[d] - P[a], vy = P[d + 1] - P[a + 1], vz = P[d + 2] - P[a + 2], ny = uz * vx - ux * vz, L = Math.hypot(uy * vz - uz * vy, ny, ux * vy - uy * vx); if (L < 1e-7 || Math.abs(ny) > 0.93 * L) { x = x1; break; } f = [P[a], P[a + 1], P[a + 2], ux, uy, uz, vx, vy, vz, 0]; }
       const l = F.get(K); if (l) l.push(f); else F.set(K, [f]);
     }
   }
   // Trifft ein waagerechter Strahl quer zur Kante in der Höhe y auf eine Fläche?
-  const hit = (L, ox, oz, dx, dz, y) => { for (const [ax, ay, az, ux, uy, uz, vx, vy, vz] of L) {
-    const px = -dz * vy, py = dz * vx - dx * vz, pz = dx * vy, det = ux * px + uy * py + uz * pz; if (Math.abs(det) < 1e-9) continue; const tx = ox - ax, ty = y - ay, tz = oz - az, u = (tx * px + ty * py + tz * pz) / det; if (u < -0.01 || u > 1.01) continue;
+  const hit = (L, ox, oz, dx, dz, y) => { for (let k = 0; k < L.length; k++) {
+    const f = L[k], ax = f[0], ay = f[1], az = f[2], ux = f[3], uy = f[4], uz = f[5], vx = f[6], vy = f[7], vz = f[8], px = -dz * vy, py = dz * vx - dx * vz, pz = dx * vy, det = ux * px + uy * py + uz * pz; if (Math.abs(det) < 1e-9) continue; const tx = ox - ax, ty = y - ay, tz = oz - az, u = (tx * px + ty * py + tz * pz) / det; if (u < -0.01 || u > 1.01) continue;
     const qx = ty * uz - tz * uy, qy = tz * ux - tx * uz, qz = tx * uy - ty * ux, v = (dx * qx + dz * qz) / det; if (v < -0.01 || u + v > 1.02) continue; const w = (vx * qx + vy * qy + vz * qz) / det; if (w > 0 && w < IN + OUT) return true;
   } return false; };
   let n = 0; const quad = (A, B, D, E, N, col) => { const v = (p) => st.v(p[0], p[1], p[2], N[0], N[1], N[2], 0, 0, col[0], col[1], col[2]), i = v(A); v(B); v(D); v(E); st.i.push(i, i + 1, i + 2, i, i + 2, i + 3); };
   for (const { C, p, ex, ez, nx, nz, m, s } of rows) {
     const y = C.h, need = s.map((g, i) => {
-      if (g === null) return null; const t = (i + 0.5) / m, x = p[0] + ex * t, z = p[1] + ez * t, ox = x - nx * IN, oz = z - nz * IN, L = new Set(); for (const o of [-IN, 0.3, OUT]) { const X = Math.floor((x + nx * o) / CELL), Z = Math.floor((z + nz * o) / CELL); for (let a = X - 1; a <= X + 1; a++) for (let b = Z - 1; b <= Z + 1; b++) { const l = F.get(key(a, b)); if (l) for (const f of l) L.add(f); } }
+      if (g === null) return null; const t = (i + 0.5) / m, x = p[0] + ex * t, z = p[1] + ez * t, ox = x - nx * IN, oz = z - nz * IN, L = []; stamp++; for (const o of REACH) { const X = Math.floor((x + nx * o) / CELL), Z = Math.floor((z + nz * o) / CELL); for (let a = X - 1; a <= X + 1; a++) for (let b = Z - 1; b <= Z + 1; b++) { const l = F.get(key(a, b)); if (l) for (const f of l) if (f[9] !== stamp) { f[9] = stamp; L.push(f); } } }
       const d = g - y; if (hit(L, ox, oz, nx, nz, y + d * 0.3) && hit(L, ox, oz, nx, nz, y + d * 0.55) && hit(L, ox, oz, nx, nz, y + d * 0.8)) return null;
       // Läuft hier eine Fahrbahn, ein Gleis oder eine Röhre weiter? Dann bleibt deren Öffnung frei
       let free = -Infinity, over = Infinity; const X = x + nx * 0.5, Z = z + nz * 0.5, along = (e, i) => { const dx = e.x[i + 1] - e.x[i], dz = e.z[i + 1] - e.z[i]; return Math.abs(dx * nx + dz * nz) > 0.5 * Math.hypot(dx, dz); };

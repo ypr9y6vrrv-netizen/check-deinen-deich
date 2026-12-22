@@ -257,23 +257,21 @@ export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false,
   }
   // Straßen (Unterlage; die 3D-Fahrbahn liegt darüber)
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  const byRank = T.roads.filter(r => r.brunnel !== 'tunnel' && r.brunnel !== 'bridge').sort((a, b) => (a.prof ? a.prof.rank : 0) - (b.prof ? b.prof.rank : 0));
+  const byRank = T.roads.filter(r => r.brunnel !== 'tunnel' && r.brunnel !== 'bridge').sort((a, b) => (a.prof ? a.prof.rank : 0) - (b.prof ? b.prof.rank : 0) || (a.prof ? a.prof.width - b.prof.width : 0));
+  let col = '', lw = 0, parts = [];   // gleiche Farbe und Breite: ein gemeinsamer Pfad
+  const flush = () => { if (parts.length) { pathLines(ctx, parts); ctx.strokeStyle = col; ctx.lineWidth = lw * mU; ctx.stroke(); } parts = []; };
   for (const r of byRank) {
-    if (!r.prof) {
-      if (r.props.class === 'path') { pathLines(ctx, r.parts); ctx.strokeStyle = 'rgba(158,148,126,0.85)'; ctx.lineWidth = 2 * mU; ctx.stroke(); }
-      else if (r.props.class === 'pier') { pathLines(ctx, r.parts); ctx.strokeStyle = '#9b9488'; ctx.lineWidth = 5 * mU; ctx.stroke(); }
-      continue;
-    }
-    pathLines(ctx, r.parts);
-    ctx.strokeStyle = r.prof.slot === 5 ? '#94825f' : '#5e5d5a';
-    ctx.lineWidth = (r.prof.width + 1.2) * mU; ctx.stroke();
+    const c = r.prof ? (r.prof.slot === 5 ? '#94825f' : '#5e5d5a') : r.props.class === 'path' ? 'rgba(158,148,126,0.85)' : r.props.class === 'pier' ? '#9b9488' : '', w = r.prof ? r.prof.width + 1.2 : c === '#9b9488' ? 5 : 2;
+    if (!c) continue; if (c !== col || w !== lw) { flush(); col = c; lw = w; }
+    for (const p of r.parts) parts.push(p);
   }
+  flush();
   return cv;
 }
 
 // Pflasteranteil als kleines Bild (weich vergrößert): nach Bebauungsdichte, mit Flecken
 export function pavedMask(plots, col) {
-  const S = 192, cv = new OffscreenCanvas(S, S), c = cv.getContext('2d'), img = c.createImageData(S, S), st = plots.size / S, ox = (plots.tx || 0) * S, oy = (plots.ty || 0) * S;
+  const S = 192, cv = new OffscreenCanvas(S, S), c = cv.getContext('2d', { willReadFrequently: true }), img = c.createImageData(S, S), st = plots.size / S, ox = (plots.tx || 0) * S, oy = (plots.ty || 0) * S;
   for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
     const u = plots.urbanAt((i + 0.5) * st, (j + 0.5) * st), n = (hash32((ox + i) >> 2, (oy + j) >> 2, 5) - 0.5) * 0.36;
     const t = Math.max(0, Math.min(1, (u + n - 0.7) / 0.08)), q = (j * S + i) * 4, v = (hash32(ox + i, oy + j, 9) - 0.5) * 9;

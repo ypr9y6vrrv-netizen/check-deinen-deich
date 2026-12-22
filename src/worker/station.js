@@ -203,6 +203,7 @@ export async function findStations(c) {
 
 // c: { st (findStations), size, hAt, roads (Straßenkanten), mb (Häuser), hs, gl (Scheiben), lights, signs, coll, walks, names: (x, z) => Bahnhofsname, far }
 export function buildStations(c) {
+  let lanes = null;   // Raster der Fahrbahnen, erst bei der ersten Frage angelegt (onRoad)
   const { st, size, hAt, roads, mb, hs, gl, lights, signs, coll, walks, nameAt, far, plots } = c, rails = st.rails;
   if (!st.list.length) return;
   const halls = st.list.filter(q => q.kind === 'shed' || q.kind === 'flat');
@@ -384,7 +385,11 @@ export function buildStations(c) {
       run = 11 - (l - run) % 11;
     }
   }
-  function onRoad(x, z) { for (const e of roads || []) { if (e.prof.rank < 2 || e.brunnel === 'tunnel') continue; for (let i = 0; i < e.x.length - 1; i++) { const dx = e.x[i + 1] - e.x[i], dz = e.z[i + 1] - e.z[i], l2 = dx * dx + dz * dz, t = l2 ? Math.max(0, Math.min(1, ((x - e.x[i]) * dx + (z - e.z[i]) * dz) / l2)) : 0; if (Math.hypot(e.x[i] + dx * t - x, e.z[i] + dz * t - z) < e.prof.width / 2 + 0.7) return true; } } return false; }
+  function onRoad(x, z) {
+    if (!lanes) { lanes = new RectGrid(24); for (const e of roads || []) { if (e.prof.rank < 2 || e.brunnel === 'tunnel') continue; const w = e.prof.width / 2 + 0.8; for (let i = 0; i < e.x.length - 1; i++) lanes.add(Math.min(e.x[i], e.x[i + 1]) - w, Math.min(e.z[i], e.z[i + 1]) - w, Math.max(e.x[i], e.x[i + 1]) + w, Math.max(e.z[i], e.z[i + 1]) + w, { e, i }); } }
+    const L = lanes.at(x, z); if (L) for (const { e, i } of L) { const dx = e.x[i + 1] - e.x[i], dz = e.z[i + 1] - e.z[i], l2 = dx * dx + dz * dz, t = l2 ? Math.max(0, Math.min(1, ((x - e.x[i]) * dx + (z - e.z[i]) * dz) / l2)) : 0; if (Math.hypot(e.x[i] + dx * t - x, e.z[i] + dz * t - z) < e.prof.width / 2 + 0.7) return true; }
+    return false;
+  }
 
   // ------------------------------------------------------------------ Tore, wo Gleise in eine Wagenhalle führen
   function gates(q) {

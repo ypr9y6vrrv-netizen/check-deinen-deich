@@ -94,48 +94,51 @@ export function buildVegetation(T, E, k, c) {
   g.globalCompositeOperation = 'multiply';
   g.lineCap = 'round'; g.lineJoin = 'round';
   const GRASS_ONLY = 'rgb(0,0,255)', NONE = 'rgb(0,0,0)';
+  // Ab hier wird nur noch multipliziert, die Reihenfolge ist also egal: je Farbe und Strichbreite ein gemeinsamer Pfad (Tausende einzelne Striche dauern beim Rastern ein Vielfaches)
+  const strokes = new Map(), line = (col, w, parts) => { const q = Math.max(1, Math.round(w * 5)), key = col + q; let a = strokes.get(key); if (!a) strokes.set(key, a = { col, w: q / 5, parts: [] }); for (const p of parts) a.parts.push(p); };
   for (const r of T.roads) {
     if (r.brunnel === 'tunnel') continue;
     const w = r.prof ? r.prof.width : r.props.class !== 'path' ? 3 : r.props.subclass === 'pedestrian' ? 5 : r.props.subclass === 'path' ? 1.7 : 2.4;
-    pathLines(g, r.parts);
-    g.strokeStyle = GRASS_ONLY; g.lineWidth = (w + (r.prof ? 7 : 3.5)) * mU; g.stroke();
-    if (r.brunnel === 'bridge') continue;
-    g.strokeStyle = NONE; g.lineWidth = (w + 0.9) * mU; g.stroke();
+    line(GRASS_ONLY, w + (r.prof ? 7 : 3.5), r.parts);
+    if (r.brunnel !== 'bridge') line(NONE, w + 0.9, r.parts);
   }
   // Gehwege, Radwege und Parkstreifen neben der Fahrbahn; Plätze
   for (const e of c.edges || []) if (e.sw || ((e.xl || e.xr) && e.brunnel !== 'tunnel')) {
-    g.beginPath(); g.moveTo(e.x[0] * mU, e.z[0] * mU); for (let i = 1; i < e.x.length; i++) g.lineTo(e.x[i] * mU, e.z[i] * mU);
-    if (e.sw) { g.strokeStyle = NONE; g.lineWidth = (e.prof.width + 2 * Math.max(e.sw[0], e.sw[1]) + 0.4) * mU; g.stroke(); }
-    else { g.strokeStyle = GRASS_ONLY; g.lineWidth = (e.prof.width + 13) * mU; g.stroke(); g.strokeStyle = NONE; g.lineWidth = (e.prof.width + 6.2) * mU; g.stroke(); }   // Beschleunigungsstreifen
+    const p = new Float32Array(e.x.length * 2); for (let i = 0; i < e.x.length; i++) { p[i * 2] = e.x[i] * mU; p[i * 2 + 1] = e.z[i] * mU; }
+    if (e.sw) line(NONE, e.prof.width + 2 * Math.max(e.sw[0], e.sw[1]) + 0.4, [p]);
+    else { line(GRASS_ONLY, e.prof.width + 13, [p]); line(NONE, e.prof.width + 6.2, [p]); }   // Beschleunigungsstreifen
   }
   // Einschnitte vor Tunneln und unter Brücken
   g.strokeStyle = NONE; for (const C of c.cuts || []) { g.beginPath(); C.q.forEach((p, i) => i ? g.lineTo(p[0] * mU, p[1] * mU) : g.moveTo(p[0] * mU, p[1] * mU)); g.closePath(); g.fillStyle = NONE; g.fill(); g.lineWidth = 2.4 * mU; g.stroke(); }
   if (T.plazas.length) { pathPolys(g, T.plazas); g.fillStyle = 'rgb(20,0,0)'; g.fill('evenodd'); }
-  if (c.paved && c.paved.length) {
-    g.beginPath(); for (const q of c.paved) { g.moveTo(q[0] * mU, q[1] * mU); g.lineTo(q[2] * mU, q[3] * mU); g.lineTo(q[4] * mU, q[5] * mU); g.lineTo(q[6] * mU, q[7] * mU); g.closePath(); }
-    g.fillStyle = g.strokeStyle = NONE; g.lineWidth = 1.2 * mU; g.fill(); g.stroke();
+  if (c.paved && c.paved.length) {   // in Portionen: Sehr lange Pfade füllt die Zeichenfläche nur langsam
+    g.fillStyle = NONE; for (let i = 0; i < c.paved.length; i += 300) {
+      g.beginPath(); for (let j = i; j < Math.min(i + 300, c.paved.length); j++) { const q = c.paved[j]; g.moveTo(q[0] * mU, q[1] * mU); g.lineTo(q[2] * mU, q[3] * mU); g.lineTo(q[4] * mU, q[5] * mU); g.lineTo(q[6] * mU, q[7] * mU); g.closePath(); }
+      g.fill();
+    }
   }
   for (const st of c.shallowTunnels || []) {
     g.beginPath(); g.moveTo(st.ax * mU, st.az * mU); g.lineTo(st.bx * mU, st.bz * mU);
     g.strokeStyle = NONE; g.lineWidth = st.w * mU; g.stroke();
   }
   for (const rl of T.rails) {
-    pathLines(g, rl.parts);
-    g.strokeStyle = GRASS_ONLY; g.lineWidth = 11 * mU; g.stroke();
-    if (rl.props.brunnel === 'bridge') continue;
-    g.strokeStyle = NONE; g.lineWidth = 4.5 * mU; g.stroke();
+    line(GRASS_ONLY, 11, rl.parts);
+    if (rl.props.brunnel !== 'bridge') line(NONE, 4.5, rl.parts);
   }
   // Bahnsteige (liegen höher als das Gelände, Büsche wüchsen durch den Belag)
   for (const pl of T.platforms || []) {
     if (pl.type === 3) { pathPolys(g, classifyRings(pl.parts)); g.fillStyle = g.strokeStyle = NONE; g.lineWidth = 2.4 * mU; g.fill('evenodd'); g.stroke(); }
     else if (pl.type === 2) { pathLines(g, pl.parts); g.strokeStyle = NONE; g.lineWidth = 7 * mU; g.stroke(); }
   }
-  if (L.building) for (const f of L.building.features) {
-    if (f.type !== 3 || !f.geom) continue;
-    pathPolys(g, classifyRings(f.geom));
-    g.strokeStyle = GRASS_ONLY; g.lineWidth = 7 * mU; g.stroke();
-    g.fillStyle = NONE; g.fill('evenodd');
-    g.strokeStyle = NONE; g.lineWidth = 1.6 * mU; g.stroke();
+  if (L.building) {   // Häuser in Portionen (Innenhöfe laufen andersherum und bleiben frei)
+    let P = []; const flush = () => {
+      if (!P.length) return; pathPolys(g, P); P = [];
+      g.strokeStyle = GRASS_ONLY; g.lineWidth = 7 * mU; g.stroke();
+      g.fillStyle = NONE; g.fill();
+      g.strokeStyle = NONE; g.lineWidth = 1.6 * mU; g.stroke();
+    };
+    for (const f of L.building.features) if (f.type === 3 && f.geom) { for (const p of classifyRings(f.geom)) P.push(p); if (P.length >= 60) flush(); }
+    flush();
   }
   if (L.water) for (const f of L.water.features) {
     if (f.type !== 3 || !f.geom || f.props.brunnel === 'tunnel') continue;
@@ -145,13 +148,14 @@ export function buildVegetation(T, E, k, c) {
   if (L.waterway) for (const f of L.waterway.features) {
     if (f.type !== 2 || !f.geom || f.props.brunnel === 'tunnel') continue;
     const cl = f.props.class, w = cl === 'river' ? 14 : cl === 'canal' ? 10 : cl === 'stream' ? 3 : 1.6;
-    pathLines(g, f.geom); g.strokeStyle = NONE; g.lineWidth = w * mU; g.stroke();
+    line(NONE, w, f.geom);
   }
   if (L.aeroway) for (const f of L.aeroway.features) {
     if (!f.geom) continue;
     if (f.type === 3) { pathPolys(g, classifyRings(f.geom)); g.fillStyle = f.props.class === 'aerodrome' ? GRASS_ONLY : NONE; g.fill('evenodd'); }
     else if (f.type === 2) { pathLines(g, f.geom); g.strokeStyle = NONE; g.lineWidth = (f.props.class === 'runway' ? 60 : 30) * mU; g.stroke(); }
   }
+  for (const q of strokes.values()) { pathLines(g, q.parts); g.strokeStyle = q.col; g.lineWidth = q.w * mU; g.stroke(); }
   const img = g.getImageData(0, 0, S, S).data;
   const tree = new Uint8Array(N), bush = new Uint8Array(N), grass = new Uint8Array(N);
   const gf = GRASS_F[biome] || 1;

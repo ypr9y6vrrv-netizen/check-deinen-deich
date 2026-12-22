@@ -26,9 +26,18 @@ function bufGeo(d, opts = {}) {
   if (d.uv) g.setAttribute('uv', new THREE.BufferAttribute(d.uv, 2));
   if (d.color && !opts.noColor) g.setAttribute('color', new THREE.BufferAttribute(d.color, 4, true));
   g.setIndex(new THREE.BufferAttribute(d.index, 1));
-  g.computeBoundingSphere();
-  g.computeBoundingBox();
   return g;
+}
+
+// Netz einer Kachel: je Block (worker/blocks.js) ein Teilnetz auf gemeinsamen Puffern, gezeichnet wird nur, was im Blickfeld liegt
+function addNet(group, d, mat, set) {
+  const base = bufGeo(d), P = d.parts, out = [];
+  for (let i = 0; i < P.length; i += 6) {
+    let q = base; if (i) { q = new THREE.BufferGeometry(); for (const k in base.attributes) q.setAttribute(k, base.attributes[k]); q.setIndex(base.index); }
+    q.setDrawRange(P[i], P[i + 1]); q.boundingSphere = new THREE.Sphere(new THREE.Vector3(P[i + 2], P[i + 3], P[i + 4]), P[i + 5]);
+    const m = new THREE.Mesh(q, mat); Object.assign(m, set); group.add(m); out.push(m);
+  }
+  return out;
 }
 
 class CellGrid {
@@ -198,12 +207,9 @@ export class World {
     const replan = !P || P.ctx !== ctx || P.cty !== cty || P.R !== R || P.Rn !== Rn || nowT - P.t > 250 || this.ready.length === 0 && nowT - P.t > 120;
     if (replan) {
       this._plan = this._planTiles(focus, vel, ctx, cty, R, Rn, TW, nowT);
-      // Kleinteile weit entfernter Kacheln ausblenden
+      // Kleinteile weit entfernter Blöcke ausblenden
       const D = this.settings.detailR || 520;
-      for (const t of this.tiles.values()) if (t.detail) {
-        const dx = Math.max(t.ox - focus.x, 0, focus.x - t.ox - TW), dz = Math.max(t.oz - focus.z, 0, focus.z - t.oz - TW), on = Math.hypot(dx, dz) < D;
-        for (const m of t.detail) m.visible = on;
-      }
+      for (const t of this.tiles.values()) if (t.detail) for (const m of t.detail) { const b = m.geometry.boundingSphere; m.visible = Math.hypot(t.ox + b.center.x - focus.x, t.oz + b.center.z - focus.z) - b.radius < D; }
     }
     this._integrateReady(ctx, cty);
   }
@@ -342,11 +348,9 @@ export class World {
     tex.needsUpdate = true;
     const tmat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0 });
     this.veg.patchTerrain(tmat);
-    const terrain = new THREE.Mesh(bufGeo(d.terrain), tmat);
-    terrain.name = 'terrain';
-    g.add(terrain);
+    addNet(g, d.terrain, tmat, { name: 'terrain' });
     tile.groundTex = tex; tile.groundMat = tmat;
-    if (d.buildings) { const m = new THREE.Mesh(bufGeo(d.buildings), this.mats.building); m.name = 'far-bld'; g.add(m); }
+    if (d.buildings) addNet(g, d.buildings, this.mats.building, { name: 'far-bld' });
     this._addHalls(g, d.halls, false);
     this.root.add(g);
     tile.group = g;
@@ -361,8 +365,8 @@ export class World {
   // Bahnhofshallen, Glasdächer
   _addHalls(g, h, shadows) {
     if (!h) return;
-    if (h.struct) { const m = new THREE.Mesh(bufGeo(h.struct), this.mats.struct); m.castShadow = shadows; m.receiveShadow = shadows; m.name = 'halls'; g.add(m); }
-    if (h.glass) { const m = new THREE.Mesh(bufGeo(h.glass), this.mats.glass); m.renderOrder = 4; m.name = 'glass'; g.add(m); }
+    if (h.struct) addNet(g, h.struct, this.mats.struct, { name: 'halls', cast: true, castShadow: shadows, receiveShadow: shadows });
+    if (h.glass) addNet(g, h.glass, this.mats.glass, { name: 'glass', renderOrder: 4 });
   }
 
   _integrate(tile, d) {
@@ -383,16 +387,13 @@ export class World {
     tex.needsUpdate = true;
     const tmat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0 });
     this.veg.patchTerrain(tmat);
-    const terrain = new THREE.Mesh(bufGeo(d.terrain), tmat);
-    terrain.receiveShadow = true;
-    terrain.name = 'terrain';
-    g.add(terrain);
+    addNet(g, d.terrain, tmat, { name: 'terrain', receiveShadow: true });
     tile.groundTex = tex; tile.groundMat = tmat;
-    if (d.road) { const m = new THREE.Mesh(bufGeo(d.road), this.mats.road); m.receiveShadow = true; m.renderOrder = 1; g.add(m); }
-    if (d.marks) { const m = new THREE.Mesh(bufGeo(d.marks), this.mats.marks); m.receiveShadow = true; m.renderOrder = 2; m.name = 'marks'; g.add(m); }
-    if (d.struct) { const m = new THREE.Mesh(bufGeo(d.struct), this.mats.struct); m.castShadow = q.shadows; m.receiveShadow = true; g.add(m); }
-    if (d.lights) { g.add(new THREE.Mesh(bufGeo(d.lights), this.mats.lights)); }
-    if (d.pave) { const m = new THREE.Mesh(bufGeo(d.pave), this.mats.pave); m.receiveShadow = true; m.name = 'pave'; g.add(m); }
+    if (d.road) addNet(g, d.road, this.mats.road, { receiveShadow: true, renderOrder: 1 });
+    if (d.marks) addNet(g, d.marks, this.mats.marks, { name: 'marks', receiveShadow: true, renderOrder: 2 });
+    if (d.struct) addNet(g, d.struct, this.mats.struct, { cast: true, castShadow: q.shadows, receiveShadow: true });
+    if (d.lights) addNet(g, d.lights, this.mats.lights);
+    if (d.pave) addNet(g, d.pave, this.mats.pave, { name: 'pave', receiveShadow: true });
     tile.walks = d.walks; tile.parked = d.parked; tile.parkIdx = d.parkIdx; tile.signs = d.signs; tile.land = d.land;   // Wegenetz der Fußgänger, geparkte Autos, Schilder
     tile.banks = d.banks; tile.bankIdx = d.bankIdx;   // hohe Straßendämme
     tile.cuts = d.cuts; tile.cutIdx = d.cutIdx;   // Einschnitte vor Tunneln und unter Brücken (Boden und Böschungen)
@@ -400,16 +401,16 @@ export class World {
     // Gleise, Bahnsteige, Haltestellen
     const tr = d.transit;
     if (tr) {
-      if (tr.track) { const m = new THREE.Mesh(bufGeo(tr.track), this.mats.rail); m.receiveShadow = true; m.renderOrder = 1; m.name = 'track'; g.add(m); }
-      if (tr.struct) { const m = new THREE.Mesh(bufGeo(tr.struct), this.mats.struct); m.castShadow = q.shadows && !this.settings.lite; m.receiveShadow = true; m.name = 'transit'; g.add(m); }
+      if (tr.track) addNet(g, tr.track, this.mats.rail, { name: 'track', receiveShadow: true, renderOrder: 1 });
+      if (tr.struct) addNet(g, tr.struct, this.mats.struct, { name: 'transit', cast: !this.settings.lite, castShadow: q.shadows && !this.settings.lite, receiveShadow: true });
     }
     this._addHalls(g, d.halls, q.shadows);
     if (d.jets && !this.settings.lite) g.add(jetsMesh(d.jets, this.mats.jets));
-    if (d.buildings) { const m = new THREE.Mesh(bufGeo(d.buildings), this.mats.building); m.castShadow = q.shadows; m.receiveShadow = true; g.add(m); }
+    if (d.buildings) addNet(g, d.buildings, this.mats.building, { cast: true, castShadow: q.shadows, receiveShadow: true });
     // Kleinteile der Häuser (Kamine, Gauben, Dachrinnen …): nur in der Nähe zeichnen
-    if (d.bldDetail) { const m = new THREE.Mesh(bufGeo(d.bldDetail), this.mats.building); m.castShadow = q.shadows; m.receiveShadow = true; m.name = 'bld-detail'; g.add(m); tile.detail = [m]; } else tile.detail = null;
+    tile.detail = d.bldDetail ? addNet(g, d.bldDetail, this.mats.building, { name: 'bld-detail', cast: true, castShadow: q.shadows, receiveShadow: true }) : null;
     // Fahrdraht, Geländer, Ausleger: ebenfalls nur in der Nähe
-    if (tr && tr.detail) { const m = new THREE.Mesh(bufGeo(tr.detail), this.mats.struct); m.receiveShadow = false; m.name = 'rail-detail'; g.add(m); (tile.detail || (tile.detail = [])).push(m); }
+    if (tr && tr.detail) (tile.detail || (tile.detail = [])).push(...addNet(g, tr.detail, this.mats.struct, { name: 'rail-detail' }));
     // Laternen
     if (d.lamps && d.lamps.length) {
       const n = d.lamps.length / 4;
@@ -751,7 +752,7 @@ export class World {
   }
 
   setShadows(on) {
-    for (const t of this.tiles.values()) if (t.group) t.group.traverse(o => { if (o.isMesh && o.name !== 'terrain' && o.name !== 'pave' && o.name !== 'far-bld' && o.name !== 'veg-bb' && o.material !== this.mats.road && o.material !== this.mats.marks && o.material !== this.mats.lights) o.castShadow = on; });
+    for (const t of this.tiles.values()) if (t.group) t.group.traverse(o => { if (o.cast) o.castShadow = on; });   // cast: Netze, die Schatten werfen sollen (Glas, Gleise und Boden nicht)
     this.veg.setShadows(on);
   }
 

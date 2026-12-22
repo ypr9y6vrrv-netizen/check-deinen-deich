@@ -39,16 +39,21 @@ export class RoadIndex {
   // Liegt (x, z) auf einer anderen Fahrbahn (nicht self) etwa auf Höhe y? Gegenrichtung (zwei Richtungsfahrbahnen
   // nebeneinander) zählt nicht – dort gehört die Schutzplanke in die Mitte. dir: Fahrtrichtung von self an dieser Stelle.
   occupied(x, z, y, self, dir, tolH = 1.2, grow = 0.15) {
-    let hit = false;
-    this.each(x, z, (e, i, u, d, h) => {
-      if (hit || e === self || Math.abs(h - y) > tolH || d > e.prof.width / 2 + grow) return;
+    const a = this.map.get(Math.floor(x / this.cell) * 65536 + Math.floor(z / this.cell));
+    if (!a) return false; const S = a.s, R = a.r;
+    for (let o = 0, q = 0; o < S.length; o += 6, q += 2) {
+      const e = R[q]; if (e === self) continue;
+      const dx = S[o + 2], dz = S[o + 3], l2 = S[o + 4], px = S[o] - x, pz = S[o + 1] - z;
+      let u = l2 > 0 ? -(px * dx + pz * dz) / l2 : 0; u = u < 0 ? 0 : u > 1 ? 1 : u;
+      const ex = px + dx * u, ez = pz + dz * u, d2 = ex * ex + ez * ez; if (d2 > S[o + 5] || Math.sqrt(d2) > e.prof.width / 2 + grow) continue;
+      const i = R[q + 1]; if (Math.abs(e.h[i] + (e.h[i + 1] - e.h[i]) * u - y) > tolH) continue;
       if (dir && e.prof.oneway && self && self.prof.oneway) {
         // nur wirklich entgegengesetzt verlaufende Fahrbahnen; kreuzende Einbahnstraßen und Rampen zählen
         const sx = (e.x[i + 1] - e.x[i]) * e.prof.oneway, sz = (e.z[i + 1] - e.z[i]) * e.prof.oneway;
-        if (sx * dir[0] + sz * dir[1] < -0.75 * Math.hypot(sx, sz) * Math.hypot(dir[0], dir[1])) return;
+        if (sx * dir[0] + sz * dir[1] < -0.75 * Math.hypot(sx, sz) * Math.hypot(dir[0], dir[1])) continue;
       }
-      hit = true;
-    });
-    return hit;
+      return true;
+    }
+    return false;
   }
 }

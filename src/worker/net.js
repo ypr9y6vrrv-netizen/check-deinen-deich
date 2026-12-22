@@ -470,9 +470,10 @@ function smoothBase(net, at, H, pins, K = 26, only = null, lift = true) {
     for (const N of nodes) {
       const pin = net.pinned.get(N.id);
       if (pin) N.h = sampleField(H, pin.e, pin.s);
-      for (const q of N.J) H[q.e.p0 + (q.s ? q.e.m : 0)] = N.h;
+      for (let i = 0; i < N.P.length; i++) H[N.P[i]] = N.h;
     }
   };
+  for (const N of nodes) N.P = N.J.map(q => q.e.p0 + (q.s ? q.e.m : 0));
   put();
   applyCoupling(net, H);
   // Zu steile Stellen kappen: jeder Punkt höchstens so hoch, wie er von den Nachbarn aus mit der größten Steigung erreichbar
@@ -506,7 +507,7 @@ function smoothBase(net, at, H, pins, K = 26, only = null, lift = true) {
     for (const N of nodes) {
       if (N.cut || N.fix) continue;
       let sh = 0, sl = 0;
-      N.J.forEach((q, i) => { const e = q.e; sh += N.W[i] * H[e.p0 + (q.s ? e.m - 1 : 1)]; sl += N.W[i] * e.lam; });
+      for (let i = 0; i < N.J.length; i++) { const q = N.J[i], e = q.e; sh += N.W[i] * H[e.p0 + (q.s ? e.m - 1 : 1)]; sl += N.W[i] * e.lam; }
       N.h += 2 * (sl / N.sw) * (sh / N.sw - N.h);
     }
     for (const e of all) { if (e.a0 >= e.a1) continue; const p = e.p0; for (let i = 1; i < e.m; i++) H[p + i] = H2[p + i]; }
@@ -517,10 +518,15 @@ function smoothBase(net, at, H, pins, K = 26, only = null, lift = true) {
 }
 // (über mehrere Weichen hinweg gekoppelt: so oft wiederholen, bis nichts mehr nachrückt)
 function applyCoupling(net, H) {
-  const L = net.coupled || (net.coupled = net.E.filter(e => e.al));
+  // je gekoppeltem Punkt: Ziel, Stützstelle und Anteil (wie sampleField), einmal ausgerechnet
+  let L = net.coupled; if (!L) {
+    const P = [], Q = [], F = []; for (const e of net.E) if (e.al) for (const [i, t] of e.al) { const o = t.e, f = Math.max(0, Math.min(o.m, t.s / o.ds)), j = Math.min(o.m - 1, Math.floor(f)); P.push(e.p0 + i); Q.push(o.p0 + j); F.push(f - j); }
+    L = net.coupled = { P: Int32Array.from(P), Q: Int32Array.from(Q), F: Float64Array.from(F) };
+  }
+  const { P, Q, F } = L;
   for (let pass = 0; pass < 16; pass++) {
     let d = 0;
-    for (const e of L) for (const [i, t] of e.al) { const p = e.p0 + i, h = sampleField(H, t.e, t.s); d = Math.max(d, Math.abs(h - H[p])); H[p] = h; }
+    for (let k = 0; k < P.length; k++) { const q = Q[k], p = P[k], h = H[q] * (1 - F[k]) + H[q + 1] * F[k], a = Math.abs(h - H[p]); if (a > d) d = a; H[p] = h; }
     if (d < 0.004) break;
   }
 }

@@ -38,13 +38,13 @@ export function prepareTransit(edges, roads, c) {
   const segs = [];
   for (const e of edges) {
     if (e.emb) continue;
-    const hw = HW[e.kind] + (e.tunnel ? 1.6 : 0.3);
+    const hw = e.zone ? 9 : HW[e.kind] + (e.tunnel ? 1.6 : 0.3);
     for (let i = 0; i < e.x.length - 1; i++) {
       const lim = e.bridge ? 2.0 : 3.5;
       if (e.tunnel) { if (e.depth[i] > 5.2 || e.depth[i + 1] > 5.2) continue; }
       else if (e.h[i] - e.hT[i] > lim || e.h[i + 1] - e.hT[i + 1] > lim) continue;
       if (e.tro && e.tro[i] && e.tro[i + 1]) continue;
-      segs.push({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i], hb: e.h[i + 1], hw, rank: 4, ground: !e.tunnel && e.kind !== 3 });
+      segs.push({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i], hb: e.h[i + 1], hw, rank: 4, ground: !e.tunnel && e.kind !== 3 && !e.zone, lift: e.zone ? 0.05 : 0.3, hs: e.zone ? 2.4 : hw });
     }
   }
   for (const e of yards) if (!e.bridge) for (let i = 0; i < e.x.length - 1; i++) segs.push({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i], hb: e.h[i + 1], hw: HW[e.kind] + 0.3, rank: 3, ground: true });
@@ -245,8 +245,8 @@ export function packTransit(prep, built, roadIndexOf) {
     for (let i = 0; i < n; i++) { pts[i * 3] = e.x[i]; pts[i * 3 + 1] = e.h[i] + railTop(e); pts[i * 3 + 2] = e.z[i]; }
     // Bahnübergänge (Gleis kreuzt Straße auf gleicher Höhe): x, z, halbe Straßenbreite
     const cr = [];
-    if (e.kind <= 1 && !e.emb) for (const c of e.cross || []) cr.push(c.x, c.z, c.w);
-    return { pts, keyA: e.keyA, keyB: e.keyB, clipA: e.clipA, clipB: e.clipB, kind: e.kind, tunnel: e.tunnel ? 1 : 0, bridge: e.bridge ? 1 : 0, service: e.service ? 1 : 0, diesel: e.dsl ? 1 : 0, emb: e.emb ? 1 : 0, speed: SPEED[e.kind], latAcc: LATACC[e.kind], dirRule: rules[idx], cross: Float32Array.from(cr) };
+    if (e.kind <= 1 && !e.emb && !e.zone) for (const c of e.cross || []) cr.push(c.x, c.z, c.w);
+    return { pts, keyA: e.keyA, keyB: e.keyB, clipA: e.clipA, clipB: e.clipB, kind: e.kind, tunnel: e.tunnel ? 1 : 0, bridge: e.bridge ? 1 : 0, service: e.service ? 1 : 0, diesel: e.dsl ? 1 : 0, emb: e.emb ? 1 : 0, speed: e.zone ? 7 : SPEED[e.kind], latAcc: LATACC[e.kind], dirRule: rules[idx], cross: Float32Array.from(cr) };
   });
   const stops = built.stops.filter(s => s.edge.idx !== undefined).map(s => ({ edge: s.edge.idx, s: s.s, kind: s.kind, name: s.name, len: s.len }));
   const bus = built.busStops.map(b => ({ edge: roadIndexOf(b.edge), s: b.s, dir: b.dir, name: b.name })).filter(b => b.edge >= 0);

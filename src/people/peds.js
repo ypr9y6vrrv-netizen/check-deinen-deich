@@ -118,7 +118,7 @@ export class Peds {
     }
   }
   // Dem Auto ausweichen: zur Seite springen, die Straße nur als letzte Möglichkeit; wird nie überfahren
-  _dodge(p, c, dt, y) {
+  _dodge(p, c, y) {
     const wx = p.x + p.jx, wz = p.z + p.jz, dx = wx - c.x, dz = wz - c.z, d2 = dx * dx + dz * dz; let act = false;
     if (d2 < c.r * c.r && Math.abs(p.y - y) < 3) {
       const f = dx * c.fx + dz * c.fz, r = -dx * c.fz + dz * c.fx, W = c.w / 2 + 0.55, L = c.l / 2, mv = c.v, lo = mv >= 0 ? -L - 0.4 : -L - 2 + mv * 1.15, hi = mv >= 0 ? L + 2 + mv * 1.15 : L + 0.4;
@@ -129,12 +129,22 @@ export class Peds {
       // nie durch das Auto hindurch
       if (Math.abs(f) < L + 0.28 && Math.abs(r) < c.w / 2 + 0.28) { const s = p.js || (r >= 0 ? 1 : -1), e = Math.abs(f) - L > Math.abs(r) - c.w / 2 && Math.abs(mv) < 1 ? null : s; if (e === null) { const q = (Math.sign(f) || 1) * (L + 0.28) - f; p.jx += c.fx * q; p.jz += c.fz * q; } else { const q = e * (c.w / 2 + 0.28) - r; p.jx -= c.fz * q; p.jz += c.fx * q; } p.scare = 0.9; }
     }
+    return act;
+  }
+  _leap(p, dt, act) {
     if (p.scare > 0) { p.scare -= dt; p.jx += p.jvx * dt; p.jz += p.jvz * dt; const k = Math.exp(-dt * (act ? 0 : 5)); p.jvx *= k; p.jvz *= k; }
     else if (p.jx || p.jz) { const l = Math.hypot(p.jx, p.jz), k = Math.max(0, 1 - 1.1 * dt / l); if (l < 0.03) p.jx = p.jz = 0; else { p.jx *= k; p.jz *= k; } p.jvx = p.jvz = 0; }
   }
 
   // P: { x, y, z, vx, vz, fx, fz, speed, w, l } Spielerauto; tc: { hour, month, lat, lon, rain }; cam: { x, y, z, dx, dz } (Welt)
-  update(dt, P, tc, origin, cam, live = true) {
+  // Straßen- und Stadtbahnwagen in der Nähe: Auch ihnen macht man Platz
+  _trams(trains, P) {
+    const O = this._tr || (this._tr = []); O.length = 0; if (!trains) return O;
+    for (const t of trains) { if ((t.kind !== 3 && t.kind !== 1) || t.v < 0.4) continue; t.cars.forEach((c, i) => { if (Math.hypot(c.x - P.x, c.z - P.z) < this.range) O.push({ x: c.x, y: c.y, z: c.z, fx: c.hx, fz: c.hz, v: i ? 1.3 : t.v, w: 2.6, l: c.L, r: c.L / 2 + 5 + (i ? 0 : t.v * 1.3) }); }); }
+    return O;
+  }
+
+  update(dt, P, tc, origin, cam, live = true, trains = null) {
     if (!this.enabled || this.density <= 0) { if (this.list.length || this.group.visible) { this.clear(); this.group.visible = false; } return; }
     this.group.visible = true;
     if (live) {
@@ -147,7 +157,7 @@ export class Peds {
         if (((this.nr = (this.nr || 0) + 1) & 31) === 0) this._rain(p, tc);
         if (!ok) { p.gone = true; L[i] = L[L.length - 1]; L.pop(); }
       }
-      this._avoid(dt); const y = P.y ?? 0; if (!P.ghost) { P.r = 13 + Math.abs(P.v || 0) * 1.2; for (const p of L) this._dodge(p, P, dt, y); }
+      this._avoid(dt); const y = P.y ?? 0, O = this._trams(trains, P); if (!P.ghost) P.r = 13 + Math.abs(P.v || 0) * 1.2; for (const p of L) { let act = !P.ghost && this._dodge(p, P, y); for (const o of O) act = this._dodge(p, o, o.y) || act; this._leap(p, dt, act); }
       if (this.chunks.length && !fast) { const n = this.first ? want : Math.min(3, want - L.length); for (let i = 0, q = 0; i < n && q < n * 4; q++) { const m = L.length; this._spawn(tc, P.x, P.z, cam); if (L.length > m) i += L.length - m; } if (this.chunks.length) this.first = false; }
     }
     this._render(dt, origin, cam);

@@ -10,7 +10,7 @@ const STEP = 10; // Meter zwischen Profilstützpunkten
 // Baumkronen und Böschungskanten stehen darin als Buckel.
 const SLOPE = { motorway: 0.07, trunk: 0.08, primary: 0.1, secondary: 0.12, tertiary: 0.14, raceway: 0.12, minor: 0.18, busway: 0.12, service: 0.22, track: 0.28 };
 const RAIL_SLOPE = [0.04, 0.05, 0.05, 0.08];
-export const maxSlope = (prof) => prof.cls === 'rail' ? RAIL_SLOPE[prof.kind] : prof.ramp ? 0.09 : SLOPE[prof.cls] || 0.18;
+export const maxSlope = (prof) => prof.cls === 'rail' ? (prof.lrt ? 0.085 : RAIL_SLOPE[prof.kind]) : prof.ramp ? 0.09 : SLOPE[prof.cls] || 0.18;
 
 function partGlobal(part, tx, ty, E) {
   const out = new Float64Array(part.length);
@@ -319,10 +319,11 @@ async function crossingsAlong(NL, self, chain, cum, L, E, unitM) {
   return res;
 }
 
-// Lichte Höhe über dem Wasser: schiffbare Gewässer je nach Breite (Seehäfen bis ~55 m), Seen, Teiche
+// Lichte Höhe über dem Wasser: schiffbare Gewässer je nach Breite (Seehäfen bis ~55 m, Flüsse im Binnenland gut 13 m über
+// Mittelwasser, damit bei Hochwasser noch gut 9 m bleiben), Seen, Teiche
 function clearanceOf(run) {
   const W = run.d1 - run.d0;
-  if (run.kind === 1) return W < 30 ? 3.5 : W < 80 ? 5.5 : W < 150 ? 7.5 : Math.max(10, Math.min(55, W * 0.12));
+  if (run.kind === 1) return W < 30 ? 3.5 : W < 80 ? 5.5 : W < 150 ? 7.5 : Math.max(10, run.level > 5 ? Math.min(13.5, W * 0.06) : Math.min(55, W * 0.12));
   if (run.kind === 2) return W > 40 ? 4 : 2.5;
   return 1.5;
 }

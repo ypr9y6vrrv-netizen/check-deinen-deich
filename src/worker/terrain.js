@@ -99,7 +99,7 @@ export function buildTerrain(tx, ty, s, N, edges, extraSegs) {
           if (d > lim1) continue;
           const w = d <= lim0 ? 1 : 1 - (d - lim0) / (lim1 - lim0);
           if (beside && w > sideW) sideW = w;
-          const hh = sg.ha + (sg.hb - sg.ha) * t - 0.3;
+          const hh = sg.ha + (sg.hb - sg.ha) * t - (sg.lift ?? 0.3);
           // bei Überlagerung (Kreuzung auf zwei Ebenen) gewinnt die tiefere Straße – kein Erddamm über der unteren Fahrbahn
           if (bestW === 0 || w > bestW + 0.25 || (w > bestW - 0.25 && hh < bestH - 1.5) || (Math.abs(w - bestW) <= 0.25 && Math.abs(hh - bestH) <= 1.5 && d < bestD)) { bestW = w; bestD = d; bestH = hh; }
         }
@@ -138,9 +138,9 @@ function settle(t, segs) {
   for (let pass = 0; pass < 3; pass++) {
     let hit = 0;
     for (const s of segs) {
-      const dx = s.bx - s.ax, dz = s.bz - s.az, l = Math.hypot(dx, dz); if (l < 0.01) continue; const m = Math.max(1, Math.ceil(l / (cs * 0.3))), nx = -dz / l, nz = dx / l, gap = s.rank <= 4 && s.ground ? 0.34 : 0.1;
+      const dx = s.bx - s.ax, dz = s.bz - s.az, l = Math.hypot(dx, dz); if (l < 0.01) continue; const m = Math.max(1, Math.ceil(l / (cs * 0.3))), nx = -dz / l, nz = dx / l, hs = s.hs ?? s.hw, gap = s.lift < 0.1 ? 0.03 : s.rank <= 4 && s.ground ? 0.34 : 0.1;
       for (let q = 0; q <= m; q++) for (let o = -1; o <= 1; o++) {
-        const f = q / m, x = s.ax + dx * f + nx * s.hw * o, z = s.az + dz * f + nz * s.hw * o; if (x < 0 || z < 0 || x >= size || z >= size) continue;
+        const f = q / m, x = s.ax + dx * f + nx * hs * o, z = s.az + dz * f + nz * hs * o; if (x < 0 || z < 0 || x >= size || z >= size) continue;
         const fx = x / cs, fz = z / cs, i = Math.min(N - 1, Math.floor(fx)), j = Math.min(N - 1, Math.floor(fz)), u = fx - i, w = fz - j; let h = 0, sum = 0;
         if (u + w <= 1) { K[0] = j * V + i; K[1] = K[0] + 1; K[2] = K[0] + V; W[0] = 1 - u - w; W[1] = u; W[2] = w; } else { K[0] = (j + 1) * V + i + 1; K[1] = K[0] - 1; K[2] = j * V + i + 1; W[0] = u + w - 1; W[1] = 1 - u; W[2] = 1 - w; }
         for (let a = 0; a < 3; a++) h += heights[K[a]] * W[a]; const over = h - (s.ha + (s.hb - s.ha) * f - gap); if (over < 0.01) continue;

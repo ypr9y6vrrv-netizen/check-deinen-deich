@@ -212,7 +212,7 @@ class App {
     const rebuildT = !initial && wantT && this.worldSettings.transit === false;
     if (this.worldSettings.transit === false) this.worldSettings.transit = wantT;
     this.transit.enabled = wantT; this.transit.density = S.transitDensity ?? 1;
-    this.transit.maxTrains = S.perf ? 8 : 26; this.transit.lodDist = S.perf ? 160 : 260;
+    this.transit.maxTrains = S.perf ? 8 : 26; this.transit.lodDist = S.perf ? 160 : 260; this.transit.parkedMax = S.perf ? 30 : 110;
     this.renderer.shadowMap.enabled = S.shadows;
     this.env.sun.shadow.mapSize.set(q.shadowMap, q.shadowMap);
     if (this.env.sun.shadow.map) { this.env.sun.shadow.map.dispose(); this.env.sun.shadow.map = null; }
@@ -619,7 +619,7 @@ class App {
   // Fußgänger: Auto, Wetter, Jahreszeit und Kamera in Weltkoordinaten
   _updatePeds(dt, live) {
     const c = this.car, o = this.world.origin, d = this.camera.getWorldDirection(this._pd || (this._pd = new THREE.Vector3())), l = Math.hypot(d.x, d.z) || 1;
-    this.peds.update(dt, { x: c.x, y: c.y, z: c.z, fx: c.fx, fz: c.fz, v: c.u, speed: Math.abs(c.u), w: c.spec.dims.W, l: c.spec.dims.L }, { hour: this.time.hour, month: this.time.mo, lat: this.cache.lat, lon: this.cache.lon, rain: this.env.fogInfo.rain || 0 }, o, { x: this.camera.position.x + o.x, y: this.camera.position.y, z: this.camera.position.z + o.z, dx: d.x / l, dz: d.z / l }, live);
+    this.peds.update(dt, { x: c.x, y: c.y, z: c.z, fx: c.fx, fz: c.fz, v: c.u, speed: Math.abs(c.u), w: c.spec.dims.W, l: c.spec.dims.L }, { hour: this.time.hour, month: this.time.mo, lat: this.cache.lat, lon: this.cache.lon, rain: this.env.fogInfo.rain || 0 }, o, { x: this.camera.position.x + o.x, y: this.camera.position.y, z: this.camera.position.z + o.z, dx: d.x / l, dz: d.z / l }, live, this.transit.trains);
   }
 
   _loop() {

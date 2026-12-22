@@ -80,6 +80,8 @@ export function segIntersect(ax, ay, bx, by, cx, cy, dx, dy) {
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 // Rampenform: 1 auf der Kuppe, 0 am Rampenfuß, dazwischen S-förmig
 const shape = (u) => u <= 0 ? 1 : u >= 1 ? 0 : 1 - u * u * (3 - 2 * u);
+// kurze Rampe: gleichmäßige Steigung mit knapper Ausrundung oben und unten
+const shapeShort = (u) => u <= 0 ? 1 : u >= 1 ? 0 : u < 0.15 ? 1 - u * u / 0.255 : u > 0.85 ? (1 - u) * (1 - u) / 0.255 : 1 - (u - 0.075) / 0.85;
 // weiches Maximum zweier Rampen (rundet die Senke zwischen zwei Brücken aus)
 const smax = (a, b) => { if (a <= 0.02) return Math.max(a, b); if (b <= 0.02) return a; const h = Math.max(1 - Math.abs(a - b), 0); return Math.max(a, b) + h * h * 0.25 * Math.min(1, a, b); };
 
@@ -176,7 +178,7 @@ class Net {
     const x = src.x, z = src.z;
     if (ox || oz) for (let i = 0; i < n; i++) { x[i] += ox; z[i] += oz; }
     const prof = kind === 0 ? p.r.prof : null;
-    const [g, lmin, sig] = prof ? (prof.ramp ? RAMP_LINK : RAMP[prof.cls] || RAMP.minor) : RAIL_RAMP[p.kind];
+    const [g, lmin, sig] = prof ? (prof.ramp ? RAMP_LINK : RAMP[prof.cls] || RAMP.minor) : RAIL_RAMP[p.r.prof.lrt ? 3 : p.kind];
     const m = Math.max(1, Math.round(L / DS));
     const pre = kind === 0 ? 'r' : 's', id = this.E.length;
     const e = {
@@ -223,7 +225,10 @@ function stitch(net) {
       if (d < q.bd) { q.bd = d; q.best = o; }
     }
   }
-  for (const q of ends) if (q.best && (q.best.best === q || !q.best.best)) net.union(q.s ? q.e.nb : q.e.na, q.best.s ? q.best.e.nb : q.best.e.na);
+  const node = (q) => q.s ? q.e.nb : q.e.na;
+  for (const q of ends) if (q.best && (q.best.best === q || !q.best.best)) net.union(node(q), node(q.best));
+  // Kreuzung oder Weiche genau auf der Grenze: alle Enden an derselben Stelle gehören zusammen
+  for (const a of cell.values()) for (let i = 1; i < a.length; i++) for (let j = 0; j < i; j++) if (a[i].e.kind === a[j].e.kind && a[i].e.br === a[j].e.br && Math.hypot(a[i].x - a[j].x, a[i].z - a[j].z) < 0.2) net.union(node(a[i]), node(a[j]));
 }
 
 // ------------------------------------------------------------------ 2) Kopplung überdeckter Fahrbahnen
@@ -391,6 +396,8 @@ function findCrossings(net, grid) {
           const over = (e.br === 1 && o.br !== 1) || (e.br !== 2 && o.br === 2) ? true : (o.br === 1 && e.br !== 1) || (o.br !== 2 && e.br === 2) ? false : e.lvl === o.lvl ? null : e.lvl > o.lvl;
           if (over === null) continue;
           if (over) { U = e; sU = s; V = o; sV = so; } else { U = o; sU = so; V = e; sV = s; }
+          // direkt am Brückenende treffen sich beide am Boden (Gleis und Straße haben dort keinen gemeinsamen Knoten)
+          if (U.br === 1 && U.cdOf) { const cd = U.cdOf.d0 + U.cdOf.sc * sU; if (cd < 1.5 || cd > U.cdOf.id.L - 1.5) continue; }
           net.at(U, sU, P1); net.at(V, sV, P2);
           const sin = Math.max(0.2, Math.abs(P1.dx * P2.dz - P1.dz * P2.dx)), cot = Math.sqrt(1 - Math.min(1, sin * sin)) / sin;
           out.push({ U, sU, V, sV, x: P1.x, z: P1.z, hU: Math.min(70, (V.hw + 1.2) / sin + U.hw * cot), hV: Math.min(70, (U.hw + 1.8) / sin + V.hw * cot), A: 0, B: 0, R: 0, share: 0 });
@@ -532,9 +539,24 @@ class Spread {
     while (todo.length) { const node = todo.pop(), d = best.get(node), a = this.inc.get(node); for (let q = 0; q < a.length; q += 2) { const e = a[q], i = a[q + 1]; if (i > 0) put(e.st[i - 1].node, d + e.st[i].s - e.st[i - 1].s); if (i < e.st.length - 1) put(e.st[i + 1].node, d + e.st[i + 1].s - e.st[i].s); } }
     return free;
   }
+  // Wie weit zieht die obere Strecke (U, sU) die untere (V, sV) mit nach oben? pull: Anteil an der Kreuzung selbst.
+  // Kurze Auffahrten zwischen beiden dürfen dafür steiler sein (bis gut 8 %), damit die untere Strecke unten bleibt (q: Anteil der üblichen Rampenlänge)
+  ties(c) {
+    const real = (e, s) => { for (let i = 0; i < 4 && e.al && !(e.a0 < e.a1 && s >= e.a0 && s <= e.a1); i++) { const t = e.al.get(Math.max(0, Math.min(e.m, Math.round(s / e.ds)))); if (!t) break; [e, s] = [t.e, t.s]; } return [e, s]; };
+    const [a, sa] = real(c.U, c.sU), [b, sb] = real(c.V, c.sV), jb = Math.max(0, Math.min(b.m, Math.round(sb / b.ds))), A = c.R, roads = !b.kind && (!a.kind || a.rail === 3), other = roads && (a.kind || b.prof.cls !== a.prof.cls);
+    const soft = (e) => !e.kind && e !== a && e !== b && (e.prof.ramp || e.prof.rank <= 4), low = (e) => e === b || (other && !e.kind && !e.br && !e.prof.ramp && e.prof.cls === b.prof.cls); let top = 0;
+    const test = (q) => {
+      top = 0; c.pull = 0; c.q = q;
+      this.run(null, a, sa, c.hU, A, q < 1 ? (e) => Math.max(A / e.g, e.lmin) * (soft(e) ? q : 1) : null, q < 1 ? shapeShort : shape); return top;
+    };
+    this.probe = (e, j, v) => { if (e === b && j === jb) c.pull = Math.max(c.pull, v / A); if (roads && low(e)) top = Math.max(top, v / A); };
+    c.soft = soft; const t0 = test(1);
+    if (roads && (t0 > 0.12 || c.pull > 0.04)) { const p0 = c.pull; let ok = false; for (const q of [0.8, 0.65, 0.53, 0.44]) if (test(q) < 0.1 && c.pull < 0.03) { ok = true; break; } if (!ok && (top > t0 * 0.7 || t0 < 0.05) && c.pull > p0 * 0.7 - 0.01) test(1); }
+    this.probe = null;
+  }
   // Feld F (Punkte): Kuppe der Höhe A um (e, s) mit halber Breite half, Rampen über alle angeschlossenen Kanten
   // (lenOf(e): eigene Rampenlänge je Kante)
-  run(F, e0, s0, half, A, lenOf = null) {
+  run(F, e0, s0, half, A, lenOf = null, form = shape) {
     if (e0.a0 >= e0.a1 || s0 < e0.a0 || s0 > e0.a1) return;
     const len = lenOf || ((e) => Math.max(A / e.g, e.lmin));
     const u0 = -half / len(e0), best = new Map(), heap = [];
@@ -570,7 +592,7 @@ class Spread {
         let u = Math.min(uL + (s - sL) / l, uR + (sR - s) / l);
         if (src) u = Math.min(u, u0 + Math.abs(s - s0) / l);
         if (u >= 1) continue;
-        const v = A * shape(u), p = e.p0 + j;
+        const v = A * form(u), p = e.p0 + j; if (!F) { this.probe(e, j, v); continue; }
         // Endpunkte gehören zu mehreren Abschnitten/Kanten: je Lauf nur einmal, daher erst sammeln
         const w = this.tmp.get(p);
         if (w === undefined || v > w) this.tmp.set(p, v);
@@ -642,7 +664,7 @@ function solveLevels(net, H, cross, chainKey, S, again = false) {
       }
     }
     for (const c of cross) {
-      if (c.A >= 0.03 && !c.skip) S.run(up, c.U, c.sU, c.hU, c.A);
+      if (c.A >= 0.03 && !c.skip) S.run(up, c.U, c.sU, c.hU, c.A, c.q < 1 ? (e) => Math.max(c.A / e.g, e.lmin) * (c.soft(e) ? c.q : 1) : null, c.q < 1 ? shapeShort : shape);
       if (c.B >= 0.03) S.run(down, c.V, c.sV, c.hV, c.B, c.len ? (e) => Math.min(c.len, Math.max(c.B / e.g, e.lmin)) : null);
       c.skip = false;
     }
@@ -714,37 +736,103 @@ function railDepth(net, at) {
 }
 
 // Straßenbahn in der Fahrbahn: Höhe der Straße, neben deren Achse das Gleis liegt
+// Straße, in der das Gleis an der Stelle P (x, z, dx, dz) liegt: { e, s } oder null; wide: auch quer dazu und knapp daneben (Kreuzungen)
+function roadUnder(grid, P, br, wide = null) {
+  let bd = Infinity, hit = null;
+  for (let gx = -1; gx <= 1; gx++) for (let gz = -1; gz <= 1; gz++) {
+    const a = grid.G.get((Math.floor(P.x / grid.cell) + gx) * 100003 + Math.floor(P.z / grid.cell) + gz);
+    if (a) for (let q = 0; q < a.length; q += 2) {
+      const o = a[q], i = a[q + 1];
+      if (o.kind !== 0 || o.br !== br || o.prof.rank < 2 || o.prof.rank > 8 || (wide && !wide(o))) continue;   // nie auf der Autobahn
+      const dx = o.x[i + 1] - o.x[i], dz = o.z[i + 1] - o.z[i], l2 = dx * dx + dz * dz;
+      if (!l2) continue;
+      const t = Math.max(0, Math.min(1, ((P.x - o.x[i]) * dx + (P.z - o.z[i]) * dz) / l2)), d = Math.hypot(o.x[i] + dx * t - P.x, o.z[i] + dz * t - P.z);
+      if (wide ? d - o.hw < bd && d < o.hw + 6 : d < bd && d < o.hw + (br ? 1.6 : -0.1) && Math.abs(dx * P.dx + dz * P.dz) > 0.85 * Math.sqrt(l2)) { bd = wide ? d - o.hw : d; hit = { e: o, s: o.c[i] + (o.c[i + 1] - o.c[i]) * t }; }
+    }
+  }
+  return hit;
+}
+// Straßen- und Stadtbahngleise in Abschnitte zerlegen: 0 eigenes Gleisbett, 1 in der Fahrbahn, 2 eingepflastert (Fußgängerzone, Platz).
+// Bauart und Höhe gelten je Kante.
+const canEmbed = (p) => p.br !== 2 && (p.kind === 3 || p.kind === 1 && p.r.prof.lrt);
+const ringHas = (r, x, y) => { let c = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if ((r[i + 1] > y) !== (r[j + 1] > y) && x < (r[j] - r[i]) * (y - r[i + 1]) / (r[j + 1] - r[i + 1]) + r[i]) c = !c; return c; };
+// Fußgängerflächen und -straßen einer Kachel: (x, z, dx, dz) in Metern → liegt das Gleis darin?
+function pedZones(T, k) {
+  const P = [], G = new Map(), C = 32;
+  for (const q of T.plazas || []) { const o = q.outer; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let i = 0; i < o.length; i += 2) { x0 = Math.min(x0, o[i]); x1 = Math.max(x1, o[i]); y0 = Math.min(y0, o[i + 1]); y1 = Math.max(y1, o[i + 1]); } P.push({ q, x0, y0, x1, y1 }); }
+  for (const r of T.roads) if (!r.prof && !r.brunnel && r.props.class === 'path' && r.props.subclass === 'pedestrian') for (const a of r.parts) for (let i = 0; i + 3 < a.length; i += 2) {
+    const s = [a[i] * k, a[i + 1] * k, a[i + 2] * k, a[i + 3] * k], gx0 = Math.floor((Math.min(s[0], s[2]) - 6) / C), gx1 = Math.floor((Math.max(s[0], s[2]) + 6) / C), gz0 = Math.floor((Math.min(s[1], s[3]) - 6) / C), gz1 = Math.floor((Math.max(s[1], s[3]) + 6) / C);
+    for (let x = gx0; x <= gx1; x++) for (let z = gz0; z <= gz1; z++) { const key = x * 100003 + z, l = G.get(key); if (l) l.push(s); else G.set(key, [s]); }
+  }
+  return (x, z, dx, dz) => {
+    const u = x / k, v = z / k; for (const p of P) if (u > p.x0 && u < p.x1 && v > p.y0 && v < p.y1 && ringHas(p.q.outer, u, v) && !p.q.holes.some(h => ringHas(h, u, v))) return true;
+    for (const [ax, az, bx, bz] of G.get(Math.floor(x / C) * 100003 + Math.floor(z / C)) || []) { const ex = bx - ax, ez = bz - az, l2 = ex * ex + ez * ez; if (!l2) continue; const t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / l2)); if (Math.hypot(ax + ex * t - x, az + ez * t - z) < 5.5 && Math.abs(ex * dx + ez * dz) > 0.8 * Math.sqrt(l2)) return true; }
+    return false;
+  };
+}
+function splitTrams(list, grid, zone, ox, oz) {
+  const out = [], P = {}, STEP = 4, KEEP = 26, typed = (o, t) => { o.road = t === 1; o.zone = t === 2; return o; };
+  for (const src of list) {
+    const { p, x, z, d, c } = src, n = c.length, L = c[n - 1];
+    if (!canEmbed(p)) { out.push(src); continue; }
+    const m = Math.max(1, Math.round(L / STEP)), ds = L / m, on = new Uint8Array(m + 1);
+    for (let j = 0, i = 0; j <= m; j++) {
+      const s = j * ds; while (i < n - 2 && c[i + 1] < s) i++;
+      const l = c[i + 1] - c[i] || 1, t = (s - c[i]) / l, X = x[i] + (x[i + 1] - x[i]) * t, Z = z[i] + (z[i + 1] - z[i]) * t; P.x = X + ox; P.z = Z + oz; P.dx = (x[i + 1] - x[i]) / l; P.dz = (z[i + 1] - z[i]) / l;
+      on[j] = roadUnder(grid, P, p.br) ? 1 : !p.br && zone(X, Z, P.dx, P.dz) ? 2 : 0;
+    }
+    if (L < 2 * KEEP) { if (!on.includes(2)) { out.push(src); continue; } const N = [0, 0, 0]; for (const v of on) N[v]++; out.push(typed(src, N.indexOf(Math.max(...N)))); continue; }
+    // kurze Abschnitte gehen im längeren Nachbarn auf, der kürzeste zuerst
+    const runs = []; for (let a = 0; a <= m;) { let b = a; while (b < m && on[b + 1] === on[a]) b++; runs.push({ t: on[a], a, b }); a = b + 1; }
+    while (runs.length > 1) {
+      let w = -1, best = KEEP; runs.forEach((r, q) => { const l = (r.b - r.a + 1) * ds; if (l < best) { best = l; w = q; } }); if (w < 0) break;
+      const A = runs[w - 1], B = runs[w + 1], q = !A ? w + 1 : !B || A.b - A.a >= B.b - B.a ? w - 1 : w + 1; runs[q].a = Math.min(runs[q].a, runs[w].a); runs[q].b = Math.max(runs[q].b, runs[w].b); runs.splice(w, 1);
+      for (let v = runs.length - 1; v > 0; v--) if (runs[v].t === runs[v - 1].t) { runs[v - 1].b = runs[v].b; runs.splice(v, 1); }
+    }
+    if (runs.length < 2) { out.push(typed(src, runs[0].t)); continue; }
+    let from = 0, key = src.keyA, clip = src.clipA, cur = { x: [x[0]], z: [z[0]], d: [d[0]], c: [0] }, q = 0;
+    const close = (keyB, clipB, at) => { out.push(typed({ p, ...cur, keyA: key, keyB, clipA: clip, clipB }, runs[q].t)); key = keyB; clip = false; from = at; };
+    for (let i = 1; i < n; i++) {
+      while (q + 1 < runs.length && (runs[q].b + 0.5) * ds < c[i]) {
+        const s = (runs[q].b + 0.5) * ds, t = (s - c[i - 1]) / (c[i] - c[i - 1]), X = x[i - 1] + (x[i] - x[i - 1]) * t, Z = z[i - 1] + (z[i] - z[i - 1]) * t, D = d[i - 1] + (d[i] - d[i - 1]) * t;
+        if (s - from - cur.c[cur.c.length - 1] > 0.02) { cur.x.push(X); cur.z.push(Z); cur.d.push(D); cur.c.push(s - from); }
+        close(src.keyA + '>' + src.keyB + '@' + q, false, s); q++; cur = { x: [X], z: [Z], d: [D], c: [0] };
+      }
+      if (c[i] - from - cur.c[cur.c.length - 1] > 0.02) { cur.x.push(x[i]); cur.z.push(z[i]); cur.d.push(d[i]); cur.c.push(c[i] - from); }
+    }
+    close(src.keyB, src.clipB, L);
+  }
+  return out;
+}
 function embedTrams(net, grid, at) {
   const P = {};
   for (const e of net.E) {
-    if (e.rail !== 3 || e.br === 2) continue;
+    if (e.kind !== 1 || !canEmbed(e.src.p) || e.src.road === false) continue;
     const hit = new Array(e.m + 1).fill(null);
     let near = 0;
-    for (let j = 0; j <= e.m; j++) {
-      net.at(e, j * e.ds, P);
-      let bd = Infinity;
-      for (let gx = -1; gx <= 1; gx++) for (let gz = -1; gz <= 1; gz++) {
-        const a = grid.G.get((Math.floor(P.x / grid.cell) + gx) * 100003 + Math.floor(P.z / grid.cell) + gz);
-        if (a) for (let q = 0; q < a.length; q += 2) {
-          const o = a[q], i = a[q + 1];
-          if (o.kind !== 0 || o.br !== e.br || o.prof.rank < 2) continue;
-          const dx = o.x[i + 1] - o.x[i], dz = o.z[i + 1] - o.z[i], l2 = dx * dx + dz * dz;
-          if (!l2) continue;
-          const t = Math.max(0, Math.min(1, ((P.x - o.x[i]) * dx + (P.z - o.z[i]) * dz) / l2)), d = Math.hypot(o.x[i] + dx * t - P.x, o.z[i] + dz * t - P.z);
-          if (d < bd && d < o.hw + (e.br ? 1.6 : -0.1) && Math.abs(dx * P.dx + dz * P.dz) > 0.85 * Math.sqrt(l2)) { bd = d; hit[j] = { e: o, s: o.c[i] + (o.c[i + 1] - o.c[i]) * t }; }
-        }
-      }
-      if (hit[j]) near++;
-    }
-    if (near < (e.m + 1) * 0.6) continue;
+    for (let j = 0; j <= e.m; j++) { net.at(e, j * e.ds, P); if (hit[j] = roadUnder(grid, P, e.br)) near++; }
+    if (!near || near < (e.m + 1) * (e.src.road ? 0.2 : 0.6)) continue;
     e.emb = true;
     e.al = new Map();
     for (let j = 0; j <= e.m; j++) if (hit[j]) e.al.set(j, hit[j]);
-    // Lücken: nächster Treffer (die Höhe wird dort nur wenig abweichen)
-    for (let j = 0; j <= e.m; j++) if (!hit[j]) { let b = null; for (let w = 1; w <= e.m && !b; w++) b = hit[j - w] || hit[j + w]; if (b) e.al.set(j, b); }
+    // Lücken (Kreuzungsflächen): nächste Straße daneben, die an eine der getroffenen anschließt, sonst nächster Treffer
+    const ends = new Set(); for (const h of hit) if (h) { ends.add(net.find(h.e.na)); ends.add(net.find(h.e.nb)); }
+    const tied = (o) => ends.has(net.find(o.na)) || ends.has(net.find(o.nb));
+    for (let j = 0; j <= e.m; j++) if (!hit[j]) { net.at(e, j * e.ds, P); let b = roadUnder(grid, P, e.br, tied); for (let w = 1; w <= e.m && !b; w++) b = hit[j - w] || hit[j + w]; if (b) e.al.set(j, b); }
     e.a0 = e.L; e.a1 = 0;
     for (const [node, j] of [[e.na, 0], [e.nb, e.m]]) if ((at.get(node) || []).some(q => q.e !== e && !q.e.emb)) { const t = e.al.get(j); if (t) { link(net, t.e, t.s, node); net.pinned.set(node, t); } }
   }
+}
+
+// Zahnradbahnen und steile Straßenbahnen: Wo das Gelände über längere Strecken steiler ist als für Bahnen üblich, folgt ihm das Gleis
+function steepRails(net, at, H) {
+  const all = net.E.filter(e => e.kind === 1 && e.br !== 2 && (e.rail === 3 || e.src.p.r.prof.lrt || (e.rail === 0 && /narrow|funicular/.test(e.src.p.r.props.subclass || '')))), short = [];
+  for (const e of all) {
+    const w = Math.round(80 / e.ds), p = e.p0; let g = 0;
+    if (e.m >= w) for (let i = 0; i + w <= e.m; i++) g = Math.max(g, Math.abs(H[p + i + w] - H[p + i]) / (w * e.ds)); else { short.push(e); if (e.L > 40) g = Math.abs(H[p + e.m] - H[p]) / e.L; }
+    e.gmax = Math.min(0.28, Math.max(e.gmax, g * 1.1));
+  }
+  for (const e of short) for (const id of [e.na, e.nb]) for (const q of at.get(id) || []) if (q.e.kind === 1 && q.e.gmax > e.gmax) e.gmax = q.e.gmax;
 }
 
 // ------------------------------------------------------------------ Einstieg
@@ -770,10 +858,13 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
   // Netz aufbauen; Brücken- und Tunnelstücke mit ihrer Kette
   const net = new Net();
   const ownRoads = [], ownRails = [], ownChains = new Set();
-  for (let ti = 0; ti < tiles.length; ti++) {
-    const t = tiles[ti], X = tileEdges(t.T, t.tx, t.ty, E, k, t.R, t.own);
-    const infos = new Map();
-    for (const [src, kind] of [...X.roads.map(q => [q, 0]), ...X.rails.map(q => [q, 1])]) {
+  // erst alle Straßen, dann die Gleise (Straßenbahnen richten sich nach den Straßen)
+  const parts = tiles.map(t => tileEdges(t.T, t.tx, t.ty, E, k, t.R, t.own)), infosOf = tiles.map(() => new Map());
+  let streets = null;
+  for (const kind of [0, 1]) for (let ti = 0; ti < tiles.length; ti++) {
+    const t = tiles[ti], X = parts[ti], infos = infosOf[ti];
+    if (kind && X.rails.some(q => canEmbed(q.p))) X.rails = splitTrams(X.rails, streets ||= segGrid(net), pedZones(t.T, k), t.ox, t.oz);
+    for (const src of kind ? X.rails : X.roads) {
       const p = src.p;
       let info = null;
       if (p.br === 1 || (p.br && !kind)) {   // Bahntunnel brauchen keine Kette (Tiefe aus dem Portalabstand)
@@ -814,6 +905,7 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
       H[e.p0 + i] = terrainAt(P.x, P.z);
     }
   }
+  steepRails(net, at, H);
   for (const e of net.E) if (e.kind === 1 && e.br === 2) for (let i = 0; i <= e.m; i++) H[e.p0 + i] -= depth(e, i * e.ds);
   const { cross, level } = findCrossings(net, grid);
   const pins = level.filter(q => q.rail.a0 < q.rail.a1 && q.road.a0 < q.road.a1 && q.so >= q.road.a0 && q.so <= q.road.a1);
@@ -836,6 +928,8 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
     return false;
   };
   for (const c of cross) rate(c, near);
+  // Hängen beide Strecken so eng zusammen, dass die untere mit der oberen steigt, lassen sie sich nicht trennen (sonst wüchsen sie in den Himmel)
+  for (let i = cross.length - 1; i >= 0; i--) { const c = cross[i]; if (c.U.br !== 1 || c.V.br === 2) continue; spread.ties(c); if (c.pull > 0.6) { cross.splice(i, 1); if (globalThis.__weg) globalThis.__weg(c); } }
   // Bahn über Straße: Die Straße bleibt auf der Höhe ihrer Umgebung (nur ein Damm, den das Geländemodell über sie legt, wird
   // durchstochen); den Rest des Lichtraums gewinnt die Bahn mit ihrem Damm oder Viadukt
   const along = (e0, s0, dir, far) => {
@@ -887,7 +981,7 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
     if (e.info) { o.info = { chain: chains.get(e.info.chain), off: e.info.off, scale: e.info.scale }; o.cd = new Float32Array(n); }
     for (let i = 0; i < n; i++) { o.h[i] = sampleField(tot, e, q.c[i]); o.hT[i] = terrainAt(q.x[i], q.z[i]); if (o.cd) o.cd[i] = e.info.off + e.info.scale * q.d[i]; }
     if (e.kind) {
-      Object.assign(o, { kind: p.kind, tunnel: p.br === 2, bridge: p.br === 1, service: p.r.props.service || '', emb: !!e.emb, len: e.L, cross: [], depth: new Float32Array(n) });
+      Object.assign(o, { kind: p.kind, tunnel: p.br === 2, bridge: p.br === 1, service: p.r.props.service || '', emb: !!e.emb, zone: !e.emb && !!q.zone, len: e.L, cross: [], depth: new Float32Array(n) });
       if (o.tunnel) for (let i = 0; i < n; i++) o.depth[i] = Math.max(0, o.hT[i] - o.h[i]);
       rails.push(o);
     } else { o.prof = p.r.prof; o.brunnel = p.r.brunnel; o.xl = e.xl || null; o.xr = e.xr || null; roads.push(o); }

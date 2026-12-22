@@ -2,7 +2,8 @@
 import { joinLines, joinRoads } from '../shared/joinlines.js';
 import { decodeTile, classifyRings } from './mvt.js';
 import { roadProfile } from '../shared/roadclasses.js';
-import { TILE_Z } from '../shared/geo.js';
+import { TILE_Z, TILE_M, mercToLonLat } from '../shared/geo.js';
+import { railSystem } from '../transit/cities.js';
 import { unwrapTile, packBlob, hasPack } from '../offline.js';
 
 let TILE_URL = null, BOUNDS = null;
@@ -20,7 +21,7 @@ export const FILTERS = { poi: (p) => PLACE_POI.has(p.class) || SHOP_POI.has(p.cl
 const RAIL_KINDS = new Set(['rail', 'light_rail', 'subway', 'tram']);
 // 0 Fernbahn/Regionalbahn · 1 S-Bahn/Stadtbahn · 2 U-Bahn · 3 Straßenbahn
 export const railKind = (p) => p.subclass === 'subway' ? 2 : p.subclass === 'tram' ? 3 : p.subclass === 'light_rail' ? 1 : 0;
-const railProfile = (p) => { const k = railKind(p); return { cls: 'rail', kind: k, rank: p.service ? 5 : 8 - k, width: [4.2, 4, 3.6, 2.9][k], ramp: false, oneway: 0 }; };
+const railProfile = (p, lrt) => { const k = railKind(p); return { lrt: k === 1 && lrt, cls: 'rail', kind: k, rank: p.service ? 5 : 8 - k, width: [4.2, 4, 3.6, 2.9][k], ramp: false, oneway: 0 }; };
 const cache = new Map();
 const MAX = 90;
 // Nur Verkehrsnetz und Wasser: reicht für die Höhen von Brücken und Rampen, die aus Nachbarkacheln herüberreichen
@@ -50,7 +51,8 @@ async function fetchTile(x, y) {
   throw lastErr;
 }
 
-function prepare(buf, wanted = WANTED) {
+const lightRail = (x, y) => { const g = mercToLonLat((x + 0.5) * TILE_M, (y + 0.5) * TILE_M); return !railSystem(g.lat, g.lon).ownS; };
+function prepare(buf, wanted = WANTED, lrt = false) {
   const layers = buf ? decodeTile(buf, wanted, FILTERS) : {};
   let extent = 4096;
   for (const k in layers) { extent = layers[k].extent; break; }
@@ -73,7 +75,7 @@ function prepare(buf, wanted = WANTED) {
       if (f.type !== 2) continue;
       if (p.class === 'rail' || p.class === 'transit') {
         const net = RAIL_KINDS.has(p.subclass) && p.service !== 'yard';
-        const rl = { parts: f.geom, props: p, net, prof: net ? railProfile(p) : null, brunnel: (p.brunnel === 'bridge' || p.brunnel === 'tunnel') ? p.brunnel : '' };
+        const rl = { parts: f.geom, props: p, net, prof: net ? railProfile(p, lrt) : null, brunnel: (p.brunnel === 'bridge' || p.brunnel === 'tunnel') ? p.brunnel : '' };
         if (net) railNet.push(rl);
         if (p.brunnel === 'tunnel') continue;
         rails.push(rl);
@@ -109,7 +111,7 @@ export function getTileData(x, y) {
   const k = x + '/' + y;
   let e = cache.get(k);
   if (e) { cache.delete(k); cache.set(k, e); return e; }
-  e = fetchTile(x, y).then(prepare);
+  e = fetchTile(x, y).then(b => prepare(b, WANTED, lightRail(x, y)));
   e.catch(() => cache.delete(k));
   cache.set(k, e);
   while (cache.size > MAX) { const first = cache.keys().next().value; cache.delete(first); }
@@ -125,7 +127,7 @@ export function getNetTile(x, y) {
   if (cache.has(k)) return getTileData(x, y);
   let e = netCache.get(k);
   if (e) { netCache.delete(k); netCache.set(k, e); return e; }
-  e = fetchTile(x, y).then(b => prepare(b, NET_ONLY));
+  e = fetchTile(x, y).then(b => prepare(b, NET_ONLY, lightRail(x, y)));
   e.catch(() => netCache.delete(k));
   netCache.set(k, e);
   while (netCache.size > NET_MAX) netCache.delete(netCache.keys().next().value);

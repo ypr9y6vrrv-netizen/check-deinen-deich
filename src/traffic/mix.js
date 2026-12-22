@@ -1,5 +1,6 @@
 // Fahrzeugmischung des Verkehrs nach Region: Pkw-Bauarten, Lkw, Farben, Linien- und Reisebusse
-import { cityAt, countryAt } from '../transit/fleet.js';
+import { cityAt } from '../transit/fleet.js';
+import { landAt } from '../transit/service.js';
 
 // 'us' Nordamerika, 'jp' Japan, 'uk' Britische Inseln, 'eu' alles Übrige
 export function regionAt(lat, lon) {
@@ -64,7 +65,7 @@ const REGIONAL = [['#c8102e', '#f2f2f0'], ['#f4f4f2', '#2f6fb5'], ['#f4f4f2', '#
 const ZIELE = ['HAUPTBAHNHOF', 'ZOB', 'RATHAUS', 'MARKTPLATZ', 'KLINIKUM', 'MESSE', 'STADTPARK', 'FLUGHAFEN', 'UNIVERSITAET', 'SCHULZENTRUM'], TERM = { us: ['DOWNTOWN', 'UNION STATION', 'AIRPORT'], uk: ['VICTORIA', 'OXFORD CIRCUS', 'KINGS CROSS'], jp: ['STATION', 'CITY HALL'], fr: ['GARE', 'MAIRIE', 'CENTRE'] };
 export function busPalette(lat, lon) {
   const city = cityAt(lat, lon); if (city) return { city, pal: city.bus };
-  const c = countryAt(lat, lon), R = regionAt(lat, lon);
+  const c = landAt(lat, lon), R = regionAt(lat, lon);
   if (R === 'us') return { city: null, pal: ['#f4f4f2', '#1f4f9a'] };
   if (c === 'AT' || c === 'CH') return { city: null, pal: ['#f2c800', '#c8102e'] };   // Postbus/Postauto
   return { city: null, pal: REGIONAL[Math.abs(Math.floor(lat * 2) * 7919 + Math.floor(lon * 2) * 104729) % REGIONAL.length] };

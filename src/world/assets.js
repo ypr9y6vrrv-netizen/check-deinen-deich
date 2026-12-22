@@ -116,9 +116,9 @@ export function makeRoadAtlas(renderer) {
   return tex;
 }
 
-// Gleisbett von oben (Spur 1,435 m, Schwellen alle 0,6 m), sechs Bauarten
+// Gleisbett von oben (Spur 1,435 m, Schwellen alle 0,6 m), sieben Bauarten
 export function makeRailTexture(renderer) {
-  // sechs Streifen nebeneinander (shared/railtex.js): Betonschwellen, Holzschwellen, feste Fahrbahn, Straßenpflaster, Rasengleis, Schotter
+  // Streifen nebeneinander (shared/railtex.js): Betonschwellen, Holzschwellen, feste Fahrbahn, Straßenpflaster, Rasengleis, Schotter, Plattenbelag
   const W = 256, H = 512, c = canvas(W * RAIL_SLOTS, H), ctx = c.getContext('2d'), pxX = W / RAIL_W, pxY = H / RAIL_LEN;
   let seed = 4711; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const X = (slot, o) => slot * W + (RAIL_W / 2 + o) * pxX, clipTo = (slot) => { ctx.save(); ctx.beginPath(); ctx.rect(slot * W, 0, W, H); ctx.clip(); };
@@ -157,6 +157,11 @@ export function makeRailTexture(renderer) {
   ctx.fillStyle = 'rgba(20,20,20,0.35)'; for (let q = 0; q < 2; q++) ctx.fillRect(3 * W, q * H / 2, W, 2); for (const o of [-1.16, 1.16]) ctx.fillRect(X(3, o) - 1, 0, 2, H); ctx.restore(); grooved(3);
   clipTo(4); ctx.fillStyle = '#66803f'; ctx.fillRect(4 * W, 0, W, H); for (let q = 0; q < 9000; q++) { const g = rnd(); ctx.fillStyle = `rgba(${72 + g * 66},${100 + g * 56},${46 + g * 26},0.55)`; ctx.fillRect(4 * W + rnd() * W, rnd() * H, 1.3, 2 + rnd() * 4); } ctx.fillStyle = '#8d8b85'; for (const s of [-1, 1]) { ctx.fillRect(X(4, s * 0.7535 - 0.13), 0, 0.26 * pxX, H); ctx.fillRect(X(4, s * 1.5) - 0.12 * pxX, 0, 0.24 * pxX, H); } ctx.restore(); grooved(4);
   gravel(5, '#7f7971', '#a09a92', '#5c5751', 5200);
+  // Fußgängerzone: Granitplatten im Verband, Rillenschienen
+  clipTo(6); ctx.fillStyle = '#5d5b57'; ctx.fillRect(6 * W, 0, W, H);
+  for (let r = 0; r < 20; r++) for (let q = -1; q < 8; q++) { const v = 134 + rnd() * 26, w = 0.6 * pxX, h = H / 20, x = 6 * W + (q + (r % 2) * 0.5) * w; ctx.fillStyle = `rgb(${v | 0},${(v * 0.975) | 0},${(v * 0.935) | 0})`; ctx.fillRect(x + 1, r * h + 1, w - 2, h - 2); }
+  for (let q = 0; q < 3000; q++) { const v = rnd() < 0.5 ? 40 : 210; ctx.fillStyle = `rgba(${v},${v},${v},0.13)`; ctx.fillRect(6 * W + rnd() * W, rnd() * H, 1.5 + rnd() * 2, 1.5); }
+  ctx.restore(); grooved(6);
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.ClampToEdgeWrapping; tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;

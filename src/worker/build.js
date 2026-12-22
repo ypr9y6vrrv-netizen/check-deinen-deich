@@ -21,6 +21,7 @@ import { MeshBuf, transferables } from './meshbuf.js';
 import { railAt } from './verge.js';
 import { buildTroughs } from './trough.js';
 import { cellIndex } from '../shared/grid.js';
+import { railSystem } from '../transit/cities.js';
 
 export async function buildTile(req) {
   const { x, y, s, opts } = req;
@@ -66,7 +67,7 @@ export async function buildTile(req) {
   let nWalk = 0;
   if (R) {
     nWalk = R.walks.l.length;
-    buildPaths(R.pave, T, k, { hAt, wide: R.wide, plots, walks: R.walks, front: R.front, size: E * k, R: region });
+    buildPaths(R.pave, T, k, { tracks: tprep ? tprep.edges.filter(e => e.zone) : null, hAt, wide: R.wide, plots, walks: R.walks, front: R.front, size: E * k, R: region });
     // Laternen nicht unter dem Gelände beginnen lassen
     for (let i = 0; i < R.lamps.length; i += 4) R.lamps[i + 1] = Math.max(R.lamps[i + 1] - 0.05, hAt(R.lamps[i], R.lamps[i + 2]));
   }
@@ -74,7 +75,7 @@ export async function buildTile(req) {
   let transit = null;
   if (tprep) {
     const built = buildTransitMeshes(tprep, {
-      hAt, roadEdges: edges, T, tx: x, ty: y, E, k, lht, rnd, stations, plots, R: region, wx0: mx0 * s, wz0: my0 * s, terrainFn: dem, wide: R.wide, pave: R.pave, soil: R.soil, coll: coll2,
+      hAt, roadEdges: edges, T, tx: x, ty: y, E, k, lht, rnd, stations, plots, R: region, sys: railSystem(center.lat, center.lon), wx0: mx0 * s, wz0: my0 * s, terrainFn: dem, wide: R.wide, pave: R.pave, soil: R.soil, coll: coll2,
       urbanAt: plots.urbanAt, walks: R.walks, signs, lights: R.lights, glass: halls.glass, nameAt,
     });
     const packed = packTransit(tprep, built, (re) => edges.indexOf(re));

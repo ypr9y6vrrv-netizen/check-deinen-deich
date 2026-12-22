@@ -4,6 +4,7 @@
 import { M } from '../shared/surf.js';
 import { hash32 } from '../shared/geo.js';
 import { KERB, PARK_W } from '../shared/roadclasses.js';
+import { RectGrid } from './plots.js';
 
 const KERB_W = 0.16;
 const C = {
@@ -385,9 +386,29 @@ export function cornerWalk(mb, P, wA, wB, oA, oB, sp, walks, urb, occ) {
 const PATHS = {   // Breite, Gewicht
   footway: [2.1, 1], pedestrian: [4.6, 5], path: [1.5, 0.45], cycleway: [2.3, 0.3], steps: [2.2, 0.5], bridleway: [2, 0.1], living_street: [3, 1],
 };
-// c: { hAt, wide, plots, walks, size, R }
+// c: { hAt, wide, plots, walks, size, R, tracks (eingepflasterte Gleise) }
 export function buildPaths(mb, T, k, c) {
   const { hAt, size, plots } = c, S = 3;
+  // Gleise in der Fußgängerzone, die an der Stelle (x, z) etwa in Richtung (tx, tz) laufen: [kleinster, größter] Querabstand oder null
+  const G = c.tracks && c.tracks.length ? new RectGrid(16) : null;
+  if (G) for (const e of c.tracks) for (let i = 0; i < e.x.length - 1; i++) G.add(Math.min(e.x[i], e.x[i + 1]) - 8, Math.min(e.z[i], e.z[i + 1]) - 8, Math.max(e.x[i], e.x[i + 1]) + 8, Math.max(e.z[i], e.z[i + 1]) + 8, [e, i]);
+  const along = (x, z, tx, tz, r, min = 0.75) => {
+    const l = G && G.at(x, z); if (!l) return null; let lo = 99, hi = -99;
+    for (const [e, i] of l) { const ex = e.x[i + 1] - e.x[i], ez = e.z[i + 1] - e.z[i], n = Math.hypot(ex, ez) || 1; if (Math.abs(ex * tx + ez * tz) / n < min) continue; const t = Math.max(0, Math.min(1, ((x - e.x[i]) * ex + (z - e.z[i]) * ez) / (n * n))), dx = e.x[i] + ex * t - x, dz = e.z[i] + ez * t - z; if (Math.hypot(dx, dz) > r) continue; const o = -dx * tz + dz * tx; lo = Math.min(lo, o); hi = Math.max(hi, o); }
+    return hi < lo ? null : [lo, hi];
+  };
+  // Gehlinie aufnehmen; wo sie auf Gleisen liegt, laufen die Leute links und rechts daneben
+  const walk = (line, w, g) => {
+    const n = line.length / 3, off = []; let any = false;
+    for (let i = 0; i < n; i++) { const a = Math.max(0, i - 1) * 3, b = Math.min(n - 1, i + 1) * 3, tx = line[b] - line[a], tz = line[b + 2] - line[a + 2], l = Math.hypot(tx, tz) || 1, q = along(line[i * 3], line[i * 3 + 2], tx / l, tz / l, 7), on = q && q[0] < 1.5 + w / 2 && q[1] > -1.5 - w / 2; off.push(on ? [q[0], q[1], tx / l, tz / l] : null); if (on) any = true; }
+    if (!any) { c.walks.add(line, w, g); return; }
+    let run = []; for (let i = 0; i < n; i++) { if (off[i]) { if (run.length >= 6) c.walks.add(run, w, g); run = []; } else run.push(line[i * 3], line[i * 3 + 1], line[i * 3 + 2]); } if (run.length >= 6) c.walks.add(run, w, g);
+    for (const sd of [-1, 1]) {
+      let cur = []; const end = () => { if (cur.length >= 6) c.walks.add(cur, 1.5, g * 0.6); cur = []; };
+      for (let i = 0; i < n; i++) { const q = off[i]; if (!q) { const e = i && off[i - 1]; if (cur.length && e) cur.push(line[i * 3], line[i * 3 + 1], line[i * 3 + 2]); end(); continue; } const o = sd < 0 ? q[0] - 2.5 : q[1] + 2.5, x = line[i * 3] - q[3] * o, z = line[i * 3 + 2] + q[2] * o; if (!free(x, z, q[2], q[3])) { end(); continue; } if (!cur.length && i && !off[i - 1]) cur.push(line[i * 3 - 3], line[i * 3 - 2], line[i * 3 - 1]); cur.push(x, hAt(x, z) + 0.03, z); }
+      end();
+    }
+  };
   // Freier Punkt? Nicht auf Fahrbahn, Straßen-Gehweg oder unter einem Haus
   const free = (x, z, dx, dz) => {
     if (x < 0 || z < 0 || x > size || z > size) return false;
@@ -452,7 +473,7 @@ export function buildPaths(mb, T, k, c) {
       const c0 = [mb.v(lx, hAt(lx, lz) + lift, lz, 0, 1, 0, 0, d, ...col), mb.v(rx, hAt(rx, rz) + lift, rz, 0, 1, 0, w, d, ...col)];
       if (pr) band(mb, pr, c0); pr = c0; line.push(x, y[i] + lift, z);
     }
-    c.walks.add(line, w - 0.3, g);
+    walk(line, w - 0.3, g);
   }
   // Plätze: Fußgänger laufen kreuz und quer darüber
   for (const pz of T.plazas || []) {
@@ -465,7 +486,7 @@ export function buildPaths(mb, T, k, c) {
       const rp = (q) => [(x0 + (x1 - x0) * hash32(Math.round(x0) + q, Math.round(z0), t + 7)) * k, (z0 + (z1 - z0) * hash32(Math.round(x0) + q, Math.round(z0), t + 57)) * k];
       const a = rp(1), b = rp(2), l = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.ceil(l / 2.5); if (l < 9 || l > 90) continue;
       const line = []; let ok = true;
-      for (let q = 0; q <= m && ok; q++) { const x = a[0] + (b[0] - a[0]) * q / m, z = a[1] + (b[1] - a[1]) * q / m; if (!inside(x, z)) ok = false; else { const fy = c.front ? c.front.at(x, z) : null; line.push(x, Math.max(fy ?? -1e9, hAt(x, z) + 0.02), z); } }
+      for (let q = 0; q <= m && ok; q++) { const x = a[0] + (b[0] - a[0]) * q / m, z = a[1] + (b[1] - a[1]) * q / m; if (!inside(x, z) || along(x, z, (b[0] - a[0]) / l, (b[1] - a[1]) / l, 2.4, 0.4)) ok = false; else { const fy = c.front ? c.front.at(x, z) : null; line.push(x, Math.max(fy ?? -1e9, hAt(x, z) + 0.02), z); } }
       if (ok) { c.walks.add(line, 3, 4); want--; }
     }
   }

@@ -11,7 +11,7 @@ import { beam, bridgeStructures, chainAt, tunnelPortal, onRoadway } from './brid
 // Gleisarten: 0 Fernbahn/Regionalbahn · 1 S-Bahn/Stadtbahn · 2 U-Bahn · 3 Straßenbahn
 export const HW = [2.1, 2.0, 1.8, 1.45];                 // halbe Breite des Gleiskörpers
 // Schienenoberkante über der Gleishöhe e.h (Straßenbahn: bündig mit Straße oder Rasen)
-export const railTop = (e) => e.kind === 3 ? (e.emb ? 0.035 : 0.115) : 0.2;
+export const railTop = (e) => e.emb || e.zone ? 0.035 : e.kind === 3 ? 0.115 : 0.2;
 export const roadLift = (e) => 0.06 + (e.prof.rank - (e.prof.ramp ? 3 : 0)) * 0.012;
 const BED = 0.03;                                        // Schotteroberfläche über e.h
 
@@ -93,7 +93,7 @@ function crossRoads(e, idx) {
 // c: { edges, yards, rails (Suchraster aller Gleise), T, k, E, tx, ty, size, wx0, wz0, hAt, terrainFn, roads, wide, plots, urbanAt, covered,
 //      R (Region), lht, platAt(x, z), track, st, det (nur in der Nähe), pave, coll, gates }
 export function buildTracks(c) {
-  const { edges, yards, rails, size, wx0, wz0, hAt, wide, plots, covered, track, st, det, pave, coll } = c, R = c.R || {}, all = edges.concat(yards);
+  const { edges, yards, rails, size, wx0, wz0, hAt, wide, plots, covered, track, st, det, pave, coll } = c, R = c.R || {}, sys = c.sys || {}, all = edges.concat(yards);
   const own = (x, z) => x >= 0 && z >= 0 && x < size && z < size, blocked = onRoadway(wide);
 
   // Gleise, die die Querlinie durch (x, z) schneiden: [{ s: Abstand (rechts +), e, i, t, y, par }]
@@ -141,10 +141,10 @@ export function buildTracks(c) {
 
   // ---- Gleisbett
   function bed(e) {
-    const { F, cum, nl, nr } = e, n = e.x.length, tram = e.kind === 3, slot = e.emb ? SLOT.STREET : tram ? (grassy(e) ? SLOT.GRASS : SLOT.MAIN) : e.yard || e.service === 'spur' || e.dsl ? SLOT.OLD : SLOT.MAIN, y0 = (tram ? (e.emb ? 0.03 : railTop(e) - 0.02) : BED) + e.lift3 * (e.emb ? 0.3 : 1), col = e.yard ? [0.9, 0.87, 0.83] : [1, 1, 1]; let pr = null;
+    const { F, cum, nl, nr } = e, n = e.x.length, tram = e.kind === 3, slot = e.emb ? SLOT.STREET : e.zone ? SLOT.PAVE : tram ? (grassy(e) ? SLOT.GRASS : SLOT.MAIN) : e.yard || e.service === 'spur' || e.dsl ? SLOT.OLD : SLOT.MAIN, y0 = (e.emb || e.zone ? 0.03 : tram ? railTop(e) - 0.02 : BED) + e.lift3 * (e.emb ? 0.3 : 1), col = e.yard ? [0.9, 0.87, 0.83] : [1, 1, 1]; let pr = null;
     for (let i = 0; i < n; i++) {
       const L = nl[i], Q = nr[i], side = (d) => {
-        if (e.emb) return [[1.18, 0]]; if (tram) return d ? [[Math.max(1.3, half(d) - 0.03), 0], [Math.max(1.32, half(d)), 0]] : [[1.42, 0], [1.56, -0.5]];
+        if (e.emb) return [[1.18, 0]]; if (e.zone) return d ? [[Math.max(1.3, half(d) - 0.03), 0], [Math.max(1.32, half(d)), 0], [Math.max(1.33, half(d) + 0.01), 0]] : [[1.8, 0], [2.6, -0.06], [2.68, -0.4]]; if (tram) return d ? [[Math.max(1.3, half(d) - 0.03), 0], [Math.max(1.32, half(d)), 0]] : [[1.42, 0], [1.56, -0.5]];
 if (d) { const h = half(d), m = Math.min(2.05, h - 0.02); return [[Math.min(1.7, m - 0.02), 0], [m, 0], [h, 0]]; } return e.bridge ? [[1.72, 0], [1.9, -0.03], [2.1, -0.06]] : [[1.74, 0], [2.1, -0.16], [2.52, -0.38]];   // immer gleich viele Punkte je Seite
       };
       const S = side(L).reverse().map(([o, y]) => [-o, y]).concat(side(Q)), v = cum[i] / RAIL_LEN, cur = [];
@@ -165,11 +165,11 @@ if (d) { const h = half(d), m = Math.min(2.05, h - 0.02); return [[Math.min(1.7,
         if (p) st.i.push(p[0], p[1], q[1], p[0], q[1], q[0], p[4], p[2], q[2], p[4], q[2], q[4], p[3], p[5], q[5], p[3], q[5], q[3]); p = q;
       }
     }
-    if (e.kind === 2) { let p = null; for (let i = 0; i < n; i++) { const o = 1.48 * F.sc[i], x = e.x[i] + F.rx[i] * o, z = e.z[i] + F.rz[i] * o, y = e.h[i], q = [det.v(x - F.rx[i] * 0.09, y + 0.36, z - F.rz[i] * 0.09, 0, 1, 0, 0, 0, ...C.third), det.v(x + F.rx[i] * 0.09, y + 0.36, z + F.rz[i] * 0.09, 0, 1, 0, 0, 0, ...C.third), det.v(x - F.rx[i] * 0.09, y + 0.16, z - F.rz[i] * 0.09, -F.rx[i], 0, -F.rz[i], 0, 0, ...C.third), det.v(x + F.rx[i] * 0.09, y + 0.16, z + F.rz[i] * 0.09, F.rx[i], 0, F.rz[i], 0, 0, ...C.third)]; if (p) det.i.push(p[0], p[1], q[1], p[0], q[1], q[0], p[2], p[0], q[0], p[2], q[0], q[2], p[1], p[3], q[3], p[1], q[3], q[1]); p = q; } }
+    if (e.kind === 2 && sys.third2 || e.kind === 1 && sys.third1 && !e.yard) { let p = null; for (let i = 0; i < n; i++) { const o = 1.48 * F.sc[i], x = e.x[i] + F.rx[i] * o, z = e.z[i] + F.rz[i] * o, y = e.h[i], q = [det.v(x - F.rx[i] * 0.09, y + 0.36, z - F.rz[i] * 0.09, 0, 1, 0, 0, 0, ...C.third), det.v(x + F.rx[i] * 0.09, y + 0.36, z + F.rz[i] * 0.09, 0, 1, 0, 0, 0, ...C.third), det.v(x - F.rx[i] * 0.09, y + 0.16, z - F.rz[i] * 0.09, -F.rx[i], 0, -F.rz[i], 0, 0, ...C.third), det.v(x + F.rx[i] * 0.09, y + 0.16, z + F.rz[i] * 0.09, F.rx[i], 0, F.rz[i], 0, 0, ...C.third)]; if (p) det.i.push(p[0], p[1], q[1], p[0], q[1], q[0], p[2], p[0], q[0], p[2], q[0], q[2], p[1], p[3], q[3], p[1], q[3], q[1]); p = q; } }
   }
   // Gleis in der Fahrbahn (Bahnübergang): Platten mit Rillenschienen bündig über dem Belag
   function inRoad(e) {
-    if (e.emb) return; const { cum } = e, n = e.x.length;
+    if (e.emb || e.zone) return; const { cum } = e, n = e.x.length;
     for (const x of e.cross) {
       let b = null; for (let i = 0; i < n - 1; i++) { const dx = e.x[i + 1] - e.x[i], dz = e.z[i + 1] - e.z[i], l2 = dx * dx + dz * dz, t = l2 ? Math.max(0, Math.min(1, ((x.x - e.x[i]) * dx + (x.z - e.z[i]) * dz) / l2)) : 0, d = Math.hypot(e.x[i] + dx * t - x.x, e.z[i] + dz * t - x.z); if (!b || d < b.d) b = { d, s: cum[i] + Math.sqrt(l2) * t }; }
       const a0 = Math.max(0, b.s - x.w - 0.4), a1 = Math.min(cum[n - 1], b.s + x.w + 0.4), m = Math.max(1, Math.ceil((a1 - a0) / 5)), y = x.h + roadLift(x.r) + 0.014; let p = null; if (a1 - a0 < 0.5) continue;
@@ -183,7 +183,7 @@ if (d) { const h = half(d), m = Math.min(2.05, h - 0.02); return [[Math.min(1.7,
 
   // ---- Damm: Böschung oder Stützmauer, wo das Gleis über dem Gelände liegt
   function dam(e) {
-    if (e.emb) return; const { F, nl, nr } = e, n = e.x.length, w = e.kind === 3 ? 1.55 : 2.5, dy = e.kind === 3 ? -0.4 : -0.33;
+    if (e.emb) return; const { F, nl, nr } = e, n = e.x.length, w = e.zone ? 2.55 : e.kind === 3 ? 1.55 : 2.5, dy = e.zone ? -0.1 : e.kind === 3 ? -0.4 : -0.33;
     for (const sd of [-1, 1]) {
       const N = sd < 0 ? nl : nr, P = (i, o, y) => [e.x[i] + F.rx[i] * o * sd * F.sc[i], y, e.z[i] + F.rz[i] * o * sd * F.sc[i]];
       for (let i = 0; i < n - 1; i++) {
@@ -323,7 +323,9 @@ if (d) { const h = half(d), m = Math.min(2.05, h - 0.02); return [[Math.min(1.7,
     for (const e of E) { if (e.service || !e.F) continue; const r = find(node(e.keyA)), a = L.get(r) || [0, 0]; for (let i = 1; i < e.x.length; i++) { const l = e.cum[i] - e.cum[i - 1]; a[0] += l; if (e.nl[i] || e.nr[i]) a[1] += l; } L.set(r, a); }
     for (const e of E) { const a = L.get(find(node(e.keyA))); e.dsl = a ? a[0] > 350 && a[1] < a[0] * 0.16 : true; } for (const e of yards) e.dsl = true;
   }
-  function wired(e) { return !!e.F && e.kind <= 1 && !e.dsl && e.service !== 'spur'; }
+  function wired(e) { return !!e.F && (e.kind === 0 || e.kind === 1 && sys.ownS && !sys.third1) && !e.dsl && e.service !== 'spur'; }
+  // Fahrdraht an Querseilen: Straßenbahn, Stadtbahn und U-Bahnen ohne Stromschiene
+  function trolley(e) { return e.kind === 3 || e.kind === 1 && !sys.ownS || e.kind === 2 && !sys.third2; }
   function band(b, p, q, hw, vert, rx, rz, col) { const n = b.count; if (vert) { for (const [a, y] of [[p, -hw], [p, hw], [q, hw], [q, -hw]]) b.v(a[0], a[1] + y, a[2], rx, 0, rz, 0, 0, ...col); } else for (const [a, s] of [[p, -hw], [p, hw], [q, hw], [q, -hw]]) b.v(a[0] + rx * s, a[1], a[2] + rz * s, 0, 1, 0, 0, 0, ...col); b.i.push(n, n + 1, n + 2, n, n + 2, n + 3); }
   function overhead() {
     const SP = 58, wy = 5.5;
@@ -367,11 +369,11 @@ if (d) { const h = half(d), m = Math.min(2.05, h - 0.02); return [[Math.min(1.7,
   // ---- Straßenbahn: Fahrdraht an Querseilen zwischen Masten auf den Gehwegen oder an Mittelmasten
   function tramWires() {
     for (const e of edges) {
-      if (e.kind !== 3 || !e.F || e.service === 'spur') continue; const { cum } = e, LL = cum[e.x.length - 1], m = Math.max(1, Math.ceil(LL / 14)); let q0 = null; det.mat = M.PLAIN;
+      if (!trolley(e) || e.tunnel || !e.F || e.service === 'spur' || e.yard) continue; const { cum } = e, LL = cum[e.x.length - 1], m = Math.max(1, Math.ceil(LL / 14)); let q0 = null; det.mat = M.PLAIN;
       for (let q = 0; q <= m; q++) { const p = at(e, LL * q / m), A = [p.x, p.h + railTop(e) + 5.6, p.z]; if (q0) { band(det, q0, A, 0.02, false, p.rx, p.rz, C.wire); band(det, q0, A, 0.02, true, p.rx, p.rz, C.wire); } q0 = A; }
       if (e.service) continue; let prev = -99;
       for (const q of lines(e, cum, 31)) {
-        if (q.d - prev < 16) continue; prev = q.d; const rx = -q.sa, rz = q.ca, G = lateral(q.x, q.z, rx, rz, q.y, 11, 1.2).filter(o => o.e.kind === 3 && o.par > 0.85 && !o.e.service), k = G.findIndex(o => o.e === e && Math.abs(o.s) < 0.3); if (k < 0 || (k > 0 && G[k].s - G[k - 1].s < 9)) continue; const L = [G[k]]; for (let a = k + 1; a < G.length; a++) if (G[a].s - L[L.length - 1].s > 1.2 && G[a].s - L[L.length - 1].s < 9) L.push(G[a]);
+        if (q.d - prev < 16) continue; prev = q.d; const rx = -q.sa, rz = q.ca, G = lateral(q.x, q.z, rx, rz, q.y, 11, 1.2).filter(o => trolley(o.e) && o.par > 0.85 && !o.e.service), k = G.findIndex(o => o.e === e && Math.abs(o.s) < 0.3); if (k < 0 || (k > 0 && G[k].s - G[k - 1].s < 9)) continue; const L = [G[k]]; for (let a = k + 1; a < G.length; a++) if (G[a].s - L[L.length - 1].s > 1.2 && G[a].s - L[L.length - 1].s < 9) L.push(G[a]);
         const s0 = L[0].s, s1 = L[L.length - 1].s, y = q.y + railTop(e), pt = (s) => [q.x + rx * s, q.z + rz * s], pole = (x, z, h) => { const g = Math.min(y, hAt(x, z)) - 0.4; st.mat = M.METAL; beam(st, [x, g, z], [x, y + h, z], 0.16, 0.16, C.pole, [rx, rz]); }; let A = null, B = null, road = null;
         wide.each(q.x, q.z, (r, i, u, d, h) => { if (Math.abs(h - q.y) < 1 && d < r.prof.width / 2 && (!road || r.prof.rank > road.r.prof.rank)) { const l = Math.hypot(r.x[i + 1] - r.x[i], r.z[i + 1] - r.z[i]) || 1; road = { r, x: r.x[i] + (r.x[i + 1] - r.x[i]) * u, z: r.z[i] + (r.z[i + 1] - r.z[i]) * u, tx: (r.x[i + 1] - r.x[i]) / l, tz: (r.z[i + 1] - r.z[i]) / l }; } });
         const onRoad = (x, z) => { let hit = false; wide.each(x, z, (r, i, u, d, h) => { if (Math.abs(h - q.y) < 2 && d < r.prof.width / 2 + 0.2) hit = true; }); return hit || rails.near(x, z, 1.7); };
@@ -385,20 +387,20 @@ if (d) { const h = half(d), m = Math.min(2.05, h - 0.02); return [[Math.min(1.7,
 
   // ---- Bahnübergänge: Andreaskreuze, Lichtzeichen; die Schrankenbäume bewegt der Hauptthread
   function crossings() {
-    const byRoad = new Map(); for (const e of all) if (e.kind <= 1 && !e.emb && e.cross) for (const x of e.cross) { const a = byRoad.get(x.r) || []; a.push({ ...x, e }); byRoad.set(x.r, a); }
+    const byRoad = new Map(); for (const e of all) if (e.kind <= 1 && !e.emb && !e.zone && e.cross) for (const x of e.cross) { const a = byRoad.get(x.r) || []; a.push({ ...x, e }); byRoad.set(x.r, a); }
     for (const [r, list] of byRoad) {
       while (list.length) {
         const A = [list.shift()]; for (let q = 0; q < A.length; q++) for (let i = list.length - 1; i >= 0; i--) if (Math.hypot(list[i].x - A[q].x, list[i].z - A[q].z) < 16) A.push(list.splice(i, 1)[0]);
         let bi = 0, bd = 1e9; const c0 = A[0]; for (let i = 0; i < r.x.length - 1; i++) { const dx = r.x[i + 1] - r.x[i], dz = r.z[i + 1] - r.z[i], l2 = dx * dx + dz * dz, t = l2 ? Math.max(0, Math.min(1, ((c0.x - r.x[i]) * dx + (c0.z - r.z[i]) * dz) / l2)) : 0, d = Math.hypot(r.x[i] + dx * t - c0.x, r.z[i] + dz * t - c0.z); if (d < bd) { bd = d; bi = i; } }
-        let tx = r.x[bi + 1] - r.x[bi], tz = r.z[bi + 1] - r.z[bi]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl; const nx = -tz, nz = tx, S = A.map(o => (o.x - c0.x) * tx + (o.z - c0.z) * tz), s0 = Math.min(...S), s1 = Math.max(...S), main = A.some(o => !o.e.yard && o.e.service !== 'spur'), w = r.prof.width / 2, y = c0.h + roadLift(r), sd = c.lht ? -1 : 1, bar = main && r.prof.rank >= 3; let sx = 1; { const e = c0.e, m = e.x.length >> 1, dx = e.x[Math.min(m + 1, e.x.length - 1)] - e.x[m], dz = e.z[Math.min(m + 1, e.z.length - 1)] - e.z[m], l = Math.hypot(dx, dz) || 1; sx = Math.max(0.5, Math.abs(tx * dz - tz * dx) / l); }
+        let tx = r.x[bi + 1] - r.x[bi], tz = r.z[bi + 1] - r.z[bi]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl; const nx = -tz, nz = tx, S = A.map(o => (o.x - c0.x) * tx + (o.z - c0.z) * tz), s0 = Math.min(...S), s1 = Math.max(...S), main = A.some(o => !o.e.yard && o.e.service !== 'spur'), w = r.prof.width / 2, y = c0.h + roadLift(r), sd = c.lht ? -1 : 1, lrt = !sys.ownS && A.every(o => o.e.kind === 1), bar = main && r.prof.rank >= 3 && !lrt; let sx = 1; { const e = c0.e, m = e.x.length >> 1, dx = e.x[Math.min(m + 1, e.x.length - 1)] - e.x[m], dz = e.z[Math.min(m + 1, e.z.length - 1)] - e.z[m], l = Math.hypot(dx, dz) || 1; sx = Math.max(0.5, Math.abs(tx * dz - tz * dx) / l); }
         for (const [s, dir] of [[s0 - 3.9 / sx, 1], [s1 + 3.9 / sx, -1]]) {
           const px = c0.x + tx * s + nx * dir * sd * (w + 0.8), pz = c0.z + tz * s + nz * dir * sd * (w + 0.8), qx = c0.x + tx * (s - dir * 1.5) + nx * dir * sd * (w + 1.1), qz = c0.z + tz * (s - dir * 1.5) + nz * dir * sd * (w + 1.1); if (!own(px, pz) || plots.at(px, pz)) continue;
           // Andreaskreuz am Mast, darunter das Lichtzeichen
           st.mat = M.METAL; const g = Math.min(y, hAt(qx, qz)) - 0.3; beam(st, [qx, g, qz], [qx, y + 3.15, qz], 0.09, 0.09, C.steel, [nx, nz]); det.mat = M.PLAIN; const fx = -tx * dir, fz = -tz * dir, X = qx + fx * 0.09, Z = qz + fz * 0.09;
           for (const f of [-1, 1]) for (const [a, b, col] of [[-0.72, -0.4, C.red], [-0.4, 0.4, C.white], [0.4, 0.72, C.red]]) beam(det, [X + nx * a, y + 2.62 + a * f * 0.62, Z + nz * a], [X + nx * b, y + 2.62 + b * f * 0.62, Z + nz * b], 0.03, 0.17, col, [fx, fz]);
-          if (main) { beam(det, [X, y + 1.35, Z], [X, y + 1.98, Z], 0.36, 0.12, C.black, [nx, nz]); }
+          if (main && (!lrt || r.prof.rank >= 5)) { beam(det, [X, y + 1.35, Z], [X, y + 1.98, Z], 0.36, 0.12, C.black, [nx, nz]); }
           if (bar) { st.mat = M.PLAIN; beam(st, [px, Math.min(y, hAt(px, pz)) - 0.3, pz], [px, y + 1.15, pz], 0.34, 0.42, C.white, [nx, nz]); }
-          c.gates.push(px, y, pz, -nx * dir * sd, -nz * dir * sd, bar ? w + 0.5 : 0, c0.x + tx * (s0 + s1) / 2, c0.z + tz * (s0 + s1) / 2, main ? 1 : 0, X + fx * 0.09, y + 1.72, Z + fz * 0.09, fx, fz);
+          c.gates.push(px, y, pz, -nx * dir * sd, -nz * dir * sd, bar ? w + 0.5 : 0, c0.x + tx * (s0 + s1) / 2, c0.z + tz * (s0 + s1) / 2, main && (!lrt || r.prof.rank >= 5) ? 1 : 0, X + fx * 0.09, y + 1.72, Z + fz * 0.09, fx, fz);
         }
       }
     }

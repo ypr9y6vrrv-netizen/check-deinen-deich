@@ -3,20 +3,22 @@
 
 export class RoadIndex {
   // pad: so weit neben der Fahrbahn wird ein Abschnitt noch gefunden; tubes: nur Tunnel (sonst alles außer Tunneln)
-  constructor(edges, cell = 24, pad = 1, tubes = false) {
+  // reach: weiter als so viele Meter neben der Fahrbahn meldet each() einen Abschnitt nicht
+  constructor(edges, cell = 24, pad = 1, tubes = false, reach = pad) {
     this.cell = cell;
     this.map = new Map();
     for (const e of edges) {
       if ((e.brunnel === 'tunnel') !== tubes) continue;
-      const hw = e.prof.width / 2 + pad;
+      const hw = e.prof.width / 2 + pad, far = (e.prof.width / 2 + reach + 0.001) ** 2;
       for (let i = 0; i < e.x.length - 1; i++) {
+        const dx = e.x[i + 1] - e.x[i], dz = e.z[i + 1] - e.z[i];
         const x0 = Math.floor((Math.min(e.x[i], e.x[i + 1]) - hw) / cell), x1 = Math.floor((Math.max(e.x[i], e.x[i + 1]) + hw) / cell);
         const z0 = Math.floor((Math.min(e.z[i], e.z[i + 1]) - hw) / cell), z1 = Math.floor((Math.max(e.z[i], e.z[i + 1]) + hw) / cell);
         for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) {
           const k = cx * 65536 + cz;
           let a = this.map.get(k);
-          if (!a) this.map.set(k, a = []);
-          a.push(e, i);
+          if (!a) this.map.set(k, a = { r: [], s: [] });
+          a.r.push(e, i); a.s.push(e.x[i], e.z[i], dx, dz, dx * dx + dz * dz, far);
         }
       }
     }
@@ -25,13 +27,12 @@ export class RoadIndex {
   // Alle Achsen-Abschnitte nahe (x, z): fn(e, i, u, d, h) mit Projektion u (0..1), Abstand d und Höhe h dort
   each(x, z, fn) {
     const a = this.map.get(Math.floor(x / this.cell) * 65536 + Math.floor(z / this.cell));
-    if (!a) return;
-    for (let q = 0; q < a.length; q += 2) {
-      const e = a[q], i = a[q + 1];
-      const ax = e.x[i], az = e.z[i], dx = e.x[i + 1] - ax, dz = e.z[i + 1] - az, l2 = dx * dx + dz * dz;
-      let u = l2 > 0 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0; u = u < 0 ? 0 : u > 1 ? 1 : u;
-      const d = Math.hypot(ax + dx * u - x, az + dz * u - z);
-      fn(e, i, u, d, e.h[i] + (e.h[i + 1] - e.h[i]) * u);
+    if (!a) return; const S = a.s, R = a.r;
+    for (let o = 0, q = 0; o < S.length; o += 6, q += 2) {
+      const dx = S[o + 2], dz = S[o + 3], l2 = S[o + 4], px = S[o] - x, pz = S[o + 1] - z;
+      let u = l2 > 0 ? -(px * dx + pz * dz) / l2 : 0; u = u < 0 ? 0 : u > 1 ? 1 : u;
+      const ex = px + dx * u, ez = pz + dz * u, d2 = ex * ex + ez * ez; if (d2 > S[o + 5]) continue;
+      const e = R[q], i = R[q + 1]; fn(e, i, u, Math.sqrt(d2), e.h[i] + (e.h[i + 1] - e.h[i]) * u);
     }
   }
 

@@ -198,13 +198,15 @@ src/
   worker/bridges.js    Brücken: Überbau, Geländer, Pfeiler, Widerlager, Pylone/Seile, Bogen, Fachwerk, Tunnelportale
   worker/net.js        gemeinsames Höhennetz von Straßen und Gleisen (Kreuzungen, Rampen, Lichtraum)
   worker/stationlevel.js  ebene, gemeinsame Gleishöhe je Bahnhof · worker/portals.js Tunnelportale (auch gemeinsame)
-  worker/trough.js     Tröge und Stützwände tiefliegender Straßen · worker/verge.js Straßenränder, Leitplanken, Gräben
+  worker/trough.js     Tröge und Stützwände tiefliegender Straßen · worker/verge.js Straßenränder, Böschungen, Gehwegkanten
   worker/bores.js      Tunnelröhren, die zusammenlaufen: gemeinsame Halle statt überlappender Decken
   worker/walks.js      Gehwege, Radwege, Inseln, Parkbuchten und das Wegenetz der Fußgänger
   worker/roadsigns.js  Verkehrszeichen, Wegweiser, Ortstafeln, Straßennamen
   worker/station.js    Bahnhofshallen · worker/platforms.js Bahnsteige · worker/tracks.js Gleise
   worker/buildings.js  Häuser (Bauart, Fassade, Dach) · worker/yards.js Gärten, Hecken, Zäune
   worker/passages.js   Straßen durch und unter Häusern: Durchfahrten mit Toröffnung, Dächer auf Stützen, unterirdische Ebenen
+  worker/setback.js    Hausecken, die laut Karte in die Fahrbahn ragen, bis an den Straßenrand zurücksetzen
+  worker/tolerant.js   Sicherheitsnetz: Scheitert ein einzelnes Haus oder Beiwerk, fehlt nur dieses und nicht die ganze Kachel
   worker/places.js     Tankstellen, Supermärkte, Parkplätze, Raststätten, ZOBs · worker/basins.js Brunnen und Schwimmbecken
   world/               Kachel-Streaming, Straßengraph, Texturen · world/surfaces.js Fassaden und Oberflächen · world/signs.js Schilder
                        world/signals.js Ampeln · world/fountains.js Fontänen · world/vegetation.js Bäume, Gras, Gelände
@@ -212,7 +214,7 @@ src/
   env/environment.js   Himmel, Sonne, Mond, Sterne, Nebel, Licht
   audio/audio.js       Motorsound (WebAudio)
   ui/                  HUD, Menüs, Kamera, Eingabe, Startorte
-  shared/              von Spiel und Worker gemeinsam genutzte Bausteine (Oberflächen-Nummern, Hashes, Fahrzeugumriss umriss.js)
+  shared/              von Spiel und Worker gemeinsam genutzte Bausteine (Oberflächen-Nummern, Hashes, Fahrzeugumriss umriss.js, Vorrangschlange heap.js)
   offline.js           Offline-Modus: Daten aus mitgelieferten Dateien oder aus einem in die Seite eingebetteten Paket
 tools/
   artifact.mjs         baut die Offline-Fassung mit Kartenausschnitt (build/artifact/ und, mit --single, eine Einzeldatei)

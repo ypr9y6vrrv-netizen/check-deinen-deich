@@ -12,6 +12,7 @@
 import { TILE_M } from '../shared/geo.js';
 import { getNetTile, railKind } from './tiles.js';
 import { ensureDem, demHeight } from './dem.js';
+import { Heap } from '../shared/heap.js';
 import { chainOf, profileAt, chainDistance, waterOf, waterKind, maxSlope } from './brunnel.js';
 import { auxLanes } from './auxlanes.js';
 import { markTroughs } from './trough.js';
@@ -345,6 +346,7 @@ function coupleOverlaps(net, at) {
       net.at(e, w, P);
       const o = nearest(path, P.x, P.z, from);
       if (o.d > o.e.hw + e.hw - 0.4) break;
+      if (s > 10 && (o.e.br === 2) !== (e.br === 2)) break;   // eine Straße neben oder über einer Tunnelröhre: nur am Tunnelmund gleich hoch
       from = o.i; sEnd = s; last = o;
     }
     if (!last || sEnd < 0.5) continue;
@@ -560,11 +562,12 @@ class Spread {
     }
   }
   // Weg von (e, s) bis zum nächsten Knoten, an dem eine öffentliche Straße hängt (Zufahrten und Garagenrampen ziehen sie nicht mit)
+  // (Die Klammern um die Längen sind nötig: d + a − b kann bei a = b durch Rundung unter d fallen, dann endete die Suche nie)
   toStreet(e0, s0, max) {
-    const pub = (node) => { const a = this.inc.get(node) || []; for (let q = 0; q < a.length; q += 2) if (!a[q].kind && a[q].prof.rank >= 3) return true; return false; }, best = new Map(), todo = []; let free = max, k = 0; while (k < e0.st.length && e0.st[k].s < s0) k++;
-    const put = (node, d) => { if (d >= free || (best.has(node) && best.get(node) <= d)) return; best.set(node, d); if (pub(node)) free = d; else todo.push(node); };
+    const pub = (node) => { const a = this.inc.get(node) || []; for (let q = 0; q < a.length; q += 2) if (!a[q].kind && a[q].prof.rank >= 3) return true; return false; }, best = new Map(), todo = new Heap(); let free = max, k = 0; while (k < e0.st.length && e0.st[k].s < s0) k++;
+    const put = (node, d) => { if (d >= free || (best.has(node) && best.get(node) <= d)) return; best.set(node, d); if (pub(node)) free = d; else todo.push([d, node]); };
     if (k > 0) put(e0.st[k - 1].node, s0 - e0.st[k - 1].s); if (k < e0.st.length) put(e0.st[k].node, e0.st[k].s - s0);
-    while (todo.length) { const node = todo.pop(), d = best.get(node), a = this.inc.get(node); for (let q = 0; q < a.length; q += 2) { const e = a[q], i = a[q + 1]; if (i > 0) put(e.st[i - 1].node, d + e.st[i].s - e.st[i - 1].s); if (i < e.st.length - 1) put(e.st[i + 1].node, d + e.st[i + 1].s - e.st[i].s); } }
+    while (todo.size) { const [d, node] = todo.pop(); if (d > best.get(node) || d >= free) continue; const a = this.inc.get(node); for (let q = 0; q < a.length; q += 2) { const e = a[q], i = a[q + 1]; if (i > 0) put(e.st[i - 1].node, d + (e.st[i].s - e.st[i - 1].s)); if (i < e.st.length - 1) put(e.st[i + 1].node, d + (e.st[i + 1].s - e.st[i].s)); } }
     return free;
   }
   // Wie weit zieht die obere Strecke (U, sU) die untere (V, sV) mit nach oben? pull: Anteil an der Kreuzung selbst.

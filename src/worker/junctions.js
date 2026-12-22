@@ -178,7 +178,7 @@ export function axisVectors(G, tanA, tanB) {
 
 // Kreuzungsflächen (Belag), Linien und Gehwegecken. ends[i].cut = { L: [x,y,z], R: [x,y,z] } (Bandenden in Kantenrichtung)
 export function buildJunctionMeshes(J, road, marks, pave, opts) {
-  const { lht, surfOf, walks, wear, occ } = opts;
+  const { lht, surfOf, walks, wear, occ, rim = null } = opts;
   const E = J.ends, k = E.length;
   const cy = J.h + J.lift;
   // Randpunkte im Gegenuhrzeigersinn (Winkel atan2(dz, dx) aufsteigend): je Arm rechte, dann linke Ecke (vom Knoten aus gesehen)
@@ -231,7 +231,7 @@ export function buildJunctionMeshes(J, road, marks, pave, opts) {
     const wA = a.e.wEnd ? a.e.wEnd[a.atStart ? 0 : 1][a.atStart ? 1 : 0] : 0, wB = b.e.wEnd ? b.e.wEnd[b.atStart ? 0 : 1][b.atStart ? 0 : 1] : 0;
     if (wA < 0.9 && wB < 0.9) continue;
     const across = (q, side) => { const c = q.cut, d = side > 0 ? [c.R[0] - c.L[0], c.R[2] - c.L[2]] : [c.L[0] - c.R[0], c.L[2] - c.R[2]], l = Math.hypot(d[0], d[1]) || 1; return [d[0] / l, d[1] / l]; };
-    cornerWalk(pave, pts, wA, wB, across(a, a.atStart ? 1 : -1), across(b, b.atStart ? -1 : 1), wA >= wB && a.e.walk ? a.e.walk : b.e.walk || sp, walks, J.urban, occ);
+    cornerWalk(pave, pts, wA, wB, across(a, a.atStart ? 1 : -1), across(b, b.atStart ? -1 : 1), wA >= wB && a.e.walk ? a.e.walk : b.e.walk || sp, walks, J.urban, occ, rim && !J.ends.some(q => q.e.brunnel) ? rim : null);
   }
   // Linien an den Zufahrten: Haltelinie (Ampelkreuzung), Wartelinie (Einmündung in eine größere Straße), Zebrastreifen
   const major = E.filter(q => q.rank >= 5).length;

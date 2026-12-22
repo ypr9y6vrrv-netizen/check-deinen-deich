@@ -82,15 +82,21 @@ export async function ensureDem(mx0, my0, mx1, my1) {
   await Promise.all(ps);
 }
 
+const N = Math.pow(2, DEM_Z);
+let nx = -1, ny = -1, nd = null;   // zuletzt gelesene Kachel (fast alle Abfragen liegen dicht beieinander)
+function tileData(tx, ty) {
+  if (tx === nx && ty === ny && nd) return nd;
+  const e = cache.get(key(tx, ty)); if (!e || !e.data) return null;
+  nx = tx; ny = ty; return nd = e.data;
+}
+
 function pix(gi, gj) {
-  const n = Math.pow(2, DEM_Z);
   let tx = Math.floor(gi / SIZE), ty = Math.floor(gj / SIZE);
   const li = gi - tx * SIZE, lj = gj - ty * SIZE;
-  tx = ((tx % n) + n) % n;
-  if (ty < 0) ty = 0; if (ty >= n) ty = n - 1;
-  const e = cache.get(key(tx, ty));
-  if (!e || !e.data) return NaN;
-  return e.data[lj * SIZE + li];
+  tx = ((tx % N) + N) % N;
+  if (ty < 0) ty = 0; if (ty >= N) ty = N - 1;
+  const d = tileData(tx, ty);
+  return d ? d[lj * SIZE + li] : NaN;
 }
 
 let lastValid = 0;
@@ -98,7 +104,11 @@ let lastValid = 0;
 export function demHeight(mx, my) {
   const fx = mx * PX_PER_M - 0.5, fy = my * PX_PER_M - 0.5;
   const i = Math.floor(fx), j = Math.floor(fy);
-  const tx = fx - i, ty = fy - j;
+  const tx = fx - i, ty = fy - j, li = i & 255, lj = j & 255;
+  if (li < 255 && lj < 255 && i >= 0 && j >= 0) {   // Regelfall: alle vier Punkte in einer Kachel
+    const d = tileData((i >> 8) % N, j >> 8);
+    if (d) { const o = lj * SIZE + li; return lastValid = (d[o] * (1 - tx) + d[o + 1] * tx) * (1 - ty) + (d[o + SIZE] * (1 - tx) + d[o + SIZE + 1] * tx) * ty; }
+  }
   let h00 = pix(i, j), h10 = pix(i + 1, j), h01 = pix(i, j + 1), h11 = pix(i + 1, j + 1);
   if (h00 !== h00 || h10 !== h10 || h01 !== h01 || h11 !== h11) {
     // fehlende Daten: vorhandene Nachbarn verwenden

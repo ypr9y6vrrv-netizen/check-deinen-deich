@@ -48,8 +48,9 @@ const _OFFS = [0, 0, -8, 0, 8, 0, 0, -8, 0, 8];
 // Bordstein neben der Fahrbahn: Höhe über der Straße, o Meter neben dem Rand, d Meter entlang der Kante (−1: kein Gehweg).
 // Auf Parkstreifen beginnt der Gehweg erst dahinter; die Kante ist auf 35 cm verschliffen, damit das Auto weich hinauffährt.
 function kerbUp(e, side, o, d) {
-  const w = e.sw ? e.sw[side > 0 ? 1 : 0] : 0;
+  const r = side > 0 ? 1 : 0, w = e.sw ? e.sw[r] : 0, k = e.swk && e.swk[r];
   if (o > w || !w) return -1;
+  if (k && k.length > 3) { let i = 2; while (i < k.length - 2 && k[i] < d) i += 2; const t = Math.max(0, Math.min(1, (d - k[i - 2]) / (k[i] - k[i - 2] || 1))); if (o > k[i - 1] + (k[i + 1] - k[i - 1]) * t) return -1; }
   if (e.bays) for (let q = 0; q < e.bays.length; q += 3) if (e.bays[q] === side && d > e.bays[q + 1] + 0.8 && d < e.bays[q + 2] - 0.8) { o -= PARK_W; break; }
   return KERB * Math.max(0, Math.min(1, o / 0.35));
 }

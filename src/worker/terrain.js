@@ -256,7 +256,7 @@ export function terrainMesh(t, edges, soil = null, cuts = null) {
     }
   }
   if (soil && soil.count) {
-    const b = ex.length, S = soil.faced(), sp = S.p, sn = S.n; for (let q = 0; q < soil.count; q++) ex.push([sp[q * 3], sp[q * 3 + 1], sp[q * 3 + 2], sn[q * 3], sn[q * 3 + 1], sn[q * 3 + 2], sp[q * 3] / size, sp[q * 3 + 2] / size]);
+    const b = ex.length, S = soil.faced(), sp = S.p, sn = S.n; for (let q = 0; q < soil.count; q++) ex.push([sp[q * 3], sp[q * 3 + 1], sp[q * 3 + 2], sn[q * 4] / 127, sn[q * 4 + 1] / 127, sn[q * 4 + 2] / 127, sp[q * 3] / size, sp[q * 3 + 2] / size]);
     for (let q = 0; q < S.i.length; q += 3) {   // auch Böschungen enden an der Tunnelröhre
       const V3 = [b + S.i[q], b + S.i[q + 1], b + S.i[q + 2]], A = V3.map(v => ex[v]), x0 = Math.min(A[0][0], A[1][0], A[2][0]), x1 = Math.max(A[0][0], A[1][0], A[2][0]), z0 = Math.min(A[0][2], A[1][2], A[2][2]), z1 = Math.max(A[0][2], A[1][2], A[2][2]), y0 = Math.min(A[0][1], A[1][1], A[2][1]);
       const near = tubes.filter(B => B.top !== undefined && B.x1 > x0 && B.x0 < x1 && B.z1 > z0 && B.z0 < z1 && y0 < B.top), pieces = near.length ? cutTriangle(A, near) : null; if (!pieces) { exIdx.push(...V3); continue; }

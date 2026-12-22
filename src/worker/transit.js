@@ -22,7 +22,7 @@ const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a
 // ------------------------------------------------------------------ Vorbereitung
 // edges: Gleiskanten mit Höhen aus net.js; roads: Straßenkanten derselben Kachel; c: { T, k, size, dem }
 export function prepareTransit(edges, roads, c) {
-  const idx = new RoadIndex(roads, 24, 2);
+  const idx = new RoadIndex(roads, 24, 2, false, 14);
   // Straßenbahn in der Fahrbahn: das Netz hat sie schon auf Straßenhöhe gelegt, hier nur noch die Belagdicke
   for (const e of edges) {
     if (!e.emb) continue;

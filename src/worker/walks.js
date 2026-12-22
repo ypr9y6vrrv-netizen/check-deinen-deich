@@ -126,7 +126,7 @@ export function buildSides(mb, e, G, V, c) {
   const sp = e.walk, p = e.prof, n = G.x.length, L = G.cum[n - 1], hw = p.width / 2;
   const seed = Math.round(G.x[0] * 3) * 31 + Math.round(G.z[0] * 3) * 17, H = (a, b = 0) => hash32(seed + a, b, 41);
   e.wEnd = [[0, 0], [0, 0]];   // Gehwegbreite am Anfang und Ende, je links und rechts (für die Ecken der Kreuzungen)
-  e.sw = null; e.bays = null;  // für die Fahrphysik: erhöhter Streifen je Seite, Parkbuchten [Seite, von, bis …]
+  e.sw = null; e.swk = null; e.bays = null;  // für die Fahrphysik: erhöhter Streifen je Seite (größte Breite und Verlauf), Parkbuchten [Seite, von, bis …]
   if (n < 2 || L < 1) return;
   // Kreisverkehr: Einbahnring mit gleichbleibender Krümmung – innen liegt die Insel
   let ring = 0;
@@ -188,9 +188,11 @@ export function buildSides(mb, e, G, V, c) {
       i = j + 1;
     }
     const lr = s > 0 ? 1 : 0;
-    if (sp && e.urb > 0.58) frontage(mb, G, D, W, T, s, c, e, blocked);
+    const cov = sp && e.urb > 0.58 ? frontage(mb, G, D, W, T, s, c, e, blocked) : [];
+    if (sp && c.rim) rims(G, D, W, T, s, cov, c.rim);
     if (sp && e.urb <= 0.74) border(D, W, T, s, c, e);
     for (let i = 0; i < m; i++) if (T[i]) (e.sw || (e.sw = [0, 0]))[lr] = Math.max(e.sw[lr], W[i] - hw);
+    if (e.sw && e.sw[lr]) (e.swk || (e.swk = [null, null]))[lr] = widths(D, T, W, hw, G.off);
     for (const [a, b] of runs) (e.bays || (e.bays = [])).push(s, a + G.off, b + G.off);
     if (T[0] === 1) e.wEnd[0][lr] = W[0] - K[0];
     if (T[m - 1] === 1) e.wEnd[1][lr] = W[m - 1] - K[m - 1];
@@ -281,7 +283,7 @@ export function buildSides(mb, e, G, V, c) {
 
 // Dichte Stadt: Pflaster vom Gehweg bis an die Hauswand (bis 8,5 m)
 function frontage(mb, G, D, W, T, s, c, e, blocked) {
-  const L = G.cum[G.cum.length - 1], q = {}, R = []; let i = 0;
+  const L = G.cum[G.cum.length - 1], q = {}, R = [], cov = []; let i = 0;
   const probe = (d) => {
     while (i > 0 && D[i].d > d) i--;
     while (i < D.length - 2 && D[i + 1].d < d) i++;
@@ -317,17 +319,43 @@ function frontage(mb, G, D, W, T, s, c, e, blocked) {
     if (!R[j]) { j++; continue; }
     let k = j; while (k + 1 < R.length && R[k + 1]) k++;
     if (k > j && R[k].d - R[j].d > 0.8) {
-      let p = R[j], v0 = put(p);
+      let p = R[j], v0 = put(p); cov.push([R[j].d, R[k].d]);
       for (let m = j + 1; m <= k; m++) {
         const r = R[m], n = R[m + 1]; if (r.d - p.d < 0.02 && Math.abs(r.f - p.f) < 0.05) continue;
         if (m < k && n) { const t = (r.d - p.d) / (n.d - p.d || 1); if (n.d - p.d < 14 && Math.abs(p.f + (n.f - p.f) * t - r.f) < 0.1 && Math.abs(p.y1 + (n.y1 - p.y1) * t - r.y1) < 0.03 && Math.abs(p.x0 + (n.x0 - p.x0) * t - r.x0) + Math.abs(p.z0 + (n.z0 - p.z0) * t - r.z0) < 0.08) continue; }
         const v1 = put(r); if (s > 0) mb.i.push(v0[0], v0[1], v1[0], v0[1], v1[1], v1[0]); else mb.i.push(v0[1], v0[0], v1[1], v0[0], v1[0], v1[1]);
-        c.paved.push([p.x0, p.z0, p.x1, p.z1, r.x1, r.z1, r.x0, r.z0]); c.front.add([p.x0, p.y0, p.z0, p.x1, p.y1, p.z1, r.x1, r.y1, r.z1, r.x0, r.y0, r.z0]);
+        c.paved.push([p.x0, p.z0, p.x1, p.z1, r.x1, r.z1, r.x0, r.z0]); const Q = [p.x0, p.y0, p.z0, p.x1, p.y1, p.z1, r.x1, r.y1, r.z1, r.x0, r.y0, r.z0]; c.front.add(Q); if (c.quads) c.quads.push(...Q);   // auch für die Fahrphysik
         p = r; v0 = v1;
       }
     }
     j = k + 1;
   }
+  return cov;
+}
+
+// Breite des erhöhten Streifens entlang der Kante als Knickpunkte [Entfernung, Breite, …]; 0 = dort liegt keiner
+function widths(D, T, W, hw, off) {
+  const R = [], m = D.length, add = (d, w) => {
+    const n = R.length; if (n >= 4 && Math.abs(R[n - 3] + (w - R[n - 3]) * (R[n - 2] - R[n - 4]) / (d + off - R[n - 4] || 1) - R[n - 1]) < 0.03) { R[n - 2] = d + off; R[n - 1] = w; } else R.push(d + off, w);
+  };
+  for (let i = 0; i < m; i++) {
+    const t = T[i]; if (i && T[i - 1] !== t) { add(D[i - 1].d + 0.01, 0); add(D[i].d - 0.01, 0); }
+    add(D[i].d, t && ((i && T[i - 1] === t) || (i < m - 1 && T[i + 1] === t)) ? W[i] - hw : 0);
+  }
+  return new Float32Array(R);
+}
+
+// Außenkante des Gehwegs, wo kein Pflaster bis zur Hauswand liegt (cov: gepflasterte Bereiche): dort schließt das Gelände bündig an (verge.js)
+function rims(G, D, W, T, s, cov, rim) {
+  let run = []; const q = {}, end = () => { if (run.length > 1) rim(run); run = []; };
+  const add = (p, w) => run.push({ x: p.x + p.rx * w * p.sc * s, y: p.h + KERB, z: p.z + p.rz * w * p.sc * s, nx: p.rx * s, nz: p.rz * s });
+  for (let i = 0; i < D.length; i++) {
+    const p = D[i], n = D[i + 1]; if (T[i] !== 1) { end(); continue; }
+    if (cov.some(([a, b]) => p.d > a - 0.03 && p.d < b + 0.03)) end(); else add(p, W[i]);
+    if (!n || T[i + 1] !== 1) continue; const w = (d) => W[i] + (W[i + 1] - W[i]) * (d - p.d) / (n.d - p.d || 1);
+    for (const [a, b] of cov) { if (a > p.d + 0.03 && a < n.d) { add(at(G, a, q), w(a)); end(); } if (b > p.d && b < n.d - 0.03) { end(); add(at(G, b, q), w(b)); } }
+  }
+  end();
 }
 
 // Außenkante des Gehwegs als Linienzug (dort beginnen die Vorgärten: Hecken und Zäune, siehe yards.js)
@@ -386,11 +414,12 @@ function twinGap(idx, e, x, z, q, dir, s) {
 
 // Gehwegecke an einer Kreuzung: P = Bordsteinlinie [x, Fahrbahnhöhe, z] von Arm a nach Arm b (außen liegt links der Laufrichtung),
 // wA/wB: Gehwegbreite an beiden Enden, oA/oB: Richtung quer nach außen an den Enden
-export function cornerWalk(mb, P, wA, wB, oA, oB, sp, walks, urb, occ) {
+export function cornerWalk(mb, P, wA, wB, oA, oB, sp, walks, urb, occ, rim = null) {
   const n = P.length; let len = 0; const cum = [0];
   for (let i = 1; i < n; i++) cum.push(len += Math.hypot(P[i][0] - P[i - 1][0], P[i][2] - P[i - 1][2]));
   if (len < 0.4) return;
-  let prev = null, line = [];
+  let prev = null, line = [], edge = [];
+  const seam = () => { if (rim && edge.length > 1) rim(edge); edge = []; };
   const flush = () => { if (walks && line.length >= 6 && Math.min(wA, wB) > 1) walks.add(line, Math.min(wA, wB) - 0.2, urb); line = []; };
   for (let i = 0; i < n; i++) {
     let ox, oz;
@@ -407,8 +436,9 @@ export function cornerWalk(mb, P, wA, wB, oA, oB, sp, walks, urb, occ) {
     if (prev) for (let j = 0; j < r.length; j++) band(mb, prev[j], r[j]);
     prev = r;
     if (w > 1) line.push(x + ox * (w / 2 + 0.08), yt, z + oz * (w / 2 + 0.08)); else flush();
+    if (w > 0.3) edge.push({ x: x + ox * w, y: yt, z: z + oz * w, nx: ox, nz: oz }); else seam();
   }
-  flush();
+  flush(); seam();
 }
 
 // ------------------------------------------------------------------ Fußwege abseits der Straßen

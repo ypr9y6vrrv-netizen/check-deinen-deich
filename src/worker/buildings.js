@@ -1,5 +1,6 @@
 // 3D-Gebäude aus OSM-Grundrissen: Bauart, Geschosse, Fassade und Dach nach Größe, Lage, Landnutzung und Gegend.
 // Echte Höhen, wo die Karte sie kennt; sonst die übliche Höhe der Nachbarschaft (viele Häuser haben keine Angabe).
+import { tolerant } from './tolerant.js';
 import earcut from 'earcut';
 import { MeshBuf, hexToRgb } from './meshbuf.js';
 import { hash32 } from '../shared/geo.js';
@@ -304,8 +305,7 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
   }
   for (const b of L) if (b.low) b.minH = b.low;
   // 3. Bauart und Höhe
-  for (const b of L) {
-    if (b.skip) continue;
+  const plan = (b) => {
     const S = { a: Math.round(b.cx * 2), b: Math.round(b.cz * 2), row: false, g: 0 };
     const root = far ? b.i : find(b.i); S.row = (rows.get(root) || 0) >= 3; S.g = S.row ? Math.round(L[root].cx * 2) + 7919 * Math.round(L[root].cz * 2) : S.a + 7919 * S.b;
     // Basis: niedrigste Geländehöhe unter dem Grundriss; Bauteile über einer Straße lassen die Durchfahrt frei
@@ -316,14 +316,13 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
     if (b.over !== undefined) { const m = b.over + 4.7 - b.base; if (m > b.minH && m < b.minH + 9 && b.H - m > 2.6) b.minH = m; }
     b.S = S; b.D = design(b, S, ctx); if (b.flat) { b.D.roof = 'flat'; b.D.W = Math.min(b.D.W, b.H - b.minH); }
     if (S.row && b.D.type === 'house') { b.D.wall = b.D.wall.map((c, i) => c * 0.8 + pick(b.D.up === M.F_BRICK ? PAL.brick : PAL.house, hash32(S.g, 5))[i] * 0.2); }
-    b.top = b.base + b.minH + b.D.W;
-  }
+    b.top = b.base + b.minH + b.D.W; return true;
+  };
+  for (const b of L) if (!b.skip && !tolerant('Hausentwurf', () => plan(b))) b.skip = true;
 
   // 4. Geometrie
   let count = 0;
-  for (const b of L) {
-    if (!b.own || b.skip) continue;
-    count++;
+  const erect = (b) => {
     const D = b.D, S = b.S, h = (n) => hash32(S.a, S.b, n), base = b.base; let y0 = base + b.minH, yt = b.top;
     if (b.minH < 2.5 && D.W > 1.5) {
       collOff.push(coll.length / 2); for (let i = 0; i < b.outer.length; i++) coll.push(b.outer[i]);
@@ -373,7 +372,7 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
     const gate = gates.get(b); let op = null, seg = 0;
     // Wandstück mit Öffnungen für Durchfahrten
     const wall = !gate ? wallOf : (mb, x0, z0, x1, z1, nx, nz, ya, yb, u0, u1, v0, v1, c) => {
-      if (!op.length || Math.abs(Math.hypot(x1 - x0, z1 - z0) - seg) > 0.01) return wallOf(mb, x0, z0, x1, z1, nx, nz, ya, yb, u0, u1, v0, v1, c);
+      if (!op || !op.length || Math.abs(Math.hypot(x1 - x0, z1 - z0) - seg) > 0.01) return wallOf(mb, x0, z0, x1, z1, nx, nz, ya, yb, u0, u1, v0, v1, c);
       const part = (a, e, lo, hi) => { const s = a / seg, t = e / seg; if (e - a > 0.03 && hi - lo > 0.03) wallOf(mb, x0 + (x1 - x0) * s, z0 + (z1 - z0) * s, x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, nx, nz, lo, hi, u1 + (u0 - u1) * t, u1 + (u0 - u1) * s, v0 + (v1 - v0) * (lo - ya) / (yb - ya), v0 + (v1 - v0) * (hi - ya) / (yb - ya), c); };
       let a = 0; for (const [p, q, top] of op) { part(a, p, ya, yb); part(p, q, Math.max(ya, Math.min(yb, top)), yb); a = q; } part(a, seg, ya, yb);
     };
@@ -445,7 +444,7 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
       const yr = yt - parapet, green = !far && D.type !== 'part' && h(83) < 0.06;
       lid(mb, ring, useBox ? null : b.holes, yr, green ? M.GRASS : M.FLATROOF, green ? [0.55, 0.57, 0.37] : rc);
       if (detail && !far) {
-        if (parapet) for (const rg of [ring, ...b.holes]) { const m = rg.length / 2; dt.mat = M.METAL; for (let i = 0; i < m; i++) { const j = (i + 1) % m, x0 = rg[i * 2], z0 = rg[i * 2 + 1], x1 = rg[j * 2], z1 = rg[j * 2 + 1], l = Math.hypot(x1 - x0, z1 - z0); if (l < 0.6) continue; wall(dt, x1, z1, x0, z0, -(z1 - z0) / l, (x1 - x0) / l, yr, yt, 0, l, 0, parapet, GUTTER); } }
+        if (parapet) for (const rg of [ring, ...b.holes]) { const m = rg.length / 2; dt.mat = M.METAL; for (let i = 0; i < m; i++) { const j = (i + 1) % m, x0 = rg[i * 2], z0 = rg[i * 2 + 1], x1 = rg[j * 2], z1 = rg[j * 2 + 1], l = Math.hypot(x1 - x0, z1 - z0); if (l < 0.6) continue; wallOf(dt, x1, z1, x0, z0, -(z1 - z0) / l, (x1 - x0) / l, yr, yt, 0, l, 0, parapet, GUTTER); } }
         if (b.area > 240 && !b.minH && !b.flat) units(b, D, yr, h);
       }
     }
@@ -455,7 +454,8 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
       const j = (front + 1) % n, x0 = ring[front * 2], z0 = ring[front * 2 + 1], x1 = ring[j * 2], z1 = ring[j * 2 + 1], l = Math.hypot(x1 - x0, z1 - z0) || 1;
       signs.push({ x: (x0 + x1) / 2 + (z1 - z0) / l * 0.12, y: y0 + Math.min(D.W - 0.55, (D.gh || 3) + 0.55), z: (z0 + z1) / 2 - (x1 - x0) / l * 0.12, nx: (z1 - z0) / l, nz: -(x1 - x0) / l, t: D.mark.name, bg: D.mark.bg || '#e9e7e1', fg: D.mark.fg || '#2b2b2b', w: Math.min(l * 0.7, 9, D.mark.name.length * 0.62 + 1), h: 0.95, k: 'T' });
     }
-  }
+  };
+  for (const b of L) if (b.own && !b.skip) { count++; tolerant('Haus', () => erect(b)); }
 
   // 5. Dächer über Straßen
   if (!far) for (const b of roofs) {

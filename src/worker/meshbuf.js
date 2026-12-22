@@ -1,11 +1,22 @@
 // Einfacher Geometrie-Puffer für das Erzeugen von Meshes im Worker
 
+const q8 = (v) => { v = Math.round(v * 127); return v > 127 ? 127 : v < -127 ? -127 : v; };
+
 export class MeshBuf {
-  // mat: Flächenart (shared/surf.js) der folgenden Vertices; sie steht im Alphawert der Farbe
-  constructor() { this.p = []; this.n = []; this.uv = []; this.c = []; this.i = []; this.count = 0; this.mat = 0; }
+  // mat: Flächenart (shared/surf.js) der folgenden Vertices; sie steht im Alphawert der Farbe.
+  // Die Werte liegen von Anfang an in mitwachsenden Zahlenfeldern (Listen erzeugten beim Bau großer Städte viel Speichermüll).
+  // Normalen und Farben: je vier Bytes (ausgerichtet; manche Grafiktreiber wandeln 3-Byte-Daten langsam um)
+  constructor() { this.p = this.n = this.uv = this.c = null; this.i = []; this.cap = this.count = this.mat = 0; }
+  _grow() {
+    const cap = this.cap = this.cap ? this.cap * 2 : 512, more = (A, old, k) => { const a = new A(cap * k); if (old) a.set(old); return a; };
+    this.p = more(Float32Array, this.p, 3); this.n = more(Int8Array, this.n, 4); this.uv = more(Float32Array, this.uv, 2); this.c = more(Uint8ClampedArray, this.c, 4);
+  }
   v(x, y, z, nx, ny, nz, u, w, r, g, b) {
-    this.p.push(x, y, z); this.n.push(nx, ny, nz); this.uv.push(u, w); this.c.push(r, g, b, this.mat / 255);
-    return this.count++;
+    const i = this.count++; if (i >= this.cap) this._grow();
+    const p = this.p, n = this.n, t = this.uv, c = this.c, a = i * 3, q = i * 4;
+    p[a] = x; p[a + 1] = y; p[a + 2] = z; n[q] = q8(nx); n[q + 1] = q8(ny); n[q + 2] = q8(nz); t[i * 2] = u; t[i * 2 + 1] = w;
+    c[q] = Math.round(r * 255); c[q + 1] = Math.round(g * 255); c[q + 2] = Math.round(b * 255); c[q + 3] = this.mat;
+    return i;
   }
   tri(a, b, c) { this.i.push(a, b, c); }
   quad(a, b, c, d) { this.i.push(a, b, c, a, c, d); }
@@ -26,20 +37,16 @@ export class MeshBuf {
   faced() {
     const p = this.p, N = this.n, I = this.i;
     for (let k = 0; k < I.length; k += 3) {
-      const a = I[k] * 3, b = I[k + 1] * 3, c = I[k + 2] * 3, ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
-      if ((uy * vz - uz * vy) * (N[a] + N[b] + N[c]) + (uz * vx - ux * vz) * (N[a + 1] + N[b + 1] + N[c + 1]) + (ux * vy - uy * vx) * (N[a + 2] + N[b + 2] + N[c + 2]) < 0) { const t = I[k + 1]; I[k + 1] = I[k + 2]; I[k + 2] = t; }
+      const a = I[k] * 3, b = I[k + 1] * 3, c = I[k + 2] * 3, d = I[k] * 4, e = I[k + 1] * 4, f = I[k + 2] * 4, ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+      if ((uy * vz - uz * vy) * (N[d] + N[e] + N[f]) + (uz * vx - ux * vz) * (N[d + 1] + N[e + 1] + N[f + 1]) + (ux * vy - uy * vx) * (N[d + 2] + N[e + 2] + N[f + 2]) < 0) { const t = I[k + 1]; I[k + 1] = I[k + 2]; I[k + 2] = t; }
     }
     return this;
   }
   out(withColor = true, withUV = true) {
     if (this.count === 0) return null;
-    // Normalen und Farben je vier Bytes (ausgerichtet; manche Grafiktreiber wandeln 3-Byte-Daten langsam um)
-    const N = this.n, q = (v) => Math.max(-127, Math.min(127, Math.round(v * 127)));
-    const n = new Int8Array(this.count * 4);
-    for (let i = 0; i < this.count; i++) { n[i * 4] = q(N[i * 3]); n[i * 4 + 1] = q(N[i * 3 + 1]); n[i * 4 + 2] = q(N[i * 3 + 2]); }
-    const r = { position: new Float32Array(this.p), normal: n, index: this.count > 65535 ? new Uint32Array(this.i) : new Uint16Array(this.i) };
-    if (withUV) r.uv = new Float32Array(this.uv);
-    if (withColor) { const c = new Uint8Array(this.c.length); for (let i = 0; i < c.length; i++) c[i] = Math.max(0, Math.min(255, Math.round(this.c[i] * 255))); r.color = c; }
+    const n = this.count, r = { position: this.p.slice(0, n * 3), normal: this.n.slice(0, n * 4), index: n > 65535 ? new Uint32Array(this.i) : new Uint16Array(this.i) };
+    if (withUV) r.uv = this.uv.slice(0, n * 2);
+    if (withColor) r.color = new Uint8Array(this.c.buffer.slice(0, n * 4));
     return r;
   }
 }

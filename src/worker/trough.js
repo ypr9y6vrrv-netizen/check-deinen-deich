@@ -6,20 +6,22 @@ import { beam } from './bridges.js';
 import { RectGrid } from './plots.js';
 import { extraAt } from './auxlanes.js';
 import { tubeHeight } from './terrain.js';
+import { Heap } from '../shared/heap.js';
 import { M } from '../shared/surf.js';
 
 // Welche Abschnitte liegen in einem Einschnitt? Gerechnet auf dem Netz (reicht in die Nachbarkacheln): von Tunnelmündern und
 // Unterführungen aus die Rampe hinauf, bis sie das Gelände erreicht. Ergebnis je Kante: tro (1 je Höhenpunkt)
 export function markTroughs(net, at, cross, tot, ground) {
-  const P = {}, todo = [];
-  const dep = (e, j) => { net.at(e, j * e.ds, P); const o = e.hw + 5, a = ground(P.x - P.dz * o, P.z + P.dx * o), b = ground(P.x + P.dz * o, P.z - P.dx * o); return Math.min(a, b) - tot[e.p0 + j]; };
+  const P = {}, todo = new Heap(), deep = new Float32Array(net.np).fill(NaN), put = (e, j, dir, left, start = true) => todo.push([-left, e, j, dir, start]);
+  const dep = (e, j) => { const q = e.p0 + j; if (deep[q] !== deep[q]) deep[q] = depth(e, j); return deep[q]; };
+  const depth = (e, j) => { net.at(e, j * e.ds, P); const o = e.hw + 5, a = ground(P.x - P.dz * o, P.z + P.dx * o), b = ground(P.x + P.dz * o, P.z - P.dx * o); return Math.min(a, b) - tot[e.p0 + j]; };
   const fits = (e) => !e.br && !(e.kind === 1 && e.al);
-  for (const e of net.E) if (e.br === 2) for (const s of [0, 1]) for (const o of at.get(s ? e.nb : e.na) || []) if (o.e.kind === e.kind && fits(o.e)) { const j = o.s ? o.e.m : 0, d = dep(o.e, j); if (d > 1.4) todo.push([o.e, j, o.s ? -1 : 1, 50 + d * 24]); }
-  for (const c of cross) if (fits(c.V)) { const j = Math.max(0, Math.min(c.V.m, Math.round(c.sV / c.V.ds))), d = dep(c.V, j); if (d > 1) todo.push([c.V, j, 1, 50 + d * 24], [c.V, j, -1, 50 + d * 24]); }
-  while (todo.length) {
-    let [e, j, dir, left] = todo.pop(); if (!e.tro) e.tro = new Float32Array(e.m + 1); let first = true;
+  for (const e of net.E) if (e.br === 2) for (const s of [0, 1]) for (const o of at.get(s ? e.nb : e.na) || []) if (o.e.kind === e.kind && fits(o.e)) { const j = o.s ? o.e.m : 0, d = dep(o.e, j); if (d > 1.4) put(o.e, j, o.s ? -1 : 1, 50 + d * 24); }
+  for (const c of cross) if (fits(c.V)) { const j = Math.max(0, Math.min(c.V.m, Math.round(c.sV / c.V.ds))), d = dep(c.V, j); if (d > 1) { put(c.V, j, 1, 50 + d * 24); put(c.V, j, -1, 50 + d * 24); } }
+  while (todo.size) {   // die weiteste Reichweite zuerst: So wird jede Stelle nur einmal gesetzt
+    let [left, e, j, dir, first] = todo.pop(); left = -left; if (!e.tro) e.tro = new Float32Array(e.m + 1);   // first: von hier geht es in beide Richtungen
     for (;;) {
-      if (j < 0 || j > e.m) { for (const o of at.get(dir > 0 ? e.nb : e.na) || []) if (o.e !== e && o.e.kind === e.kind && fits(o.e)) todo.push([o.e, o.s ? o.e.m : 0, o.s ? -1 : 1, left]); break; }
+      if (j < 0 || j > e.m) { for (const o of at.get(dir > 0 ? e.nb : e.na) || []) if (o.e !== e && o.e.kind === e.kind && fits(o.e)) { const q = o.s ? o.e.m : 0; if (!o.e.tro || o.e.tro[q] < left) put(o.e, q, o.s ? -1 : 1, left, false); } break; }
       if ((e.tro[j] >= left && !first) || left <= 0 || dep(e, j) < 0.35) break; first = false; e.tro[j] = Math.max(e.tro[j], left); left -= e.ds; j += dir;
     }
   }
@@ -27,19 +29,28 @@ export function markTroughs(net, at, cross, tot, ground) {
 
 const WALL = [0.7, 0.69, 0.66], CAP = [0.8, 0.79, 0.76], FLOOR = [0.6, 0.59, 0.57], BED = [0.33, 0.33, 0.34], GRAVEL = [0.5, 0.48, 0.46], RAIL = [0.62, 0.66, 0.69], POST = [0.5, 0.53, 0.56];
 
+// Breite des Gehwegs auf der Seite k (0 links, 1 rechts) rund um die Stelle b (größte zwischen a und c); 0 = keiner
+function walkAt(e, k, a, b, c) {
+  const S = e.swk && e.swk[k]; if (!S) return e.sw ? e.sw[k] : 0; let w = 0;
+  for (let i = 0; i < S.length; i += 2) if (S[i] >= a - 0.5 && S[i] <= c + 0.5) w = Math.max(w, S[i + 1]);
+  for (let i = 0; i < S.length - 2; i += 2) if (S[i] <= b && S[i + 2] >= b) w = Math.max(w, S[i + 1] + (S[i + 3] - S[i + 1]) * (b - S[i]) / (S[i + 2] - S[i] || 1));
+  return w;
+}
+const rimOf = (w) => w ? w + 0.15 : 0.7;   // Abstand der Mauer vom Fahrbahnrand
+
 // c: { roads, rails, hAt, struct, soil, plots, wide, coll } → { cuts, floor }: Ausschnitte für das Gelände (konvexe Vierecke
 // { q: [[x, z] × 4], x0, x1, z0, z1 }) und die Flächen darin mit Höhen für die Fahrphysik (4 × x, y, z)
 export function buildTroughs(c) {
   const { hAt, struct: st, soil, plots, wide, tubes, coll } = c, list = [], cuts = [], floor = [], grid = new RectGrid(24);
   for (const [L, rail] of [[c.roads, false], [c.rails || [], true]]) for (const e of L) {
-    if (!e.tro || !e.tro.some(v => v)) continue; const n = e.x.length, V = axisVectors({ x: e.x, z: e.z }, e.tanA || null, e.tanB || null), hw = rail ? 1.7 : e.prof.width / 2, sw = !rail && e.sw ? Math.max(e.sw[0], e.sw[1]) : 0, lift = rail ? -0.36 : (e.lift || 0.1) - 0.02;
+    if (!e.tro || !e.tro.some(v => v)) continue; const n = e.x.length, V = axisVectors({ x: e.x, z: e.z }, e.tanA || null, e.tanB || null), hw = rail ? 1.7 : e.prof.width / 2, sw = rail || !e.sw ? [0, 0] : e.sw, swAt = (k, i) => rail ? 0 : walkAt(e, k, e.cum0[Math.max(0, i - 1)], e.cum0[i], e.cum0[Math.min(n - 1, i + 1)]), lift = rail ? -0.36 : (e.lift || 0.1) - 0.02;
     const W = [new Float32Array(n), new Float32Array(n)], B = [new Float32Array(n), new Float32Array(n)], at = (i, s, o) => [e.x[i] + V.rx[i] * o * s * V.sc[i], e.z[i] + V.rz[i] * o * s * V.sc[i]]; let earth = true;
-    for (let i = 0; i < n; i++) for (const s of [-1, 1]) { const k = s < 0 ? 0 : 1; B[k][i] = rail ? 2.75 : hw + (e.xl || e.xr ? extraAt(e, s, e.cum0[i]) : 0) + (sw ? sw + 0.15 : 0.7); }
+    for (let i = 0; i < n; i++) for (const s of [-1, 1]) { const k = s < 0 ? 0 : 1; B[k][i] = rail ? 2.75 : hw + (e.xl || e.xr ? extraAt(e, s, e.cum0[i]) : 0) + rimOf(swAt(k, i)); }
     // Böschung nur, wo neben dem Weg genug freies Land ist
     for (let i = 0; i < n && earth; i++) if (e.tro[i]) { if (plots.urbanAt(e.x[i], e.z[i]) > 0.3) earth = false; for (const s of [-1, 1]) { const k = s < 0 ? 0 : 1, p = at(i, s, B[k][i]), d = Math.max(0, hAt(p[0], p[1]) - e.h[i]), w = B[k][i] + Math.min(9, d * 1.35); for (let o = B[k][i] + 1.5; o <= w + 2 && earth; o += 2) { const q = at(i, s, o); if (plots.at(q[0], q[1])) earth = false; wide.each(q[0], q[1], (r, a, u, dd, h) => { if (r !== e && dd < r.prof.width / 2 + 1 && !r.brunnel) earth = false; }); } W[k][i] = w; } }
     // Liegt daneben eine Straße auf Geländehöhe, rückt die Mauer näher an die eigene Fahrbahn
     if (!earth) for (let i = 0; i < n; i++) if (e.tro[i]) for (const s of [-1, 1]) {
-      const k = s < 0 ? 0 : 1, lo = rail ? 2.2 : B[k][i] - (sw ? sw + 0.15 : 0.7) + 0.4; for (let o = lo; o < B[k][i] + 0.7; o += 0.5) { const q = at(i, s, o); let hit = false; wide.each(q[0], q[1], (r, a, u, dd, h) => { if (r !== e && !r.brunnel && Math.abs(h - e.h[i]) >= 1.1 && dd < r.prof.width / 2 + 0.15) hit = true; }); if (hit) { B[k][i] = Math.max(lo, o - 0.6); break; } }
+      const k = s < 0 ? 0 : 1, lo = rail ? 2.2 : B[k][i] - rimOf(swAt(k, i)) + 0.4; for (let o = lo; o < B[k][i] + 0.7; o += 0.5) { const q = at(i, s, o); let hit = false; wide.each(q[0], q[1], (r, a, u, dd, h) => { if (r !== e && !r.brunnel && Math.abs(h - e.h[i]) >= 1.1 && dd < r.prof.width / 2 + 0.15) hit = true; }); if (hit) { B[k][i] = Math.max(lo, o - 0.6); break; } }
     }
     if (!earth) { W[0].set(B[0]); W[1].set(B[1]); } else for (let i = 0; i < n; i++) if (e.tro[i]) e.tro[i] = 2;   // 2: Böschung statt Mauer
     const T = { e, n, V, W, B, at, earth, rail, hw, sw, lift }; list.push(T);
@@ -52,6 +63,8 @@ export function buildTroughs(c) {
   const tubeAt = (x, z, y, e) => { let hit = false; if (tubes) tubes.each(x, z, (r, i, u, d, h) => { if (!hit && r !== e && y > h - 1.8 && y < h + tubeHeight(r) && d < r.prof.width / 2 + 0.95 && !(i === 0 && u === 0) && !(i === r.x.length - 2 && u === 1)) hit = true; }); return hit; };   // nicht vor dem Portal
   const tubeLow = (x, z, y, e) => { let hit = false; if (tubes) tubes.each(x, z, (r, i, u, d, h) => { if (!hit && r !== e && y > h + 0.5 && y < h + tubeHeight(r) + 0.4 && d < r.prof.width / 2 + 0.95) hit = true; }); return hit; };   // tiefere Röhre daneben
   const open = (x, z, y, e) => { if (tubeAt(x, z, y, e)) return true; const c0 = grid.at(x, z); if (c0) for (const C of c0) if (C.e !== e && Math.abs(C.h - y) < 2.6 && inside(x, z, C)) return true; let hit = false; wide.each(x, z, (r, i, u, d, h) => { if (!hit && r !== e && Math.abs(h - y) < 1.1 && d < r.prof.width / 2 + 0.3) hit = true; }); return hit; };
+  // Liegt zwischen der Achse (ax, az) und der Wandstelle (x, z) die Achse einer anderen Straße auf dieser Höhe? Dann gehört die Seite ihr
+  const behind = (ax, az, x, z, y, e) => { let hit = false; const m = Math.ceil(Math.hypot(x - ax, z - az) / 0.4); for (let q = 2; q <= m && !hit; q++) wide.each(ax + (x - ax) * q / m, az + (z - az) * q / m, (r, i, u, d, h) => { if (r !== e && d < 0.3 && Math.abs(h - y) < 1.1) hit = true; }); return hit; };
   // Wie viel tiefer liegt der Boden eines benachbarten Einschnitts an dieser Stelle?
   const below = (x, z, y, e) => { let d = 0; const c0 = grid.at(x, z); if (c0) for (const C of c0) if (C.e !== e && C.h < y && y - C.h < 2.8 && inside(x, z, C)) d = Math.max(d, y - C.h); return d; };
   // Unterkante eines Überbaus über diesem Punkt (Mauern enden darunter)
@@ -66,7 +79,8 @@ export function buildTroughs(c) {
       quad(soil, [i0[0], ya, i0[1]], [i1[0], yb, i1[1]], [q1[0], yb - 0.04, q1[1]], [q0[0], ya - 0.04, q0[1]], [0, 1, 0], WALL); quad(soil, [q0[0], ya - 0.04, q0[1]], [q1[0], yb - 0.04, q1[1]], [b[0], Math.max(gb, yb - 0.04), b[1]], [a[0], Math.max(ga, ya - 0.04), a[1]], N, WALL);
       quad(soil, [a[0], Math.max(ga, ya - 0.04), a[1]], [b[0], Math.max(gb, yb - 0.04), b[1]], [b[0] + nx * 1.6, gb - 0.5, b[1] + nz * 1.6], [a[0] + nx * 1.6, ga - 0.5, a[1] + nz * 1.6], [0, 1, 0], WALL); return;
     }
-    const La = lid(a[0], a[1], ya), Lb = lid(b[0], b[1], yb), under = La < Infinity || Lb < Infinity, ta = Math.min(Math.max(ga, ya + 0.1) + 0.28, La), tb = Math.min(Math.max(gb, yb + 0.1) + 0.28, Lb), H = Math.max(ta - ya, tb - yb); st.mat = M.CONCRETE;
+    // up: Überstand der Mauer über dem Gelände; wo der Einschnitt flach wird, läuft sie im Boden aus
+    const La = lid(a[0], a[1], ya), Lb = lid(b[0], b[1], yb), under = La < Infinity || Lb < Infinity, up = (d) => 0.28 * Math.max(0.08, Math.min(1, (d - 0.1) / 0.6)), ta = Math.min(Math.max(ga, ya + 0.1) + up(ga - ya), La), tb = Math.min(Math.max(gb, yb + 0.1) + up(gb - yb), Lb), H = Math.max(ta - ya, tb - yb); st.mat = M.CONCRETE;
     quad(st, [a[0], ya - 0.5, a[1]], [b[0], yb - 0.5, b[1]], [b[0], tb, b[1]], [a[0], ta, a[1]], [-nx, 0, -nz], WALL);
     const o = 0.42, A2 = [a[0] + nx * o, a[1] + nz * o], B2 = [b[0] + nx * o, b[1] + nz * o]; quad(st, [a[0], ta, a[1]], [b[0], tb, b[1]], [B2[0], tb, B2[1]], [A2[0], ta, A2[1]], [0, 1, 0], CAP);
     quad(st, [A2[0], Math.min(ga, ta) - 0.6, A2[1]], [B2[0], Math.min(gb, tb) - 0.6, B2[1]], [B2[0], tb, B2[1]], [A2[0], ta, A2[1]], [nx, 0, nz], WALL);
@@ -81,11 +95,11 @@ export function buildTroughs(c) {
       if (!e.tro[i] || !e.tro[i + 1]) continue; const j = i + 1, l = Math.hypot(e.x[j] - e.x[i], e.z[j] - e.z[i]); if (l < 0.05) continue;
       const fl = (s, q, o, y) => { const p = at(q, s, o); floor.push(p[0], y, p[1]); }, y0 = e.h[i] + lift, y1 = e.h[j] + lift; fl(-1, i, B[0][i] + 0.05, y0); fl(1, i, B[1][i] + 0.05, y0); fl(1, j, B[1][j] + 0.05, y1); fl(-1, j, B[0][j] + 0.05, y1);
       for (const s of [-1, 1]) {
-        const k = s < 0 ? 0 : 1, a = at(i, s, W[k][i]), b = at(j, s, W[k][j]), nx = V.rx[i] * s, nz = V.rz[i] * s, f0 = rail ? hw : hw + (e.xl || e.xr ? extraAt(e, s, e.cum0[i]) : 0) - 0.05, i0 = at(i, s, f0), i1 = at(j, s, f0), dn = sw ? 0.06 : 0, ya = e.h[i] + lift, yb = e.h[j] + lift;
+        const k = s < 0 ? 0 : 1, a = at(i, s, W[k][i]), b = at(j, s, W[k][j]), nx = V.rx[i] * s, nz = V.rz[i] * s, f0 = rail ? hw : hw + (e.xl || e.xr ? extraAt(e, s, e.cum0[i]) : 0) - 0.05, i0 = at(i, s, f0), i1 = at(j, s, f0), dn = sw[k] ? 0.06 : 0, ya = e.h[i] + lift, yb = e.h[j] + lift;
         // geschlossene Stücke der Mauer (dazwischen schließt eine andere Fahrbahn an: dort nur der Boden)
         const wl = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.max(1, Math.ceil(wl / 1.4)), runs = [], cutAt = new Array(m).fill(1); let from = -1, low = false;
         const F = (t, u, h) => { const x0 = i0[0] + (i1[0] - i0[0]) * t, z0 = i0[1] + (i1[1] - i0[1]) * t; return [x0 + (a[0] + (b[0] - a[0]) * t - x0) * u, ya + (yb - ya) * t - h, z0 + (a[1] + (b[1] - a[1]) * t - z0) * u]; };
-        for (let q = 0; q <= m; q++) { const t = (q + 0.5) / m, x = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t, y = e.h[i] + (e.h[j] - e.h[i]) * t, shut = q < m && !open(x + nx * 0.15, z + nz * 0.15, y, e) && !open(x + nx * 0.6, z + nz * 0.6, y, e); if (shut && from < 0) from = q; if (!shut && from >= 0) { runs.push([from / m, q / m]); from = -1; }
+        for (let q = 0; q <= m; q++) { const t = (q + 0.5) / m, x = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t, y = e.h[i] + (e.h[j] - e.h[i]) * t, shut = q < m && !open(x + nx * 0.15, z + nz * 0.15, y, e) && !open(x + nx * 0.6, z + nz * 0.6, y, e) && (rail || !behind(e.x[i] + (e.x[j] - e.x[i]) * t, e.z[i] + (e.z[j] - e.z[i]) * t, x, z, y, e)); if (shut && from < 0) from = q; if (!shut && from >= 0) { runs.push([from / m, q / m]); from = -1; }
           // offene Seite zu einem tieferen Nachbarn: Der Boden endet, wo dessen Einschnitt beginnt; Stufe statt einer Lücke
           if (q < m && !shut) {
             const w = Math.max(0.05, Math.hypot(F(t, 1, 0)[0] - F(t, 0, 0)[0], F(t, 1, 0)[2] - F(t, 0, 0)[2])), k2 = Math.ceil(w / 0.35); let u = 1, d = 0, tub = false; for (let r = 0; r <= k2 && !d; r++) { const p = F(t, r / k2, 0); if (tubeAt(p[0] + nx * 0.1, p[2] + nz * 0.1, y, e)) { u = r / k2; tub = true; break; } d = below(p[0] + nx * 0.1, p[2] + nz * 0.1, y, e); if (d > 0.08) u = r / k2; else d = 0; } if (tub) { cutAt[q] = u; low = true; continue; } if (!d) d = below(x + nx * 0.6, z + nz * 0.6, y, e);

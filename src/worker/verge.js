@@ -7,37 +7,67 @@ import { RectGrid } from './plots.js';
 
 const WALL = [0.7, 0.69, 0.66], CAP = [0.8, 0.79, 0.76], RAIL = [0.62, 0.66, 0.69], POST = [0.5, 0.53, 0.56], NEAR = 2.5, MAX = 13, SLOPE = 0.62;   // Böschung 1 : 1,6
 
+// Liegen die Punkte zwischen a und b (höchstens 13 m) auf einer Geraden?
+function straight(P, a, b) {
+  const p = P[a], q = P[b], dx = q.x - p.x, dz = q.z - p.z, l = Math.hypot(dx, dz); if (l > 13 || l < 0.02 || p.nx * q.nx + p.nz * q.nz < 0.998) return false;
+  for (let i = a + 1; i < b; i++) { const o = P[i], t = ((o.x - p.x) * dx + (o.z - p.z) * dz) / (l * l); if (Math.abs((o.x - p.x) * dz - (o.z - p.z) * dx) / l > 0.02 || Math.abs(p.y + (q.y - p.y) * t - o.y) > 0.03) return false; }
+  return true;
+}
+
 export class Verge {
   // hAt: gezeichnetes Gelände, wide: Fahrbahnen (großer Suchradius), plots: Grundstücke, rail(x, z): liegt dort ein Gleis?
   constructor({ struct, hAt, wide, plots, rail }) { this.struct = struct; this.hAt = hAt; this.wide = wide; this.plots = plots; this.rail = rail; this.soil = new MeshBuf(); this.quads = []; }
 
   // Darf an dieser Stelle eine Böschung liegen (keine Fahrbahn auf gleicher oder tieferer Ebene, kein Haus, kein Gleis)?
-  _free(x, z, y, own) {
+  _free(x, z, y) {
     if (this.plots.at(x, z) || (this.rail && this.rail(x, z, y))) return false; let ok = true;
-    this.wide.each(x, z, (e, i, u, d, h) => { if (ok && !own.includes(e) && h < y + 2 && d < e.prof.width / 2 + 0.5) ok = false; }); return ok;
+    this.wide.each(x, z, (e, i, u, d, h) => { if (ok && h < y + 2 && d < e.prof.width / 2 + 0.5) ok = false; }); return ok;
   }
+  _road(x, z, y) { let hit = false; this.wide.each(x, z, (e, i, u, d, h) => { if (h < y + 0.4 && h > y - 3 && d < e.prof.width / 2 + 0.05) hit = true; }); return hit; }
 
   // Böschungsfuß für einen Randpunkt p { x, y, z, nx, nz (nach außen) }: { o, y, d } oder null (Mauer)
-  _foot(p, own) {
-    const t0 = this.hAt(p.x + p.nx * NEAR, p.z + p.nz * NEAR), d = p.y - t0; if (d < 1.55) return { o: NEAR, y: Math.min(p.y - 0.05, t0 - 0.25), d };
-    for (let o = NEAR; o <= MAX; o += 0.75) { const x = p.x + p.nx * o, z = p.z + p.nz * o; if (!this._free(x, z, p.y, own)) return null; const t = this.hAt(x, z); if (p.y - t <= o * SLOPE) return { o: o + 0.4, y: this.hAt(x + p.nx * 0.4, z + p.nz * 0.4) - 0.25, d }; }
+  _foot(p) {
+    const t0 = this.hAt(p.x + p.nx * NEAR, p.z + p.nz * NEAR), d = p.y - t0;
+    if (d < 1.55) {   // steiler, wo daneben eine andere Fahrbahn liegt
+      let o = NEAR; while (o > 0.5 && (this._road(p.x + p.nx * o, p.z + p.nz * o, p.y) || this._road(p.x + p.nx * o * 0.55, p.z + p.nz * o * 0.55, p.y))) o *= 0.6;
+      return { o, y: Math.min(p.y - 0.05, (o === NEAR ? t0 : this.hAt(p.x + p.nx * o, p.z + p.nz * o)) - 0.25), d };
+    }
+    for (let o = NEAR; o <= MAX; o += 0.75) { const x = p.x + p.nx * o, z = p.z + p.nz * o; if (!this._free(x, z, p.y)) return null; const t = this.hAt(x, z); if (p.y - t <= o * SLOPE) return { o: o + 0.4, y: this.hAt(x + p.nx * 0.4, z + p.nz * 0.4) - 0.25, d }; }
     return null;
   }
 
   // Reihe von Randpunkten; open(i): dort schließt eine andere Fahrbahn an (nichts bauen); rails: Geländer auf Mauern
-  run(P, own, open = null, rails = true) {
-    const n = P.length; if (n < 2) return; const F = P.map((p, i) => (open && open(i) ? false : this._foot(p, own)));
+  run(P, open = null, rails = true) {
+    const n = P.length; if (n < 2) return; const F = P.map((p, i) => (open && open(i) ? false : this._foot(p)));
     for (let i = 0; i < n - 1; i++) {
-      const a = P[i], b = P[i + 1], fa = F[i], fb = F[i + 1]; if (fa === false || fb === false || Math.hypot(b.x - a.x, b.z - a.z) < 0.02) continue;
+      const a = P[i], b = P[i + 1], fa = F[i], fb = F[i + 1], l = Math.hypot(b.x - a.x, b.z - a.z); if (fa === false || fb === false || l < 0.02) continue;
+      if (l > 4 && this._road((a.x + b.x) / 2 + (a.nx + b.nx) * 0.4, (a.z + b.z) / 2 + (a.nz + b.nz) * 0.4, Math.max(a.y, b.y))) continue;   // Einmündung oder Kehre dazwischen
       if (fa && fb) { if (fa.d < 0.2 && fb.d < 0.2) continue; this._slope(a, b, fa, fb); } else { this._wall(a, b, rails); if (fa && fa.d > 0.4) this._cheek(a, fa); if (fb && fb.d > 0.4) this._cheek(b, fb); }
     }
   }
 
-  _slope(a, b, fa, fb) {
+  // Außenkante eines Gehwegs: kurze Böschung bis auf das Gelände, damit dort keine Stufe steht
+  rim(P) {
+    let pa = null, fa = null, last = 0;
+    for (let i = 0; i < P.length; i++) {
+      const p = P[i]; if (pa && i < P.length - 1 && straight(P, last, i + 1)) continue;   // gerade Stücke bis 13 m in einem Stück
+      const f = this._lip(p), l = pa ? Math.hypot(p.x - pa.x, p.z - pa.z) : 0;
+      if (fa && f && l > 0.02 && (l < 3 || this._free((pa.x + pa.nx * fa.o + p.x + p.nx * f.o) / 2, (pa.z + pa.nz * fa.o + p.z + p.nz * f.o) / 2, p.y))) this._slope(pa, p, fa, f, 0.2);
+      pa = p; fa = f; last = i;
+    }
+  }
+
+  _lip(p) {
+    const d = p.y - this.hAt(p.x + p.nx * 0.6, p.z + p.nz * 0.6); if (d < 0.08 || d > 1.6) return null;
+    const o = Math.max(0.45, Math.min(2.6, d * 1.9)); for (const q of [0.4, 1]) if (!this._free(p.x + p.nx * o * q, p.z + p.nz * o * q, p.y)) return null;   // auch keine eigene Fahrbahn (spitze Ecken)
+    return { o, y: Math.min(p.y - 0.05, this.hAt(p.x + p.nx * o, p.z + p.nz * o) - 0.06), d };
+  }
+
+  _slope(a, b, fa, fb, drive = 1) {
     const s = this.soil, A = [a.x, a.y - 0.03, a.z], B = [b.x, b.y - 0.03, b.z], C = [b.x + b.nx * fb.o, fb.y, b.z + b.nz * fb.o], D = [a.x + a.nx * fa.o, fa.y, a.z + a.nz * fa.o];
     const no = (p, f) => { const g = Math.max(0, p.y - f.y) / f.o, l = Math.hypot(g, 1); return [p.nx * g / l, 1 / l, p.nz * g / l]; }, na = no(a, fa), nb = no(b, fb);
     const v = (p, q) => s.v(p[0], p[1], p[2], q[0], q[1], q[2], 0, 0, 1, 1, 1), i0 = v(A, na), i1 = v(B, nb), i2 = v(C, nb), i3 = v(D, na); s.i.push(i0, i1, i2, i0, i2, i3);
-    if (fa.d > 1 || fb.d > 1) this.quads.push(...A, ...B, ...C, ...D);   // hohe Dämme: auch für die Fahrphysik
+    if (fa.d > drive || fb.d > drive) this.quads.push(...A, ...B, ...C, ...D);   // auch für die Fahrphysik
   }
 
   // Abschluss einer Böschung, die in eine Mauer übergeht

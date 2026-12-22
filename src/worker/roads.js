@@ -73,12 +73,12 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
   for (const e of edges) {
     const n = e.x.length, m = Math.max(1, Math.min(6, n)); let u = 0;
     for (let q = 0; q < m; q++) { const i = Math.round(q * (n - 1) / Math.max(1, m - 1)); u += plots.urbanAt(e.x[i], e.z[i]); }
-    e.urb = u / m; e.walk = e.xl || e.xr ? null : walkSpec(e.prof, e.urb, e.brunnel || (e.prof.passage ? 'haus' : ''), R, Math.round((wx0 + e.x[0]) / 90) * 7 + Math.round((wz0 + e.z[0]) / 90)); e.wEnd = null; e.sw = null; e.bays = null;
+    e.urb = u / m; e.walk = e.xl || e.xr ? null : walkSpec(e.prof, e.urb, e.brunnel || (e.prof.passage ? 'haus' : ''), R, Math.round((wx0 + e.x[0]) / 90) * 7 + Math.round((wz0 + e.z[0]) / 90)); e.wEnd = null; e.sw = null; e.swk = null; e.bays = null;
   }
   const junctions = analyzeJunctions(edges);
   // Wo eine andere Fahrbahn derselben Ebene anschließt oder sich überdeckt (Auffahrt, Abzweig, Kreuzung), keine Geländer,
   // Schutzwände, Leitplanken, Böschungen oder Gehwege – sonst stehen sie quer über der Fahrbahn
-  const occ = new RoadIndex(edges), wide = new RoadIndex(edges, 24, 14), tubes = new RoadIndex(edges, 24, 1.5, true);
+  const occ = new RoadIndex(edges, 24, 1.25), wide = new RoadIndex(edges, 24, 14), tubes = new RoadIndex(edges, 24, 1.5, true);
   // Liegt die Röhrenwand in der Röhre eines anderen Tunnels (Gabelung, Einfahrt)? Dort bleibt sie offen
   const mouth = new Map();   // Nachbarröhre → [Abstand, Höhe] am nächsten Abschnitt
   const tubeAt = (x, z, y, e, o = 0.85) => {   // [Decke, Boden] der Nachbarröhre oder null
@@ -86,8 +86,8 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
     if (!mouth.size) return null; let top = -Infinity, low = Infinity; for (const [r, [, h]] of mouth) { const l = h + liftOf(r.prof); top = Math.max(top, l + tubeHeight(r)); low = Math.min(low, l); } return [top, low];
   };
   const inTube = (x, z, y, e) => !!tubeAt(x, z, y, e), bores = new Bores(edges);
-  const sides = { occ, wide, plots, lht, walks, trees: streetTrees, lamps, parked, hAt: hAt || terrainFn, paved: [], borders: [], front: new Front() };
   const verge = new Verge({ struct, hAt: hAt || terrainFn, wide, plots, rail });
+  const sides = { occ, wide, plots, lht, walks, trees: streetTrees, lamps, parked, hAt: hAt || terrainFn, paved: [], borders: [], front: new Front(), rim: (P) => verge.rim(P), quads: verge.quads };
   const sideOpen = (e, G, V, i, side, off) => {
     const o = off * V.sc[i] * side;
     const j = Math.min(i + 1, G.x.length - 1), i0 = j - 1, ow = e.prof.oneway || 0;
@@ -157,7 +157,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
     // Böschung oder Stützmauer: Fahrbahnränder bis ins Gelände ziehen (keine schwebenden Straßen)
     if (!e.brunnel) for (const side of [-1, 1]) {
       const P = []; for (let i = 0; i < n; i++) P.push({ x: G.x[i] + rx[i] * (hw + 0.02 + Xi(i, side)) * sc[i] * side, y: Gl.h[i], z: G.z[i] + rz[i] * (hw + 0.02 + Xi(i, side)) * sc[i] * side, nx: rx[i] * side, nz: rz[i] * side });
-      verge.run(P, [e], (i) => sideOpen(e, G, V, i, side, hw + 0.5 + Xi(i, side)), pr.cls !== 'motorway' && pr.cls !== 'trunk');
+      verge.run(P, (i) => sideOpen(e, G, V, i, side, hw + 0.5 + Xi(i, side)), pr.cls !== 'motorway' && pr.cls !== 'trunk');
     }
 
     // Gehwege, Radwege, Parkstreifen, Mittelstreifen, Straßenbäume und Laternen (enden an der Kreuzungsausrundung)
@@ -278,13 +278,13 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
   for (const J of junctions) {
     for (const q of J.ends) { q.cut = q.atStart ? q.e.cutA : q.e.cutB; q.G = q.e.Gl; }
     if (J.ends.every(q => q.e.brunnel === 'tunnel')) forkHall(J, struct, terrainFn, inTube);
-    const r = buildJunctionMeshes(J, road, marks, pave, { lht, walks, occ, wear: (x, z) => wear(wx0 + x, wz0 + z), surfOf: (p) => surfaceOf(p, J.urban) });
+    const r = buildJunctionMeshes(J, road, marks, pave, { lht, walks, occ, rim: sides.rim, wear: (x, z) => wear(wx0 + x, wz0 + z), surfOf: (p) => surfaceOf(p, J.urban) });
     // je Kreuzung: Mitte x, z, Höhe, Umkreis, Kante, Zahl der Randpunkte, dann die Randpunkte (x, y, z)
     // Böschung an den Ecken der Kreuzung (ohne Gehweg)
     if (r) for (const cb of r.curbs) {
       const own = J.ends.map(q => q.e); if (own.some(q => q.brunnel)) continue;
       const P = cb.pts.map((p, i, A) => { const a = A[Math.max(0, i - 1)], b = A[Math.min(A.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1; let nx = (b[2] - a[2]) / l, nz = -(b[0] - a[0]) / l; if (nx * (p[0] - r.x) + nz * (p[2] - r.z) < 0) { nx = -nx; nz = -nz; } return { x: p[0], y: p[1], z: p[2], nx, nz }; });
-      verge.run(P, own, (i) => occ.occupied(P[i].x + P[i].nx * 0.5, P[i].z + P[i].nz * 0.5, P[i].y, cb.a.e, null));
+      verge.run(P, (i) => occ.occupied(P[i].x + P[i].nx * 0.5, P[i].z + P[i].nz * 0.5, P[i].y, cb.a.e, null));
     }
     if (r) { jout.push(r.x, r.z, r.h, r.r, edges.indexOf(r.e), r.ring.length); for (const p of r.ring) jout.push(p[0], p[1], p[2]); }
   }
@@ -303,7 +303,7 @@ export function packEdges(edges) {
     out.push({
       pts, keyA: e.keyA, keyB: e.keyB, clipA: e.clipA, clipB: e.clipB,
       cls: p.cls, rank: p.rank, oneway: p.oneway, ramp: p.ramp, lanes: p.lanes, laneW: p.laneW, groupOff: p.groupOff,
-      width: p.width, speed: p.speed, traffic: p.traffic, slot: p.slot, brunnel: e.brunnel, urban: e.urb || 0, sw: e.sw || null, bays: e.bays || null, xl: e.xl || null, xr: e.xr || null, tro: e.tro || null,
+      width: p.width, speed: p.speed, traffic: p.traffic, slot: p.slot, brunnel: e.brunnel, urban: e.urb || 0, sw: e.sw || null, swk: e.swk || null, bays: e.bays || null, xl: e.xl || null, xr: e.xr || null, tro: e.tro || null,
       stopA: e.stopA || e.trimA || 0, stopB: e.stopB || e.trimB || 0, ctlA: e.ctlA || 0, ctlB: e.ctlB || 0,   // Haltelinie vor dem Knoten (m), Regelung
       bt: e.info && e.info.chain && e.info.chain.style ? e.info.chain.style.type : '',
     });

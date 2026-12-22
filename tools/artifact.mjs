@@ -413,8 +413,8 @@ function buildHtml(manifest, { pack = null, out = path.join(OUT, 'index.html') }
   const css = fs.readFileSync('style.css', 'utf8');
   const js = fs.readFileSync('dist/game.js', 'utf8').replace(/<\/script/gi, '<\\/script');
   const search = 'Fahrsimulator mit echten Hypercars (Bugatti, Koenigsegg, Rimac und mehr) im nachgebauten Hamburg aus OpenStreetMap-Daten. '
-    + 'Man fährt mit Tastatur oder Gamepad durch Hafen, Elbtunnel, Innenstadt und über die Köhlbrandbrücke, mit Verkehr, Ampeln, Tageszeit und Wetter. '
-    + '3D-Stadt mit Gebäuden, Bäumen und Brücken, ähnlich einem Open-World-Rennspiel.';
+    + 'Man fährt mit Tastatur oder Gamepad durch Hafen, Elbtunnel, Innenstadt und über die Köhlbrandbrücke, mit Verkehr, Lkw, Bussen, S- und U-Bahn, Fußgängern, Ampeln, Tageszeit und Wetter. '
+    + '3D-Stadt mit Gebäuden, Bahnhöfen, Tankstellen, Bäumen und Brücken, ähnlich einem Open-World-Rennspiel.';
   let page = html;
   // Einzeldatei: keine Verbindung nach außen, auch nicht für die Schrift (wie weltfahrt.html)
   if (pack) page = page.replace(/<link rel="preconnect"[^>]*>\s*/g, '').replace(/<link href="https:\/\/fonts[^>]*>\s*/g, '');

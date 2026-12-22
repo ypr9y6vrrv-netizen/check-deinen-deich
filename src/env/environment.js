@@ -47,6 +47,14 @@ function setGroundColor(mesh, c) {
   a.needsUpdate = true;
 }
 
+// Belichtungskurve wie ACESFilmicToneMapping in three.js (Eingabe und Ergebnis linear)
+function filmic([r, g, b], exposure) {
+  const k = exposure / 0.6; r *= k; g *= k; b *= k;
+  const f = (v) => (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.432951) + 0.238081);
+  const x = f(0.59719 * r + 0.35458 * g + 0.04823 * b), y = f(0.076 * r + 0.90834 * g + 0.01566 * b), z = f(0.0284 * r + 0.13383 * g + 0.83777 * b);
+  return [1.60475 * x - 0.53108 * y - 0.07367 * z, -0.10208 * x + 1.10813 * y - 0.00605 * z, -0.00327 * x - 0.07276 * y + 1.07602 * z].map(v => clamp(v, 0, 1));
+}
+
 export class Environment {
   constructor(renderer, scene) {
     this.renderer = renderer;
@@ -228,10 +236,10 @@ export class Environment {
       if (la > 1e-4 && lb > 1e-4) fwd = (this._camDir.x * d.x + this._camDir.z * d.z) / (la * lb);
     }
     const wTo = Math.max(0, fwd), wAw = Math.max(0, -fwd), wSi = 1 - Math.abs(fwd);
-    const fc = [0, 1, 2].map(i => (c.to[i] * wTo + c.side[i] * wSi + c.away[i] * wAw) * sE + c.mh[i] * mE + ns[i] * 2.5);
-    const fG = grey(fc);
+    const fc = [0, 1, 2].map(i => (c.to[i] * wTo + c.side[i] * wSi + c.away[i] * wAw) * sE + c.mh[i] * mE);
+    const fG = grey(fc), hz = clamp((W.mie - 1) / 3, 0, 1) * 0.6;   // ab hier wie skyAir() in sky.js, damit die Ferne genau in den Himmel ausläuft
     for (let i = 0; i < 3; i++) fc[i] += (fG[i] - fc[i]) * ov * 0.85;
-    const fogCol = this.fogObj.color.setRGB(fc[0], fc[1], fc[2]);
+    const fL = lum(fc) * 1.1; for (let i = 0; i < 3; i++) fc[i] += (fL * [1, 0.98, 0.95][i] - fc[i]) * hz + ns[i] * [5.2, 3.3, 2][i];
     const vd = this.viewDist, vis = W.vis * 1000;
     this.fogObj.far = Math.min(vd, vis * 1.3);
     this.fogObj.near = this.fogObj.far * (vis < vd ? 0.05 : 0.35);
@@ -241,6 +249,8 @@ export class Environment {
     expo = clamp(expo, 0.24, 2.6) * (1 + 1.1 * tunnel);
     this.exposure += (expo - this.exposure) * Math.min(1, dt * 1.5);
     this.renderer.toneMappingExposure = this.exposure;
+    // three.js mischt den Nebel erst nach der Belichtungskurve dazu: Farbe hier schon umrechnen, sonst wird die Ferne reinweiß
+    this.fogObj.color.setRGB(...filmic(fc, this.exposure));
     // Werte für die Nachbearbeitung
     const fi = this.fogInfo;
     fi.sunCol.setRGB(T[0], T[1], T[2]).multiplyScalar(SKY_E * shade);

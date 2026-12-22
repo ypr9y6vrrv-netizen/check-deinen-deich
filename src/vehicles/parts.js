@@ -91,16 +91,17 @@ export function lightGeo(list) {
   const o = new THREE.BufferGeometry(); o.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); o.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); o.setAttribute('kind', new THREE.Float32BufferAttribute(kin, 1)); o.setIndex(idx); o.computeBoundingSphere(); return o;
 }
 
-// ---------- Rad (Achse X, Außenseite +x). lod 0 fein, 1 einfach; o: { truck, dual, style, spokes }
+// ---------- Rad (Achse X, Außenseite +x). lod 0 fein, 1 einfach; o: { truck, dual, style, spokes, fine (fahrbarer Lkw: Profilrillen, Handlöcher) }
 export function wheel(r, w, x, y, z, sd, lod, o = {}) {
-  const parts = [], seg = lod ? 10 : 20, ri = r * (o.truck ? 0.6 : 0.68), hw = w / 2, V = (a, b) => new THREE.Vector2(a, b);
+  const parts = [], seg = lod ? 10 : o.fine ? 44 : 20, ri = r * (o.truck ? 0.6 : 0.68), hw = w / 2, V = (a, b) => new THREE.Vector2(a, b);
   const lathe = (pts, c, t) => parts.push(tp(new THREE.LatheGeometry(pts, seg).rotateZ(-Math.PI / 2), c, t));
-  lathe(lod ? [V(ri, -hw), V(r, -hw), V(r, hw), V(ri, hw)] : [V(ri, -hw * 0.9), V(r * 0.93, -hw), V(r * 0.99, -hw * 0.86), V(r, -hw * 0.4), V(r, hw * 0.4), V(r * 0.99, hw * 0.86), V(r * 0.93, hw), V(ri, hw * 0.92)], [0.026, 0.026, 0.027], 0);
+  const groove = (k) => [V(r, hw * k - 0.012), V(r - 0.014, hw * k - 0.007), V(r - 0.014, hw * k + 0.007), V(r, hw * k + 0.012)];
+  lathe(lod ? [V(ri, -hw), V(r, -hw), V(r, hw), V(ri, hw)] : o.fine ? [V(ri, -hw * 0.9), V(r * 0.93, -hw), V(r * 0.985, -hw * 0.94), V(r, -hw * 0.84), ...(o.dual ? [-0.72, -0.4, -0.18] : [-0.6, -0.2]).flatMap(groove), ...(o.dual ? [V(r, -hw * 0.09), V(r * 0.9, -hw * 0.03), V(r * 0.9, hw * 0.03), V(r, hw * 0.09)] : []), ...(o.dual ? [0.18, 0.4, 0.72] : [0.2, 0.6]).flatMap(groove), V(r, hw * 0.84), V(r * 0.985, hw * 0.94), V(r * 0.93, hw), V(r * 0.8, hw * 0.97), V(ri, hw * 0.92)] : [V(ri, -hw * 0.9), V(r * 0.93, -hw), V(r * 0.99, -hw * 0.86), V(r, -hw * 0.4), V(r, hw * 0.4), V(r * 0.99, hw * 0.86), V(r * 0.93, hw), V(ri, hw * 0.92)], [0.026, 0.026, 0.027], 0);
   if (o.truck) {
     const c = o.rim || ALU;
     if (o.dual) lathe([V(ri, hw * 0.94), V(ri * 0.9, hw * 0.97), V(ri * 0.84, hw * 0.3), V(ri * 0.5, hw * 0.22), V(ri * 0.44, hw * 0.55), V(0.001, hw * 0.6)], c, 3);
     else lathe([V(ri, hw * 0.92), V(ri * 0.9, hw * 0.98), V(ri * 0.8, hw * 0.55), V(ri * 0.62, hw * 0.75), V(ri * 0.4, hw * 0.75), V(ri * 0.36, hw * 1.04), V(0.001, hw * 1.04)], c, 3);
-    if (!lod) for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2; parts.push(CX(0.018, 0.05, hw * (o.dual ? 0.25 : 0.8), Math.cos(a) * ri * 0.52, Math.sin(a) * ri * 0.52, STEEL, 3, 5)); }
+    if (!lod) for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2; parts.push(CX(0.018, 0.05, hw * (o.dual ? 0.25 : 0.8), Math.cos(a) * ri * 0.52, Math.sin(a) * ri * 0.52, STEEL, 3, o.fine ? 8 : 5)); if (o.fine) parts.push(CX(ri * 0.085, 0.02, hw * (o.dual ? 0.3 : 0.665), Math.cos(a + 0.31) * ri * 0.72, Math.sin(a + 0.31) * ri * 0.72, BLK, 0, 12)); }
   } else if (lod) lathe([V(ri, hw * 0.88), V(ri * 0.88, hw * 0.94), V(ri * 0.3, hw * 0.74), V(ri * 0.14, hw * 0.88), V(0.001, hw * 0.88)], o.style === 2 ? [0.12, 0.12, 0.13] : [0.46, 0.47, 0.49], 3);
   else {
     lathe([V(ri, hw * 0.9), V(ri * 0.95, hw * 0.98), V(ri * 0.88, hw * 0.86), V(ri * 0.86, hw * 0.2)], o.style === 2 ? [0.12, 0.12, 0.13] : [0.55, 0.56, 0.58], 3);

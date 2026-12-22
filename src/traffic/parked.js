@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { carType } from '../vehicles/street.js';
 import { truckType } from '../vehicles/trucks.js';
+import { spine, boxes } from '../shared/umriss.js';
 import { busType } from '../vehicles/buses.js';
 import { TypeSet, contactList } from '../vehicles/instances.js';
 import { cellsNear } from '../shared/grid.js';
@@ -82,11 +83,12 @@ export class Parked {
   }
   _kick(c, dx, dz, px, pz) { c.vx += dx; c.vz += dz; const rx = px - c.x, rz = pz - c.z; c.w = Math.max(-5, Math.min(5, c.w + (rz * dx - rx * dz) / ((c.T.L * c.T.L + c.T.W * c.T.W) / 12))); c.rest = 0; }
 
-  _collide(P, tc) {
-    this.hits.length = 0; const pr = P.w / 2, A = [], B = this._cb || (this._cb = []); for (const s of [-P.len / 2 + pr, 0, P.len / 2 - pr]) A.push(P.x + P.hx * s, P.z + P.hz * s, pr);
+  _collide(P, tc) { this.hits.length = 0; for (const B of boxes(P)) this._collideBox(B, tc); }
+  _collideBox(P, tc) {
+    const pr = P.w / 2, A = [], B = this._cb || (this._cb = []), R = P.len / 2 + 9, R2 = R * R; for (const s of spine(P.len, P.w)) A.push(P.x + P.hx * s, P.z + P.hz * s, pr);
     const hit = (T, x, y, z, rot, get) => { if (Math.abs(y - P.y) > 2.2) return; const h = this._touch(A, this._circles(x, z, rot, T, B)); if (!h) return; const v = { type: { name: 'geparkt', mass: T.mass || 1450 }, hx: 0, hz: 0, v: 0, crashed: 0, push: (dx, dz) => { if (dx * dx + dz * dz > 0.03) { const c = get(); this._kick(c, dx, dz, h.cx, h.cz); this.moving = true; } } }; h.v = v; this.hits.push(h); };
-    this._around(P.x, P.z, 11, (t, i, x, y, z, rot) => { const dx = x - P.x, dz = z - P.z; if (dx * dx + dz * dz < 121) hit(this._dims(this._car(t, i, tc)), x, y, z, rot, () => this._free(t, i, tc)); });
-    for (const c of this.loose) { const dx = c.x - P.x, dz = c.z - P.z; if (dx * dx + dz * dz < 121) hit(c.T, c.x, c.y, c.z, c.rot, () => c); }
+    this._around(P.x, P.z, R, (t, i, x, y, z, rot) => { const dx = x - P.x, dz = z - P.z; if (dx * dx + dz * dz < R2) hit(this._dims(this._car(t, i, tc)), x, y, z, rot, () => this._free(t, i, tc)); });
+    for (const c of this.loose) { const dx = c.x - P.x, dz = c.z - P.z; if (dx * dx + dz * dz < R2) hit(c.T, c.x, c.y, c.z, c.rot, () => c); }
   }
   _move(dt, P, tc) {
     let live = false; const A = [], B = [];

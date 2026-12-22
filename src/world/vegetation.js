@@ -430,6 +430,9 @@ function grassGeo() {
 }
 
 // ---------------------------------------------------------------- Materialien
+// Blattwerk spiegelt den Himmel kaum: ohne diese Dämpfung wirken Bäume bei tiefem Licht weißlich und nachts bläulich
+const MATT = ['#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+material.specularColor *= 0.3; material.specularColorBlended *= 0.3; material.specularF90 = 0.2;`];
 function billboardMaterial(atlas, U) {
   const m = new THREE.MeshStandardMaterial({ map: atlas, roughness: 0.92, metalness: 0, alphaTest: 0.42, side: THREE.DoubleSide });
   m.alphaToCoverage = true;
@@ -465,7 +468,7 @@ if (!bbHide) {
   transformed += bbRight * (position.x * bbW) + vec3(0.0, position.y * bbH, 0.0);
   transformed.xz += vec2(0.7, 0.4) * sin(uTime * 1.2 + iPos.x * 0.2 + iPos.z * 0.15) * 0.012 * position.y * position.y * bbH;
 }`);
-    sh.fragmentShader = sh.fragmentShader
+    sh.fragmentShader = sh.fragmentShader.replace(...MATT)
       .replace('#include <common>', `#include <common>
 varying float vFade;
 varying vec3 vTint;`)
@@ -500,7 +503,7 @@ transformed.xz += vec2(0.8, 0.5) * vgW * ${bush ? '0.006' : '0.012'} * transform
 #else
 vFade = 0.0;
 #endif`);
-    sh.fragmentShader = sh.fragmentShader
+    sh.fragmentShader = sh.fragmentShader.replace(...MATT)
       .replace('#include <common>', `#include <common>
 varying float vFade;`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
@@ -542,7 +545,7 @@ vGr = fract(sin(dot(gO.xz, vec2(12.9898, 78.233))) * 43758.5453);
 vGr = 0.5;
 #endif
 vGy = uv.y;`);
-    sh.fragmentShader = sh.fragmentShader
+    sh.fragmentShader = sh.fragmentShader.replace(...MATT)
       .replace('#include <common>', `#include <common>
 varying float vGy;
 varying float vGr;`)

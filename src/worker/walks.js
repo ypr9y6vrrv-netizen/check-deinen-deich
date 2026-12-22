@@ -299,9 +299,12 @@ function frontage(mb, G, D, W, T, s, c, e, blocked) {
     return null;
   };
   const near = (a, b) => (!a && !b) || (a && b && Math.abs(a.f - b.f) < 0.7);
-  let a = probe(0.05); R.push(a);
+  // Knicke der Gehwegkante (Parkbucht, Engstelle) genau treffen, sonst bleibt dort ein Schlitz
+  const kinks = []; for (let j = 1; j < D.length - 1; j++) if (Math.abs(W[j] - W[j - 1]) + Math.abs(W[j + 1] - W[j]) > 0.03) kinks.push(D[j].d);
+  let a = probe(0.05), kn = 0; R.push(a);
   for (let d = 0.05; d < L - 0.06;) {
-    const d1 = Math.min(L - 0.05, d + 2.8), b = probe(d1);
+    while (kn < kinks.length && kinks[kn] < d + 0.12) kn++;
+    const d1 = Math.min(L - 0.05, d + 2.8, kn < kinks.length ? kinks[kn] : Infinity), b = probe(d1);
     if (!near(a, b)) {   // Hausecke: Sprung genau suchen
       let lo = a, hi = b, x = d, y = d1; for (let k = 0; k < 4; k++) { const m = (x + y) / 2, p = probe(m); if (near(lo, p)) { lo = p; x = m; } else { hi = p; y = m; } }
       R.push(lo, hi);

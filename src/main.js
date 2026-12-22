@@ -400,7 +400,7 @@ class App {
       car.u = Math.min(old.u, spec.vmax / 3.6 * 0.9);
     }
     this.car = car;
-    this.model = buildCar(spec, null);
+    this.model = buildCar(spec);
     this.scene.add(this.model.group);
     for (const t of this.model.trailers) this.scene.add(t.group);
     this.model.group.visible = this.started;
@@ -616,10 +616,18 @@ class App {
     if (force || this.frame % 60 === 0) this.cache.place = this.world.placeName(c.x, c.z);
   }
 
+  // Umriss des eigenen Fahrzeugs für Verkehr, Bahn und geparkte Wagen; Lkw: Mitte der Zugmaschine, trail = Anhänger
+  _playerBox() {
+    const c = this.car, o = this.model.mid || 0, trail = c.trailers.map(t => {
+      const hx = Math.cos(t.phi), hz = -Math.sin(t.phi), m = t.len / 2 - t.front - t.axleBack; return { x: t.ax - hx * m, z: t.az - hz * m, y: c.y, hx, hz, speed: c.u, len: t.len, w: 2.55 };
+    });
+    return { x: c.x + c.fx * o, z: c.z + c.fz * o, y: c.y, hx: c.fx, hz: c.fz, speed: c.u, len: c.spec.dims.L, w: c.spec.dims.W, trail };
+  }
+
   // Fußgänger: Auto, Wetter, Jahreszeit und Kamera in Weltkoordinaten
   _updatePeds(dt, live) {
-    const c = this.car, o = this.world.origin, d = this.camera.getWorldDirection(this._pd || (this._pd = new THREE.Vector3())), l = Math.hypot(d.x, d.z) || 1;
-    this.peds.update(dt, { x: c.x, y: c.y, z: c.z, fx: c.fx, fz: c.fz, v: c.u, speed: Math.abs(c.u), w: c.spec.dims.W, l: c.spec.dims.L }, { hour: this.time.hour, month: this.time.mo, lat: this.cache.lat, lon: this.cache.lon, rain: this.env.fogInfo.rain || 0 }, o, { x: this.camera.position.x + o.x, y: this.camera.position.y, z: this.camera.position.z + o.z, dx: d.x / l, dz: d.z / l }, live, this.transit.trains);
+    const c = this.car, b = this._playerBox(), o = this.world.origin, d = this.camera.getWorldDirection(this._pd || (this._pd = new THREE.Vector3())), l = Math.hypot(d.x, d.z) || 1;
+    this.peds.update(dt, { x: b.x, y: c.y, z: b.z, fx: c.fx, fz: c.fz, v: c.u, speed: Math.abs(c.u), w: b.w, l: b.len, trail: b.trail }, { hour: this.time.hour, month: this.time.mo, lat: this.cache.lat, lon: this.cache.lon, rain: this.env.fogInfo.rain || 0 }, o, { x: this.camera.position.x + o.x, y: this.camera.position.y, z: this.camera.position.z + o.z, dx: d.x / l, dz: d.z / l }, live, this.transit.trains);
   }
 
   _loop() {
@@ -696,7 +704,7 @@ class App {
       if (car.y < -500 || !isFinite(car.x)) this.resetToRoad();
       this._updateCache(false);
       // Verkehr
-      const pl = { x: car.x, z: car.z, y: car.y, hx: car.fx, hz: car.fz, speed: car.u, len: car.spec.dims.L, w: car.spec.dims.W };
+      const pl = this._playerBox();
       const tctx = { hour: this.time.hour, weekday: this._weekday(), lon: this.cache.lon, lat: this.cache.lat };
       const tC = performance.now(); P.phys = P.phys * 0.9 + (tC - tB) * 0.1;
       this.transit.update(dt, pl, tctx, W.origin, this.env.nightF);
@@ -836,6 +844,7 @@ class App {
     } else if (M.tailMat) M.tailMat.emissiveIntensity = braking ? 7 : this.lightsOn ? 1.8 : 0.4;
     if (M.setAero) M.setAero(car.aeroOpen || 0);
     if (M.headMat) M.headMat.emissiveIntensity = this.lightsOn ? 5 : 0.8;
+    if (M.markMat) M.markMat.color.setScalar(this.lightsOn ? 2.2 : 0.3);   // Umrissleuchten der Lkw
     if (M.syncGlow) M.syncGlow(this._darkF ?? 0);
     // Bewegungsunschärfe der Felgen nach Raddrehzahl (ab ~25 km/h, voll ab ~70 km/h)
     if (M.setWheelBlur) {
@@ -850,11 +859,14 @@ class App {
     for (let i = 0; i < M.trailers.length; i++) {
       const t = car.trailers[i], tm = M.trailers[i];
       if (!t) continue;
-      const ga = W.groundAt(t.ax, t.az, car.y + 1, this._ga || (this._ga = {}));
-      const gh = W.groundAt(t.hx, t.hz, car.y + 1, this._gh || (this._gh = {}));
-      const ya = ga.known ? ga.h : car.y, yh = gh.known ? gh.h : car.y;
-      tm.group.position.set(t.ax - W.origin.x, ya, t.az - W.origin.z);
-      tm.group.rotation.set(Math.atan2(yh - ya, t.axleBack), t.phi - Math.PI / 2, 0, 'YXZ');
+      const at = (x, z) => { const g = W.groundAt(x, z, car.y + 1, this._ga || (this._ga = {})); return g.known ? g.h : car.y; };
+      const ya = at(t.ax, t.az), yh = at(t.hx, t.hz);
+      tm.body.position.set(t.ax - W.origin.x, ya, t.az - W.origin.z);
+      tm.body.rotation.set(Math.atan2(yh - ya, t.axleBack), t.phi - Math.PI / 2, 0, 'YXZ');
+      if (tm.dolly) {
+        const c = Math.cos(t.dphi), s = Math.sin(t.dphi); tm.dolly.position.set(t.hx - W.origin.x, yh, t.hz - W.origin.z);
+        tm.dolly.rotation.set(Math.atan2(at(t.hx + c, t.hz - s) - at(t.hx - c, t.hz + s), 2), t.dphi - Math.PI / 2, 0, 'YXZ');
+      }
       for (const w of tm.wheels) w.spin.rotation.x = -car.wheelRot;
     }
   }

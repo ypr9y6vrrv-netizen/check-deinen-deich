@@ -57,7 +57,7 @@ export class Vehicle {
     this.aeroModeS = 0; this.aeroOpenS = 0; this.axS = 0;   // Flügelstellung und Längsbeschleunigung, wie sie geradeaus wären (Referenz fürs Kurventempo)
   }
   _initTrailers() {
-    this.trailers = this.spec.truck.trailers.map(t => ({ ...t, ax: 0, az: 0, hx: 0, hz: 0, phi: 0 }));
+    this.trailers = this.spec.truck.trailers.map(t => ({ ...t, ax: 0, az: 0, hx: 0, hz: 0, phi: 0, dphi: 0 }));
   }
   reset(x, z, y, theta) {
     const keepGearAuto = true;
@@ -68,13 +68,10 @@ export class Vehicle {
     this.x = x; this.z = z; this.y = y; this.theta = theta;
     this.rpm = this.spec.engine.idle;
     // Anhänger gerade dahinter ausrichten
-    let hx = x - Math.cos(theta) * (this.b + 0.0), hz = z + Math.sin(theta) * (this.b + 0.0);
+    const c = Math.cos(theta), sn = Math.sin(theta); let d = this.b;
     for (const t of this.trailers) {
-      hx += Math.cos(theta) * t.hitch; hz -= Math.sin(theta) * t.hitch;
-      t.hx = hx; t.hz = hz;
-      t.ax = hx - Math.cos(theta) * t.axleBack; t.az = hz + Math.sin(theta) * t.axleBack;
-      t.phi = theta;
-      hx = t.ax - Math.cos(theta) * (t.dolly || 0.5); hz = t.az + Math.sin(theta) * (t.dolly || 0.5);
+      d += t.dolly ? t.dolly : -(t.hitch || 0); t.hx = x - c * d; t.hz = z + sn * d; d += t.axleBack;
+      t.ax = x - c * d; t.az = z + sn * d; t.phi = t.dphi = theta; d += t.len - t.front - t.axleBack + 0.25;
     }
   }
   get speed() { return Math.hypot(this.u, this.v); }
@@ -541,7 +538,7 @@ export class Vehicle {
       }
     }
     this.crash *= Math.exp(-dt * 2);
-    this._updateTrailers(dt);
+    this._updateTrailers();
   }
 
   // ---------- Formel 1: Energierückgewinnung (ERS)
@@ -660,24 +657,19 @@ export class Vehicle {
     if (!up && opts && this.throttle < 0.2 && !this.isTruck && !this.ev) this.events.push({ type: 'blip' });
   }
 
-  _updateTrailers(dt) {
+  // Anhänger laufen ihrer Kupplung nach (Schleppkurve). Ein Dolly lenkt vor dem Auflieger mit; Knickwinkel begrenzt, damit sich nichts durchdringt
+  _updateTrailers() {
     if (!this.trailers.length) return;
-    const c = Math.cos(this.theta), sn = Math.sin(this.theta);
-    // Sattelkupplung etwas vor der Hinterachse
-    let hx = this.x - c * this.b, hz = this.z + sn * this.b;
+    const d0 = this.b - (this.trailers[0].hitch || 0), LIM = 1.3, v = this._tv || (this._tv = [0, 0, 0]);
+    const follow = (hx, hz, px, pz, len, ref) => {   // Kupplung, bisherige Achslage, Deichsellänge, Richtung des Vordermanns
+      let phi = Math.atan2(-(hz - pz), hx - px); const q = Math.atan2(Math.sin(phi - ref), Math.cos(phi - ref)); if (Math.abs(q) > LIM) phi = ref + Math.sign(q) * LIM;
+      v[0] = hx - Math.cos(phi) * len; v[1] = hz + Math.sin(phi) * len; v[2] = phi;
+    };
+    let ref = this.theta, hx = this.x - Math.cos(ref) * d0, hz = this.z + Math.sin(ref) * d0;
     for (const t of this.trailers) {
-      hx += c * t.hitch * (t === this.trailers[0] ? 1 : 0);
-      hz -= sn * t.hitch * (t === this.trailers[0] ? 1 : 0);
-      t.hx = hx; t.hz = hz;
-      let dx = t.hx - t.ax, dz = t.hz - t.az;
-      const l = Math.hypot(dx, dz) || 1;
-      t.ax = t.hx - dx / l * t.axleBack; t.az = t.hz - dz / l * t.axleBack;
-      dx = t.hx - t.ax; dz = t.hz - t.az;
-      t.phi = Math.atan2(-dz, dx);
-      // nächster Kupplungspunkt hinter dem Anhänger (Dolly)
-      const cc = Math.cos(t.phi), ss = Math.sin(t.phi);
-      hx = t.ax - cc * (t.len - t.axleBack - 0.5 + (t.dolly || 0)); hz = t.az + ss * (t.len - t.axleBack - 0.5 + (t.dolly || 0));
-      void dt;
+      if (t.dolly) { follow(hx, hz, t.hx, t.hz, t.dolly, ref); hx = v[0]; hz = v[1]; ref = t.dphi = v[2]; }
+      t.hx = hx; t.hz = hz; follow(hx, hz, t.ax, t.az, t.axleBack, ref); t.ax = v[0]; t.az = v[1]; ref = t.phi = v[2];
+      const back = t.len - t.front - t.axleBack + 0.25; hx = t.ax - Math.cos(ref) * back; hz = t.az + Math.sin(ref) * back;   // Zugöse am Heck
     }
   }
 }

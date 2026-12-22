@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { laneOffset } from '../shared/roadclasses.js';
 import { carType } from '../vehicles/street.js';
 import { truckType } from '../vehicles/trucks.js';
+import { spine, boxes } from '../shared/umriss.js';
 import { busType } from '../vehicles/buses.js';
 import { TypeSet, contactList, poolList } from '../vehicles/instances.js';
 import { innerEdge } from '../world/signals.js';
@@ -305,6 +306,8 @@ export class Traffic {
     // Raster für Nachbarn, Listen je Kante, Anmeldung an den Kreuzungen
     const H = this.hash, stamp = ++this.stamp; H.clear(); const put = (o) => { const k = Math.floor(o.x / CELL) * HASH + Math.floor(o.z / CELL), a = H.get(k); if (a) a.push(o); else H.set(k, [o]); };
     const pl = { x: px, z: pz, hx: player.hx, hz: player.hz, v: player.speed, len: player.len, w: player.w, isPlayer: true }; put(pl);
+    // Anhänger des Spielers als Kette kurzer Hindernisse, so zählen sie auch quer auf der Kreuzung
+    for (const T of player.trail || []) { const n = Math.ceil(T.len / 2.8), l = T.len / n; for (let i = 0; i < n; i++) { const q = (i + 0.5) * l - T.len / 2; put({ x: T.x + T.hx * q, z: T.z + T.hz * q, hx: T.hx, hz: T.hz, v: player.speed, len: l, w: T.w, isPlayer: true }); } }
     const reg = (n, r) => { if (n._st !== stamp) { n._st = stamp; n._l = []; } n._l.push(r); };
     for (const v of this.vehicles) {
       v.regs.length = 0; if (v.dead) continue; put(v); const e = v.e; if (e._vs !== stamp) { e._vs = stamp; e._vl = []; } e._vl.push(v);
@@ -332,7 +335,7 @@ export class Traffic {
     }
     // Zusammenstöße mit dem Spieler
     this.collisions = [];
-    for (const v of this.vehicles) { if (v.dead || Math.abs(v.x - px) > 28 || Math.abs(v.z - pz) > 28) continue; const hit = this._collide(v, player); if (hit) this.collisions.push(hit); }
+    for (const B of boxes(player)) for (const v of this.vehicles) { if (v.dead || Math.abs(v.x - B.x) > 28 || Math.abs(v.z - B.z) > 28) continue; const hit = this._collide(v, B); if (hit) this.collisions.push(hit); }
     if (this.vehicles.some(v => v.dead)) this.vehicles = this.vehicles.filter(v => !v.dead);
     this._render(origin, nightF, player);
   }
@@ -411,7 +414,7 @@ export class Traffic {
 
   // Fahrzeug aus Kreisen entlang jedes Teils gegen drei Kreise des Spielers
   _collide(v, P) {
-    if (Math.abs((v.y || 0) - (P.y || 0)) > 3) return null; const cr = v.w * 0.5, pr = P.w * 0.5, po = [-P.len / 2 + pr, 0, P.len / 2 - pr]; let best = null;
+    if (Math.abs((v.y || 0) - (P.y || 0)) > 3) return null; const cr = v.w * 0.5, pr = P.w * 0.5, po = spine(P.len, P.w); let best = null;
     v.type.parts.forEach((T, i) => {
       const q = v.parts[i], L = T.z1 - T.z0 - 2 * cr, n = Math.max(3, Math.ceil(L / (1.7 * cr)) + 1);
       for (let k = 0; k < n; k++) { const z = T.z0 + cr + L * k / (n - 1), cx = q.x - q.hx * z, cz = q.z - q.hz * z; for (const s of po) { const dx = P.x + P.hx * s - cx, dz = P.z + P.hz * s - cz, d = Math.hypot(dx, dz), pen = cr + pr - d; if (pen > 0 && (!best || pen > best.pen)) best = { pen, nx: d > 1e-4 ? dx / d : 1, nz: d > 1e-4 ? dz / d : 0, v }; } }

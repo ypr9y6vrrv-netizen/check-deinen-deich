@@ -6,19 +6,20 @@ import { mergeTinted } from './body.js';
 import { Projector, rrect, ell, stroke, loft, extrudeSide } from './decal.js';
 import { W1, BLK, DRK, GLS, ALU, STEEL, RED, tp, B, RB, CX, CY, CZ, Q4, wheel, fender, plate, shell, lightGeo, LB, LC, text, plane, quads } from './parts.js';
 
+let BARE = false;   // Bauteile für die fahrbaren Lkw: ohne Räder (die drehen sich dort einzeln), feiner gerundet
 const GREY = [0.16, 0.165, 0.175], TAPE = [0.8, 0.8, 0.76], u_ = (s, z) => s === 'R' ? -z : z, SD = ['R', 'L'];
 const dec = (p, P, view, sh, c, t = 0, o = {}) => { const g = P.decal(view, sh, { off: 0.01, maxLen: 0.3, fit: 0.17, mirror: view === 'side', ...o }); if (g.attributes.position.count) p.push(tp(g, c, t)); };
 
 // ---------- Frontlenker-Fahrerhaus (nah d = 0, mittel d = 1). o: { zF, len, top, fair (Dachspoiler), zA (Vorderachse), low (Niederflur), hood }
 function cab(p, li, o, d) {
-  const { zF, len, top, zA, W = 2.5 } = o, hw = W / 2, n = d ? 2 : 5, yb = o.floor ?? 1.12, zB = zF + len, R = 0.5, wT = yb + (o.low ? 0.62 : 0.82), wO = Math.min(top - 0.5, wT + (o.low ? 1.12 : 0.98)), F = o.fair;
+  const { zF, len, top, zA, W = 2.5 } = o, hw = W / 2, n = d ? 2 : BARE ? 9 : 5, yb = o.floor ?? 1.12, zB = zF + len, R = 0.5, wT = yb + (o.low ? 0.62 : 0.82), wO = Math.min(top - 0.5, wT + (o.low ? 1.12 : 0.98)), F = o.fair;
   const sec = [{ y: yb, f: zF + 0.01, b: zB, w: hw, r: 0.3 }, { y: wT - 0.08, f: zF + 0.03, b: zB, w: hw, r: 0.32 }, { y: wT, f: zF + 0.05, b: zB, w: hw - 0.005, r: 0.34 }, { y: wO, f: zF + 0.2, b: zB, w: hw - 0.03, r: 0.36 }];
   if (F) sec.push({ y: wO + 0.12, f: zF + 0.27, b: zB, w: hw - 0.035, r: 0.38 }, { y: top - 0.32, f: zF + 0.55, b: zB, w: hw - 0.06, r: 0.42 }, { y: top - 0.06, f: zF + 0.95, b: zB, w: hw - 0.12, r: 0.45 }, { y: top, f: zF + 1.25, b: zB - 0.05, w: hw - 0.22, r: 0.4 });
   else sec.push({ y: top - 0.16, f: zF + 0.3, b: zB, w: hw - 0.05, r: 0.36 }, { y: top - 0.03, f: zF + 0.42, b: zB - 0.03, w: hw - 0.12, r: 0.34 }, { y: top, f: zF + 0.6, b: zB - 0.12, w: hw - 0.28, r: 0.3 });
   const up = shell(sec, n), lo = shell([{ y: 0.32, f: zF + 0.1, b: zA - R - 0.12, w: hw - 0.06, r: 0.3 }, { y: 0.46, f: zF, b: zA - R - 0.14, w: hw, r: 0.32 }, { y: yb + 0.002, f: zF + 0.008, b: zA - R - 0.1, w: hw, r: 0.3 }], n, true);
   p.push(tp(up, W1, 1), tp(lo, W1, 1)); const P = new Projector([up, lo]), LINE = [0.02, 0.02, 0.022];
   // Radlauf, Trittstufen hinter dem Rad, Unterboden
-  for (const s of [1, -1]) { p.push(fender(R + 0.1, 0.42, s * (hw - 0.21), R, zA, DRK, 0, d ? 5 : 9, 0.02, Math.PI - 0.02)); if (zB - (zA + R + 0.14) > 0.12) p.push(B(0.34, yb - 0.42, zB - (zA + R + 0.14), s * (hw - 0.19), (yb + 0.42) / 2, (zB + zA + R + 0.14) / 2, DRK, 0)); }
+  for (const s of [1, -1]) { p.push(fender(R + 0.1, 0.42, s * (hw - 0.21), R, zA, DRK, 0, d ? 5 : BARE ? 18 : 9, 0.02, Math.PI - 0.02)); if (zB - (zA + R + 0.14) > 0.12) p.push(B(0.34, yb - 0.42, zB - (zA + R + 0.14), s * (hw - 0.19), (yb + 0.42) / 2, (zB + zA + R + 0.14) / 2, DRK, 0)); }
   p.push(B(W - 0.9, 0.5, len - 0.2, 0, yb - 0.24, zF + len / 2 + 0.05, BLK, 0));
   // Frontscheibe, Blende, Grill, Stoßfänger
   dec(p, P, 'front', [rrect(0, (wT + wO) / 2 + 0.02, W - 0.3, wO - wT - 0.06, 0.08, 2)], GLS, -1, { maxLen: d ? 0.6 : 0.25, fit: d ? 0.3 : 0.13 });
@@ -45,39 +46,46 @@ function cab(p, li, o, d) {
   if (F) for (const x of [-0.95, -0.35, 0.35, 0.95]) li.push(LB(0.1, 0.03, 0.03, x, top - 0.28, zF + 0.52, LC.mark, 6));
   return { P, wT, wO, zB };
 }
-const FENDER_REAR = (p, z, d, r = 0.5) => { for (const s of [1, -1]) p.push(fender(r + 0.1, 0.62, s * 0.94, r, z, BLK, 0, d ? 4 : 8, 0.25, Math.PI - 0.25)); };
-const axle = (p, z, w, d, o = {}) => { for (const s of [1, -1]) p.push(...wheel(0.5, w, s * (1.24 - w / 2), 0.5, z, s, d, { truck: true, ...o })); if (!d) p.push(CX(0.09, 1.5, 0, 0.5, z, BLK, 0, 6)); };
+const FENDER_REAR = (p, z, d, r = 0.5) => { for (const s of [1, -1]) p.push(fender(r + 0.1, 0.62, s * 0.94, r, z, BLK, 0, d ? 4 : BARE ? 16 : 8, 0.25, Math.PI - 0.25)); };
+const axle = (p, z, w, d, o = {}) => { if (!BARE) for (const s of [1, -1]) p.push(...wheel(0.5, w, s * (1.24 - w / 2), 0.5, z, s, d, { truck: true, ...o })); if (!d) p.push(CX(0.09, 1.5, 0, 0.5, z, BLK, 0, 6)); };
 const rearLights = (p, li, z, y = 0.95, W = 2.5) => { p.push(B(W - 0.1, 0.16, 0.08, 0, y - 0.2, z - 0.02, GREY, 0)); for (const s of [1, -1]) { p.push(B(0.42, 0.16, 0.05, s * (W / 2 - 0.27), y, z + 0.01, RED, 5)); li.push(LB(0.2, 0.11, 0.02, s * (W / 2 - 0.18), y, z + 0.04, LC.tail, 1), LB(0.1, 0.11, 0.02, s * (W / 2 - 0.36), y, z + 0.04, LC.ind, s > 0 ? 2 : 3)); } plate(p, 0, y - 0.02, z + 0.03, 1); };
 const part = (f, W, H, o) => { const p = [[], []], li = []; f(p[0], li, 0); f(p[1], [], 1); return { geo: mergeTinted(p[0]), geoFar: mergeTinted(p[1]), geoMini: mergeTinted(o.mini), lights: lightGeo(li), W, H, ...o, mini: undefined }; };
 const miniWheels = (zs, hw = 1.25, r = 0.5) => zs.flatMap(z => [1, -1].map(s => tp(new THREE.CircleGeometry(r, 8).rotateY(s * Math.PI / 2).translate(s * (hw + 0.012), r, z), [0.03, 0.03, 0.031], 0)));
 const miniCab = (zF, len, top, yb = 0.45) => [B(2.5, top - yb, len, 0, (top + yb) / 2, zF + len / 2, W1, 1), plane('F', zF - 0.012, 0, 2.42, 2.2, 0.9, GLS, -1), plane('F', zF - 0.012, 0, 1.3, 1.9, 0.62, BLK, 0), ...SD.map(s => plane(s, 1.262, u_(s, zF + 0.9), 2.42, 0.9, 0.8, GLS, -1)), ...[1, -1].map(s => plane('F', zF - 0.014, s * 0.98, 0.74, 0.34, 0.2, [0.4, 0.42, 0.45], 3))];
 
 // ---------- Sattelzugmaschine 4×2 (Radstand 3,7 m, Sattelkupplung 0,6 m vor der Antriebsachse)
-const tractorEU = () => part((p, li, d) => {
+const euParts = (p, li, d) => {
   const zF = -5.1, C = cab(p, li, { zF, len: 2.28, top: 3.82, fair: 1, zA: -3.7, fins: 0.6 }, d);
   p.push(B(0.9, 0.28, 3.9, 0, 0.92, -0.98, BLK, 0)); p.push(RB(0.96, 0.1, 0.95, 0.3, 0, 1.12, -0.55, [0.04, 0.04, 0.042], 3, 0.02, 2));
   for (const s of [1, -1]) { p.push(d ? B(0.1, 0.72, 2.0, s * 1.19, 0.74, -1.85, W1, 1) : RB(0.12, 0.74, 2.0, 0.05, s * 1.19, 0.74, -1.85, W1, 1, 0.03, 2)); if (!d) { p.push(B(0.6, 0.55, 1.5, s * 0.85, 0.72, -1.9, [0.3, 0.3, 0.31], 3)); p.push(B(0.03, 0.03, 1.9, s * 1.255, 0.95, -1.85, GREY, 0)); } }
   p.push(B(0.7, 1.5, 0.25, 0, 1.95, C.zB + 0.14, DRK, 0)); axle(p, -3.7, 0.32, d); axle(p, 0, 0.58, d, { dual: true }); FENDER_REAR(p, 0, d); rearLights(p, li, 0.92, 0.82, 2.3);
-}, 2.5, 3.82, { z0: -5.1, z1: 0.95, zA: -3.7, zB: 0, zH: -0.6, mini: [...miniCab(-5.1, 2.3, 3.78), B(2.3, 0.6, 3.6, 0, 0.75, -1.0, BLK, 0), ...miniWheels([-3.7, 0])], wheels: [[1.08, -3.7, 0.32], [-1.08, -3.7, 0.32], [0.95, 0, 0.58], [-0.95, 0, 0.58]] });
+};
+const tractorEU = () => part(euParts, 2.5, 3.82, { z0: -5.1, z1: 0.95, zA: -3.7, zB: 0, zH: -0.6, mini: [...miniCab(-5.1, 2.3, 3.78), B(2.3, 0.6, 3.6, 0, 0.75, -1.0, BLK, 0), ...miniWheels([-3.7, 0])], wheels: [[1.08, -3.7, 0.32], [-1.08, -3.7, 0.32], [0.95, 0, 0.58], [-0.95, 0, 0.58]] });
 
 // Haubenzugmaschine (USA) mit Schlafkabine, zwei Antriebsachsen
-const tractorUS = () => part((p, li, d) => {
-  const zA = -6.0, zF = -7.0, n = d ? 10 : 20;
+const usParts = (p, li, d, o = {}) => {
+  const zA = o.zA ?? -6.0, zF = zA - 1.0, sl = o.sleeper ?? 5.2, n = d ? 10 : BARE ? 36 : 20, m = d ? 2 : BARE ? 7 : 4;
   // Haube
   const hood = loft([{ z: zF + 0.08, y: 1.32, w: 0.72, h: 0.52, p: 5 }, { z: zF + 0.35, y: 1.36, w: 0.82, h: 0.62, p: 5 }, { z: zF + 1.3, y: 1.46, w: 0.98, h: 0.74, p: 5 }, { z: zF + 2.2, y: 1.52, w: 1.1, h: 0.82, p: 5 }], n); p.push(tp(hood, W1, 1));
-  for (const s of [1, -1]) { p.push(fender(0.62, 0.46, s * 1.0, 0.52, zA, W1, 1, d ? 6 : 10, 0.0, Math.PI - 0.15, 0.06)); p.push(B(0.44, 0.34, 0.5, s * 1.0, 0.86, zF + 0.42, W1, 1)); }
-  const cabG = shell([{ y: 0.95, f: zF + 2.1, b: zF + 3.4, w: 1.2, r: 0.12 }, { y: 2.0, f: zF + 2.1, b: zF + 3.4, w: 1.2, r: 0.14 }, { y: 2.78, f: zF + 2.42, b: zF + 3.4, w: 1.14, r: 0.2 }, { y: 2.95, f: zF + 2.62, b: zF + 3.4, w: 1.08, r: 0.24 }], d ? 2 : 4); p.push(tp(cabG, W1, 1));
-  p.push(tp(shell([{ y: 0.95, f: zF + 3.38, b: zF + 5.2, w: 1.24, r: 0.06 }, { y: 2.9, f: zF + 3.38, b: zF + 5.2, w: 1.24, r: 0.1 }, { y: 3.6, f: zF + 3.7, b: zF + 5.2, w: 1.2, r: 0.3 }, { y: 3.95, f: zF + 4.4, b: zF + 5.2, w: 1.1, r: 0.4 }], d ? 2 : 4), W1, 1));
+  for (const s of [1, -1]) { p.push(fender(0.62, 0.46, s * 1.0, 0.52, zA, W1, 1, d ? 6 : BARE ? 22 : 10, 0.0, Math.PI - 0.15, 0.06)); p.push(B(0.44, 0.34, 0.5, s * 1.0, 0.86, zF + 0.42, W1, 1)); }
+  const cabG = shell([{ y: 0.95, f: zF + 2.1, b: zF + 3.4, w: 1.2, r: 0.12 }, { y: 2.0, f: zF + 2.1, b: zF + 3.4, w: 1.2, r: 0.14 }, { y: 2.78, f: zF + 2.42, b: zF + 3.4, w: 1.14, r: 0.2 }, { y: 2.95, f: zF + 2.62, b: zF + 3.4, w: 1.08, r: 0.24 }], m); p.push(tp(cabG, W1, 1));
+  p.push(tp(shell([{ y: 0.95, f: zF + 3.38, b: zF + sl, w: 1.24, r: 0.06 }, { y: 2.9, f: zF + 3.38, b: zF + sl, w: 1.24, r: 0.1 }, { y: 3.6, f: zF + 3.38 + (sl - 3.38) * 0.18, b: zF + sl, w: 1.2, r: 0.3 }, { y: 3.95, f: zF + 3.38 + (sl - 3.38) * 0.56, b: zF + sl, w: 1.1, r: 0.4 }], m), W1, 1));
   const P = new Projector([cabG]); dec(p, P, 'front', [rrect(0, 2.38, 2.1, 0.66, 0.06, 1)], GLS, -1, { maxLen: 0.8 }); dec(p, P, 'side', [[[zF + 2.36, 2.04], [zF + 2.56, 2.7], [zF + 3.24, 2.7], [zF + 3.24, 2.0]]], GLS, -1, { maxLen: 0.8 });
-  for (const s of SD) p.push(plane(s, 1.245, u_(s, zF + 4.3), 2.35, 0.55, 0.5, GLS, -1));
+  for (const s of SD) p.push(plane(s, 1.245, u_(s, zF + (3.38 + sl) / 2), 2.35, 0.55, 0.5, GLS, -1));
   p.push(plane('F', zF + 0.066, 0, 1.36, 1.18, 0.86, [0.05, 0.05, 0.055], 0)); if (!d) for (let i = 0; i < 9; i++) p.push(B(0.02, 0.84, 0.03, -0.52 + i * 0.13, 1.36, zF + 0.055, ALU, 3)); p.push(B(1.26, 0.06, 0.05, 0, 1.82, zF + 0.07, ALU, 3)); p.push(d ? B(2.4, 0.34, 0.2, 0, 0.6, zF, ALU, 3) : RB(2.42, 0.36, 0.24, 0.1, 0, 0.6, zF, ALU, 3, 0.05, 2));
   for (const s of [1, -1]) {
-    p.push(CZ(0.32, 1.5, s * 0.98, 0.72, zF + 3.4, ALU, 3, d ? 8 : 14)); p.push(CY(0.09, 2.6, s * 1.1, 2.5, zF + 5.36, ALU, 3, 8)); p.push(B(0.34, 0.1, 0.9, s * 1.0, 0.62, zF + 2.55, ALU, 3)); p.push(B(0.12, 0.42, 0.2, s * 1.42, 2.35, zF + 2.2, ALU, 3)); p.push(B(0.3, 0.03, 0.03, s * 1.3, 2.5, zF + 2.25, ALU, 3));
+    p.push(CZ(0.32, 1.5, s * 0.98, 0.72, zF + 3.4, ALU, 3, d ? 8 : 14)); p.push(CY(0.09, 2.6, s * 1.1, 2.5, zF + sl + 0.16, ALU, 3, d ? 8 : 14)); p.push(B(0.34, 0.1, 0.9, s * 1.0, 0.62, zF + 2.55, ALU, 3)); p.push(B(0.12, 0.42, 0.2, s * 1.42, 2.35, zF + 2.2, ALU, 3)); p.push(B(0.3, 0.03, 0.03, s * 1.3, 2.5, zF + 2.25, ALU, 3));
     p.push(B(0.36, 0.2, 0.1, s * 0.98, 1.1, zF + 0.18, [0.4, 0.42, 0.45], 3)); li.push(LB(0.28, 0.14, 0.03, s * 0.98, 1.1, zF + 0.12, LC.head, 0), LB(0.1, 0.1, 0.03, s * 1.2, 1.02, zF + 0.22, LC.ind, s > 0 ? 2 : 3)); for (const x of [0.3, 0.8]) li.push(LB(0.1, 0.05, 0.05, s * x, 2.98, zF + 2.66, LC.mark, 6));
   }
-  li.push(LB(0.1, 0.05, 0.05, 0, 2.98, zF + 2.64, LC.mark, 6)); p.push(B(0.86, 0.28, 6.2, 0, 0.92, -2.3, BLK, 0)); p.push(RB(0.96, 0.1, 0.95, 0.3, 0, 1.14, 0, [0.04, 0.04, 0.042], 3, 0.02, 2)); axle(p, zA, 0.3, d, { rim: ALU });
+  li.push(LB(0.1, 0.05, 0.05, 0, 2.98, zF + 2.64, LC.mark, 6)); p.push(B(0.86, 0.28, 1.3 - zF - 1.9, 0, 0.92, (1.3 + zF + 1.9) / 2, BLK, 0)); p.push(RB(0.96, 0.1, 0.95, 0.3, 0, 1.14, 0, [0.04, 0.04, 0.042], 3, 0.02, 2)); axle(p, zA, 0.3, d, { rim: ALU });
   for (const z of [-0.66, 0.66]) { axle(p, z, 0.58, d, { dual: true }); } for (const s of [1, -1]) p.push(B(0.6, 0.6, 0.03, s * 0.94, 0.55, 1.36, BLK, 0)); rearLights(p, li, 1.3, 0.92, 2.2);
-}, 2.5, 3.95, { z0: -7.0, z1: 1.35, zA: -6.0, zB: 0, zH: 0, mini: [B(1.9, 1.3, 2.2, 0, 1.35, -5.9, W1, 1), B(2.45, 2.0, 1.3, 0, 1.95, -4.25, W1, 1), B(2.48, 2.95, 1.85, 0, 2.45, -2.75, W1, 1), plane('F', -4.92, 0, 2.4, 2.1, 0.7, GLS, -1), plane('F', -7.02, 0, 1.35, 1.2, 0.9, BLK, 0), B(2.3, 0.4, 4, 0, 0.8, -0.8, BLK, 0), ...miniWheels([-6, -0.66, 0.66])], wheels: [[1.08, -6, 0.3], [-1.08, -6, 0.3], [0.95, 0, 0.58], [-0.95, 0, 0.58]] });
+  if (o.bull) {   // Australien: Rammbügel, Zusatzscheinwerfer, Luftfilter, Schild
+    const z = zF - 0.34; p.push(RB(2.44, 0.42, 0.1, 0.05, 0, 0.62, z, ALU, 3, 0.04, 3)); for (const y of [1.02, 1.36, 1.72]) p.push(CX(0.042, 2.36, 0, y, z, ALU, 3, 14)); for (const x of [-1.12, -0.42, 0.42, 1.12]) p.push(B(0.05, 1.18, 0.09, x, 1.14, z, ALU, 3)); for (const s of [1, -1]) { p.push(B(0.07, 0.12, 0.34, s * 0.42, 0.74, z + 0.18, ALU, 3)); }
+    for (const s of [1, -1]) { p.push(CZ(0.12, 0.1, s * 0.76, 1.88, z, BLK, 0, 20)); li.push(LB(0.15, 0.15, 0.02, s * 0.76, 1.88, z - 0.05, LC.white, 0)); p.push(CY(0.19, 0.85, s * 1.16, 1.98, zF + 2.0, ALU, 3, 22)); p.push(CY(0.2, 0.05, s * 1.16, 2.42, zF + 2.0, STEEL, 3, 22)); }
+    p.push(plane('F', z - 0.052, 0, 0.62, 1.16, 0.26, [0.8, 0.56, 0.02], 5)); p.push(text('F', z - 0.056, 'ROAD TRAIN', 0, 0.62, 0.15, 0.026, BLK, 0));
+  }
+};
+const tractorUS = () => part(usParts, 2.5, 3.95, { z0: -7.0, z1: 1.35, zA: -6.0, zB: 0, zH: 0, mini: [B(1.9, 1.3, 2.2, 0, 1.35, -5.9, W1, 1), B(2.45, 2.0, 1.3, 0, 1.95, -4.25, W1, 1), B(2.48, 2.95, 1.85, 0, 2.45, -2.75, W1, 1), plane('F', -4.92, 0, 2.4, 2.1, 0.7, GLS, -1), plane('F', -7.02, 0, 1.35, 1.2, 0.9, BLK, 0), B(2.3, 0.4, 4, 0, 0.8, -0.8, BLK, 0), ...miniWheels([-6, -0.66, 0.66])], wheels: [[1.08, -6, 0.3], [-1.08, -6, 0.3], [0.95, 0, 0.58], [-0.95, 0, 0.58]] });
 
 // ---------- Auflieger: Achsaggregat bei z = 0 (Mitte), Königszapfen bei −7,7 m
 const running = (p, li, d, o) => {
@@ -89,7 +97,7 @@ const running = (p, li, d, o) => {
   }
   for (const z of axles) axle(p, z, dual ? 0.58 : 0.385, d, dual ? { dual: true } : {}); if (!d) for (const s of [1, -1]) p.push(B(0.5, 0.45, 0.02, s * 0.98, 0.5, axles[axles.length - 1] + 0.72, BLK, 0));
   // Heckleuchten, Unterfahrschutz, Umrissleuchten
-  p.push(B(W - 0.06, 0.13, 0.1, 0, 0.5, zr - 0.1, GREY, 0)); p.push(B(W - 0.02, 0.2, 0.08, 0, floor - 0.12, zr - 0.02, GREY, 0));
+  p.push(B(W - 0.06, 0.13, 0.1, 0, 0.5, zr - 0.1, GREY, 0)); for (const s of [1, -1]) p.push(B(0.07, floor - 0.6, 0.12, s * 0.62, (floor + 0.4) / 2, zr - 0.17, GREY, 0)); p.push(B(W - 0.02, 0.2, 0.08, 0, floor - 0.12, zr - 0.02, GREY, 0));
   for (const s of [1, -1]) { p.push(B(0.52, 0.16, 0.04, s * (hw - 0.3), floor - 0.12, zr + 0.025, RED, 5)); li.push(LB(0.2, 0.11, 0.02, s * (hw - 0.17), floor - 0.12, zr + 0.052, LC.tail, 1), LB(0.12, 0.11, 0.02, s * (hw - 0.36), floor - 0.12, zr + 0.052, LC.ind, s > 0 ? 2 : 3)); for (let z = zf + 1.5; z < zr - 0.5; z += 2.6) li.push(LB(0.03, 0.05, 0.1, s * (hw + 0.005), floor - 0.09, z, LC.mark, 6)); if (o.top) li.push(LB(0.1, 0.05, 0.03, s * (hw - 0.1), o.top - 0.05, zr + 0.02, LC.tail, 6)); }
   plate(p, 0, floor - 0.12, zr + 0.03, 1);
 };
@@ -98,14 +106,15 @@ const doors = (p, z, y0, y1, W, c, t) => { p.push(plane('B', z + 0.004, 0, (y0 +
 const tape = (p, zf, zr, y0, y1, hw) => { for (const s of SD) { const q = (z, y, w, h) => p.push(plane(s, hw + 0.006, u_(s, z), y, w, h, TAPE, 0)); q((zf + zr) / 2, y0 + 0.04, zr - zf - 0.1, 0.05); for (const z of [zf + 0.09, zr - 0.09]) q(z, y1 - 0.12, 0.05, 0.3); } for (const s of [1, -1]) { p.push(plane('B', zr + 0.011, s * (hw - 0.05), (y0 + y1) / 2, 0.05, y1 - y0 - 0.1, [0.6, 0.04, 0.03], 0)); } p.push(plane('B', zr + 0.011, 0, y1 - 0.06, hw * 2 - 0.1, 0.05, [0.6, 0.04, 0.03], 0)); };
 const TZ = { zf: -9.3, zr: 4.3 }, tMini = (c, t, y0 = 1.12, y1 = 4.0, zf = TZ.zf, zr = TZ.zr, ax = [-1.31, 0, 1.31]) => [B(2.55, y1 - y0, zr - zf, 0, (y0 + y1) / 2, (zf + zr) / 2, c, t), B(2.3, 0.5, zr - zf - 3.5, 0, 0.85, (zf + zr) / 2 + 1, BLK, 0), plane('B', zr + 0.01, 0, 1.0, 2.4, 0.14, RED, 5), ...miniWheels(ax, 1.27)];
 const tBase = (o) => ({ z0: TZ.zf, z1: TZ.zr, zA: -7.7, zB: 0, wheels: [], ...o });
-const curtain = (name) => () => part((p, li, d) => {
+const curtainParts = (name) => (p, li, d) => {
   const { zf, zr } = TZ, hw = 1.275, y0 = 1.2, y1 = 4.0, zc = (zf + zr) / 2, L = zr - zf; running(p, li, d, { ...TZ, top: y1 });
   p.push(B(2.53, y1 - y0 - 0.2, L - 0.1, 0, (y0 + y1) / 2, zc, W1, 1)); p.push(B(2.55, 0.12, L, 0, y1 - 0.06, zc, [0.5, 0.51, 0.53], 3)); p.push(B(2.55, 0.16, L, 0, y0 + 0.06, zc, [0.1, 0.1, 0.11], 0)); p.push(plane('T', y1 + 0.003, 0, -zc, 2.5, L - 0.1, [0.62, 0.62, 0.6], 0));
   for (const s of [1, -1]) for (const z of [zf + 0.05, zr - 0.05]) p.push(B(0.12, y1 - y0, 0.12, s * (hw - 0.055), (y0 + y1) / 2, z, [0.5, 0.51, 0.53], 3)); p.push(plane('F', zf - 0.004, 0, (y0 + y1) / 2, 2.4, y1 - y0 - 0.3, [0.5, 0.5, 0.5], 0));
   doors(p, zr, y0, y1, 2.55, [0.55, 0.56, 0.57], 3); tape(p, zf, zr, y0, y1, hw);
   if (!d) for (const s of SD) { const q = []; for (let i = 0; i < 21; i++) { const u = u_(s, zf + 0.45 + i * (L - 0.9) / 20); q.push([[u - 0.02, y0 + 0.02], [u + 0.02, y0 + 0.02], [u + 0.02, y0 + 0.5], [u - 0.02, y0 + 0.5]]); } p.push(quads(s, hw - 0.004, q, [0.3, 0.3, 0.31], 0)); }
   if (name) for (const s of SD) { p.push(text(s, hw + 0.001, name[0], u_(s, zc), 2.86, 1.0, 0.17, name[2], 5)); if (!d) p.push(text(s, hw + 0.001, name[1], u_(s, zc), 1.98, 0.3, 0.05, name[2], 5)); }
-}, 2.55, 4.0, tBase({ mini: tMini(W1, 1) }));
+};
+const curtain = (name) => () => part(curtainParts(name), 2.55, 4.0, tBase({ mini: tMini(W1, 1) }));
 const TRAILERS = {
   plane: curtain(null), nordlog: curtain(['NORDLOG', 'SPEDITION - LAGER - LOGISTIK', [0.82, 0.82, 0.8]]), hansa: curtain(['HANSA TRANS', 'EUROPAWEIT UNTERWEGS', [0.05, 0.07, 0.16]]), alpen: curtain(['ALPENFRACHT', 'MIT ABSTAND DIE BESTEN', [0.82, 0.82, 0.8]]),
   kuehl: () => part((p, li, d) => {
@@ -136,6 +145,30 @@ const TRAILERS = {
     if (!d) for (const s of SD) { const q = []; for (let i = 0; i < 27; i++) { const u = u_(s, zf + 0.3 + i * (L - 0.6) / 26); q.push([[u - 0.01, y0 + 0.13], [u + 0.01, y0 + 0.13], [u + 0.01, y1 - 0.08], [u - 0.01, y1 - 0.08]]); } p.push(quads(s, hw + 0.002, q, [0.6, 0.6, 0.6], 1)); } for (const s of SD) p.push(text(s, hw + 0.004, 'COASTLINE', u_(s, zc - 1), 2.8, 0.9, 0.14, [0.08, 0.12, 0.34], 5));
   }, 2.6, 4.1, { z0: -13.0, z1: 3.1, zA: -12.1, zB: 0, wheels: [], mini: tMini(W1, 1, 1.12, 4.1, -13, 3.1, [-0.62, 0.62]) }),
 };
+
+// ---------- Road Train (nur fahrbar): Kippauflieger mit Rippen und Rollplane, Dolly mit Deichsel; o: { len, front (Bug vor dem Königszapfen), axleBack, last }
+const tipperParts = (o) => (p, li, d) => {
+  const zK = -o.axleBack, zf = zK - o.front, zr = zf + o.len, zc = (zf + zr) / 2, L = zr - zf, y0 = 1.24, y1 = 3.05; running(p, li, d, { zf, zr, floor: 1.15, W: 2.5, zK, dual: true, guard: false });
+  p.push(tp(shell([{ y: y0, f: zf + 0.55, b: zr - 0.3, w: 0.78, r: 0.1 }, { y: y0 + 0.2, f: zf + 0.36, b: zr - 0.16, w: 1.04, r: 0.12 }, { y: y0 + 0.5, f: zf + 0.2, b: zr - 0.06, w: 1.18, r: 0.12 }, { y: y1, f: zf + 0.02, b: zr, w: 1.2, r: 0.1 }], 4), W1, 1));
+  for (const s of [1, -1]) {
+    for (let i = 0; i < 12; i++) p.push(B(0.06, y1 - y0 - 0.5, 0.1, s * 1.215, (y1 + y0 + 0.5) / 2, zf + 0.45 + i * (L - 0.9) / 11, W1, 1)); p.push(B(0.1, 0.13, L + 0.04, s * 1.21, y1, zc, ALU, 3)); p.push(CZ(0.05, L - 0.2, s * 1.15, y1 + 0.13, zc, [0.03, 0.05, 0.035], 0, 10));
+    p.push(B(0.5, 0.05, 4.1, s * 0.96, 1.13, 0, BLK, 0)); for (const s2 of SD) if ((s2 === 'R') === (s > 0)) p.push(plane(s2, 1.252, u_(s2, zc), 1.68, L - 1, 0.07, TAPE, 0));
+  }
+  p.push(tp(loft([{ z: zf + 0.05, y: y1, w: 1.16, h: 0.2, p: 2.2 }, { z: zr - 0.05, y: y1, w: 1.16, h: 0.2, p: 2.2 }], 26), [0.035, 0.055, 0.04], 0)); for (let i = 0; i < 9; i++) p.push(tp(loft([{ z: zf + 0.6 + i * (L - 1.2) / 8, y: y1, w: 1.175, h: 0.213, p: 2.2 }, { z: zf + 0.65 + i * (L - 1.2) / 8, y: y1, w: 1.175, h: 0.213, p: 2.2 }], 26), [0.02, 0.03, 0.024], 0));
+  p.push(B(0.42, 1.5, 0.04, -0.8, 2.2, zr + 0.04, ALU, 3)); for (const y of [1.7, 2.35, 2.9]) p.push(B(2.3, 0.08, 0.06, 0, y, zr + 0.02, W1, 1));
+  if (o.last) { p.push(B(1.3, 0.3, 0.02, 0.35, 1.42, zr + 0.055, [0.8, 0.56, 0.02], 5)); p.push(text('B', zr + 0.068, 'ROAD TRAIN', 0.35, 1.42, 0.17, 0.028, BLK, 0)); }
+};
+const dollyParts = (o) => (p, li, d) => {   // Achsmitte = Sattelkupplung bei z = 0, Zugöse bei z = −len
+  const L = o.len; p.push(B(1.0, 0.2, 2.4, 0, 0.84, 0, BLK, 0)); p.push(CY(0.52, 0.12, 0, 1.0, 0, [0.04, 0.04, 0.042], 3, 24));
+  for (const s of [1, -1]) { const x0 = s * 0.42, x1 = s * 0.05, l = Math.hypot(x0 - x1, L - 1.25); p.push(tp(new THREE.BoxGeometry(0.1, 0.16, l).rotateY(Math.atan2(x0 - x1, L - 1.25)).translate((x0 + x1) / 2, 0.8, -(L + 1.05) / 2), [0.5, 0.36, 0.02], 5)); p.push(B(0.6, 0.5, 0.03, s * 0.94, 0.5, 1.34, BLK, 0)); }
+  p.push(CY(0.09, 0.1, 0, 0.8, -L + 0.02, STEEL, 3, 14)); for (const z of [-0.66, 0.66]) { axle(p, z, 0.58, d, { dual: true }); FENDER_REAR(p, z, d); }
+};
+// Einzelteile (Teile und Leuchten) für die fahrbaren Lkw (rig.js)
+export function truckKit(kind, o = {}) {
+  const p = [], li = []; BARE = true;
+  try { ({ eu: euParts, us: usParts, curtain: curtainParts(o.text), tipper: tipperParts(o), dolly: dollyParts(o) })[kind](p, li, 0, o); } finally { BARE = false; }
+  return { parts: p, lights: li };
+}
 
 // ---------- Solofahrzeuge
 const chassis = (p, z0, z1, d) => { p.push(B(0.86, 0.28, z1 - z0, 0, 0.92, (z0 + z1) / 2, BLK, 0)); if (!d) for (const s of [1, -1]) p.push(B(0.55, 0.5, 0.9, s * 0.9, 0.74, z0 + 0.9, GREY, 0)); };

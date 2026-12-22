@@ -10,6 +10,7 @@ import { CAR_SPECS, MODELS } from './fleet.js';
 import { pickTrain, stationAt, stopsAt, landAt } from './service.js';
 import { fillTrack } from './yard.js';
 import { Barriers } from './barriers.js';
+import { spine, boxes } from '../shared/umriss.js';
 
 const LOOK = 650;          // so weit voraus wird die Strecke geplant (m)
 const CAP_CARS = 110;      // Instanzen je Wagentyp
@@ -224,6 +225,7 @@ export class Transit {
       const c = tx * nx + tz * nz;
       if (c < 0.72) continue;
       let w = Math.pow(c, 6); if (ne.kind !== e.kind) w *= 0.35; if (ne.diesel && !e.diesel && !model.diesel) w *= 0.05;
+      if (ne.occ.length) w *= ne.occ.some(o => o.dir !== x.dir) ? 0.03 : 0.4;   // freie Gleise bevorzugen, Gegenzügen ausweichen
       cand.push({ e: ne, dir: x.dir, w }); tot += w;
     }
     if (!cand.length) return null;
@@ -596,8 +598,8 @@ export class Transit {
   }
 
   // ------------------------------------------------------------ Kollision mit dem Spieler
-  _collide(P) {
-    this.collisions.length = 0;
+  _collide(P) { this.collisions.length = 0; for (const B of boxes(P)) this._collideBox(B); }
+  _collideBox(P) {
     const still = this._still || (this._still = { cars: null, pseudo: { hx: 0, hz: 1, v: 0 }, headX: 0, headZ: 0, len: 0 }); still.cars = this.parked; still.headX = P.x; still.headZ = P.z;
     for (const t of this.parked.length ? [...this.trains, still] : this.trains) {
       if (Math.abs(t.headX - P.x) > t.len + 40 || Math.abs(t.headZ - P.z) > t.len + 40) continue;
@@ -606,7 +608,7 @@ export class Transit {
         if (Math.abs(dx) > c.L / 2 + 14 || Math.abs(dz) > c.L / 2 + 14) continue;
         if (Math.abs(c.y - (P.y || 0)) > 3.5) continue;
         const sp = CAR_SPECS[c.t], cr = sp.W * 0.5, pr = P.w * 0.5;
-        const offs = [-c.L / 2 + cr, -c.L / 4, 0, c.L / 4, c.L / 2 - cr], poffs = [-P.len / 2 + pr, 0, P.len / 2 - pr];
+        const offs = spine(c.L, sp.W), poffs = spine(P.len, P.w);
         let best = null;
         for (const o of offs) {
           const cx = c.x + c.hx * o, cz = c.z + c.hz * o;

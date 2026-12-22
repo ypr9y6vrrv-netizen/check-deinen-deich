@@ -139,7 +139,7 @@ export class Peds {
   // P: { x, y, z, vx, vz, fx, fz, speed, w, l } Spielerauto; tc: { hour, month, lat, lon, rain }; cam: { x, y, z, dx, dz } (Welt)
   // Straßen- und Stadtbahnwagen in der Nähe: Auch ihnen macht man Platz
   _trams(trains, P) {
-    const O = this._tr || (this._tr = []); O.length = 0; if (!trains) return O;
+    const O = this._tr || (this._tr = []); O.length = 0; for (const t of P.trail || []) O.push({ x: t.x, y: t.y, z: t.z, fx: t.hx, fz: t.hz, v: P.v || 0, w: t.w, l: t.len, r: t.len / 2 + 5 + Math.abs(P.v || 0) }); if (!trains) return O;
     for (const t of trains) { if ((t.kind !== 3 && t.kind !== 1) || t.v < 0.4) continue; t.cars.forEach((c, i) => { if (Math.hypot(c.x - P.x, c.z - P.z) < this.range) O.push({ x: c.x, y: c.y, z: c.z, fx: c.hx, fz: c.hz, v: i ? 1.3 : t.v, w: 2.6, l: c.L, r: c.L / 2 + 5 + (i ? 0 : t.v * 1.3) }); }); }
     return O;
   }

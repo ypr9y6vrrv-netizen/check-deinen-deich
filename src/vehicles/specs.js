@@ -283,7 +283,8 @@ export const CARS = [
     tire: { r: 0.52, mu: 0.85, desc: '315/70 R22.5 · 315/70 R22.5' },
     aero: { cd: 0.55, A: 10.2, clA: 0, bal: 0.5 },
     vmax: 89, vmaxNote: 'Lkw-Begrenzer (EU)', z100: '–', z200: '–',
-    truck: { trailers: [{ len: 13.6, hitch: 0.6, axleBack: 10.5, kind: 'curtain', color: '#e4e4e4' }], cab: 'eu' },
+    // Anhänger: front = Bug vor dem Königszapfen, axleBack = Königszapfen bis Achsmitte, hitch = Sattelkupplung vor der Antriebsachse
+    truck: { trailers: [{ len: 13.6, front: 1.6, axleBack: 7.7, hitch: 0.6, kind: 'curtain', color: '#1c2f5c', text: ['WELTFAHRT', 'HYPERCARS AUF DER ECHTEN ERDE', [0.86, 0.86, 0.84]] }], cab: 'eu' },
     look: { style: 'truck-eu', color: '#d8d8d8', accent: '#1f2d4d' },
   }),
   H({
@@ -298,9 +299,9 @@ export const CARS = [
     aero: { cd: 0.75, A: 10.5, clA: 0, bal: 0.5 },
     vmax: 100, vmaxNote: 'Road-Train-Limit (NT)', z100: '–', z200: '–',
     truck: { trailers: [
-      { len: 13.2, hitch: 0.9, axleBack: 10.0, kind: 'tipper', color: '#b9b9b9' },
-      { len: 13.2, hitch: 1.2, axleBack: 10.0, kind: 'tipper', color: '#b9b9b9', dolly: 3.2 },
-      { len: 13.2, hitch: 1.2, axleBack: 10.0, kind: 'tipper', color: '#b9b9b9', dolly: 3.2 },
+      { len: 13.2, front: 1.3, axleBack: 9.3, hitch: 0, kind: 'tipper', color: '#b4b7bb' },
+      { len: 13.2, front: 1.3, axleBack: 9.3, kind: 'tipper', color: '#b4b7bb', dolly: 3.8 },   // dolly: Zugöse bis Dolly-Achse (= Sattelkupplung)
+      { len: 13.2, front: 1.3, axleBack: 9.3, kind: 'tipper', color: '#b4b7bb', dolly: 3.8 },
     ], cab: 'us' },
     look: { style: 'truck-us', color: '#a1161b', accent: '#e3e3e3' },
   }),

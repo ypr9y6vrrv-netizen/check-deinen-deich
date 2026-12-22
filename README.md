@@ -68,7 +68,7 @@ Ablauf eines Rennens: Lobby → Startaufstellung (alle laden die Welt am Start) 
 
 ## Funktionen
 
-- **Fahrzeuge mit echten Daten:** Bugatti Chiron Super Sport, Bugatti Tourbillon, Bugatti Veyron Super Sport, Koenigsegg Jesko Absolut, Rimac Nevera, Hennessey Venom F5, SSC Tuatara, Aston Martin Valkyrie, Mercedes-AMG ONE, McLaren P1, Ferrari LaFerrari, Porsche 918 Spyder, Pagani Huayra BC, Lamborghini Revuelto – dazu der Formel-1-Rennwagen Red Bull RB22 (Saison 2026), ein Mercedes-Benz Actros mit Sattelauflieger und ein Kenworth T909 Road Train mit drei Anhängern (≈ 110 t).
+- **Fahrzeuge mit echten Daten:** Bugatti Chiron Super Sport, Bugatti Tourbillon, Bugatti Veyron Super Sport, Koenigsegg Jesko Absolut, Rimac Nevera, Hennessey Venom F5, SSC Tuatara, Aston Martin Valkyrie, Mercedes-AMG ONE, McLaren P1, Ferrari LaFerrari, Porsche 918 Spyder, Pagani Huayra BC, Lamborghini Revuelto – dazu der Formel-1-Rennwagen Red Bull RB22 (Saison 2026), ein Mercedes-Benz Actros mit Sattelauflieger und ein Kenworth T909 Road Train mit drei Anhängern (≈ 110 t). Beide Lkw fahren mit echten Längen (16,5 m und rund 51 m); Auflieger und Dollys laufen in Kurven einzeln nach, und Verkehr, Züge und Fußgänger nehmen die Anhänger als Hindernis wahr.
   Die Modelle haben getönte, durchsichtige Scheiben mit Innenraum (Sitze, Armaturenbrett, Lenkrad), gelochte Bremsscheiben mit farbigen Bremssätteln, profilierte Reifen und Felgen mit Radmuttern oder Zentralverschluss, Bewegungsunschärfe der Felgen bei Tempo, dunkle Wabengitter, Carbon, Kennzeichen, weiche Kontaktschatten (auch beim Verkehr) und nachts Lichthöfe an Scheinwerfern und Bremsleuchten. Metallic-Lack mit feinen Flakes unter dem Klarlack (glitzern aus der Nähe im Licht), Scheinwerfer unter klarem Abdeckglas, Scheibenwischer, ausgeprägte hintere Kotflügel mit tiefer liegender Motorabdeckung wie bei echten Mittelmotor-Hypercars; je Modell nach Vorbild u. a. das gitterlose Heck des Elektro-Nevera, die schmalen LED-Rückleuchten des AMG ONE und die kantige Form des Revuelto.
   Im Menü stehen für jedes Fahrzeug Motor (Bauart, Hubraum, Zylinder, Aufladung, Anzahl Turbolader, Ladedruck), Leistung und Drehmoment mit Drehzahlen, Leerlauf/Nenndrehzahl/Begrenzer, Getriebe mit allen Übersetzungen, Antrieb, Gewicht, Abmessungen, Reifen, cw-Wert, Abtrieb, Vmax, 0–100 und 0–200 – plus Drehmoment- und Leistungskurve.
 - **Formel 1 – Red Bull RB22 (2026):** nach dem neuen Reglement 2026: 768 kg Mindestgewicht (inkl. Fahrer, ohne Kraftstoff), 3,40 m Radstand, 1,90 m Breite, 18-Zoll-Räder mit 280 mm (vorn) und 375 mm (hinten) breiten Slicks. Antrieb: Red Bull Ford DM01, ein 1,6-l-V6-Turbo ohne MGU-H mit ≈ 400 kW plus MGU-K mit 350 kW (zusammen ≈ 1020 PS), Energiespeicher 4 MJ, 8-Gang-Getriebe, Push-Rod-Aufhängung vorn und hinten.
@@ -156,7 +156,8 @@ src/
   main.js              Hauptprogramm (Spielschleife, Teleport, Zeit, Verkehr, Kollisionen)
   vehicles/specs.js    Fahrzeugdatenbank mit technischen Daten
   vehicles/physics.js  Fahrdynamik (Motor, Turbo, Getriebe, Reifen, Aerodynamik, Assistenzsysteme)
-  vehicles/models.js   3D-Modelle (Auswahl, Lkw, Verkehrsfahrzeuge, Linienbusse)
+  vehicles/models.js   3D-Modelle: Auswahl nach Datenblatt
+  vehicles/rig.js      fahrbare Lkw mit Aufliegern und Dollys
   vehicles/body.js     Karosserie-Generator (Querschnitte, Radläufe, Glas, Säulen), Räder
   vehicles/hypercar.js Hypercar aus Karosserie, Detail-Baukasten und Rädern
   vehicles/formula.js  Formel-1-Auto (Reglement 2026): Monocoque, Halo, Flügel mit beweglichen Klappen, Aufhängung
@@ -167,7 +168,7 @@ src/
   traffic/mix.js       Fahrzeugmischung je Weltregion (Pkw, Lkw, Busse, Farben)
   traffic/parked.js    geparkte Fahrzeuge zeichnen
   vehicles/street.js   Pkw des Verkehrs (Bauformen, Detailstufen, Leuchten)
-  vehicles/trucks.js   Lkw des Verkehrs · vehicles/buses.js Busse
+  vehicles/trucks.js   Bauteile und Typen der Lkw · vehicles/buses.js Busse
   people/peds.js       Fußgänger: Wegenetz, Verhalten, Ausweichen · people/figure.js Figuren und Kleidung
   transit/transit.js   ÖPNV: Gleisnetz, Zugbetrieb (Blockabstand, Halte, Bahnübergänge, Kollision), Darstellung
   transit/fleet.js     ÖPNV: Fahrzeugpark (Baureihen, Wagenfolgen, Farben je Stadt)
@@ -211,6 +212,7 @@ src/
   env/environment.js   Himmel, Sonne, Mond, Sterne, Nebel, Licht
   audio/audio.js       Motorsound (WebAudio)
   ui/                  HUD, Menüs, Kamera, Eingabe, Startorte
+  shared/              von Spiel und Worker gemeinsam genutzte Bausteine (Oberflächen-Nummern, Hashes, Fahrzeugumriss umriss.js)
   offline.js           Offline-Modus: Daten aus mitgelieferten Dateien oder aus einem in die Seite eingebetteten Paket
 tools/
   artifact.mjs         baut die Offline-Fassung mit Kartenausschnitt (build/artifact/ und, mit --single, eine Einzeldatei)

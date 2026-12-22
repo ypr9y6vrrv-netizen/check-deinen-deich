@@ -64,7 +64,11 @@ export class CameraRig {
       const yaw = this.yaw + this.yawOff + back;
       const far = id === 'far';
       let dist, height;
-      if (truck) { dist = far ? 34 : 17; height = far ? 13 : 7.2; }
+      const inTunnel = !!(car.onRoad && car.onRoad.brunnel === 'tunnel');
+      if (truck) {   // hinter dem ganzen Zug; im Tunnel dicht über das Dach des Aufliegers
+        const T = (car.trailers || []).reduce((l, t) => l + t.len, 0); this.tun = this.first ? +inTunnel : (this.tun || 0) + (inTunnel - (this.tun || 0)) * (1 - Math.exp(-dt * 2));
+        dist = far ? 22 + T * 0.85 : 23; height = far ? 9 + T * 0.32 : 8.4; dist += (13 - dist) * this.tun;
+      }
       else { dist = (far ? 9.5 : 5.6) + L * 0.35; height = (far ? 3.6 : 1.85) + H * 0.35; }
       dist *= this.zoom; height *= Math.sqrt(this.zoom);
       height += Math.sin(this.pitchOff) * dist * 0.8;
@@ -73,8 +77,7 @@ export class CameraRig {
       // nicht unter das Gelände / gegen Tunneldecke
       const g = world.groundAt(cx + origin.x, cz + origin.z, py + 2, this._g || (this._g = {}));
       if (g.known) {
-        const inTunnel = car.onRoad && car.onRoad.brunnel === 'tunnel';
-        if (inTunnel) cy = Math.min(cy, py + (truck ? 4.2 : 3.2));
+        if (inTunnel) cy = Math.min(cy, py + (truck ? 4.35 : 3.2));
         else cy = Math.max(cy, g.h + 0.8);
       }
       const t = this.first ? 1 : 1 - Math.exp(-dt * 12);

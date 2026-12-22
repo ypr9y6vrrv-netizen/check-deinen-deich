@@ -76,21 +76,21 @@ function makeCar(name, o) {
   const Pj = new Projector([Bn.geo]), X = (pts, y) => pts.map(([a, b]) => [a * hw, y + b]);
   // ---- nah: Fugen, Leuchten, Grill, Stoßfänger, Griffe, Spiegel, Felgen
   const p = [Bn.geo], dec = (view, sh, c, t = 0, opt = {}) => { const q = Pj.decal(view, sh, { off: 0.0065, maxLen: view === 'side' || view === 'top' ? 0.1 : 0.065, mirror: true, ...opt }); if (q.attributes.position.count) p.push(tp(q, c, t)); };
-  const one = { mirror: false }, LINE = [0.014, 0.014, 0.016], strip = { maxLen: 0.1 };
+  const one = { mirror: false }, LINE = [0.014, 0.014, 0.016], strip = { maxLen: 0.1 }, lip = { fit: 0.06, off: 0.0125, maxLen: 0.09 };   // lip: an der stark gekrümmten Unterkante der Stoßfänger feiner
   // Bug
-  dec('front', [X(hs.lens, yH)], [0.05, 0.055, 0.062], -1, { fit: 0.08 });
+  dec('front', [X(hs.lens, yH)], [0.05, 0.055, 0.062], -1, { fit: 0.07, off: 0.0095 });
   if (hs.low) dec('front', [rrect(hs.low[0] * hw, yH + hs.low[1], hs.low[2] + 0.05, hs.low[3] + 0.04, 0.03)], [0.03, 0.03, 0.033], -1);
   if (o.grille !== 'closed') {
     const gw = (o.grilleW ?? 0.86) * hw, gh = o.grilleH ?? 0.12, gy = yH + (o.grilleY ?? -0.085), G = rrect(0, gy, gw, gh, o.grilleR ?? 0.035);
     dec('front', [G], [0.018, 0.018, 0.02], 0, one); if (o.chrome) dec('front', stroke([...G, G[0]], 0.012), ALU, 3, { ...one, off: 0.011 });
     const nb = Math.max(2, Math.round(gh / 0.045)); for (let i = 1; i < nb; i++) dec('front', [rrect(0, gy - gh / 2 + gh * i / nb, gw * 0.93, 0.009, 0)], [0.08, 0.08, 0.085], 0, { ...one, off: 0.011 });
   }
-  dec('front', [rrect(0, clear + 0.17, hw * 1.16, 0.13, 0.03)], [0.018, 0.018, 0.02], 0, one); dec('front', [rrect(hw * 0.73, clear + 0.2, hw * 0.17, 0.11, 0.03)], [0.022, 0.022, 0.024], 0);
+  dec('front', [rrect(0, clear + 0.178, hw * 1.16, 0.114, 0.03)], [0.018, 0.018, 0.02], 0, { ...one, ...lip }); dec('front', [rrect(hw * 0.73, clear + 0.205, hw * 0.17, 0.1, 0.03)], [0.022, 0.022, 0.024], 0, lip);
   dec('front', [ell(0, yH - 0.035 + (o.grille === 'closed' ? 0 : -0.045), 0.042, 0.042, 10)], ALU, 3, { ...one, off: 0.013 });
   // Heck
   const zP = (y) => { const h = Pj.hit('rear', 0, y); return h ? h.p[2] : zR; }, yPl = o.plateY ? o.plateY : (yT + clear + 0.18) / 2 + 0.02;
-  dec('rear', [X(ts.lens, yT)], RED, 5, { fit: 0.08 });
-  dec('rear', [rrect(0, clear + 0.17, hw * 1.42, 0.15, 0.035)], [0.024, 0.024, 0.026], 0, one); dec('rear', stroke([[-hw * 0.9, clear + 0.42], [hw * 0.9, clear + 0.42]], 0.012), LINE, 0, { ...one, ...strip });
+  dec('rear', [X(ts.lens, yT)], RED, 5, { fit: 0.07, off: 0.0095 });
+  dec('rear', [rrect(0, clear + 0.182, hw * 1.42, 0.126, 0.035)], [0.024, 0.024, 0.026], 0, { ...one, ...lip }); dec('rear', stroke([[-hw * 0.9, clear + 0.42], [hw * 0.9, clear + 0.42]], 0.012), LINE, 0, { ...one, ...strip });
   dec('rear', [ell(0, yT - 0.005, 0.042, 0.042, 10)], ALU, 3, { ...one, off: 0.013 }); if (!o.ev) for (const s of o.exh || [0.62]) dec('rear', [rrect(hw * s, clear + 0.15, 0.13, 0.055, 0.025)], [0.5, 0.5, 0.52], 3, { off: 0.01 });
   if (o.hatch !== false) dec('rear', stroke([[hw * 0.7, yT + 0.05], [hw * 0.72, clear + 0.42]], 0.011), LINE, 0, strip);
   // Seite: Türfugen, Griffe, Schweller, Tankklappe
@@ -115,7 +115,7 @@ function makeCar(name, o) {
   if (o.wiper) dec('rear', stroke([[0, yC(1) + 0.09], [-0.26, yC(1) + 0.17]], 0.016), BLK, 0, { ...one, off: 0.018, ...strip });
   for (const z of [zFa, zRa]) for (const s of [1, -1]) p.push(...wheel(r, ww, s * xw, r, z, s, 0, { style: o.rim ?? 0 }));
   // ---- mittel: gleiche Form, wenige aufgesetzte Teile
-  const f = [Bf.geo], Pf = new Projector([Bf.geo]), low = (view, sh, c, t) => { const q = Pf.decal(view, sh, { off: 0.012, maxLen: 0.24, mirror: true, fit: 0.24 }); if (q.attributes.position.count) f.push(tp(q, c, t)); };
+  const f = [Bf.geo], Pf = new Projector([Bf.geo]), low = (view, sh, c, t) => { const q = Pf.decal(view, sh, { off: 0.02, maxLen: 0.2, mirror: true, fit: 0.13 }); if (q.attributes.position.count) f.push(tp(q, c, t)); };
   low('front', [X(hs.lens, yH)], [0.09, 0.1, 0.11], -1); low('rear', [X(ts.lens, yT)], RED, 5);
   if (o.grille !== 'closed') f.push(B((o.grilleW ?? 0.86) * hw, o.grilleH ?? 0.12, 0.03, 0, yH + (o.grilleY ?? -0.085), zF + 0.008, [0.025, 0.025, 0.027], 0));
   f.push(B(hw * 1.1, 0.12, 0.03, 0, clear + 0.18, zF + 0.012, BLK, 0)); f.push(B(hw * 1.35, 0.13, 0.03, 0, clear + 0.22, zR - 0.012, BLK, 0)); f.push(plane('F', zF - 0.012, 0, clear + (o.plateF ?? 0.29), 0.5, 0.11, PLATE, 0)); f.push(plane('B', zP(yPl) + 0.012, 0, yPl, 0.5, 0.11, PLATE, 0));

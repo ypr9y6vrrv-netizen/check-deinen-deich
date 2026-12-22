@@ -23,7 +23,8 @@ export function auxLanes(net, at, lht = false) {
   const ramp = (e) => e.kind === 0 && e.prof.ramp && !!e.prof.oneway;
   const other = (q) => (q.s ? q.e.na : q.e.nb);
   const put = (q, side, d0, fn) => {
-    const e = q.e; if (!e.own) return; const sE = side * (q.s ? -1 : 1), key = sE < 0 ? 'xl' : 'xr', c = e.c, n = c.length, X = auxWidth(e.prof, sE === e.prof.oneway * (lht ? -1 : 1)); let A = null;
+    const e = q.e, sE = side * (q.s ? -1 : 1), key = sE < 0 ? 'xl' : 'xr', c = e.c, n = c.length, X = auxWidth(e.prof, sE === e.prof.oneway * (lht ? -1 : 1)); let A = null;
+    if (!e.own) { (e.aux || (e.aux = [])).push([key, (at) => fn(d0 + (q.s ? e.L - at : at)) * X]); return; }   // Nachbarkachel: nur fürs Gelände am Rand
     for (let i = 0; i < n; i++) { const f = fn(d0 + (q.s ? e.L - c[i] : c[i])); if (f <= 0.001) continue; if (!A) A = e[key] || (e[key] = new Float32Array(n)); A[i] = Math.max(A[i], f * X); }
   };
   // Weg auf der Hauptfahrbahn vom Knoten aus (mit oder gegen den Verkehr), bis zur Länge, zur nächsten Rampe derselben Seite oder zum Tunnel

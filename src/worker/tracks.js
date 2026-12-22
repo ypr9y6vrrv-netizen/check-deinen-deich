@@ -7,6 +7,7 @@ import { M } from '../shared/surf.js';
 import { hash32 } from '../shared/geo.js';
 import { railU, SLOT, RAIL_LEN } from '../shared/railtex.js';
 import { beam, bridgeStructures, chainAt, onRoadway } from './bridges.js';
+import { buildDams } from './dams.js';
 
 // Gleisarten: 0 Fernbahn/Regionalbahn · 1 S-Bahn/Stadtbahn · 2 U-Bahn · 3 Straßenbahn
 export const HW = [2.1, 2.0, 1.8, 1.45];                 // halbe Breite des Gleiskörpers
@@ -129,26 +130,28 @@ export function buildTracks(c) {
     if (e.tunnel || e.x.length < 2) return; const n = e.x.length, F = frames(e.x, e.z), cum = new Float32Array(n); for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + Math.hypot(e.x[i] - e.x[i - 1], e.z[i] - e.z[i - 1]);
     e.F = F; e.cum = cum; e.lift3 = (idx % 3) * 0.007;
     // Nachbargleise links und rechts (Abstand der Achsen, 0 = frei)
-    const nl = e.nl = new Float32Array(n), nr = e.nr = new Float32Array(n);
-    for (let i = 0; i < n; i++) for (const q of lateral(e.x[i], e.z[i], F.rx[i], F.rz[i], e.h[i], 7.6)) { const a = Math.abs(q.s); if (q.e === e || q.par < 0.8 || a < 0.3) continue; const N = q.s < 0 ? nl : nr; if (!N[i] || a < N[i]) N[i] = a; }
+    const nl = e.nl = new Float32Array(n), nr = e.nr = new Float32Array(n), yl = e.yl = new Float32Array(n), yr = e.yr = new Float32Array(n);   // y: um so viel liegt das Nachbargleis höher
+    for (let i = 0; i < n; i++) for (const q of lateral(e.x[i], e.z[i], F.rx[i], F.rz[i], e.h[i], 7.6)) { const a = Math.abs(q.s); if (q.e === e || q.par < 0.8 || a < 0.3) continue; const N = q.s < 0 ? nl : nr; if (!N[i] || a < N[i]) { N[i] = a; (q.s < 0 ? yl : yr)[i] = q.y - e.h[i]; } }
     if (c.platAt && e.kind !== 3) for (let i = 0; i < n; i++) for (const sd of [-1, 1]) { const N = sd < 0 ? nl : nr; if (!N[i] && (c.platAt(e.x[i] + F.rx[i] * sd * 2.3, e.z[i] + F.rz[i] * sd * 2.3) || c.platAt(e.x[i] + F.rx[i] * sd * 3.1, e.z[i] + F.rz[i] * sd * 3.1))) N[i] = 3.56; }
     for (const N of [nl, nr]) { if (e.clipA || e.yard) N[0] = N[0] || N[1] || 0; if (e.clipB || e.yard) N[n - 1] = N[n - 1] || N[n - 2] || 0; }
   });
   electrify();
-  for (const e of all) { if (!e.F) continue; bed(e); if (e.kind !== 3) rail2(e); if (e.bridge) bridge(e); else dam(e); if (e.cross && e.cross.length) inRoad(e); }
+  for (const e of all) { if (!e.F) continue; bed(e); if (e.kind !== 3) rail2(e); if (e.bridge) bridge(e); if (e.cross && e.cross.length) inRoad(e); }
+  const decks = buildDams(all, { hAt, wide, tubes: c.tubes, rim: c.rim, plots, rails, walks: c.walks, st, soil: c.soil, banks: c.banks || [], coll, wx0, wz0, half, railing, quad });
   mains();
   portals(); overhead(); tramWires(); crossings();
-  return;
+  return decks;
 
   // ---- Gleisbett
   function bed(e) {
     const { F, cum, nl, nr } = e, n = e.x.length, tram = e.kind === 3, slot = e.emb ? SLOT.STREET : e.zone ? SLOT.PAVE : tram ? (grassy(e) ? SLOT.GRASS : SLOT.MAIN) : e.yard || e.service === 'spur' || e.dsl ? SLOT.OLD : SLOT.MAIN, y0 = (e.emb || e.zone ? 0.03 : tram ? railTop(e) - 0.02 : BED) + e.lift3 * (e.emb ? 0.3 : 1), col = e.yard ? [0.9, 0.87, 0.83] : [1, 1, 1]; let pr = null;
     for (let i = 0; i < n; i++) {
-      const L = nl[i], Q = nr[i], side = (d) => {
+      const L = nl[i], Q = nr[i], side = (d, y) => {
         if (e.emb) return [[1.18, 0]]; if (e.zone) return d ? [[Math.max(1.3, half(d) - 0.03), 0], [Math.max(1.32, half(d)), 0], [Math.max(1.33, half(d) + 0.01), 0]] : [[1.8, 0], [2.6, -0.06], [2.68, -0.4]]; if (tram) return d ? [[Math.max(1.3, half(d) - 0.03), 0], [Math.max(1.32, half(d)), 0]] : [[1.42, 0], [1.56, -0.5]];
-if (d) { const h = half(d), m = Math.min(2.05, h - 0.02); return [[Math.min(1.7, m - 0.02), 0], [m, 0], [h, 0]]; } return e.bridge ? [[1.72, 0], [1.9, -0.03], [2.1, -0.06]] : [[1.74, 0], [2.1, -0.16], [2.52, -0.38]];   // immer gleich viele Punkte je Seite
+        // Nachbargleis tiefer: der Schotter fällt bis auf dessen Bett ab
+        if (d) { const h = half(d), dy = y < -0.12 && !e.bridge ? y - 0.1 : 0, m = Math.min(2.05, h - (dy ? 0.35 : 0.02)); return [[Math.min(1.7, m - 0.02), 0], [m, 0], [dy ? h + 0.25 : h, dy]]; } return e.bridge ? [[1.72, 0], [1.9, -0.03], [2.1, -0.06]] : [[1.74, 0], [2.1, -0.16], [2.52, -0.38]];   // immer gleich viele Punkte je Seite
       };
-      const S = side(L).reverse().map(([o, y]) => [-o, y]).concat(side(Q)), v = cum[i] / RAIL_LEN, cur = [];
+      const S = side(L, e.yl[i]).reverse().map(([o, y]) => [-o, y]).concat(side(Q, e.yr[i])), v = cum[i] / RAIL_LEN, cur = [];
       for (const [o, y] of S) { const ny = y < -0.1 ? 0.9 : 1, nn = y < -0.1 ? Math.sign(o) * 0.42 : 0; cur.push(track.v(e.x[i] + F.rx[i] * o * F.sc[i], e.h[i] + y0 + y, e.z[i] + F.rz[i] * o * F.sc[i], F.rx[i] * nn, ny, F.rz[i] * nn, railU(slot, o), v, col[0], col[1], col[2])); }
       if (pr) for (let a = 0; a + 1 < cur.length; a++) track.i.push(pr[a], pr[a + 1], cur[a], pr[a + 1], cur[a + 1], cur[a]);
       pr = cur;
@@ -182,22 +185,6 @@ if (d) { const h = half(d), m = Math.min(2.05, h - 0.02); return [[Math.min(1.7,
     let rx = mix(F.rx), rz = mix(F.rz); const r = Math.hypot(rx, rz) || 1; rx /= r; rz /= r; return { x: mix(e.x), z: mix(e.z), h: mix(e.h), dx, dz, rx, rz, i, t, cd: e.cd ? mix(e.cd) : -1 };
   }
 
-  // ---- Damm: Böschung oder Stützmauer, wo das Gleis über dem Gelände liegt
-  function dam(e) {
-    if (e.emb) return; const { F, nl, nr } = e, n = e.x.length, w = e.zone ? 2.55 : e.kind === 3 ? 1.55 : 2.5, dy = e.zone ? -0.1 : e.kind === 3 ? -0.4 : -0.33;
-    for (const sd of [-1, 1]) {
-      const N = sd < 0 ? nl : nr, P = (i, o, y) => [e.x[i] + F.rx[i] * o * sd * F.sc[i], y, e.z[i] + F.rz[i] * o * sd * F.sc[i]];
-      for (let i = 0; i < n - 1; i++) {
-        const j = i + 1; if (N[i] && N[j]) continue; const a = P(i, w, e.h[i] + dy), b = P(j, w, e.h[j] + dy), ta = hAt(a[0], a[2]), tb = hAt(b[0], b[2]), da = a[1] - ta, db = b[1] - tb; if (da < 0.22 && db < 0.22) continue;
-        const fa = P(i, w + Math.max(0.2, da * 1.5), 0), fb = P(j, w + Math.max(0.2, db * 1.5), 0), mx = (fa[0] + fb[0]) / 2, mz = (fa[2] + fb[2]) / 2; let wallUp = false;
-        if (Math.max(da, db) > 1) { if (plots.at(mx, mz)) wallUp = true; else wide.each(mx, mz, (r, q, u, d, h) => { if (d < r.prof.width / 2 + 0.6 && Math.abs(h - (ta + tb) / 2) < 2) wallUp = true; }); }
-        if (wallUp) {
-          const o = w + 0.12, A = P(i, o, 0), B = P(j, o, 0), ga = hAt(A[0], A[2]) - 0.6, gb = hAt(B[0], B[2]) - 0.6, nx = F.rx[i] * sd, nz = F.rz[i] * sd, old = hash32(Math.round((wx0 + A[0]) / 400), Math.round((wz0 + A[2]) / 400), 3) < 0.5; st.mat = old ? M.BRICK : M.CONCRETE;
-          quad(st, [A[0], ga, A[2]], [B[0], gb, B[2]], [B[0], e.h[j] + 0.35, B[2]], [A[0], e.h[i] + 0.35, A[2]], [nx, 0, nz], old ? C.brick : C.concrete); st.mat = M.CONCRETE; beam(st, [A[0], e.h[i] + 0.36, A[2]], [B[0], e.h[j] + 0.36, B[2]], 0.42, 0.16, C.fascia, null); if (Math.max(da, db) > 1.6) railing(A, B, e.h[i] + 0.44, e.h[j] + 0.44);
-        } else { const sb = c.soil || st; sb.mat = M.GRASS; quad(sb, a, b, [fb[0], Math.min(b[1], hAt(fb[0], fb[2])) - 0.12, fb[2]], [fa[0], Math.min(a[1], hAt(fa[0], fa[2])) - 0.12, fa[2]], [F.rx[i] * sd * 0.5, 0.86, F.rz[i] * sd * 0.5], C.slope); }
-      }
-    }
-  }
   function railing(A, B, ya, yb) {
     const l = Math.hypot(B[0] - A[0], B[2] - A[2]); if (l < 0.2) return; det.mat = M.METAL; const m = Math.max(1, Math.round(l / 2.4));
     beam(det, [A[0], ya + 1.0, A[2]], [B[0], yb + 1.0, B[2]], 0.06, 0.06, C.rail, null); beam(det, [A[0], ya + 0.5, A[2]], [B[0], yb + 0.5, B[2]], 0.04, 0.04, C.rail, null);

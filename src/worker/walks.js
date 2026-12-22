@@ -32,8 +32,9 @@ export class Walks {
   add(pts, w, g) { if (pts.length >= 6) this.l.push([pts, w, g]); }
   // Stellen, an denen Leute stehen und warten (Haltestellen, Bahnsteige): Blickrichtung (hx, hz), g: wie voll es dort ist
   stand(x, y, z, hx, hz, g) { this.wait.push(x, y, z, Math.atan2(-hx, -hz), g); }
-  pack(wide) {
-    this.l = unbury(this.l);
+  // inDam(x, y, z): Stelle liegt in einem Damm
+  pack(wide, inDam = null) {
+    this.l = unbury(this.l, inDam);
     let n = 0; for (const [p] of this.l) n += p.length;
     const pts = new Float32Array(n), off = new Uint32Array(this.l.length + 1), meta = new Float32Array(this.l.length * 2); let o = 0;
     this.l.forEach(([p, w, g], i) => { pts.set(p, o); off[i] = o / 3; meta[i * 2] = w; meta[i * 2 + 1] = g; o += p.length; });
@@ -54,12 +55,12 @@ function lineGrid(l) {
   return { G, cum, C, key };
 }
 // Wo zwei Gehwege übereinander liegen (dicht benachbarte Straßen auf verschiedener Höhe), endet der untere: dort würde man im Pflaster stecken
-function unbury(l) {
+function unbury(l, inDam) {
   const { G, C, key } = lineGrid(l), out = [];
   const under = (li, x, y, z) => { for (let a = Math.floor((x - 2.2) / C); a <= Math.floor((x + 2.2) / C); a++) for (let b = Math.floor((z - 2.2) / C); b <= Math.floor((z + 2.2) / C); b++) { const q = G.get(key(a, b)); if (q) for (let i = 0; i < q.length; i += 2) { const j = q[i]; if (j === li) continue; const P = l[j][0], v = q[i + 1], ax = P[v], az = P[v + 2], dx = P[v + 3] - ax, dz = P[v + 5] - az, l2 = dx * dx + dz * dz, t = l2 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0; if (t < 0 || t > 1) continue; const h = P[v + 1] + (P[v + 4] - P[v + 1]) * t - y; if (h < 0.1 || h > 1.4) continue; const w = Math.min(2.2, l[j][1] / 2 + 0.35), ex = ax + dx * t - x, ez = az + dz * t - z; if (ex * ex + ez * ez < w * w) return true; } } return false; };
   l.forEach((q, li) => {
     const [p, w, g] = q; let cur = null, cut = false; const parts = [];
-    for (let i = 0; i + 3 < p.length; i += 3) { let bad = false; for (const t of [0.05, 0.5, 0.95]) if (!bad && under(li, p[i] + (p[i + 3] - p[i]) * t, p[i + 1] + (p[i + 4] - p[i + 1]) * t, p[i + 2] + (p[i + 5] - p[i + 2]) * t)) bad = true; if (bad) { cut = true; cur = null; continue; } if (!cur) parts.push(cur = [p[i], p[i + 1], p[i + 2]]); cur.push(p[i + 3], p[i + 4], p[i + 5]); }
+    for (let i = 0; i + 3 < p.length; i += 3) { let bad = false; for (const t of [0.05, 0.5, 0.95]) { const x = p[i] + (p[i + 3] - p[i]) * t, y = p[i + 1] + (p[i + 4] - p[i + 1]) * t, z = p[i + 2] + (p[i + 5] - p[i + 2]) * t; if (!bad && (under(li, x, y, z) || (inDam && inDam(x, y, z)))) bad = true; } if (bad) { cut = true; cur = null; continue; } if (!cur) parts.push(cur = [p[i], p[i + 1], p[i + 2]]); cur.push(p[i + 3], p[i + 4], p[i + 5]); }
     if (!cut) out.push(q); else for (const c of parts) out.push([c, w, g]);
   });
   return out;
@@ -138,16 +139,31 @@ export function buildSides(mb, e, G, V, c) {
   if (!sp && !ring && (p.rank < 5 || p.rank > 8)) return;
   const blocked = (x, z) => { const b = c.plots.at(x, z); return b && b.minH < 2.6; };
   const dirAt = (q) => (p.oneway ? [q.rz * p.oneway, -q.rx * p.oneway] : null);
+  // Einschnitt einer gleichlaufenden Straße: Der Gehweg endet vor dessen Stützmauer (quer verlaufende Unterführungen überspannt er)
+  const cutting = (x, z, y, q) => {
+    if (!c.sunk) return false; let hit = false; c.sunk.each(x, z, (r, i, u, d, h) => {
+      if (hit || r === e || !(r.tro[i] || r.tro[i + 1]) || h > y - 1 || d > r.prof.width / 2 + 1) return; const dx = r.x[i + 1] - r.x[i], dz = r.z[i + 1] - r.z[i]; if (Math.abs(dx * q.rz - dz * q.rx) > 0.6 * Math.hypot(dx, dz)) hit = true;
+    }); return hit;
+  };
 
   for (const s of [-1, 1]) {
     const P = (q, o) => [q.x + q.rx * o * q.sc * s, q.z + q.rz * o * q.sc * s];
+    // Mittelstreifen bis zur Hälfte (g: Abstand der Gegenfahrbahn), aber nicht über eine Rampe oder Fahrbahn dazwischen
+    const median = (q, g) => {
+      const w = Math.min(g / 2 + 0.26, 6.5); for (let o = 0.7; o <= w; o += 0.6) { const [x, z] = P(q, hw + o); if (c.occ.occupied(x, z, q.h, e, null, 2.4, 0.1) || cutting(x, z, q.h, q)) return Math.max(0, o - 0.62); }
+      return w;
+    };
     // Parkstreifen: freie Abschnitte suchen
     const runs = [];
     if (sp && sp.park && L > 32 && !ring && (e.urb > 0.74 ? H(s + 3) < 0.9 : H(s + 3) < 0.5)) {
       let a = -1; const pt = {};
       for (let d = 9; ; d += 3) {
         const end = d > L - 9; let ok = false;
-        if (!end) { at(G, d, pt); ok = !c.occ.occupied(...P(pt, hw + 1), pt.h, e, null) && !blocked(...P(pt, hw + 1.2)) && !blocked(...P(pt, hw + 2.6)) && !blocked(...P(pt, hw + PARK_W + 1.7)); }
+        if (!end) {
+          at(G, d, pt); const back = P(pt, hw + PARK_W + 0.7);
+          ok = !c.occ.occupied(...P(pt, hw + 1), pt.h, e, null) && !c.occ.occupied(...back, pt.h, e, null, 2.4) && !cutting(...back, pt.h, pt) && !(c.rail && (c.rail(...P(pt, hw + PARK_W * 0.55), pt.h) || c.rail(...back, pt.h))) &&
+            !blocked(...P(pt, hw + 1.2)) && !blocked(...P(pt, hw + 2.6)) && !blocked(...P(pt, hw + PARK_W + 1.7));
+        }
         if (ok && a < 0) a = d;
         if (!ok && a >= 0) { if (d - 3 - a >= 13) runs.push([a, d - 3]); a = -1; }
         if (end) break;
@@ -155,7 +171,11 @@ export function buildSides(mb, e, G, V, c) {
     }
     // Einmündungen, Zufahrten und Hausecken zwischen den Stützstellen genau treffen: Übergänge frei/belegt suchen
     const extra = runs.flatMap(([a, b]) => [a, a + 1.3, b - 1.3, b]), pt0 = {}, reach = sp ? sp.tw * 0.75 : 1;
-    const state = (d) => { at(G, d, pt0); const dir = dirAt(pt0); return c.occ.occupied(...P(pt0, hw + 0.5), pt0.h, e, dir, 2.4) || c.occ.occupied(...P(pt0, hw + reach), pt0.h, e, dir, 2.4) ? 2 : sp && blocked(...P(pt0, hw + reach)) ? 1 : 0; };
+    const state = (d) => {
+      at(G, d, pt0); const dir = dirAt(pt0), g = dir && !ring ? twinGap(c.wide, e, ...P(pt0, hw + 0.5), pt0, dir, s) : 0;
+      if (g > 0.3 && !c.occ.occupied(...P(pt0, hw + 0.5), pt0.h, e, dir, 2.4)) { const w = median(pt0, g); if (w < Math.min(g / 2 + 0.26, 6.5)) return 3 + Math.round(w / 0.6); }   // Rampe im Mittelstreifen
+      return c.occ.occupied(...P(pt0, hw + 0.5), pt0.h, e, dir, 2.4) || c.occ.occupied(...P(pt0, hw + reach), pt0.h, e, dir, 2.4) ? 2 : sp && (blocked(...P(pt0, hw + reach)) || cutting(...P(pt0, hw + reach), pt0.h, pt0)) ? 1 : 0;
+    };
     for (let d = 0, was = state(0); d < L - 0.01;) {
       const d1 = Math.min(L, d + 2.2), now = state(d1);
       if (now !== was) { let a = d, b = d1; for (let q = 0; q < 4; q++) { const w = (a + b) / 2; if (state(w) === was) a = w; else b = w; } extra.push(Math.max(0.3, a - 0.15), Math.min(L - 0.3, b + 0.15)); }
@@ -171,12 +191,12 @@ export function buildSides(mb, e, G, V, c) {
       if (ring === s) { T[i] = 2; W[i] = hw + 1.1; continue; }
       if (p.oneway) {   // Gegenfahrbahn nebenan: Mittelstreifen bis zur Hälfte
         const g = twinGap(c.wide, e, x, z, q, dir, s);
-        if (g > 0.3) { T[i] = 2; W[i] = hw + Math.min(g / 2 + 0.26, 6.5); continue; }
+        if (g > 0.3) { const w = median(q, g); if (w > 0.4) { T[i] = 2; W[i] = hw + w; } continue; }
         if (g < 0) continue;
       }
       if (!sp) continue;
       let w = sp.tw;
-      for (let o = 0.7; o <= w + 0.5; o += 0.6) if (blocked(...P(q, K[i] + o))) { w = o - 0.55; break; }
+      for (let o = 0.7; o <= w + 0.5; o += 0.6) if (blocked(...P(q, K[i] + o)) || cutting(...P(q, K[i] + o), q.h, q)) { w = o - 0.55; break; }
       for (let t = 0; t < 2 && w > 0.9; t++) if (c.occ.occupied(...P(q, K[i] + w), q.h, e, null, 2.4, 0.25)) w = t ? 0 : w * 0.55;
       if (w < 0.9) continue;
       T[i] = 1; W[i] = K[i] + w;
@@ -188,7 +208,7 @@ export function buildSides(mb, e, G, V, c) {
       i = j + 1;
     }
     const lr = s > 0 ? 1 : 0;
-    const cov = sp && e.urb > 0.58 ? frontage(mb, G, D, W, T, s, c, e, blocked) : [];
+    const cov = sp && e.urb > 0.58 ? frontage(mb, G, D, W, T, s, c, e, blocked, cutting) : [];
     if (sp && c.rim) rims(G, D, W, T, s, cov, c.rim);
     if (sp && e.urb <= 0.74) border(D, W, T, s, c, e);
     for (let i = 0; i < m; i++) if (T[i]) (e.sw || (e.sw = [0, 0]))[lr] = Math.max(e.sw[lr], W[i] - hw);
@@ -282,7 +302,7 @@ export function buildSides(mb, e, G, V, c) {
 }
 
 // Dichte Stadt: Pflaster vom Gehweg bis an die Hauswand (bis 8,5 m)
-function frontage(mb, G, D, W, T, s, c, e, blocked) {
+function frontage(mb, G, D, W, T, s, c, e, blocked, cutting) {
   const L = G.cum[G.cum.length - 1], q = {}, R = [], cov = []; let i = 0;
   const probe = (d) => {
     while (i > 0 && D[i].d > d) i--;
@@ -296,7 +316,7 @@ function frontage(mb, G, D, W, T, s, c, e, blocked) {
         const f = b + 0.12, x1 = px(f), z1 = pz(f), yt = q.h + KERB;
         return { d, w, f, x0: px(w - 0.02), z0: pz(w - 0.02), x1, z1, y0: yt, y1: Math.min(yt + 0.6, Math.max(yt - 0.012 * (f - w), c.hAt(x1, z1) + 0.05)) };
       }
-      if (c.occ.occupied(px(o), pz(o), q.h, e, null, 2.4, 0.3)) return null;
+      if (c.occ.occupied(px(o), pz(o), q.h, e, null, 2.4, 0.3) || cutting(px(o), pz(o), q.h, q)) return null;
     }
     return null;
   };
@@ -476,8 +496,8 @@ export function buildPaths(mb, T, k, c) {
     if (x < 0 || z < 0 || x > size || z > size) return false;
     let hit = false; const g = hAt(x, z);
     c.wide.each(x, z, (e, i, u, d, h) => {
-      if (hit || e.prof.rank < 2 || h - g > 2.4) return;
-      const o = d - e.prof.width / 2;
+      if (hit || h - g > 2.4) return; const o = d - e.prof.width / 2;
+      if (e.prof.rank < 2) { if (o < 0.9 && h < g - 1 && e.tro && (e.tro[i] || e.tro[i + 1])) hit = true; return; }   // Einschnitt einer Zufahrt
       if (o < 0.3) { hit = true; return; }
       const w = e.walk ? e.walk.tw : 0; if (o > w + 2.6) return;
       if (w && o < w * 0.8) { hit = true; return; }

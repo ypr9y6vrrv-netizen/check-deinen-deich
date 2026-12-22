@@ -1,6 +1,7 @@
 // Höhendaten: Terrarium-PNG-Kacheln (AWS Open Data "Terrain Tiles")
 import { EARTH_CIRC, DEM_Z } from '../shared/geo.js';
 import { DEM_PACK, packBlob, hasPack, maybeGunzip } from '../offline.js';
+import { patience } from './tolerant.js';
 
 export let DEM_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 let BOUNDS = null;
@@ -10,6 +11,14 @@ const SIZE = 256;
 const PX_PER_M = Math.pow(2, DEM_Z) * SIZE / EARTH_CIRC;
 const cache = new Map();   // key -> { data: Float32Array | null, promise }
 const MAX_CACHE = 160;
+// Netzfehler: Die Kachel bleibt nicht leer (sonst läge das Gelände dort die ganze Sitzung flach). Der Fehler geht an den Kachelbau,
+// der es nach ein paar Sekunden neu versucht; erst nach mehreren Runden wird ohne Höhen gebaut, und auch das nur für eine Weile.
+const fails = new Map();   // Kachel → erfolglose Runden
+let loaded = false, down = 0;   // down: seit wann gar keine Höhen mehr ankommen
+function giveUp(k) {
+  const t = performance.now(), n = (fails.get(k) || 0) + 1; fails.set(k, n); if (!down) down = t;
+  return n > 3 || t - down > (loaded ? 15000 : 4000);
+}
 
 function key(x, y) { return x + '/' + y; }
 
@@ -33,7 +42,7 @@ async function fetchDem(x, y) {
   const url = DEM_URL.replace('{z}', DEM_Z).replace('{x}', x).replace('{y}', y);
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const res = await fetch(url, { mode: 'cors' });
+      const res = await fetch(url, { mode: 'cors', signal: patience() });
       if (res.status === 404) return null;
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const blob = await res.blob();
@@ -50,9 +59,9 @@ async function fetchDem(x, y) {
         if (h < -3) h = -3;
         out[i] = h;
       }
-      return out;
+      loaded = true; down = 0; fails.delete(key(x, y)); return out;
     } catch (e) {
-      if (attempt === 2) { console.warn('DEM-Fehler', url, e); return null; }
+      if (attempt === 2) { if (!giveUp(key(x, y))) throw e; console.warn('DEM-Fehler', url, e); return undefined; }
       await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
     }
   }
@@ -62,9 +71,11 @@ async function fetchDem(x, y) {
 export function loadDemTile(x, y) {
   const k = key(x, y);
   let e = cache.get(k);
+  if (e && e.until && performance.now() > e.until) { cache.delete(k); e = null; }
   if (e) { cache.delete(k); cache.set(k, e); return e.promise; }
   e = { data: null, promise: null };
-  e.promise = fetchDem(x, y).then(d => { e.data = d; return d; });
+  e.promise = fetchDem(x, y).then(d => { if (d === undefined) { d = null; e.until = performance.now() + 60000; } e.data = d; return d; });
+  e.promise.catch(() => { if (cache.get(k) === e) cache.delete(k); });
   cache.set(k, e);
   if (cache.size > MAX_CACHE) {
     for (const [kk, ee] of cache) { if (ee.data !== null || cache.size > MAX_CACHE * 1.5) { cache.delete(kk); } if (cache.size <= MAX_CACHE) break; }

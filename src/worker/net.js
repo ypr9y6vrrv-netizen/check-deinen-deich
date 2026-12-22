@@ -21,6 +21,7 @@ import { tubeCover } from './terrain.js';
 
 const MAX_SEG = 8;       // m, Stützpunktabstand der gebauten Straßen
 const RAIL_SEG = 10;     // m, Stützpunktabstand der gebauten Gleise
+const RIM = 45;          // m, so weit hinter der Grenze formen Straßen und Gleise das Gelände am Kachelrand mit
 const DS = 8;            // m, Punktabstand auf dem Höhennetz
 const MARGIN = 450;      // m, so weit reicht das Netz in die Nachbarkacheln
 const TUBE_DEPTH = 9;    // m unter Gelände (Bahntunnel)
@@ -1047,9 +1048,28 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
     e.out = o;
   }
   for (const q of level) if (q.rail.out && q.road.out) { net.at(q.road, q.so, P); q.rail.out.cross.push({ x: P.x, z: P.z, h: sampleField(tot, q.road, q.so), w: q.road.prof.width / 2, r: q.road.out }); }
+  // Straßen und Gleise gleich hinter der Kachelgrenze: Auch sie formen das Gelände am Rand. Ohne sie passen die Ränder zweier Kacheln nicht
+  // zusammen (Riss, wo eine Straße die Grenze schräg kreuzt oder knapp neben ihr läuft). Stützpunkte wie in der Nachbarkachel.
+  const rim = { roads: [], rails: [] };
+  for (const e of net.E) {
+    if (e.own || e.L < 0.5) continue; const q = e.src, n = q.x.length, step = e.kind ? RAIL_SEG : MAX_SEG; let c = null;
+    const flush = (end) => {
+      if (!c) return; const m = c.length, o = { x: new Float32Array(m), z: new Float32Array(m), h: new Float32Array(m), hT: new Float32Array(m), info: e.info ? { chain: e.info.chain } : null, keyA: c[0] === 0 ? q.keyA : null, keyB: end ? q.keyB : null };
+      for (let i = 0; i < m; i++) { net.at(e, c[i], P); o.x[i] = P.x; o.z[i] = P.z; o.h[i] = sampleField(tot, e, c[i]); o.hT[i] = terrainAt(P.x, P.z); }
+      if (e.tro) o.tro = Uint8Array.from(c, (s) => e.tro[Math.min(e.m, Math.round(s / e.ds))] > 0 ? 1 : 0);
+      if (e.kind) rim.rails.push(Object.assign(o, { kind: q.p.kind, tunnel: e.br === 2, bridge: e.br === 1, emb: !!e.emb, zone: !e.emb && !!q.zone, depth: o.hT.map((h, i) => e.br === 2 ? Math.max(0, h - o.h[i]) : 0) }));
+      else { o.prof = e.prof; o.brunnel = q.p.r.brunnel; for (const [k, f] of e.aux || []) { const A = o[k] || (o[k] = new Float32Array(m)); for (let i = 0; i < m; i++) A[i] = Math.max(A[i], f(c[i])); } rim.roads.push(o); }
+      c = null;
+    };
+    for (let i = 0; i < n - 1; i++) {
+      const x0 = Math.min(q.x[i], q.x[i + 1]), x1 = Math.max(q.x[i], q.x[i + 1]), z0 = Math.min(q.z[i], q.z[i + 1]), z1 = Math.max(q.z[i], q.z[i + 1]); if (x1 < -RIM || z1 < -RIM || x0 > S + RIM || z0 > S + RIM) { flush(false); continue; }
+      if (!c) c = [q.c[i]]; for (let l = q.c[i + 1] - q.c[i], k = Math.max(1, Math.ceil(l / step)), j = 1; j <= k; j++) c.push(q.c[i] + l * j / k);
+    }
+    flush(true);
+  }
   // Unterführungen und Überführungen dieser Kachel (für Bauwerke, Fußgänger, Prüfungen)
   const over = [];
   for (const c of cross) if (c.x >= 0 && c.z >= 0 && c.x < S && c.z < S) over.push({ x: c.x, z: c.z, U: c.U.out || null, V: c.V.out || null, hU: sampleField(tot, c.U, c.sU), hV: sampleField(tot, c.V, c.sV), R: c.R, A: c.A, B: c.B });
-  if (opts.debug) return { roads, rails, k, over, net, tot, H, cross, at, stations, fixed, level };
-  return { roads, rails, k, over };
+  if (opts.debug) return { roads, rails, rim, k, over, net, tot, H, cross, at, stations, fixed, level };
+  return { roads, rails, rim, k, over };
 }

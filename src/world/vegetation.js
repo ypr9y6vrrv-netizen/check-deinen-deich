@@ -213,7 +213,31 @@ function makeAtlas(renderer) {
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  t.mipmaps = leafMips(cv, C); t.generateMipmaps = false;
   return t;
+}
+
+// Verkleinerungsstufen des Blattatlas selbst gerechnet: In jeder Stufe zeigt jedes Feld gleich viel Laub wie im Original.
+// Die Grafikkarte mittelt die Deckung weg, dann sind Nadeln und Blätter schon in 50 m Entfernung kahl.
+function leafMips(cv, C) {
+  let W = cv.width, src = cv.getContext('2d').getImageData(0, 0, W, W).data; const n = cv.width / C, out = [cv], lin = new Float32Array(256), hist = new Uint32Array(1024), want = new Float32Array(n * n);
+  for (let i = 0; i < 256; i++) lin[i] = i <= 10 ? i / 255 / 12.92 : Math.pow((i / 255 + 0.055) / 1.055, 2.4);
+  const srgb = (v) => 255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055), cut = (f) => (f < 8 ? 0.42 : f < 12 ? 0.45 : 0.5) * 255;   // Schwellen wie alphaTest der Materialien
+  for (let f = 0; f < n * n; f++) { const x0 = f % n * C, y0 = Math.floor(f / n) * C, c = cut(f); let k = 0; for (let y = 0; y < C; y++) for (let x = 0; x < C; x++) if (src[((y0 + y) * W + x0 + x) * 4 + 3] >= c) k++; want[f] = k / (C * C); }
+  let P = new Float32Array(W * W * 4); for (let i = 0; i < W * W * 4; i += 4) { const a = src[i + 3], w = a + 0.5; P[i] = lin[src[i]] * w; P[i + 1] = lin[src[i + 1]] * w; P[i + 2] = lin[src[i + 2]] * w; P[i + 3] = a; }
+  while (W > 1) {
+    const w = W / 2, Q = new Float32Array(w * w * 4), img = new ImageData(w, w), D = img.data, c = w / n;
+    for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) for (let k = 0, i = (y * 2 * W + x * 2) * 4, o = (y * w + x) * 4; k < 4; k++) Q[o + k] = (P[i + k] + P[i + 4 + k] + P[i + W * 4 + k] + P[i + W * 4 + 4 + k]) / 4;
+    for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) { const o = (y * w + x) * 4, a = Q[o + 3] + 0.5; for (let k = 0; k < 3; k++) D[o + k] = srgb(Q[o + k] / a); D[o + 3] = Q[o + 3]; }
+    if (c >= 2) for (let f = 0; f < n * n; f++) {   // Schwelle suchen, die gleich viele Punkte stehen lässt, und die Deckung so anheben, dass sie auf dem alphaTest liegt
+      const x0 = f % n * c, y0 = Math.floor(f / n) * c, need = Math.max(1, want[f] * c * c); hist.fill(0);
+      for (let y = 0; y < c; y++) for (let x = 0; x < c; x++) hist[Math.min(1023, Math.round(Q[((y0 + y) * w + x0 + x) * 4 + 3] * 4))]++;
+      let q = 1023, k = 0; while (q > 40 && (k += hist[q]) < need) q--; const up = Math.min(4, Math.max(1, cut(f) * 4 / q * 1.02));
+      if (up > 1) for (let y = 0; y < c; y++) for (let x = 0; x < c; x++) { const o = ((y0 + y) * w + x0 + x) * 4 + 3; D[o] = Math.min(255, Q[o] * up); }
+    }
+    out.push(img); P = Q; W = w;
+  }
+  return out;
 }
 
 // Bodendetail: R = feine Grasstruktur (4 m Periode), B = großflächige Variation (64 m)
@@ -279,12 +303,13 @@ class GeoBuilder {
     for (let s = 0; s < seg; s++) for (let q = 0; q < N - 1; q++) { const a = b + s * N + q; this.i.push(a, a + N, a + 1, a + 1, a + N, a + N + 1); }
   }
   // dunkles, geschlossenes Innenvolumen der Krone (damit sie nicht durchsichtig wirkt)
-  core(cx, cy, cz, rx, ry, rz, col, f = 0.74) {
+  // cell: Blattfeld des Atlas, aus dessen dichter Mitte das Laub auf den Flächen stammt (sonst einfarbig)
+  core(cx, cy, cz, rx, ry, rz, col, f = 0.74, cell = -1) {
     const g = new THREE.IcosahedronGeometry(1, 0), p = g.attributes.position, lc = srgbToLin(col), b = this.p.length / 3;
-    const [u0, v0, u1, v1] = UV_SOLID, um = (u0 + u1) / 2, vm = (v0 + v1) / 2;
+    const [u0, v0, u1, v1] = cell < 0 ? UV_SOLID : UVC(cell), um = (u0 + u1) / 2, vm = (v0 + v1) / 2, q = cell < 0 ? 0 : (u1 - u0) * 0.24;
     for (let i = 0; i < p.count; i++) {
-      const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = (0.38 + 0.62 * (y + 1) / 2) * f;   // unten flach und dunkel: von unten soll kein „Ei“ aus der Krone ragen
-      this.v(cx + x * rx, cy + y * ry * (y < 0 ? 0.35 : 1), cz + z * rz, x, y * 0.8 + 0.3, z, lc[0] * k, lc[1] * k, lc[2] * k, um, vm);
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = (0.38 + 0.62 * (y + 1) / 2) * f, w = i % 3 * 2.0944 + Math.floor(i / 3) * 1.9;   // unten flach und dunkel: von unten soll kein „Ei“ aus der Krone ragen
+      this.v(cx + x * rx, cy + y * ry * (y < 0 ? 0.35 : 1), cz + z * rz, x, y * 0.8 + 0.3, z, lc[0] * k, lc[1] * k, lc[2] * k, um + Math.cos(w) * q, vm + Math.sin(w) * q);
     }
     for (let i = 0; i < p.count; i++) this.i.push(b + i);
     g.dispose();
@@ -344,50 +369,52 @@ function makeTreeGeos() {
   b.stem(0, 0, 0, 0.01, 0.55, 0, 0.028, 0.014, BARK);
   b.stem(0, 0.4, 0, -0.14, 0.62, 0.06, 0.012, 0.005, BARK); b.stem(0, 0.42, 0, 0.13, 0.64, -0.05, 0.012, 0.005, BARK);
   for (const [x, y, z, r, s] of [[0, 0.63, 0, 0.27, 1], [0.15, 0.53, 0.07, 0.17, 2], [-0.13, 0.55, -0.1, 0.17, 3], [0.02, 0.79, -0.04, 0.16, 4]]) {
-    b.core(x, y, z, r * 0.62, r * 0.55, r * 0.62, LEAF);
+    b.core(x, y, z, r * 0.62, r * 0.55, r * 0.62, W1, 0.62, 12);
     b.foliage(x, y, z, r, r * 0.9, r, Math.round(16 + r * 90), r * 0.92, 12, W1, s);
   }
   G[VT.BROAD] = b.geo();
   // Fichte: Etagen aus benadelten Zweigen; innen Zweigbüschel, um den Stamm eine schmale Ansicht des ganzen Baums
   b = new GeoBuilder();
-  b.stem(0, 0, 0, 0, 0.97, 0, 0.018, 0.004, BARK);
+  b.stem(0, 0, 0, 0, 0.93, 0, 0.017, 0.0015, BARK);
   for (let q = 0; q < 3; q++) { const w = q / 3 * Math.PI + 0.3, c = Math.cos(w), d = Math.sin(w); b.card([0, 0.5, 0], [c * 0.045, 0, d * 0.045], [0, 0.42, 0], [-d * 0.3, 0.9, c * 0.3], UVC(1), srgbToLin([236, 240, 226])); }
   for (let t = 0; t < 16; t++) {
     const y = 0.12 + t * 0.0545, r = 0.215 * Math.pow(1 - (y - 0.1) / 0.92, 0.95) + 0.022;
     b.tier(y, r, r * 0.42, Math.max(5, Math.round(12 - t * 0.42)), W1, t + 1, 13, 0.31);
     if (t < 12) b.tier(y - 0.022, r * 0.62, r * 0.2, 6, W1, t + 41, 13, 0.4, 0.72);   // kürzere Zweige dazwischen
   }
-  for (let q = 0; q < 7; q++) { const y = 0.17 + q * 0.1, r = 0.12 * (1 - (y - 0.1) / 0.95) + 0.012; b.foliage(0, y, 0, r, 0.045, r, 6, r * 1.15, 13, W1, 51 + q, 0.6); }
-  b.tier(0.97, 0.05, 0.05, 4, W1, 31);
+  for (let q = 0; q < 13; q++) { const y = 0.17 + q * 0.061, r = 0.15 * (1 - (y - 0.1) / 0.95) + 0.012; b.foliage(0, y, 0, r, 0.045, r, q < 5 ? 6 : 8, r * 1.45 + 0.012, 13, W1, 51 + q, 0.6); }   // gekippte Büschel: von der Seite sind die Etagen sonst nur Striche
+  b.tier(0.955, 0.045, 0.04, 5, W1, 31);
+  for (const [c, d] of [[1, 0], [0, 1]]) b.card([0, 0.95, 0], [0, 0.05, 0], [c * 0.024, 0, d * 0.024], [d * 0.4, 0.9, c * 0.4], UVC(13), srgbToLin(W1));   // Spitzentrieb
   G[VT.SPRUCE] = b.geo();
   // Kiefer
   b = new GeoBuilder();
-  b.stem(0, 0, 0, 0.03, 0.88, 0, 0.022, 0.01, PBARK);
+  b.stem(0, 0, 0, 0.03, 0.84, 0, 0.022, 0.009, PBARK);
   b.stem(0.02, 0.66, 0, -0.14, 0.78, 0.04, 0.008, 0.004, PBARK); b.stem(0.025, 0.72, 0, 0.13, 0.85, -0.04, 0.008, 0.004, PBARK);
-  for (const [x, y, z, r, s] of [[-0.1, 0.79, 0.03, 0.15, 5], [0.11, 0.86, -0.05, 0.14, 6], [0.02, 0.93, 0.06, 0.11, 7], [-0.01, 0.7, -0.08, 0.11, 8]]) {
-    b.core(x, y, z, r * 0.5, r * 0.26, r * 0.5, PINEC, 0.72);
-    b.foliage(x, y, z, r, r * 0.5, r, 14, r * 0.85, 13, W1, s, 0.6);
+  for (const [x, y, z, r, s] of [[-0.1, 0.79, 0.03, 0.15, 5], [0.11, 0.86, -0.05, 0.14, 6], [0.02, 0.92, 0.04, 0.12, 7], [-0.01, 0.7, -0.08, 0.11, 8], [0.04, 0.8, 0.09, 0.12, 28]]) {
+    b.core(x, y, z, r * 0.4, r * 0.2, r * 0.4, PINEC, 0.72);
+    b.foliage(x, y, z, r, r * 0.5, r, 17, r * 0.85, 13, W1, s, 0.6);
   }
   G[VT.PINE] = b.geo();
   // Birke
   b = new GeoBuilder();
-  b.stem(0, 0, 0, 0.025, 0.94, 0, 0.016, 0.005, WBARK);
-  for (const [x, y, z, r, ry, s] of [[0.01, 0.63, 0, 0.17, 0.24, 9], [0.08, 0.77, 0.05, 0.12, 0.15, 10], [-0.07, 0.5, -0.05, 0.12, 0.13, 11]]) {
+  b.stem(0, 0, 0, 0.025, 0.86, 0, 0.016, 0.004, WBARK);
+  for (const [x, y, z, r, ry, s] of [[0.01, 0.6, 0, 0.17, 0.22, 9], [0.06, 0.73, 0.04, 0.13, 0.16, 10], [-0.07, 0.48, -0.05, 0.12, 0.13, 11], [0.01, 0.85, 0.01, 0.075, 0.13, 27]]) {
     b.foliage(x, y, z, r * 0.55, ry * 0.6, r * 0.55, 7, r * 0.95, 14, [176, 176, 170], s + 40, 0);   // lichte Krone: innen dunklere Zweige statt eines Kerns
-    b.foliage(x, y, z, r, ry, r, Math.round(20 + r * 125), r * 0.84, 14, W1, s);
+    b.foliage(x, y, z, r, ry, r, Math.round(18 + r * 150), r * 0.84, 14, W1, s, 0);
   }
   G[VT.BIRCH] = b.geo();
   // Pappel
   b = new GeoBuilder();
-  b.stem(0, 0, 0, 0, 0.6, 0, 0.022, 0.01, BARK);
-  b.core(0, 0.56, 0, 0.09, 0.36, 0.09, POPC);
-  b.foliage(0, 0.56, 0, 0.13, 0.43, 0.13, 34, 0.12, 12, W1, 12);
-  b.foliage(0.02, 0.84, 0.02, 0.08, 0.16, 0.08, 10, 0.09, 12, W1, 13);
+  b.stem(0, 0, 0, 0, 0.9, 0, 0.022, 0.006, BARK);
+  for (const [y, r, ry, n, q] of [[0.27, 0.085, 0.15, 24, 12], [0.43, 0.115, 0.18, 34, 13], [0.61, 0.105, 0.18, 32, 14], [0.77, 0.075, 0.15, 22, 15], [0.89, 0.04, 0.1, 10, 16]]) {   // schmale Säule, innen dunklere Zweige statt eines Kerns
+    b.foliage(0, y, 0, r * 0.4, ry * 0.8, r * 0.4, 6, 0.13, 12, [158, 166, 146], q + 40, 0);
+    b.foliage((q % 3 - 1) * 0.012, y, (q % 2 - 0.5) * 0.02, r, ry, r, n, 0.05 + r * 0.72, 12, W1, q, 0);
+  }
   G[VT.POPLAR] = b.geo();
   // Busch
   b = new GeoBuilder();
   for (const [x, y, z, rx, ry, s] of [[0, 0.46, 0, 0.52, 0.5, 14], [0.36, 0.34, 0.2, 0.36, 0.34, 15], [-0.32, 0.36, -0.16, 0.38, 0.36, 16]]) {
-    b.core(x, y * 0.9, z, rx * 0.65, ry * 0.6, rx * 0.65, BUSHC);
+    b.core(x, y * 0.9, z, rx * 0.65, ry * 0.6, rx * 0.65, W1, 0.62, 12);
     b.foliage(x, y, z, rx, ry, rx, Math.round(8 + rx * 22), rx * 0.95, 12, W1, s, 0.6);
   }
   G[VT.BUSH] = b.geo();
@@ -396,7 +423,7 @@ function makeTreeGeos() {
   b.stem(0, 0, 0, 0, 0.46, 0, 0.042, 0.026, [82, 70, 58]);
   b.stem(0, 0.36, 0, -0.24, 0.55, -0.08, 0.018, 0.008, BARK); b.stem(0, 0.38, 0, 0.24, 0.53, 0.1, 0.018, 0.008, BARK);
   for (const [x, y, z, r, ry, s] of [[0, 0.62, 0, 0.3, 0.21, 17], [0.23, 0.53, 0.12, 0.2, 0.15, 18], [-0.21, 0.56, -0.12, 0.21, 0.16, 19], [0.05, 0.76, -0.08, 0.2, 0.13, 20], [-0.1, 0.5, 0.2, 0.18, 0.13, 21]]) {
-    b.core(x, y, z, r * 0.62, ry * 0.6, r * 0.62, OAKC);
+    b.core(x, y, z, r * 0.62, ry * 0.6, r * 0.62, [236, 236, 224], 0.62, 12);
     b.foliage(x, y, z, r, ry, r, Math.round(12 + r * 78), r * 0.84, 12, [236, 236, 224], s);
   }
   G[VT.OAK] = b.geo();
@@ -405,7 +432,7 @@ function makeTreeGeos() {
   b.stem(0, 0, 0, 0, 0.42, 0, 0.05, 0.032, BARK2);
   b.stem(0, 0.35, 0, -0.22, 0.56, 0.05, 0.02, 0.01, BARK2); b.stem(0, 0.35, 0, 0.2, 0.58, -0.06, 0.02, 0.01, BARK2);
   for (const [x, y, z, r, ry, s] of [[0, 0.65, 0, 0.42, 0.29, 22], [0.2, 0.56, 0.1, 0.25, 0.19, 23]]) {
-    b.core(x, y, z, r * 0.6, ry * 0.6, r * 0.6, FRUITC);
+    b.core(x, y, z, r * 0.6, ry * 0.6, r * 0.6, [255, 255, 236], 0.62, 12);
     b.foliage(x, y, z, r, ry, r, Math.round(10 + r * 45), r * 0.75, 12, [255, 255, 236], s);
   }
   G[VT.FRUIT] = b.geo();
@@ -653,7 +680,7 @@ ${near ? `  float dK = 1.0 - smoothstep(14.0, 70.0, length(vViewPosition));
   }
 ` : ''}  // Hangneigung aus der Geländefläche: steile Hänge erdig, sehr steile felsig
   vec3 gN = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
-  float up = abs(gN.y);
+  float up = max(abs(gN.y), dot(normalize(vNormal), (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz) - 0.2);   // Schürzen am Kachelrand: Erde statt Fels
   float rockN = texture2D(uDetail, vDet * 0.05 + 0.71).r;
   float soil = (1.0 - smoothstep(0.78, 0.9, up)) * dVeg * (1.0 - wM);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.25, 0.18) * (0.85 + 0.3 * dMid), soil * 0.55);

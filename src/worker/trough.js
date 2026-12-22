@@ -6,6 +6,7 @@ import { beam } from './bridges.js';
 import { RectGrid } from './plots.js';
 import { extraAt } from './auxlanes.js';
 import { tubeHeight } from './terrain.js';
+import { walkSpec } from './walks.js';
 import { Heap } from '../shared/heap.js';
 import { M } from '../shared/surf.js';
 
@@ -31,19 +32,31 @@ const WALL = [0.7, 0.69, 0.66], CAP = [0.8, 0.79, 0.76], FLOOR = [0.6, 0.59, 0.5
 
 // Breite des Gehwegs auf der Seite k (0 links, 1 rechts) rund um die Stelle b (größte zwischen a und c); 0 = keiner
 function walkAt(e, k, a, b, c) {
-  const S = e.swk && e.swk[k]; if (!S) return e.sw ? e.sw[k] : 0; let w = 0;
+  const S = e.swk && e.swk[k]; if (!S) return e.sw ? e.sw[k] : e.stub ? e.stub[k] : 0; let w = 0;
   for (let i = 0; i < S.length; i += 2) if (S[i] >= a - 0.5 && S[i] <= c + 0.5) w = Math.max(w, S[i + 1]);
   for (let i = 0; i < S.length - 2; i += 2) if (S[i] <= b && S[i + 2] >= b) w = Math.max(w, S[i + 1] + (S[i + 3] - S[i + 1]) * (b - S[i]) / (S[i + 2] - S[i] || 1));
   return w;
 }
 const rimOf = (w) => w ? w + 0.15 : 0.7;   // Abstand der Mauer vom Fahrbahnrand
 
+// Viereck des Ausschnitts [links, rechts, rechts, links] in konvexe Teile zerlegen: In engen Kurven klappt die Innenseite um (die Stirnlinien
+// überkreuzen sich) oder drückt sich ein. Der Geländeschnitt kennt nur konvexe Formen und ließe sonst einen Keil auf der Fahrbahn stehen.
+export function convexParts(q) {
+  const turn = (a, b, c) => (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]), s = q.map((p, i) => turn(p, q[(i + 1) & 3], q[(i + 2) & 3])); if (s.every(v => v > 1e-6) || s.every(v => v < -1e-6)) return [q];
+  const tri = (a, b, c) => Math.abs(turn(a, b, c)) < 0.02 ? [] : [[a, b, [(b[0] + c[0]) / 2, (b[1] + c[1]) / 2], c]];
+  const meet = (a, b, c, d) => { const ux = b[0] - a[0], uz = b[1] - a[1], vx = d[0] - c[0], vz = d[1] - c[1], D = ux * vz - uz * vx; if (Math.abs(D) < 1e-9) return null; const t = ((c[0] - a[0]) * vz - (c[1] - a[1]) * vx) / D, u = ((c[0] - a[0]) * uz - (c[1] - a[1]) * ux) / D; return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? [a[0] + ux * t, a[1] + uz * t] : null; };
+  let X = meet(q[0], q[1], q[3], q[2]); if (X) return [...tri(q[0], X, q[3]), ...tri(q[1], X, q[2])];
+  X = meet(q[1], q[2], q[0], q[3]); if (X) return [...tri(q[0], q[1], X), ...tri(q[2], q[3], X)];
+  const area = s[0] + s[2], r = s.findIndex(v => v * area <= 0); if (r < 0) return [q]; const v = (r + 1) & 3;   // einspringende Ecke
+  return [...tri(q[v], q[(v + 1) & 3], q[(v + 2) & 3]), ...tri(q[v], q[(v + 2) & 3], q[(v + 3) & 3])];
+}
+
 // c: { roads, rails, hAt, struct, soil, plots, wide, coll } → { cuts, floor }: Ausschnitte für das Gelände (konvexe Vierecke
 // { q: [[x, z] × 4], x0, x1, z0, z1 }) und die Flächen darin mit Höhen für die Fahrphysik (4 × x, y, z)
 export function buildTroughs(c) {
-  const { hAt, struct: st, soil, plots, wide, tubes, coll } = c, list = [], cuts = [], floor = [], grid = new RectGrid(24);
+  const { hAt, struct: st, soil, plots, wide, tubes, coll } = c, list = [], cuts = [], floor = [], tails = [], grid = new RectGrid(24);
   for (const [L, rail] of [[c.roads, false], [c.rails || [], true]]) for (const e of L) {
-    if (!e.tro || !e.tro.some(v => v)) continue; const n = e.x.length, V = axisVectors({ x: e.x, z: e.z }, e.tanA || null, e.tanB || null), hw = rail ? 1.7 : e.prof.width / 2, sw = rail || !e.sw ? [0, 0] : e.sw, swAt = (k, i) => rail ? 0 : walkAt(e, k, e.cum0[Math.max(0, i - 1)], e.cum0[i], e.cum0[Math.min(n - 1, i + 1)]), lift = rail ? -0.36 : (e.lift || 0.1) - 0.02;
+    if (!e.tro || !e.tro.some(v => v)) continue; const n = e.x.length, V = axisVectors({ x: e.x, z: e.z }, e.tanA || null, e.tanB || null), hw = rail ? 1.7 : e.prof.width / 2, sw = rail ? [0, 0] : e.sw || e.stub || [0, 0], swAt = (k, i) => rail ? 0 : walkAt(e, k, e.cum0[Math.max(0, i - 1)], e.cum0[i], e.cum0[Math.min(n - 1, i + 1)]), lift = rail ? -0.36 : (e.lift || 0.1) - 0.02;
     const W = [new Float32Array(n), new Float32Array(n)], B = [new Float32Array(n), new Float32Array(n)], at = (i, s, o) => [e.x[i] + V.rx[i] * o * s * V.sc[i], e.z[i] + V.rz[i] * o * s * V.sc[i]]; let earth = true;
     for (let i = 0; i < n; i++) for (const s of [-1, 1]) { const k = s < 0 ? 0 : 1; B[k][i] = rail ? 2.75 : hw + (e.xl || e.xr ? extraAt(e, s, e.cum0[i]) : 0) + rimOf(swAt(k, i)); }
     // Böschung nur, wo neben dem Weg genug freies Land ist
@@ -55,14 +68,36 @@ export function buildTroughs(c) {
     if (!earth) { W[0].set(B[0]); W[1].set(B[1]); } else for (let i = 0; i < n; i++) if (e.tro[i]) e.tro[i] = 2;   // 2: Böschung statt Mauer
     const T = { e, n, V, W, B, at, earth, rail, hw, sw, lift }; list.push(T);
     for (let i = 0; i < n - 1; i++) if (e.tro[i] && e.tro[i + 1]) {
-      const q = [at(i, -1, W[0][i]), at(i, 1, W[1][i]), at(i + 1, 1, W[1][i + 1]), at(i + 1, -1, W[0][i + 1])], xs = q.map(p => p[0]), zs = q.map(p => p[1]), C = { q, x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs), e, h: (e.h[i] + e.h[i + 1]) / 2 }; if (C.x1 - C.x0 > 60 || C.z1 - C.z0 > 60) continue; cuts.push(C); grid.add(C.x0, C.z0, C.x1, C.z1, C);
+      for (const q of convexParts([at(i, -1, W[0][i]), at(i, 1, W[1][i]), at(i + 1, 1, W[1][i + 1]), at(i + 1, -1, W[0][i + 1])])) {
+        const xs = q.map(p => p[0]), zs = q.map(p => p[1]), C = { q, x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs), e, h: (e.h[i] + e.h[i + 1]) / 2 }; if (C.x1 - C.x0 > 60 || C.z1 - C.z0 > 60) continue; cuts.push(C); grid.add(C.x0, C.z0, C.x1, C.z1, C);
+      }
+    }
+    // Kreuzt der Einschnitt die Kachelgrenze schräg, bliebe zwischen seinem Ende und der Grenze ein Keil Gelände auf der Fahrbahn der Nachbarkachel stehen
+    if (c.size) for (const [i, k, clip] of [[0, 1, e.clipA], [n - 1, n - 2, e.clipB]]) {
+      if (!clip || !e.tro[i]) continue; const l = Math.hypot(e.x[i] - e.x[k], e.z[i] - e.z[k]) || 1, dx = (e.x[i] - e.x[k]) / l, dz = (e.z[i] - e.z[k]) / l, a = at(i, -1, W[0][i]), b = at(i, 1, W[1][i]); if (W[0][i] < 0.1 || W[1][i] < 0.1) continue;
+      const out = (p) => { let t = 40; for (const [x, d] of [[p[0], dx], [p[1], dz]]) if (Math.abs(d) > 1e-3) t = Math.min(t, Math.max(0, ((d > 0 ? c.size : 0) - x) / d)); return t; }, L = Math.max(out(a), out(b)); if (L < 0.05) continue;
+      const q = [a, b, [b[0] + dx * (L + 0.3), b[1] + dz * (L + 0.3)], [a[0] + dx * (L + 0.3), a[1] + dz * (L + 0.3)]], xs = q.map(p => p[0]), zs = q.map(p => p[1]); cuts.push({ q, x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs), e, h: e.h[i] });
+      tails.push({ T, i, a, b, dx, dz, L: L + 0.3, g: Math.max(-0.12, Math.min(0.12, (e.h[i] - e.h[k]) / l)) });
+    }
+  }
+  // Einschnitte der Nachbarkachel dicht an der Grenze: Ihre Mauern baut die Nachbarkachel, aber das Gelände diesseits der Grenze muss hier
+  // weichen, sonst liegt es auf ihrem Gehweg. Breite wie dort (Gehweg nach denselben Regeln geschätzt)
+  if (c.rim && c.size) for (const e of c.near || []) {
+    if (!e.tro || e.brunnel || !e.tro.some(v => v)) continue; const n = e.x.length, V = axisVectors({ x: e.x, z: e.z }, null, null), hw = e.prof.width / 2, S = c.size, urb = plots.urbanAt(Math.max(0, Math.min(S - 1, e.x[0])), Math.max(0, Math.min(S - 1, e.z[0]))), sp = c.region ? walkSpec(e.prof, urb, e.prof.passage ? 'haus' : '', c.region, 0) : null;
+    const at = (i, s, o) => [e.x[i] + V.rx[i] * o * s * V.sc[i], e.z[i] + V.rz[i] * o * s * V.sc[i]], wide2 = (i, s) => {
+      const x = s < 0 ? e.xl : e.xr, b = hw + (x ? x[i] : 0); if (!sp || x) return b + 0.7; let w = sp.tw; for (let o = 0.7; o <= w + 0.5; o += 0.6) { const p = at(i, s, b + o), q = plots.at(p[0], p[1]); if (q && q.minH < 2.6) { w = o - 0.55; break; } }
+      for (let t = 0; t < 2 && w > 0.9; t++) if (c.rim.occupied(...at(i, s, b + w), e.h[i], e, null, 2.4, 0.25)) w = t ? 0 : w * 0.55; return b + rimOf(w < 0.9 ? 0 : w);
+    };
+    for (let i = 0; i < n - 1; i++) if (e.tro[i] && e.tro[i + 1]) for (const q of convexParts([at(i, -1, wide2(i, -1)), at(i, 1, wide2(i, 1)), at(i + 1, 1, wide2(i + 1, 1)), at(i + 1, -1, wide2(i + 1, -1))])) {
+      const xs = q.map(p => p[0]), zs = q.map(p => p[1]), C = { q, x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs), e, h: (e.h[i] + e.h[i + 1]) / 2 }; if (C.x1 < 0 || C.z1 < 0 || C.x0 > S || C.z0 > S || C.x1 - C.x0 > 60 || C.z1 - C.z0 > 60) continue;
+      cuts.push(C); for (const [k, s] of [[i, -1], [i, 1], [i + 1, 1], [i + 1, -1]]) { const p = at(k, s, wide2(k, s)); floor.push(p[0], e.h[k] + 0.08, p[1]); }
     }
   }
   const inside = (x, z, C) => { let s = 0; for (let a = 0; a < 4; a++) { const p = C.q[a], q = C.q[(a + 1) & 3], v = (q[0] - p[0]) * (z - p[1]) - (q[1] - p[1]) * (x - p[0]); if (Math.abs(v) < 1e-6) continue; if (s && v * s < 0) return false; s = v; } return true; };
   // Schließt hier eine andere Fahrbahn oder ein anderer Einschnitt etwa auf derselben Höhe an? (keine Mauer)
   const tubeAt = (x, z, y, e) => { let hit = false; if (tubes) tubes.each(x, z, (r, i, u, d, h) => { if (!hit && r !== e && y > h - 1.8 && y < h + tubeHeight(r) && d < r.prof.width / 2 + 0.95 && !(i === 0 && u === 0) && !(i === r.x.length - 2 && u === 1)) hit = true; }); return hit; };   // nicht vor dem Portal
   const tubeLow = (x, z, y, e) => { let hit = false; if (tubes) tubes.each(x, z, (r, i, u, d, h) => { if (!hit && r !== e && y > h + 0.5 && y < h + tubeHeight(r) + 0.4 && d < r.prof.width / 2 + 0.95) hit = true; }); return hit; };   // tiefere Röhre daneben
-  const open = (x, z, y, e) => { if (tubeAt(x, z, y, e)) return true; const c0 = grid.at(x, z); if (c0) for (const C of c0) if (C.e !== e && Math.abs(C.h - y) < 2.6 && inside(x, z, C)) return true; let hit = false; wide.each(x, z, (r, i, u, d, h) => { if (!hit && r !== e && Math.abs(h - y) < 1.1 && d < r.prof.width / 2 + 0.3) hit = true; }); return hit; };
+  const open = (x, z, y, e) => { if (tubeAt(x, z, y, e)) return true; const c0 = grid.at(x, z); if (c0) for (const C of c0) if (C.e !== e && Math.abs(C.h - y) < 2.6 && inside(x, z, C)) return true; let hit = false; const road = (r, i, u, d, h) => { if (!hit && r !== e && Math.abs(h - y) < 1.1 && d < r.prof.width / 2 + 0.3) hit = true; }; wide.each(x, z, road); if (!hit && c.rim) c.rim.each(x, z, road); return hit; };   // auch Fahrbahnen jenseits der Kachelgrenze
   // Liegt zwischen der Achse (ax, az) und der Wandstelle (x, z) die Achse einer anderen Straße auf dieser Höhe? Dann gehört die Seite ihr
   const behind = (ax, az, x, z, y, e) => { let hit = false; const m = Math.ceil(Math.hypot(x - ax, z - az) / 0.4); for (let q = 2; q <= m && !hit; q++) wide.each(ax + (x - ax) * q / m, az + (z - az) * q / m, (r, i, u, d, h) => { if (r !== e && d < 0.3 && Math.abs(h - y) < 1.1) hit = true; }); return hit; };
   // Wie viel tiefer liegt der Boden eines benachbarten Einschnitts an dieser Stelle?
@@ -116,6 +151,22 @@ export function buildTroughs(c) {
         for (const [t0, t1] of runs) side(T, i, s, a, b, i0, i1, ya, yb, t0, t1, l);
       }
       acc += l;
+    }
+  }
+  // Verlängerte Enden an der Kachelgrenze: Boden darunter (die Nachbarkachel deckt nicht jeden Zwickel ab) und eine Mauer, wo nebenan
+  // keine andere Straße anschließt
+  const next = (x, z, y, e, i) => { let lo = Infinity; if (c.rim) c.rim.each(x, z, (r, a, u, d, h) => { if (Math.abs(h - y) > 1.6 || d > r.prof.width / 2 + 2.6) return; const n = r.x.length - 1; if (Math.min(Math.hypot(r.x[0] - e.x[i], r.z[0] - e.z[i]), Math.hypot(r.x[n] - e.x[i], r.z[n] - e.z[i])) > 0.3) lo = Math.min(lo, h); }); return lo; };
+  for (const { T, i, a, b, dx, dz, L, g } of tails) {
+    const { e, rail, earth, lift } = T, y0 = e.h[i] + lift - 0.2, P = (p, t, y) => [p[0] + dx * t, y, p[1] + dz * t], w = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = (b[0] - a[0]) / w, nz = (b[1] - a[1]) / w, m = Math.ceil(L / 0.8), Y = [];
+    // Höhe des Bodens: unter der tiefsten Fahrbahn, die nebenan über diese Stelle führt
+    for (let q = 0; q <= m; q++) {
+      const t = L * q / m, y = y0 + g * t; let v = y; if (c.rim) for (const f of [0.05, 0.3, 0.5, 0.7, 0.95]) { const p = P([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], t, 0); c.rim.each(p[0], p[2], (r, j, u, d, h) => { if (Math.abs(h - y) < 2 && d < r.prof.width / 2 + 2.6) v = Math.min(v, h + lift - 0.25); }); } Y.push(v);
+    }
+    st.mat = rail ? M.GRAVEL : M.CONCRETE; for (let q = 0; q < m; q++) quad(st, P(a, L * q / m, Y[q]), P(b, L * q / m, Y[q]), P(b, L * (q + 1) / m, Y[q + 1]), P(a, L * (q + 1) / m, Y[q + 1]), [0, 1, 0], rail ? GRAVEL : FLOOR);
+    if (Y[0] < y0 - 0.05) quad(st, P(a, 0, Y[0]), P(b, 0, Y[0]), P(b, 0, y0 + 0.12), P(a, 0, y0 + 0.12), [dx, 0, dz], WALL); if (rail || earth) continue;
+    for (const [p, s] of [[a, -1], [b, 1]]) for (let q = 0; q < m; q++) {
+      const t0 = L * q / m, t1 = L * (q + 1) / m, y = (Y[q] + Y[q + 1]) / 2, M0 = P(p, (t0 + t1) / 2, y), x = M0[0] + nx * s * 0.5, z = M0[2] + nz * s * 0.5; if (M0[0] < 0 || M0[2] < 0 || M0[0] > c.size || M0[2] > c.size) continue; const lo = next(x, z, y, e, i), low = lo < Infinity || open(x, z, y, e), cap = Math.min(lo, e.h[i] + g * (t0 + t1) / 2) + lift - 0.05;   // low: Hier geht es eben weiter, nur die Seite des Bodens schließen
+      const top = (t) => { const v = P(p, t, 0), h = hAt(v[0] + nx * s * 0.3, v[2] + nz * s * 0.3); return low ? Math.min(h - 0.02, cap) : Math.max(y + 0.1, h) + 0.25; }; if (low && Math.max(top(t0), top(t1)) < y + 0.05) continue; quad(st, P(p, t0, y - 0.4), P(p, t1, y - 0.4), P(p, t1, top(t1)), P(p, t0, top(t0)), [-nx * s, 0, -nz * s], WALL);
     }
   }
   // Stirnwände: Wo der Einschnitt vor einem Tunnel endet, schließt eine Wand neben und über der Röhre den Graben ab

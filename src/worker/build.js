@@ -16,17 +16,18 @@ import { driveways, buildYards } from './yards.js';
 import { findBasins, basinSegs, buildBasins } from './basins.js';
 import { planPlaces, buildPlaces } from './places.js';
 import { SHOP_POI } from './tiles.js';
-import { prepareTransit, buildTransitMeshes, packTransit } from './transit.js';
+import { prepareTransit, buildTransitMeshes, packTransit, railSegs } from './transit.js';
 import { findStations, buildStations } from './station.js';
 import { buildEntrances, platformSegs } from './platforms.js';
 import { MeshBuf, transferables } from './meshbuf.js';
 import { railAt } from './verge.js';
+import { RoadIndex } from './overlap.js';
 import { setBack } from './setback.js';
 import { tolerant } from './tolerant.js';
 import { buildTroughs } from './trough.js';
 import { buildPortals } from './portals.js';
 import { buildRoadSigns } from './roadsigns.js';
-import { cellIndex } from '../shared/grid.js';
+import { cellIndex, quadHeight } from '../shared/grid.js';
 import { railSystem } from '../transit/cities.js';
 
 export async function buildTile(req) {
@@ -66,8 +67,8 @@ export async function buildTile(req) {
   if (req.cancelled && req.cancelled()) return null;
   const halls = { struct: new MeshBuf(), glass: new MeshBuf() }, signs = [], coll2 = { pts: [], off: [], h: [] }, nameAt = stationNames(T, k);
   if (tprep) tprep.segs.push(...platformSegs(stations, dem));
-  const basins = findBasins(T, k, E * k, far ? null : plots), segs = [...(tprep ? tprep.segs : []), ...basinSegs(basins, dem, edges)];
-  const terr = buildTerrain(x, y, s, opts.terrainN || 96, edges, segs.length ? segs : null);
+  const basins = findBasins(T, k, E * k, far ? null : plots), segs = [...(tprep ? tprep.segs : []), ...(tprep ? railSegs(net.rim.rails) : []), ...basinSegs(basins, dem, edges)];
+  const terr = buildTerrain(x, y, s, opts.terrainN || 96, edges, segs.length ? segs : null, net.rim && net.rim.roads);
   const hAt = (lx, lz) => gridHeight(terr, lx, lz);
   const portals = [], R = far ? null : buildRoadMeshes(edges, {
     portals, lht, terrainFn: dem, rnd, hAt, marks: markRegion(center.lon, center.lat), tile: { tx: x, ty: y, E, k }, plots, R: region, wx0: mx0 * s, wz0: my0 * s, rail: tprep ? railAt([...tprep.edges, ...tprep.yards]) : null,
@@ -80,13 +81,15 @@ export async function buildTile(req) {
     for (let i = 0; i < R.lamps.length; i += 4) R.lamps[i + 1] = Math.max(R.lamps[i + 1] - 0.05, hAt(R.lamps[i], R.lamps[i + 2]));
   }
 
-  let transit = null;
+  // Straßen der Nachbarkacheln dicht hinter der Grenze
+  const rim = R && net.rim && net.rim.roads.length ? new RoadIndex(net.rim.roads, 24, 14) : null;
+  let transit = null, decks = [];
   if (tprep) {
     const built = tolerant('Gleise', () => buildTransitMeshes(tprep, {
-      hAt, roadEdges: edges, T, tx: x, ty: y, E, k, lht, rnd, stations, plots, R: region, sys: railSystem(center.lat, center.lon), wx0: mx0 * s, wz0: my0 * s, terrainFn: dem, wide: R.wide, pave: R.pave, soil: R.soil, coll: coll2,
+      hAt, roadEdges: edges, T, tx: x, ty: y, E, k, lht, rnd, stations, plots, R: region, sys: railSystem(center.lat, center.lon), wx0: mx0 * s, wz0: my0 * s, terrainFn: dem, wide: R.wide, tubes: R.tubes, rim, pave: R.pave, soil: R.soil, banks: R.banks, coll: coll2,
       urbanAt: plots.urbanAt, walks: R.walks, signs, lights: R.lights, glass: halls.glass, nameAt, portals,
     })), packed = built && packTransit(tprep, built, (re) => edges.indexOf(re));
-    if (built) transit = { track: built.track.faced().out(true, true), struct: built.struct.faced().out(true, false), detail: opts.detail !== false ? built.detail.faced().out(true, false) : null, rails: packed.rails, stops: packed.stops, bus: packed.bus, stab: packed.stab, gates: packed.gates };
+    if (built) { decks = built.decks; transit = { track: built.track.faced().out(true, true), struct: built.struct.faced().out(true, false), detail: opts.detail !== false ? built.detail.faced().out(true, false) : null, rails: packed.rails, stops: packed.stops, bus: packed.bus, stab: packed.stab, gates: packed.gates }; }
   }
 
   if (R) tolerant('Portale', () => buildPortals(portals, halls.struct, (px, pz, py) => { let hit = false; R.wide.each(px, pz, (e, i, u, d, h) => { if (!hit && e.brunnel !== 'tunnel' && d < e.prof.width / 2 && Math.abs(h - py) < 3) hit = true; }); return hit; },
@@ -97,11 +100,11 @@ export async function buildTile(req) {
   const places = placeNames(T, k);
 
   // Einschnitte vor Tunneln und unter Brücken
-  const tro = R ? tolerant('Einschnitte', () => buildTroughs({ roads: edges, rails: tprep ? tprep.edges : null, hAt, struct: R.struct, soil: R.soil, plots, wide: R.wide, tubes: R.tubes, coll: coll2, railLid: tprep ? railLid(tprep.edges) : null })) : null;
+  const tro = R ? tolerant('Einschnitte', () => buildTroughs({ roads: edges, rails: tprep ? tprep.edges : null, hAt, struct: R.struct, soil: R.soil, plots, wide: R.wide, tubes: R.tubes, coll: coll2, railLid: tprep ? railLid(tprep.edges) : null, size: E * k, rim, near: net.rim && net.rim.roads, region })) : null;
 
   // Tankstellen, Supermärkte, Kirchen … festlegen, dann alle Häuser bauen
   const plan = far ? null : planPlaces(T, plots, region), roadsNear = far ? null : new RoadNear(edges);
-  const bld = buildBuildings(plots, { hAt, region, far, detail: opts.detail !== false, roads: roadsNear, edges: far ? null : tprep ? edges.concat(railLanes(tprep.edges)) : edges, wide: R ? R.wide : null, shops: far ? null : shopIndex(T, plots), marks: plan && plan.marks });
+  const bld = buildBuildings(plots, { hAt, region, far, detail: opts.detail !== false, roads: roadsNear, edges: far ? null : edges.concat(tprep ? railLanes(tprep.edges) : [], net.rim ? net.rim.roads : []), wide: R ? R.wide : null, shops: far ? null : shopIndex(T, plots), marks: plan && plan.marks });
   tolerant('Bahnhöfe', () => buildStations({ st: stations, size: E * k, hAt, roads: far ? null : edges, mb: bld.mb, hs: halls.struct, gl: halls.glass, lights: R ? R.lights : new MeshBuf(), signs, coll: bld.coll, walks: R ? R.walks : { add() {}, stand() {} }, nameAt, far, plots }));
 
   // Tankstellen, Parkplätze, Busbahnhöfe; Vorgärten: Zufahrten, Hecken, Zäune
@@ -122,6 +125,8 @@ export async function buildTile(req) {
   const ground = groundCanvas.transferToImageBitmap();
 
   // Vegetation (Wälder, Einzelbäume, Büsche, Obstwiesen, Straßenbäume) und Graskarte
+  if (R) tolerant('Aufräumen', () => clearRoads(R, plots, stations.rails));   // vor dem Bewuchs: Er übernimmt die Straßenbäume
+
   let veg = null, grass = null;
   if (opts.trees !== false && !far) {
     // Flache Tunnelabschnitte (Hang tiefer als die Tunneldecke, v. a. an den Portalen): dort nichts pflanzen,
@@ -154,12 +159,12 @@ export async function buildTile(req) {
     }
   }
 
-  if (R) tolerant('Aufräumen', () => clearRoads(R, plots));
-
   // Befahrbare Plätze und geparkte Fahrzeuge mit Suchraster (Fahrphysik, Zeichnen in der Nähe)
   const lots = places3d && places3d.lots.length ? new Float32Array(places3d.lots) : null, parked = R && R.parked.length ? new Float32Array(R.parked) : null, SZ = E * k;
   const lotIdx = lots && cellIndex(SZ, 10, lots.length / 12, (i, b) => { const o = i * 12; b[0] = Math.min(lots[o], lots[o + 3], lots[o + 6], lots[o + 9]); b[2] = Math.max(lots[o], lots[o + 3], lots[o + 6], lots[o + 9]); b[1] = Math.min(lots[o + 2], lots[o + 5], lots[o + 8], lots[o + 11]); b[3] = Math.max(lots[o + 2], lots[o + 5], lots[o + 8], lots[o + 11]); });
-  const banks = R && R.banks.length ? new Float32Array(R.banks) : null, bankIdx = banks && cellIndex(SZ, 10, banks.length / 12, (i, b) => { const o = i * 12; b[0] = Math.min(banks[o], banks[o + 3], banks[o + 6], banks[o + 9]); b[2] = Math.max(banks[o], banks[o + 3], banks[o + 6], banks[o + 9]); b[1] = Math.min(banks[o + 2], banks[o + 5], banks[o + 8], banks[o + 11]); b[3] = Math.max(banks[o + 2], banks[o + 5], banks[o + 8], banks[o + 11]); });
+  // Böschungen und Dammkronen (massiv: dort laufen auch keine Fußgänger), dazu die Decks der Eisenbahnbrücken (darunter ist Platz)
+  const quads = (L) => { const a = L.length ? new Float32Array(L) : null; return [a, a && cellIndex(SZ, 10, a.length / 12, (i, b) => { const o = i * 12; b[0] = Math.min(a[o], a[o + 3], a[o + 6], a[o + 9]); b[2] = Math.max(a[o], a[o + 3], a[o + 6], a[o + 9]); b[1] = Math.min(a[o + 2], a[o + 5], a[o + 8], a[o + 11]); b[3] = Math.max(a[o + 2], a[o + 5], a[o + 8], a[o + 11]); })]; };
+  const [solid, solidIdx] = quads(R ? R.banks : []), [banks, bankIdx] = decks.length ? quads([...R.banks, ...decks]) : [solid, solidIdx], inDam = (px, py, pz) => { const h = solid ? quadHeight(solidIdx, solid, px, pz, py + 1) : null; return h !== null && h > py + 0.35 && h < py + 14; };
   const cuts = tro && tro.floor.length ? new Float32Array(tro.floor) : null, cutIdx = cuts && cellIndex(SZ, 10, cuts.length / 12, (i, b) => { const o = i * 12; b[0] = Math.min(cuts[o], cuts[o + 3], cuts[o + 6], cuts[o + 9]); b[2] = Math.max(cuts[o], cuts[o + 3], cuts[o + 6], cuts[o + 9]); b[1] = Math.min(cuts[o + 2], cuts[o + 5], cuts[o + 8], cuts[o + 11]); b[3] = Math.max(cuts[o + 2], cuts[o + 5], cuts[o + 8], cuts[o + 11]); });
   const parkIdx = parked && cellIndex(SZ, 24, parked.length / 5, (i, b) => { b[0] = b[2] = parked[i * 5]; b[1] = b[3] = parked[i * 5 + 2]; });
 
@@ -170,7 +175,7 @@ export async function buildTile(req) {
     terrain: terrainMesh(terr, edges, R && R.soil, tro && tro.cuts), heights: terr.heights, N: terr.N, cs: terr.cs, size: terr.size,
     ground,
     road: R && R.road.faced().out(true, true), marks: R && R.marks.faced().out(true, false), struct: R && R.struct.faced().out(true, false), lights: R && R.lights.out(true, false), pave: R && R.pave.out(true, true),
-    lamps: R ? new Float32Array(R.lamps) : null, junctions: R && R.junctions, walks: R && R.walks.pack(R.wide), parked,
+    lamps: R ? new Float32Array(R.lamps) : null, junctions: R && R.junctions, walks: R && R.walks.pack(R.wide, inDam), parked,
     buildings: bld.mb.out(true, true), bldDetail: far ? null : bld.dt.out(true, true),
     coll: far || !bld.coll.off.length ? null : { pts: new Float32Array(bld.coll.pts), off: new Uint32Array(bld.coll.off), h: new Float32Array(bld.coll.h) },
     lots, lotIdx, banks, bankIdx, cuts, cutIdx, parkIdx, signs: places3d ? [...bld.signs, ...places3d.signs, ...signs] : null, land: region.de ? 'de' : region.na ? 'us' : region.uk ? 'uk' : region.jp ? 'jp' : region.eu ? 'eu' : '',
@@ -183,13 +188,20 @@ export async function buildTile(req) {
 }
 
 // Nichts Festes auf einer Fahrbahn: geparkte Autos, Laternen und Straßenbäume, die auf einer (anderen) Straße stünden, entfallen – ebenso Autos in Häusern
-function clearRoads(R, plots) {
+function clearRoads(R, plots, rails) {
   const on = (x, y, z, m) => { let hit = false; R.wide.each(x, z, (e, i, u, d, h) => { if (!hit && e.prof.rank > 1 && d < e.prof.width / 2 - m && Math.abs(h - y) < 1.5) hit = true; }); return hit; };
   const keep = (a, n, bad) => { let w = 0; for (let i = 0; i < a.length; i += n) { if (bad(i)) continue; for (let q = 0; q < n; q++) a[w++] = a[i + q]; } a.length = w; };
+  // Brücke (Straße oder Gleis) darüber, durch die etwas mit der Höhe top stechen würde; r: Halbmesser
+  const under = (x, y, z, top, r) => {
+    let hit = false; const low = (h) => h > y + 1.6 && h < y + top;
+    R.wide.each(x, z, (e, i, u, d, h) => { if (!hit && e.brunnel === 'bridge' && d < e.prof.width / 2 + r && low(h)) hit = true; });
+    if (!hit && rails) rails.each(x, z, Math.min(6, 2 + r), (e, i, t) => { if (e.h && low(e.h[i] + (e.h[i + 1] - e.h[i]) * t)) hit = true; });
+    return hit;
+  };
   const P = R.parked, L = R.lamps, B = R.streetTrees;
   keep(P, 5, (i) => { const l = P[i + 4] >= 2 ? 6 : 1.9, dx = Math.sin(P[i + 3]) * l, dz = Math.cos(P[i + 3]) * l; const b = plots.at(P[i], P[i + 2]); return (b && b.minH < 2.2 && (!b.skip || b.hall)) || [-1, 0, 1].some(q => on(P[i] + dx * q, P[i + 1], P[i + 2] + dz * q, 0.35)); });
-  keep(L, 4, (i) => on(L[i], L[i + 1], L[i + 2], 0.05));
-  if (B) keep(B, 5, (i) => on(B[i], B[i + 1], B[i + 2], -0.1));
+  keep(L, 4, (i) => on(L[i], L[i + 1], L[i + 2], 0.05) || under(L[i], L[i + 1], L[i + 2], 9, 0.6));
+  if (B) keep(B, 5, (i) => on(B[i], B[i + 1], B[i + 2], -0.1) || under(B[i], B[i + 1], B[i + 2], 8 + B[i + 3] * 7, 2.4));
 }
 
 // Bauweise der Gegend: brickShare (Klinker), old (Gründerzeit), timber (Fachwerk), solar (Dachanlagen verbreitet) …

@@ -23,13 +23,14 @@ export class Verge {
     if (this.plots.at(x, z) || (this.rail && this.rail(x, z, y))) return false; let ok = true;
     this.wide.each(x, z, (e, i, u, d, h) => { if (ok && h < y + 2 && d < e.prof.width / 2 + 0.5) ok = false; }); return ok;
   }
-  _road(x, z, y) { let hit = false; this.wide.each(x, z, (e, i, u, d, h) => { if (h < y + 0.4 && h > y - 3 && d < e.prof.width / 2 + 0.05) hit = true; }); return hit; }
+  // deep: auch Fahrbahnen im Einschnitt daneben, samt ihrer Stützmauer
+  _road(x, z, y, deep = false) { let hit = false; this.wide.each(x, z, (e, i, u, d, h) => { if (h < y + 0.4 && (h > y - 3 ? d < e.prof.width / 2 + 0.05 : deep) && d < e.prof.width / 2 + (deep && h < y - 1.2 ? 0.75 : 0.05)) hit = true; }); return hit; }
 
   // Böschungsfuß für einen Randpunkt p { x, y, z, nx, nz (nach außen) }: { o, y, d } oder null (Mauer)
   _foot(p) {
     const t0 = this.hAt(p.x + p.nx * NEAR, p.z + p.nz * NEAR), d = p.y - t0;
     if (d < 1.55) {   // steiler, wo daneben eine andere Fahrbahn liegt
-      let o = NEAR; while (o > 0.5 && (this._road(p.x + p.nx * o, p.z + p.nz * o, p.y) || this._road(p.x + p.nx * o * 0.55, p.z + p.nz * o * 0.55, p.y))) o *= 0.6;
+      let o = NEAR; while (o > 0.5 && (this._road(p.x + p.nx * o, p.z + p.nz * o, p.y, true) || this._road(p.x + p.nx * o * 0.55, p.z + p.nz * o * 0.55, p.y, true))) o *= 0.6;
       return { o, y: Math.min(p.y - 0.05, (o === NEAR ? t0 : this.hAt(p.x + p.nx * o, p.z + p.nz * o)) - 0.25), d };
     }
     for (let o = NEAR; o <= MAX; o += 0.75) { const x = p.x + p.nx * o, z = p.z + p.nz * o; if (!this._free(x, z, p.y)) return null; const t = this.hAt(x, z); if (p.y - t <= o * SLOPE) return { o: o + 0.4, y: this.hAt(x + p.nx * 0.4, z + p.nz * 0.4) - 0.25, d }; }

@@ -44,7 +44,9 @@ export function tunnelPortals(edges) {
   return list;
 }
 
-export function buildTerrain(tx, ty, s, N, edges, extraSegs) {
+// rim: Straßenstücke gleich hinter der Kachelgrenze (net.js), damit die Randpunkte in beiden Kacheln gleich hoch liegen
+export function buildTerrain(tx, ty, s, N, own, extraSegs, rim = null) {
+  const edges = rim && rim.length ? own.concat(rim) : own;
   const size = TILE_M * s;
   const cs = size / N;
   const mPerLocal = 1 / s;
@@ -129,18 +131,44 @@ export function buildTerrain(tx, ty, s, N, edges, extraSegs) {
     }
   }
   const t = { heights, N, cs, size };
-  settle(t, grid.segs); settle(t, decks);
+  settleRim(t, [grid.segs, decks]); settle(t, grid.segs); settle(t, decks);
   return t;
 }
 
+const gapOf = (s) => s.lift < 0.1 ? 0.03 : s.rank <= 4 && s.ground ? 0.34 : 0.1;   // so tief liegt das Gelände mindestens unter dem Weg
+
+// Kachelrand: Die Randlinie darf keinen Weg zudecken, der sie kreuzt oder an ihr liegt. Gerechnet wird nur mit der Linie selbst und den Wegen
+// beiderseits, dann kommt in beiden Kacheln dasselbe heraus. Die Ecken bleiben (sie gehören vier Kacheln).
+function settleRim(t, lists) {
+  const { heights, N, cs, size } = t, V = N + 1, K = 16, m = N * K, ds = cs / K, cap = new Float32Array(m + 1);
+  for (const [at0, step, vert, pos] of [[0, 1, false, 0], [N * V, 1, false, size], [0, V, true, 0], [N, V, true, size]]) {
+    cap.fill(Infinity); let any = false;
+    for (const segs of lists) for (const s of segs) {
+      const hs = (s.hs ?? s.hw) + 0.15, au = vert ? s.az : s.ax, bu = vert ? s.bz : s.bx, av = (vert ? s.ax : s.az) - pos, bv = (vert ? s.bx : s.bz) - pos; if (Math.min(av, bv) > hs || Math.max(av, bv) < -hs) continue;
+      const du = bu - au, dv = bv - av, l2 = du * du + dv * dv, g = gapOf(s); if (l2 < 1e-4) continue;
+      for (let q = Math.max(0, Math.ceil((Math.min(au, bu) - hs) / ds)), e = Math.min(m, Math.floor((Math.max(au, bu) + hs) / ds)); q <= e; q++) {
+        const u = q * ds, f = Math.max(0, Math.min(1, ((u - au) * du - av * dv) / l2)); if (Math.hypot(au + du * f - u, av + dv * f) > hs) continue; any = true; cap[q] = Math.min(cap[q], s.ha + (s.hb - s.ha) * f - g);
+      }
+    }
+    if (any) for (let pass = 0; pass < 4; pass++) {
+      let hit = false;
+      for (let q = 1; q < m; q++) {
+        if (cap[q] === Infinity) continue; const i = Math.min(N - 1, Math.floor(q / K)), f = q / K - i, a = at0 + i * step, b = a + step, over = heights[a] * (1 - f) + heights[b] * f - cap[q]; if (over < 0.01) continue;
+        const wa = i > 0 ? 1 - f : 0, wb = i + 1 < N ? f : 0, sum = wa * wa + wb * wb; if (sum < 0.02) continue; hit = true; heights[a] -= Math.min(over * 1.5, over * wa / sum); heights[b] -= Math.min(over * 1.5, over * wb / sum);
+      }
+      if (!hit) break;
+    }
+  }
+}
+
 // Das Raster ist grob: Zwischen zwei Stützpunkten kann das Gelände über eine Fahrbahn oder ein Gleis hinausragen. Solche Stellen werden
-// abgesenkt, bis sie knapp unter dem Weg liegen (Randpunkte bleiben, sie gehören auch der Nachbarkachel).
+// abgesenkt, bis sie knapp unter dem Weg liegen (Randpunkte bleiben hier, sie gehören auch der Nachbarkachel; siehe settleRim).
 function settle(t, segs) {
   const { heights, N, cs, size } = t, V = N + 1, W = [0, 0, 0], K = [0, 0, 0];
   for (let pass = 0; pass < 3; pass++) {
     let hit = 0;
     for (const s of segs) {
-      const dx = s.bx - s.ax, dz = s.bz - s.az, l = Math.hypot(dx, dz); if (l < 0.01) continue; const m = Math.max(1, Math.ceil(l / (cs * 0.3))), nx = -dz / l, nz = dx / l, hs = s.hs ?? s.hw, gap = s.lift < 0.1 ? 0.03 : s.rank <= 4 && s.ground ? 0.34 : 0.1;
+      const dx = s.bx - s.ax, dz = s.bz - s.az, l = Math.hypot(dx, dz); if (l < 0.01) continue; const m = Math.max(1, Math.ceil(l / (cs * 0.3))), nx = -dz / l, nz = dx / l, hs = s.hs ?? s.hw, gap = gapOf(s);
       for (let q = 0; q <= m; q++) for (let o = -1; o <= 1; o++) {
         const f = q / m, x = s.ax + dx * f + nx * hs * o, z = s.az + dz * f + nz * hs * o; if (x < 0 || z < 0 || x >= size || z >= size) continue;
         const fx = x / cs, fz = z / cs, i = Math.min(N - 1, Math.floor(fx)), j = Math.min(N - 1, Math.floor(fz)), u = fx - i, w = fz - j; let h = 0, sum = 0;
@@ -252,6 +280,13 @@ export function terrainMesh(t, edges, soil = null, cuts = null) {
         for (const hp of holes) if (Math.hypot(hp.x - mx, hp.z - mz) < hp.r + cs) { skip = true; break; }
         if (skip) continue;
       }
+      // … und nicht quer durch einen Einschnitt, der über die Grenze läuft
+      const gaps = cuts ? gapsIn(cuts, pos[a * 3], pos[a * 3 + 2], pos[b * 3], pos[b * 3 + 2]) : null;
+      if (gaps && gaps.length) {
+        const A = vert(a), B = vert(b), at = (f, y) => { const p = A.map((v, i) => v + (B[i] - v) * f); p[1] -= y; return p; }; let from = 0;
+        for (const [g0, g1] of [...gaps, [1, 1]]) { if (g0 > from + 1e-3) { const o = ex.length; ex.push(at(from, 0), at(g0, 0), at(g0, 6), at(from, 6)); exIdx.push(o, o + 1, o + 2, o, o + 2, o + 3, o, o + 2, o + 1, o, o + 3, o + 2); } from = Math.max(from, g1); }
+        continue;
+      }
       idx.push(a, b, d, a, d, c, a, d, b, a, c, d);
     }
   }
@@ -277,6 +312,18 @@ export function terrainMesh(t, edges, soil = null, cuts = null) {
   }
   for (const m of exIdx) idx.push(total + m);
   return { position: pos2, normal: nor2, uv: uv2, index: T2 > 65535 ? new Uint32Array(idx) : new Uint16Array(idx) };
+}
+
+// Abschnitte (Anteile 0…1) der Strecke a–b, die in Ausschnitten liegen, geordnet
+function gapsIn(cuts, ax, az, bx, bz) {
+  const out = [], x0 = Math.min(ax, bx), x1 = Math.max(ax, bx), z0 = Math.min(az, bz), z1 = Math.max(az, bz);
+  for (const C of cuts) {
+    if (!C.q || C.x1 < x0 || C.x0 > x1 || C.z1 < z0 || C.z0 > z1) continue; let t0 = 0, t1 = 1, sg = 0; const Q = C.q;
+    for (let i = 0; i < 4; i++) { const p = Q[i], q = Q[(i + 1) & 3], r = Q[(i + 2) & 3]; sg += (q[0] - p[0]) * (r[1] - q[1]) - (q[1] - p[1]) * (r[0] - q[0]); }
+    for (let i = 0; i < 4 && t0 < t1; i++) { const p = Q[i], q = Q[(i + 1) & 3], f = (x, z) => ((q[0] - p[0]) * (z - p[1]) - (q[1] - p[1]) * (x - p[0])) * (sg > 0 ? 1 : -1), a = f(ax, az), b = f(bx, bz); if (a < 0 && b < 0) t1 = t0; else if (a < 0) t0 = Math.max(t0, a / (a - b)); else if (b < 0) t1 = Math.min(t1, a / (a - b)); }
+    if (t1 - t0 > 1e-3) out.push([t0, t1]);
+  }
+  return out.sort((a, b) => a[0] - b[0]);
 }
 
 // Schnittkörper für Tunnel: Rechteck im Achssystem (quer |lat| < w, längs a0..a1), bei c0/c1 nur unterhalb der Decke

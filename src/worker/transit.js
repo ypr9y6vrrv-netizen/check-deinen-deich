@@ -19,6 +19,23 @@ const C = { post: [0.45, 0.47, 0.5], signY: [0.98, 0.84, 0.1], signG: [0.08, 0.5
 
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
+// Segmente fürs Gelände (Einschnitt/Damm): oberirdisch bodennah; Tunnelrampen bis ~5 m Tiefe als Einschnitt
+export function railSegs(edges) {
+  const segs = [];
+  for (const e of edges) {
+    if (e.emb) continue;
+    const hw = e.zone ? 9 : HW[e.kind] + (e.tunnel ? 1.6 : 0.3);
+    for (let i = 0; i < e.x.length - 1; i++) {
+      const lim = e.bridge ? 2.0 : 3.5;
+      if (e.tunnel) { if (e.depth[i] > 5.2 || e.depth[i + 1] > 5.2) continue; }
+      else if (e.h[i] - e.hT[i] > lim || e.h[i + 1] - e.hT[i + 1] > lim) continue;
+      if (e.tro && e.tro[i] && e.tro[i + 1]) continue;
+      segs.push({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i], hb: e.h[i + 1], hw, rank: 4, ground: !e.tunnel && e.kind !== 3 && !e.zone, lift: e.zone ? 0.05 : 0.3, hs: e.zone ? 2.4 : hw });
+    }
+  }
+  return segs;
+}
+
 // ------------------------------------------------------------------ Vorbereitung
 // edges: Gleiskanten mit Höhen aus net.js; roads: Straßenkanten derselben Kachel; c: { T, k, size, dem }
 export function prepareTransit(edges, roads, c) {
@@ -34,19 +51,7 @@ export function prepareTransit(edges, roads, c) {
     for (const x of e.cross) for (let i = 0; i < e.x.length; i++) { const w = 1 - smooth(x.w + 1, x.w + 11, Math.hypot(e.x[i] - x.x, e.z[i] - x.z)); if (w > 0) e.h[i] += (x.h + roadLift(x.r) - drop - e.h[i]) * w; }
   }
   const yards = yardTracks(c.T, c.k, c.size, c.dem, edges, idx);
-  // Segmente fürs Gelände (Einschnitt/Damm): oberirdisch bodennah; Tunnelrampen bis ~5 m Tiefe als Einschnitt
-  const segs = [];
-  for (const e of edges) {
-    if (e.emb) continue;
-    const hw = e.zone ? 9 : HW[e.kind] + (e.tunnel ? 1.6 : 0.3);
-    for (let i = 0; i < e.x.length - 1; i++) {
-      const lim = e.bridge ? 2.0 : 3.5;
-      if (e.tunnel) { if (e.depth[i] > 5.2 || e.depth[i + 1] > 5.2) continue; }
-      else if (e.h[i] - e.hT[i] > lim || e.h[i + 1] - e.hT[i + 1] > lim) continue;
-      if (e.tro && e.tro[i] && e.tro[i + 1]) continue;
-      segs.push({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i], hb: e.h[i + 1], hw, rank: 4, ground: !e.tunnel && e.kind !== 3 && !e.zone, lift: e.zone ? 0.05 : 0.3, hs: e.zone ? 2.4 : hw });
-    }
-  }
+  const segs = railSegs(edges);
   for (const e of yards) if (!e.bridge) for (let i = 0; i < e.x.length - 1; i++) segs.push({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i], hb: e.h[i + 1], hw: HW[e.kind] + 0.3, rank: 3, ground: true });
   return { edges, segs, yards };
 }
@@ -61,7 +66,7 @@ export function buildTransitMeshes(prep, ctx) {
   const st = new MeshBuf();      // Bauteile mit Vertexfarben
   const det = new MeshBuf();     // Kleinteile, die nur in der Nähe gezeichnet werden (Fahrdraht, Geländer, Ausleger)
   const { edges, yards } = prep, size = E * k, gates = [];
-  buildTracks({ ...ctx, edges, yards, rails: stations.rails, size, roads: roadEdges, covered: stations.covered, platAt: stations.platAt, track, st, det, gates });
+  const decks = buildTracks({ ...ctx, edges, yards, rails: stations.rails, size, roads: roadEdges, covered: stations.covered, platAt: stations.platAt, track, st, det, gates });
   const net = edges.filter(e => !e.tunnel);
   const stops = buildPlatforms({ T, k, size, edges, st: stations, hs: st, gl: glass, lights, signs, walks, hAt, urbanAt, nameAt, wide: ctx.wide });
   // Haltepunkte/Straßenbahnhaltestellen ohne Bahnsteigfläche: Halteposition am nächsten Gleis passender Art
@@ -183,7 +188,7 @@ export function buildTransitMeshes(prep, ctx) {
     }
   }
 
-  return { track, struct: st, detail: det, stops, busStops, gates };
+  return { track, struct: st, detail: det, stops, busStops, gates, decks };
 }
 
 // ------------------------------------------------------------------ Pakete für den Hauptthread

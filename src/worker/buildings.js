@@ -311,7 +311,7 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
     // Basis: niedrigste Geländehöhe unter dem Grundriss; Bauteile über einer Straße lassen die Durchfahrt frei
     let y = Infinity; const o = b.outer, st = Math.max(2, Math.floor(o.length / 20) * 2);
     for (let i = 0; i < o.length; i += st) y = Math.min(y, hAt(o[i], o[i + 1]));
-    b.base = Math.min(y, hAt(b.cx, b.cz)); if (b.deck !== undefined && b.cap === undefined && b.deck - b.base > 4 && (b.H === 5 || b.H < b.deck - b.base + 2)) b.cap = b.deck - 1.6;
+    b.base = Math.min(y, hAt(b.cx, b.cz)); if (b.deck !== undefined && b.cap === undefined && b.deck - b.base > 4 && (b.H === 5 || b.H < b.deck - b.base + 2 || b.deckLen > 20)) b.cap = b.deck - 1.6;   // mehr als 20 m Hochstraße: Das Haus steht unter ihr
     if (b.cap !== undefined) { b.H = Math.max(2.4, b.cap - b.base); if (Math.abs(b.H - 5) < 0.01) b.H = 4.98; b.flat = true; }   // Haus unter Gleisen oder einer Brücke
     if (b.over !== undefined) { const m = b.over + 4.7 - b.base; if (m > b.minH && m < b.minH + 9 && b.H - m > 2.6) b.minH = m; }
     b.S = S; b.D = design(b, S, ctx); if (b.flat) { b.D.roof = 'flat'; b.D.W = Math.min(b.D.W, b.H - b.minH); }
@@ -374,7 +374,7 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
     const wall = !gate ? wallOf : (mb, x0, z0, x1, z1, nx, nz, ya, yb, u0, u1, v0, v1, c) => {
       if (!op || !op.length || Math.abs(Math.hypot(x1 - x0, z1 - z0) - seg) > 0.01) return wallOf(mb, x0, z0, x1, z1, nx, nz, ya, yb, u0, u1, v0, v1, c);
       const part = (a, e, lo, hi) => { const s = a / seg, t = e / seg; if (e - a > 0.03 && hi - lo > 0.03) wallOf(mb, x0 + (x1 - x0) * s, z0 + (z1 - z0) * s, x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, nx, nz, lo, hi, u1 + (u0 - u1) * t, u1 + (u0 - u1) * s, v0 + (v1 - v0) * (lo - ya) / (yb - ya), v0 + (v1 - v0) * (hi - ya) / (yb - ya), c); };
-      let a = 0; for (const [p, q, top] of op) { part(a, p, ya, yb); part(p, q, Math.max(ya, Math.min(yb, top)), yb); a = q; } part(a, seg, ya, yb);
+      let a = 0; for (const [p, q, top, low] of op) { part(a, p, ya, yb); if (low > ya) part(p, q, ya, Math.min(yb, low)); part(p, q, Math.max(ya, Math.min(yb, top)), yb); a = q; } part(a, seg, ya, yb);
     };
     const doWalls = (rg, m, pty) => {
       for (let i = 0; i < m; i++) {

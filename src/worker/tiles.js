@@ -1,4 +1,5 @@
 // Laden + Dekodieren der Vektorkacheln im Worker (mit Cache)
+import { patience } from './tolerant.js';
 import { joinLines, joinRoads } from '../shared/joinlines.js';
 import { decodeTile, classifyRings } from './mvt.js';
 import { roadProfile } from '../shared/roadclasses.js';
@@ -44,7 +45,7 @@ async function fetchTile(x, y) {
   let lastErr;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const res = await fetch(url, { mode: 'cors' });
+      const res = await fetch(url, { mode: 'cors', signal: patience() });
       if (res.status === 404 || res.status === 204) return null;
       if (!res.ok) throw new Error('HTTP ' + res.status);
       return await unwrapTile(await res.arrayBuffer());

@@ -73,7 +73,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
   for (const e of edges) {
     const n = e.x.length, m = Math.max(1, Math.min(6, n)); let u = 0;
     for (let q = 0; q < m; q++) { const i = Math.round(q * (n - 1) / Math.max(1, m - 1)); u += plots.urbanAt(e.x[i], e.z[i]); }
-    e.urb = u / m; e.walk = e.xl || e.xr ? null : walkSpec(e.prof, e.urb, e.brunnel || (e.prof.passage ? 'haus' : ''), R, Math.round((wx0 + e.x[0]) / 90) * 7 + Math.round((wz0 + e.z[0]) / 90)); e.wEnd = null; e.sw = null; e.swk = null; e.bays = null;
+    e.urb = u / m; e.walk = e.xl || e.xr ? null : walkSpec(e.prof, e.urb, e.brunnel || (e.prof.passage ? 'haus' : ''), R, Math.round((wx0 + e.x[0]) / 90) * 7 + Math.round((wz0 + e.z[0]) / 90)); e.wEnd = null; e.sw = null; e.swk = null; e.bays = null; e.stub = null;
   }
   const junctions = analyzeJunctions(edges);
   // Wo eine andere Fahrbahn derselben Ebene anschließt oder sich überdeckt (Auffahrt, Abzweig, Kreuzung), keine Geländer,
@@ -87,7 +87,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
   };
   const inTube = (x, z, y, e) => !!tubeAt(x, z, y, e), bores = new Bores(edges);
   const verge = new Verge({ struct, hAt: hAt || terrainFn, wide, plots, rail });
-  const sides = { occ, wide, plots, lht, walks, trees: streetTrees, lamps, parked, hAt: hAt || terrainFn, paved: [], borders: [], front: new Front(), rim: (P) => verge.rim(P), quads: verge.quads };
+  const sunk = edges.filter(e => e.tro && !e.brunnel && e.tro.some(v => v)), sides = { occ, wide, sunk: sunk.length ? new RoadIndex(sunk, 24, 14) : null, rail, plots, lht, walks, trees: streetTrees, lamps, parked, hAt: hAt || terrainFn, paved: [], borders: [], front: new Front(), rim: (P) => verge.rim(P), quads: verge.quads };
   const sideOpen = (e, G, V, i, side, off) => {
     const o = off * V.sc[i] * side;
     const j = Math.min(i + 1, G.x.length - 1), i0 = j - 1, ow = e.prof.oneway || 0;
@@ -161,7 +161,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
     }
 
     // Gehwege, Radwege, Parkstreifen, Mittelstreifen, Straßenbäume und Laternen (enden an der Kreuzungsausrundung)
-    if (!e.brunnel && Lg > 2) buildSides(pave, e, Gl, V, sides);
+    if (!e.brunnel && Lg > 2) buildSides(pave, e, Gl, V, sides); else if (e.walk && (e.clipA || e.clipB)) e.stub = [e.walk.tw, e.walk.tw];   // kurzer Rest an der Kachelgrenze: Der Gehweg liegt in der Nachbarkachel
 
     if (e.brunnel === 'bridge') {
       // Überbau, Geländer, Schutzwände (Pfeiler und Tragwerke je Kette nach der Schleife)

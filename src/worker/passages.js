@@ -112,7 +112,9 @@ function thin(p) {
 
 // Durchfahrten: Haus → [{ p: [[x, z, Höhe der Fahrbahn]…] über das Haus hinaus, w: halbe Breite, H: lichte Höhe, tube: Röhre schon gebaut }]
 // Straßen (und Straßenbahngleise) bekommen dort seitliche Grenzen (e.tro), damit das Auto nicht durch die Wände der Durchfahrt gerät.
-// Bauteile hoch über einer Straße oder Brücke: b.over = Höhe der Fahrbahn darunter; Häuser unter einer Brücke: b.deck = Höhe der Fahrbahn darüber
+// Bauteile hoch über einer Straße oder Brücke: b.over = Höhe der Fahrbahn darunter; Häuser unter einer Brücke: b.deck = Höhe der Fahrbahn darüber,
+// b.deckLen = Länge der Fahrbahnen über dem Grundriss. Decken sie ihn zur Hälfte, ist das „Haus“ der Unterbau der Hochstraße und entfällt;
+// führt eine Brücke durch ein höheres Haus, bekommt die Wand dort eine Öffnung (deck: true)
 export function findGates(plots, edges) {
   const out = new Map();
   for (const e of edges) {
@@ -120,8 +122,8 @@ export function findGates(plots, edges) {
     const flush = (b, c) => {
       cur.delete(b); if (c.len < 0.8) return; const a = c.pts, ext = (p, q) => { const l = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1; return [p[0] + (p[0] - q[0]) / l * 1.6, p[1] + (p[1] - q[1]) / l * 1.6, p[2]]; };
       if (a.length > 1) { a.unshift(ext(a[0], a[1])); a.push(ext(a[a.length - 1], a[a.length - 2])); } else return;
-      let g = out.get(b); if (!g) out.set(b, g = []); g.push({ p: thin(a), w: hw + (tube ? 1 : 0.7), H: e.prof.gate || (tube ? tubeHeight(e) : e.prof.rank >= 5 ? 4.5 : e.prof.rank >= 3 ? 4 : 3.6), tube, e });
-      if (!tube && !e.prof.gate) for (const [i, l] of c.in) if (l > 0.6 * Math.hypot(e.x[i + 1] - e.x[i], e.z[i + 1] - e.z[i])) { const t = e.tro || (e.tro = new Uint8Array(n)); t[i] = t[i] || 1; t[i + 1] = t[i + 1] || 1; }
+      let g = out.get(b); if (!g) out.set(b, g = []); g.push({ p: thin(a), w: hw + (tube ? 1 : 0.7), deck: bridge, H: e.prof.gate || (tube ? tubeHeight(e) : e.prof.rank >= 5 ? 4.5 : e.prof.rank >= 3 ? 4 : 3.6), tube, e });
+      if (!tube && !bridge && !e.prof.gate) for (const [i, l] of c.in) if (l > 0.6 * Math.hypot(e.x[i + 1] - e.x[i], e.z[i + 1] - e.z[i])) { const t = e.tro || (e.tro = new Uint8Array(n)); t[i] = t[i] || 1; t[i + 1] = t[i + 1] || 1; }
     };
     for (let i = 0; i + 1 < n; i++) {
       const dx = e.x[i + 1] - e.x[i], dz = e.z[i + 1] - e.z[i], l = Math.hypot(dx, dz), m = Math.max(1, Math.ceil(l / 0.8)); if (l < 1e-6) continue; const nx = -dz / l, nz = dx / l;
@@ -129,7 +131,7 @@ export function findGates(plots, edges) {
         const t = (q + 0.5) / m, x = e.x[i] + dx * t, z = e.z[i] + dz * t; step++;
         for (const o of [0, -0.85 * hw, 0.85 * hw]) {   // auch eine Hausecke über dem Rand der Fahrbahn zählt
           for (const b of plots.all(x + nx * o, z + nz * o)) {
-            if (b.skip || b.roof) continue; if (b.minH > 2.5) { if (!tube) b.over = Math.max(b.over === undefined ? -Infinity : b.over, e.h[i] + (e.h[i + 1] - e.h[i]) * t); continue; } if (bridge) { b.deck = Math.min(b.deck === undefined ? Infinity : b.deck, e.h[i] + (e.h[i + 1] - e.h[i]) * t); continue; } let c = cur.get(b); if (!c) cur.set(b, c = { pts: [], len: 0, step: 0, in: new Map() });
+            if (b.skip || b.roof) continue; if (b.minH > 2.5) { if (!tube) b.over = Math.max(b.over === undefined ? -Infinity : b.over, e.h[i] + (e.h[i + 1] - e.h[i]) * t); continue; } if (bridge) { b.deck = Math.min(b.deck === undefined ? Infinity : b.deck, e.h[i] + (e.h[i + 1] - e.h[i]) * t); if (o === 0) { b.deckLen = (b.deckLen || 0) + l / m; b.deckCover = (b.deckCover || 0) + l / m * 2 * hw; } } let c = cur.get(b); if (!c) cur.set(b, c = { pts: [], len: 0, step: 0, in: new Map() });
             if (o === 0) c.in.set(i, (c.in.get(i) || 0) + l / m);
             if (c.step !== step) { c.step = step; c.len += l / m; c.pts.push([x, z, e.h[i] + (e.h[i + 1] - e.h[i]) * t + (e.lift || 0.1)]); }
           }
@@ -139,6 +141,7 @@ export function findGates(plots, edges) {
     }
     for (const [b, c] of cur) flush(b, c);
   }
+  for (const b of out.keys()) if (b.deckCover > 0.5 * b.area) b.skip = true;
   return out;
 }
 // Gleise auf Straßenhöhe wie Straßen behandeln (Straßenbahn durchs Stadttor, Gleis in die Halle)
@@ -148,13 +151,13 @@ const dist = (g, x, z) => {   // Abstand zur Achse und Höhe der Fahrbahn dort
   let d = Infinity, h = 0; const p = g.p; for (let i = 0; i + 1 < p.length; i++) { const dx = p[i + 1][0] - p[i][0], dz = p[i + 1][1] - p[i][1], l2 = dx * dx + dz * dz; let t = l2 ? ((x - p[i][0]) * dx + (z - p[i][1]) * dz) / l2 : 0; if ((t < 0 && i === 0) || (t > 1 && i === p.length - 2)) continue; t = Math.max(0, Math.min(1, t)); const q = Math.hypot(p[i][0] + dx * t - x, p[i][1] + dz * t - z); if (q < d) { d = q; h = p[i][2] + (p[i + 1][2] - p[i][2]) * t; } }
   return [d, h];
 };
-// Öffnungen einer Wand: [von, bis, Oberkante] in Metern entlang der Wand
+// Öffnungen einer Wand: [von, bis, Oberkante, Unterkante] in Metern entlang der Wand (Unterkante nur bei Brücken, sonst bis zum Boden)
 export function openings(gates, x0, z0, x1, z1) {
   const l = Math.hypot(x1 - x0, z1 - z0), out = []; if (l < 0.3) return out; const n = Math.max(2, Math.ceil(l / 0.25));
   for (const g of gates) {
-    let a = null, y = 0; for (let i = 0; i <= n + 1; i++) { const t = Math.min(1, i / n), [d, h] = i > n ? [Infinity, 0] : dist(g, x0 + (x1 - x0) * t, z0 + (z1 - z0) * t); if (d < g.w) { if (a === null) { a = t * l; y = -Infinity; } y = Math.max(y, h + g.H); } else if (a !== null) { const b = Math.min(l, t * l); if (b - a > 0.6) out.push([a < 0.3 ? 0 : a, l - b < 0.3 ? l : b, y - 0.02]); a = null; } }
+    let a = null, y = 0, yu = 0; for (let i = 0; i <= n + 1; i++) { const t = Math.min(1, i / n), [d, h] = i > n ? [Infinity, 0] : dist(g, x0 + (x1 - x0) * t, z0 + (z1 - z0) * t); if (d < g.w) { if (a === null) { a = t * l; y = -Infinity; yu = Infinity; } y = Math.max(y, h + g.H); yu = Math.min(yu, h - 0.7); } else if (a !== null) { const b = Math.min(l, t * l); if (b - a > 0.6) out.push([a < 0.3 ? 0 : a, l - b < 0.3 ? l : b, y - 0.02, g.deck ? yu : -Infinity]); a = null; } }
   }
-  out.sort((p, q) => p[0] - q[0]); const m = []; for (const o of out) { const p = m[m.length - 1]; if (p && o[0] < p[1] + 0.25) { p[1] = Math.max(p[1], o[1]); p[2] = Math.max(p[2], o[2]); } else m.push(o); }
+  out.sort((p, q) => p[0] - q[0]); const m = []; for (const o of out) { const p = m[m.length - 1]; if (p && o[0] < p[1] + 0.25) { p[1] = Math.max(p[1], o[1]); p[2] = Math.max(p[2], o[2]); p[3] = Math.min(p[3], o[3]); } else m.push(o); }
   return m;
 }
 
@@ -167,7 +170,7 @@ function quad(mb, A, B, D, F, n, c) {
 // Seitenwände und Decke einer Durchfahrt (bei Tunneln steht die Röhre schon); all: alle Durchfahrten des Hauses – wo sie sich
 // treffen, steht keine Wand
 export function gateway(mb, b, g, top, all) {
-  if (g.tube) return; const p = g.p, H = (y) => Math.min(y + g.H, Math.max(top - 0.3, y + 2.4)), up = (v, y) => [v[0], y, v[2]], clear = (x, z) => !all.some(o => dist(o, x, z)[0] < o.w - 0.05); mb.mat = M.PLAIN;
+  if (g.tube || (g.deck && g.p.every(v => v[2] > top - 2.4))) return; const p = g.p, H = (y) => Math.min(y + g.H, Math.max(top - 0.3, y + 2.4)), up = (v, y) => [v[0], y, v[2]], clear = (x, z) => !all.some(o => dist(o, x, z)[0] < o.w - 0.05); mb.mat = M.PLAIN;
   for (let i = 0; i + 1 < p.length; i++) {
     const a = p[i], c = p[i + 1], dx = c[0] - a[0], dz = c[1] - a[1], l = Math.hypot(dx, dz); if (l < 0.02) continue; const m = Math.max(1, Math.round(l / 0.8)), nx = -dz / l, nz = dx / l, P = (t, o) => [a[0] + dx * t + nx * o, a[2] + (c[2] - a[2]) * t, a[1] + dz * t + nz * o];
     const runs = (on, out) => { let s = -1; for (let q = 0; q <= m; q++) { const y = q < m && on((q + 0.5) / m); if (y && s < 0) s = q; else if (!y && s >= 0) { out(s / m, q / m); s = -1; } } };

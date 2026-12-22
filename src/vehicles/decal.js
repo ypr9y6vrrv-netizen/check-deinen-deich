@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 
 // Blickrichtungen: u/v = Bildkoordinaten, d = Tiefenachse, s = Strahlrichtung entlang d
-const VIEWS = {
+export const VIEWS = {
   front: { u: 0, v: 1, d: 2, s: 1 },   // von vorn (z klein) nach hinten
   rear: { u: 0, v: 1, d: 2, s: -1 },   // von hinten (z groß) nach vorn
   side: { u: 2, v: 1, d: 0, s: -1 },   // von rechts (x groß) nach links; links = gespiegelt
@@ -31,11 +31,25 @@ export class Projector {
     this.grids = {};
   }
 
+  // Dreieck entfernen bzw. ergänzen (Öffnungen in der Karosserie); add liefert seine Nummer
+  kill(t) { this.P.fill(0, t * 9, t * 9 + 9); }
+  add(p, n) {
+    const t = this.nt++, o = t * 9;
+    if (o + 9 > this.P.length) for (const k of ['P', 'N']) { const q = new Float32Array(Math.ceil(this[k].length * 1.4) + 900); q.set(this[k]); this[k] = q; }
+    this.P.set(p, o); this.N.set(n, o);
+    for (const view in this.grids) {
+      const G = this.grids[view], V = G.V, u = [p[V.u], p[3 + V.u], p[6 + V.u]], v = [p[V.v], p[3 + V.v], p[6 + V.v]], c = (x, m) => Math.max(0, Math.min(m - 1, Math.floor(x / G.cs)));
+      const i0 = c(Math.min(...u) - G.u0, G.nu), i1 = c(Math.max(...u) - G.u0, G.nu), j0 = c(Math.min(...v) - G.v0, G.nv), j1 = c(Math.max(...v) - G.v0, G.nv);
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const q = i + j * G.nu; (G.cells[q] || (G.cells[q] = [])).push(t); }
+    }
+    return t;
+  }
+
   _grid(view) {
     if (this.grids[view]) return this.grids[view];
     const V = VIEWS[view], P = this.P, cs = 0.04;
     let u0 = Infinity, v0 = Infinity, u1 = -Infinity, v1 = -Infinity;
-    for (let i = 0; i < P.length; i += 3) {
+    for (let i = 0; i < this.nt * 9; i += 3) {
       const u = P[i + V.u], v = P[i + V.v];
       if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v;
     }

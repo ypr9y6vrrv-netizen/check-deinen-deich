@@ -2,12 +2,13 @@
 import * as THREE from 'three';
 import { mergeGeos } from '../world/assets.js';
 import { buildBody, prof, tireGeo, rimGeo, roundBox, discGeo, caliperGeo } from './body.js';
-import { Projector, loft, extrudeSide, extrudeTop, extrudeFront, airfoil, rrect, ell, ring, smooth, stroke, arc, bez } from './decal.js';
-import { DESIGNS } from './designs.js';
+import { Projector, VIEWS, loft, extrudeSide, extrudeTop, extrudeFront, airfoil, rrect, ell, ring, smooth, stroke, arc, bez } from './decal.js';
+import { DESIGNS, seams } from './designs.js';
+import { Skin } from './cut.js';
 import { honeycombTexture, carbonTexture, plateTexture, contactShadowMesh, glowTexture } from './textures.js';
 
 const C_PAINT = { c: [1, 1, 1] }, C_GLASS = { c: [0.02, 0.025, 0.03], glass: true }, C_BLACK = { c: [0.03, 0.03, 0.033] };
-const C_UNDER = { c: [0.03, 0.03, 0.03] }, C_WELL = { c: [0.012, 0.012, 0.012] }, C_CARBON = { c: [0.05, 0.05, 0.055] };
+const C_UNDER = { c: [0.014, 0.014, 0.014] }, C_WELL = { c: [0.012, 0.012, 0.012] }, C_CARBON = { c: [0.05, 0.05, 0.055] };
 
 // Getöntes Glas: Spiegelungen kommen voll dazu, der Hintergrund (Innenraum) wird nur abgedunkelt
 // (vormultipliertes Alpha: Ergebnis = Licht des Glases + (1 - a) · Hintergrund). Zum flachen Blickwinkel
@@ -57,6 +58,21 @@ function flakePaint(m, k) {
   return m;
 }
 
+// Radhäuser und Unterboden (fast schwarze Eckpunktfarben) sind rauer Kunststoff ohne Klarlack, sonst spiegeln sie den Himmel hellgrau
+function matteWells(m) {
+  const prev = m.onBeforeCompile, key = m.customProgramCacheKey();
+  m.onBeforeCompile = (sh, r) => {
+    prev.call(m, sh, r);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+      { float wd = smoothstep(0.016, 0.024, max(vColor.r, max(vColor.g, vColor.b)));
+        #ifdef USE_CLEARCOAT
+          material.clearcoat *= wd;
+        #endif
+        material.roughness = mix(1.0, material.roughness, wd); material.specularColorBlended *= wd; material.specularF90 *= wd; }`);
+  };
+  m.customProgramCacheKey = () => key + '-wells';
+}
+
 // Verdeckung im Innenraum: Himmels- und Umgebungslicht kommt nur durch die Scheiben herein, das direkte
 // Sonnenlicht dagegen über die Schattenkarte richtig. Indirektes Licht daher stark gedämpft.
 function cabinAO(m, k) {
@@ -76,7 +92,7 @@ function shared() {
   if (SHARED.glass) return SHARED;
   SHARED.glass = glassMaterial();
   // klares Abdeckglas über Schein- und Rückleuchten: fast durchsichtig, volle Spiegelungen
-  SHARED.cover = glassMaterial(0.04, 0x9aa0a8, 'lamp-cover-1');
+  SHARED.cover = glassMaterial(0.04, 0x050607, 'lamp-cover-1');   // dunkle Grundfarbe: das Glas streut nicht, es spiegelt nur
   SHARED.cover.envMapIntensity = 0.4; SHARED.cover.specularIntensity = 0.6;
   SHARED.cover.polygonOffset = true; SHARED.cover.polygonOffsetFactor = -4; SHARED.cover.polygonOffsetUnits = -4;
   SHARED.hidden = new THREE.MeshBasicMaterial({ visible: false });
@@ -110,10 +126,31 @@ function shared() {
   return SHARED;
 }
 
+// Dasselbe Material für Körper statt Abziehbilder: ohne Tiefenversatz, sonst scheinen steile Kanten (Endrohre, Spiegel, Flügel) durch das Blech davor
+const SOLID = new Map();
+function solid(m) {
+  if (!m.polygonOffset) return m; let c = SOLID.get(m); if (c) return c;
+  c = m.clone(); c.onBeforeCompile = m.onBeforeCompile; c.customProgramCacheKey = m.customProgramCacheKey; c.polygonOffset = false; c.polygonOffsetFactor = c.polygonOffsetUnits = 0; return c;
+}
+const solidShared = (m) => { const c = solid(m); if (c !== m) SOLID.set(m, c); return c; };
+
 function lightMat(color, intensity) {
   const m = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: new THREE.Color(color), emissiveIntensity: intensity, roughness: 0.3 });
   m.polygonOffset = true; m.polygonOffsetFactor = -3; m.polygonOffsetUnits = -3;
   return m;
+}
+
+// Flügelblatt mit Durchhang: Profil (z, y) an mehreren Stellen der Spannweite, je Stelle um sag(x) abgesenkt
+function bentBlade(prof, span, sag, n = 18) {
+  const pos = [], idx = [], m = prof.length;
+  for (let i = 0; i <= n; i++) { const x = -span / 2 + span * i / n, d = sag(x); for (const [z, y] of prof) pos.push(x, y - d, z); }
+  for (let i = 0; i < n; i++) for (let k = 0; k < m; k++) { const a = i * m + k, b = i * m + (k + 1) % m, c = a + m, d = b + m; idx.push(a, c, b, b, c, d); }
+  for (const [i, f] of [[0, false], [n, true]]) { const c = pos.length / 3, x = -span / 2 + span * i / n; let y = 0, z = 0; for (const [pz, py] of prof) { y += py / m; z += pz / m; } pos.push(x, y - sag(x), z); for (let k = 0; k < m; k++) { const a = i * m + k, b = i * m + (k + 1) % m; if (f) idx.push(c, b, a); else idx.push(c, a, b); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  // Umlaufsinn nach außen drehen, falls das Profil andersherum läuft
+  let vol = 0; const q = (i, k) => pos[idx[i] * 3 + k]; for (let i = 0; i < idx.length; i += 3) vol += q(i, 0) * (q(i + 1, 1) * q(i + 2, 2) - q(i + 1, 2) * q(i + 2, 1)) - q(i, 1) * (q(i + 1, 0) * q(i + 2, 2) - q(i + 1, 2) * q(i + 2, 0)) + q(i, 2) * (q(i + 1, 0) * q(i + 2, 1) - q(i + 1, 1) * q(i + 2, 0));
+  if (vol < 0) { for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; } g.setIndex(idx); g.computeVertexNormals(); }
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(pos.flatMap((v, i) => i % 3 === 0 ? [v, pos[i + 2]] : []), 2)); return g;
 }
 
 const pts2 = (a, s = 1) => a.map(([t, v]) => [t, v * s]);
@@ -157,14 +194,17 @@ export function buildHypercar(spec) {
   const group = new THREE.Group();
   group.name = spec.name;
   const paintCol = new THREE.Color(spec.look.color);
-  const bodyMat = new THREE.MeshPhysicalMaterial({ color: paintCol, vertexColors: true, metalness: D.metallic ?? 0.55, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.2 });
-  const paintMat = new THREE.MeshPhysicalMaterial({ color: paintCol, metalness: D.metallic ?? 0.55, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.2 });
+  const bodyMat = new THREE.MeshPhysicalMaterial({ color: paintCol, vertexColors: true, metalness: D.metallic ?? 0.55, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.25 });
+  const paintMat = new THREE.MeshPhysicalMaterial({ color: paintCol, metalness: D.metallic ?? 0.55, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.25 });
   const accentMat = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(spec.look.accent), metalness: 0.5, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.08 });
   for (const m of [paintMat, accentMat]) { m.polygonOffset = true; m.polygonOffsetFactor = -2; m.polygonOffsetUnits = -2; }
   const metal = D.metallic ?? 0.55;
   if (metal > 0.25) { flakePaint(bodyMat, 0.22 + 0.1 * metal); flakePaint(paintMat, 0.22 + 0.1 * metal); }
+  matteWells(bodyMat);
   const head = lightMat('#ffffff', 2.5), tail = lightMat('#ff1010', 1.2);
   const MATS = { ...S, paint: paintMat, accent: accentMat, head, tail };
+  // Körper: gemeinsame Materialien einmal für alle Autos, Lack und Akzent je Auto, Leuchten unverändert (ihre Helligkeit wird geregelt)
+  const own = { paint: solid(paintMat), accent: solid(accentMat), head, tail }, body3 = (k) => own[k] || (MATS[k] && solidShared(MATS[k]));
 
   // ---------- Karosserie
   const clear = D.clear ?? 0.1;
@@ -196,8 +236,13 @@ export function buildHypercar(spec) {
       crown: G.crown ?? 0.05, rc: G.rc ?? 0.1, rcy: G.rcy ?? 0.85, bulge: G.bulge ?? 0.02, wsPow: G.wsPow ?? 0.85, rwPow: G.rwPow ?? 1,
     },
     colors: C,
-    res: { n: 120, body: 24, arch: 22, gs: 6, gc: 6, gr: 10, bend: 0.08, ...(D.res || {}) },
+    res: { n: 120, body: 24, arch: 22, gs: 6, gc: 6, gr: 10, bend: 0.08, well: 6, ...(D.res || {}) },
+    // Bug und Heck gewölbt statt eben abgeschnitten; die Wölbung endet vor den Radläufen
+    nose: { len: Math.min(0.62, ohF - A0.R - 0.03), plan: 0.17, pow: 2.2, w: hw * 0.8, lean: 0.07, y0: clear + 0.09, h: 0.36, dome: 0.045, ry: 0.075, rx: 0.05, rz: 0.24, ref: clear + 0.1, ...(D.nose || {}) },
+    tail: { len: Math.min(0.6, ohR - A1.R - 0.03), plan: 0.13, pow: 2.6, w: hw * 0.92, lean: -0.05, y0: 0.86, h: 0.5, dome: 0.028, ...(D.tail || {}) },
   });
+  // Unterseiten bekommen kaum Himmel und Sonne: Lack dort abdunkeln, sonst leuchtet die untere Kante der Stoßfänger grau
+  { const A = B.geo.attributes, p = A.position.array, n = A.normal.array, c = A.color.array; for (let i = 0; i < p.length; i += 3) { const ny = n[i + 1]; if (ny > -0.1 || p[i + 1] > 0.75) continue; const f = Math.max(0.12, 1 + 1.05 * (ny + 0.1)); c[i] *= f; c[i + 1] *= f; c[i + 2] *= f; } }
   // Lack, Innenschale und Glas teilen sich die Geometrie (Gruppe 0 Karosserie, Gruppe 1 Glas). Die Innenschale
   // wirft ihre Vorderseiten in die Schattenkarte, damit das Dach den Innenraum beschattet; das Glas wirft
   // keinen Schatten, damit Sonne durch die Scheiben fällt.
@@ -210,7 +255,7 @@ export function buildHypercar(spec) {
   group.add(bodyMesh, shellMesh, glassMesh);
 
   // ---------- Detail-Baukasten
-  const P = new Projector([B.geo]);
+  const P = new Projector([B.geo]), skin = new Skin(B.geo);
   const decals = {}, parts = {};
   const put = (store, mat, g) => { (store[mat] || (store[mat] = [])).push(g); return g; };
   const K = {
@@ -222,6 +267,49 @@ export function buildHypercar(spec) {
     yb: (z) => yb(tAt(z)),
     hit: (view, u, v) => P.hit(view, u, v),
     decal(view, shapes, mat, opts = {}) { const g = P.decal(view, shapes, opts); if (g.attributes.position.count) put(decals, mat, g); return g; },
+    // Echte Öffnung in der Karosserie: Umriss (Bildkoordinaten) ausschneiden, Wände in die Tiefe, Grund (Gitter) zurückgesetzt, Lackkante gerundet.
+    // o: depth, mat (Grund), wall, lip (Lackkante, false = keine), taper (Wände laufen zusammen), cover (Glas an der alten Oberfläche), mirror
+    open(view, shape, o = {}) {
+      const V = VIEWS[view], dep = o.depth ?? 0.06, both = o.mirror ?? (view === 'side' || view === 'top'), side = view === 'side'; let done = false;
+      for (const m of both ? [-1, 1] : [1]) {
+        const poly = m < 0 && !side ? shape.map(([u, v]) => [-u, v]) : shape, out = -V.s * (side ? m : 1), Q = skin.pos, n = skin.nor;
+        const seen = (a, b, c) => {
+          if ((n[a * 3 + V.d] + n[b * 3 + V.d] + n[c * 3 + V.d]) * out < 0.12) return false;
+          const h = P.hit(view, (Q[a * 3 + V.u] + Q[b * 3 + V.u] + Q[c * 3 + V.u]) / 3, (Q[a * 3 + V.v] + Q[b * 3 + V.v] + Q[c * 3 + V.v]) / 3), d = (Q[a * 3 + V.d] + Q[b * 3 + V.d] + Q[c * 3 + V.d]) / 3;
+          return !!h && Math.abs((side ? m : 1) * h.p[V.d] - d) < 0.012;
+        };
+        const R = skin.cut(poly, V, seen, P); if (!R) continue; done = true;
+        // Grund: die herausgeschnittenen Flächen, nach innen versetzt; dazu auf Wunsch ein Glas an der alten Stelle
+        const pos = [], nor = [], uv = [], glass = [];
+        for (const T of R.gone) {
+          const p = [], q = []; for (const i of T) { for (let k = 0; k < 3; k++) { p.push(Q[i * 3 + k] - (k === V.d ? out * dep : 0)); q.push(n[i * 3 + k]); glass.push(Q[i * 3 + k] + n[i * 3 + k] * 0.002); } uv.push(Q[i * 3 + V.u], Q[i * 3 + V.v]); }
+          pos.push(...p); nor.push(...q); P.add(p, q);
+        }
+        const mk = (a, b, c) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(a, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(b, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(c || new Array(a.length / 3 * 2).fill(0), 2)); return g; };
+        put(decals, o.mat || 'mesh', mk(pos, nor, uv)); if (o.cover) put(decals, o.cover, mk(glass, nor, uv));
+        // Rand: je Eckpunkt die Richtung in die Öffnung (Mittel der beiden Randkanten)
+        const key = (i) => Math.round(Q[i * 3] * 2e4) + ',' + Math.round(Q[i * 3 + 1] * 2e4) + ',' + Math.round(Q[i * 3 + 2] * 2e4), inn = new Map();
+        // im Umlaufsinn der Dreiecke (von außen gesehen gegen den Uhrzeigersinn) liegt die Öffnung links der Kante: innen = außen × Kante
+        const e3 = [0, 0, 0]; e3[V.d] = out;
+        for (const [a, b] of R.rim) {
+          const t = [0, 1, 2].map(k => k === V.d ? 0 : Q[b * 3 + k] - Q[a * 3 + k]), l = Math.hypot(...t); if (l < 1e-7) continue;
+          const w = [e3[1] * t[2] - e3[2] * t[1], e3[2] * t[0] - e3[0] * t[2], e3[0] * t[1] - e3[1] * t[0]].map(x => x / l);
+          for (const i of [a, b]) { const k = key(i), v = inn.get(k); if (v) for (let c = 0; c < 3; c++) v[c] += w[c]; else inn.set(k, w.slice()); }
+        }
+        for (const v of inn.values()) { const l = Math.hypot(...v); if (l > 1e-6) { const c = Math.max(0.5, l / 2); for (let k = 0; k < 3; k++) v[k] /= l * c; } }
+        const lip = o.lip === false ? 0 : (o.lipW ?? 0.006), tp = o.taper ?? 0.12, wp = [], wn = [], lp = [], ln = [];
+        const at = (i, a, d) => { const v = inn.get(key(i)); return [0, 1, 2].map(k => Q[i * 3 + k] + v[k] * a - e3[k] * d); };
+        const quad = (P0, N0, a, b, a1, b1, na, nb, na1, nb1) => { P0.push(...a, ...b, ...b1, ...a, ...b1, ...a1); N0.push(...na, ...nb, ...nb1, ...na, ...nb1, ...na1); };
+        const nrm = (x) => { const l = Math.hypot(...x) || 1; return x.map(c => c / l); }, mix = (i, f) => { const v = inn.get(key(i)); return nrm([0, 1, 2].map(k => n[i * 3 + k] * (1 - f) + v[k] * f)); };
+        for (const [a, b] of R.rim) {
+          if (!inn.has(key(a)) || !inn.has(key(b))) continue; const A = at(a, 0, 0), B1 = at(b, 0, 0), va = nrm(inn.get(key(a))), vb = nrm(inn.get(key(b)));
+          if (lip) quad(lp, ln, A, B1, at(a, lip * 0.45, lip), at(b, lip * 0.45, lip), mix(a, 0.15), mix(b, 0.15), mix(a, 0.75), mix(b, 0.75));
+          quad(wp, wn, lip ? at(a, lip * 0.45, lip) : A, lip ? at(b, lip * 0.45, lip) : B1, at(a, tp * dep, dep + 0.002), at(b, tp * dep, dep + 0.002), va, vb, va, vb);
+        }
+        if (lp.length) put(parts, o.lipMat || 'paint', mk(lp, ln)); if (wp.length) put(parts, o.wall || 'inner', mk(wp, wn));
+      }
+      return done;
+    },
     // Projektion auf ein eigenes Bauteil (z. B. Licht auf einer Finne)
     decalOn(geo, view, shapes, mat, opts = {}) { const g = new Projector([geo]).decal(view, shapes, opts); if (g.attributes.position.count) put(decals, mat, g); return g; },
     add(geo, mat = 'paint') { if (!geo.attributes.normal) geo.computeVertexNormals(); return put(parts, mat, geo); },
@@ -282,9 +370,12 @@ export function buildHypercar(spec) {
     wing(o) {
       const wg = new THREE.Group();
       const span = o.span, chord = o.chord;
+      if (o.active && !o.end) { const d = chord * 0.45; o = { ...o, y: o.y - 0.012, aoa: 0.015 - Math.atan2(K.top(0, o.z - d) - K.top(0, o.z + d), 2 * d) }; }   // eingefahren: flach im Deck, seiner Neigung nach
       const prof2 = airfoil(chord, o.thick ?? 0.1, o.camber ?? 0.05, 14, o.aoa ?? 0.08);
-      const mat = MATS[o.mat || 'carbon'];
-      const main = new THREE.Mesh(extrudeSide(prof2, span, 0, 0.004), mat);
+      const mat = body3(o.mat || 'carbon');
+      // versenkbarer Flügel: folgt der Wölbung des Decks und liegt eingefahren bündig darin
+      const sag = (x) => o.active && !o.end ? K.top(0, o.z) - K.top(Math.abs(x), o.z) : 0;
+      const main = new THREE.Mesh(sag(span / 2) > 0.004 ? bentBlade(prof2, span, sag) : extrudeSide(prof2, span, 0, 0.004), mat);
       main.castShadow = true; wg.add(main);
       if (o.flap) {
         const f2 = airfoil(chord * 0.45, 0.1, 0.06, 10, (o.aoa ?? 0.08) + 0.35).map(([zz, yy]) => [zz + chord * 0.68, yy + chord * 0.07]);
@@ -301,7 +392,7 @@ export function buildHypercar(spec) {
         const sp = mnt.swan
           ? [[-d * 0.2, 0.03], [d * 0.6, 0.03], [d * 0.55, -h * 0.4], [d * 0.9, -h], [-d * 0.4, -h], [-d * 0.1, -h * 0.4]]
           : [[-d * 0.5, 0], [d * 0.5, 0], [d * 0.8, -h], [-d * 0.6, -h]];
-        for (const s of (xs ? [1, -1] : [0])) { const m = new THREE.Mesh(extrudeSide(sp, tk, s * xs, 0.003), MATS[mnt.mat || o.mat || 'carbon']); m.castShadow = true; wg.add(m); }
+        for (const s of (xs ? [1, -1] : [0])) { const m = new THREE.Mesh(extrudeSide(sp, tk, s * xs, 0.003), body3(mnt.mat || o.mat || 'carbon')); m.castShadow = true; wg.add(m); }
       }
       wg.position.set(0, o.y, o.z);
       wg.userData.active = !!o.active;
@@ -313,7 +404,9 @@ export function buildHypercar(spec) {
 
   // Standard-Teile: Kennzeichen, Unterboden-Splitter
   if (D.details) D.details(K);
+  if (D.seams !== false) seams(K);
   if (D.wiper !== false) addWiper(K);
+  skin.finish(THREE);
 
   // ---------- Innenraum (durch die Scheiben sichtbar)
   const cabin = buildCabin(K, G);
@@ -322,7 +415,7 @@ export function buildHypercar(spec) {
   // ---------- Zusammenführen je Material
   for (const [store, shadow] of [[decals, false], [parts, true]]) {
     for (const k in store) {
-      const mat = k === 'paint' && store === parts ? paintMat : MATS[k];
+      const mat = store === parts ? body3(k) : MATS[k];
       if (!mat) continue;
       const m = new THREE.Mesh(mergeGeos(store[k]), mat);
       m.castShadow = shadow; m.receiveShadow = true;
@@ -361,7 +454,7 @@ export function buildHypercar(spec) {
     if (!front && WD.rearCover) {
       // Radabdeckung (aerodynamische Scheibe auf der hinteren Felge)
       const cv = new THREE.CylinderGeometry(ri * 0.98, ri * 0.98, 0.012, 48); cv.rotateZ(Math.PI / 2); cv.translate(wheelW * 0.43, 0, 0);
-      const cm = new THREE.Mesh(cv, WD.rearCover === 'paint' ? paintMat : S.carbon); cm.castShadow = true; spin.add(cm);
+      const cm = new THREE.Mesh(cv, WD.rearCover === 'paint' ? own.paint : solidShared(S.carbon)); cm.castShadow = true; spin.add(cm);
     }
     if (s < 0) spin.scale.x = -1;
     pivot.add(spin);

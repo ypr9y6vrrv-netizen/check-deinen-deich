@@ -41,6 +41,19 @@ function makeGroundDisc() {
   m.frustumCulled = false; m.renderOrder = 1;
   return m;
 }
+// Umriss der Umgebung (Baumreihen, Häuser) am Horizont der Umgebungs-Map: gibt Lack und Scheiben die dunkle, unruhige Horizontlinie,
+// an der man echte Spiegelungen erkennt
+const SKYLINE_ALBEDO = new THREE.Color(0.075, 0.085, 0.07);
+function makeSkyline() {
+  const N = 144, R = 40, pos = [], col = [], idx = [], rnd = (i) => { const x = Math.sin(i * 127.1 + 3.7) * 43758.5453; return x - Math.floor(x); };
+  for (let i = 0; i < N; i++) {
+    const g = Math.floor(i / 6), house = rnd(g) > 0.62, e = house ? 3.2 + 5.5 * rnd(g + 50) : 1.6 + 2.2 * rnd(g + 90) + 1.3 * rnd(i + 200), t0 = i / N * Math.PI * 2, t1 = (i + 1) / N * Math.PI * 2, h = R * Math.tan(e * Math.PI / 180), o = pos.length / 3;
+    for (const t of [t0, t1]) for (const y of [-0.6, h]) { pos.push(Math.cos(t) * R, y, Math.sin(t) * R); col.push(0, 0, 0, y > 0 ? 0.88 : 0.75); }
+    idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4)); g.setIndex(idx);
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, depthTest: false, fog: false, side: THREE.DoubleSide })); m.frustumCulled = false; m.renderOrder = 2; return m;
+}
 function setGroundColor(mesh, c) {
   const a = mesh.geometry.attributes.color;
   for (let i = 0; i < a.count; i++) a.setXYZ(i, c.r, c.g, c.b);
@@ -82,6 +95,7 @@ export class Environment {
     // schwebend, Radhäuser und Unterseiten zu hell). Zum Horizont hin wird er durchsichtig (Dunst).
     this.envGround = makeGroundDisc();
     this.envScene.add(this.envGround);
+    this.envLine = makeSkyline(); this.envScene.add(this.envLine);
     this.envRT = null;
     this.lastEnvSun = new THREE.Vector3(0, -2, 0);
     this.envT = 0;
@@ -271,6 +285,7 @@ export class Environment {
       const irr = new THREE.Color().copy(this.sun.color).multiplyScalar(this.sun.intensity / Math.max(1e-3, 1 - 0.92 * tunnel) * Math.max(0, d.y))
         .add(new THREE.Color(zen[0] * 0.5 + hor[0] * 0.5, zen[1] * 0.5 + hor[1] * 0.5, zen[2] * 0.5 + hor[2] * 0.5).multiplyScalar(Math.PI))
         .add(new THREE.Color(0x9db4ff).multiplyScalar(this.moon.intensity * Math.max(0, md.y)));
+      setGroundColor(this.envLine, irr.clone().multiply(SKYLINE_ALBEDO).multiplyScalar(1 / Math.PI));
       setGroundColor(this.envGround, irr.multiply(GROUND_ALBEDO).multiplyScalar(1 / Math.PI));
       const old = this.envRT;
       this.envRT = this.pmrem.fromScene(this.envScene, 0, 0.1, 5000);

@@ -220,7 +220,9 @@ export function buildBody(P) {
     const xIn = Math.min(P.xIn, xLipIn - 0.06);
     const yCeil = inArch ? yW : s.yb;
     const gh = ghPts(s, bw);
-    const pts = [[0, s.yb, UNDER], [xIn, s.yb, UNDER], [xIn, s.yb, WELL], [xIn, yCeil, WELL], [xLipIn, yCeil, WELL]];
+    // Decke des Radhauses: bleibt überall unter dem Blech (an der Innenseite ist die Haube oft niedriger als der Kotflügel, sonst stieße sie dort dunkel durch)
+    const pts = [[0, s.yb, UNDER], [xIn, s.yb, UNDER], [xIn, s.yb, WELL]], NW = res.well ?? 1;
+    for (let i = 0; i <= NW; i++) { const x = xIn + (xLipIn - xIn) * i / NW; pts.push([x, NW > 1 && inArch ? Math.min(yCeil, topY(x, t) - 0.014) : yCeil, WELL]); }
     for (const p of sk) pts.push([p[0], p[1], SKIRT]);
     for (const p of bd) pts.push([p[0], p[1], BODY]);
     for (let i = 0; i < gh.length; i++) pts.push([gh[i][0], gh[i][1], i < GS ? GSIDE : i < GS + GC ? GCORNER : GTOP]);
@@ -263,6 +265,7 @@ export function buildBody(P) {
     } else { add(t0 - eps); add(t1 + eps); }
   }
   for (const bb of bounds) { add(bb, -1); add(bb, 1); }
+  if (P.nose && P.nose.ry) for (let i = 1; i < 10; i++) add(tAt(zF + P.nose.rz * (1 - Math.cos(i / 10 * Math.PI / 2))));   // Rundung der Vorderkante fein abtasten
   S.sort((p, q) => p.t - q.t || p.cs - q.cs);
 
   const rings = S.map(sm => { const h = half(sm.t); return { z: h.z, pts: h.pts, tc: sm.t + sm.cs * 1e-6, wall: sm.wall, cols: null }; });
@@ -277,7 +280,24 @@ export function buildBody(P) {
   }
   const K = rings[0].pts.length, Mr = 2 * K - 2;
   const pos = [], colA = [], tintA = [], glassV = [];
-  const pushV = (x, y, z, cc) => { pos.push(x, y, z); colA.push(cc.c[0], cc.c[1], cc.c[2]); tintA.push(cc.tint || 0); glassV.push(cc.glass ? 1 : 0); };
+  // Bug und Heck wölben (P.nose, P.tail: { len, plan, pow, w, lean, y0, h, dome }): Ecken in der Draufsicht zurückgesetzt, Neigung in der
+  // Seitenansicht, gerundete Kante rundum. Wirkt nur auf die letzten len Meter, die Achsen bleiben, wo sie sind
+  const ends = [[P.nose, zF, 1], [P.tail, zR, -1]].filter(q => q[0]);
+  const warp = (x, y, z) => {
+    for (const [E, z0, s] of ends) {
+      const d = (z - z0) * s, e = clamp(1 - d / E.len, 0, 1); if (!e) continue; const q = clamp(1 - d / (4 * E.dome + 1e-6), 0, 1);
+      z += s * (e * e * (E.plan * Math.min(1.3, Math.abs(x) / E.w) ** E.pow + (E.lean || 0) * clamp((y - E.y0) / E.h, -0.4, 1.3)) + q * q * E.dome);
+    }
+    return z;
+  };
+  // Vorderkante verrunden (nose: ry hoch, rx seitlich, rz lang): Haube und Seiten laufen vorn in einem Viertelbogen in den Stoßfänger ein,
+  // ohne Absatz. ref = Höhe, ab der es wirkt; darunter bleibt alles, wie es ist. Liefert [x, y]
+  const soft = (x, y, z) => {
+    const E = P.nose; if (!E || !E.ry) return [x, y]; const q = clamp(1 - (z - zF) / E.rz, 0, 1); if (!q) return [x, y];
+    const S0 = (a, b, v) => { const u = clamp((v - a) / (b - a), 0, 1); return u * u * (3 - 2 * u); }, ax = Math.abs(x), wM = P.wS(tAt(z)), top = Math.max(E.ref + 0.02, topY(Math.min(ax, wM), tAt(z))), k = 1 - Math.sqrt(1 - q * q);
+    return [x * (1 - (E.rx || 0) / wM * k * S0(0.45, 1, ax / wM)), y - Math.min(E.ry, 0.5 * (top - E.ref)) * k * S0(E.ref, top, y)];   // flache Nasen entsprechend weniger, sonst faltet sich das Blech
+  };
+  const pushV = (x, y, z, cc) => { if (ends.length) { [x, y] = soft(x, y, z); z = warp(x, y, z); } pos.push(x, y, z); colA.push(cc.c[0], cc.c[1], cc.c[2]); tintA.push(cc.tint || 0); glassV.push(cc.glass ? 1 : 0); };
   for (const R of rings) {
     const cols = R.cols;
     for (let j = 0; j < K; j++) pushV(R.pts[j][0], R.pts[j][1], R.z, cols[j]);
@@ -303,6 +323,17 @@ export function buildBody(P) {
     const base = pos.length / 3, z = rings[ri].z;
     const cc = front ? (C.front || C.paint) : (C.rear || C.paint);
     let cy = 0;
+    const E = front ? P.nose : P.tail;
+    if (E && E.dome) {   // Kuppel aus Ringen statt einer ebenen Stirnfläche: runder Übergang in Haube, Seiten und Unterboden
+      let y0 = Infinity, y1 = -Infinity; for (let j = 0; j < Mr; j++) { const y = pos[(ri * Mr + j) * 3 + 1]; y0 = Math.min(y0, y); y1 = Math.max(y1, y); } cy = (y0 + y1) / 2;
+      const D = E.dome, off = E.ry ? (f) => D * f * f : (f) => D * (1 - (1 - f ** 2.6) ** (1 / 2.6)), R = E.ry ? [1, 0.96, 0.9, 0.82, 0.72, 0.6, 0.47, 0.34, 0.21, 0.09, 0] : [1, 0.988, 0.965, 0.93, 0.88, 0.8, 0.68, 0.5, 0.28, 0], s = front ? 1 : -1; let prev = -1;
+      for (const f of R) {
+        const b0 = pos.length / 3; for (let j = 0; j < (f ? Mr : 1); j++) { const v = (ri * Mr + j) * 3, x = pos[v] * f, y = cy + (pos[v + 1] - cy) * f; pos.push(x, y, warp(x, y, z) - s * D + s * off(f)); colA.push(cc.c[0], cc.c[1], cc.c[2]); tintA.push(cc.tint || 0); glassV.push(0); }
+        if (prev >= 0) for (let j = 0; j < Mr; j++) { const j1 = (j + 1) % Mr, a = prev + j, b = prev + j1, c = f ? b0 + j : b0, d = f ? b0 + j1 : b0; for (const [p, q, r] of f ? [[a, b, c], [b, d, c]] : [[a, b, c]]) if (area2(p, q, r) >= 1e-14) { if (front) body.push(p, r, q); else body.push(p, q, r); } }
+        prev = b0;
+      }
+      return;
+    }
     for (let j = 0; j < Mr; j++) { const v = (ri * Mr + j) * 3; pushV(pos[v], pos[v + 1], z, cc); cy += pos[v + 1]; }
     pushV(0, cy / Mr, z, cc);
     const ci = base + Mr;

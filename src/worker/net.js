@@ -208,6 +208,33 @@ class Net {
 // Wert eines Punktfelds bei Bogenlänge s einer Kante
 const sampleField = (F, e, s) => { const f = Math.max(0, Math.min(e.m, s / e.ds)), i = Math.min(e.m - 1, Math.floor(f)), t = f - i; return F[e.p0 + i] * (1 - t) + F[e.p0 + i + 1] * t; };
 
+// Dicht nebeneinander liegende Straßentunnel (Richtungsfahrbahnen): gemeinsame Höhe in der Mitte zwischen beiden – sonst ragte die Decke
+// der einen Röhre in die andere. Wo eine von beiden etwas über- oder unterquert, gilt dort die höhere bzw. tiefere der beiden Höhen.
+// Ergebnis: Höhenpunkt → Höhe, oder null
+function twinTubes(net, H, cross) {
+  const P = {}, L = [], meet = new Map(), at = new Map(); let off = 0;
+  for (const c of cross) if (c.U.br === 2 && c.V.br === 2) for (const [e, s, up] of [[c.U, c.sU, 1], [c.V, c.sV, -1]]) if (!e.kind) { let a = at.get(e); if (!a) at.set(e, a = []); a.push([s, up]); }
+  const pull = (e, s) => { let u = 0, d = 0; for (const [q, up] of at.get(e) || []) { const f = 1 - smooth(20, 85, Math.abs(q - s)); if (up > 0) u = Math.max(u, f); else d = Math.max(d, f); } return [u, d]; };
+  for (const e of net.E) {
+    if (e.kind || e.br !== 2) continue; const p = new Float64Array((e.m + 1) * 2); let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let i = 0; i <= e.m; i++) { net.at(e, i * e.ds, P); p[i * 2] = P.x; p[i * 2 + 1] = P.z; x0 = Math.min(x0, P.x); x1 = Math.max(x1, P.x); z0 = Math.min(z0, P.z); z1 = Math.max(z1, P.z); }
+    L.push({ e, p, x0, x1, z0, z1 });
+  }
+  for (const a of L) for (const b of L) {
+    const need = a.e.hw + b.e.hw + 2.1; if (a === b || a.x0 > b.x1 + need || b.x0 > a.x1 + need || a.z0 > b.z1 + need || b.z0 > a.z1 + need) continue;
+    for (let i = 0; i <= a.e.m; i++) {
+      const x = a.p[i * 2], z = a.p[i * 2 + 1], ax = a.p[Math.min(a.e.m, i + 1) * 2] - a.p[Math.max(0, i - 1) * 2], az = a.p[Math.min(a.e.m, i + 1) * 2 + 1] - a.p[Math.max(0, i - 1) * 2 + 1], al = Math.hypot(ax, az) || 1; let bd = need, bs = -1;
+      for (let j = 0; j < b.e.m; j++) {
+        const x0 = b.p[j * 2], z0 = b.p[j * 2 + 1], dx = b.p[j * 2 + 2] - x0, dz = b.p[j * 2 + 3] - z0, l2 = dx * dx + dz * dz || 1, u = ((x - x0) * dx + (z - z0) * dz) / l2; if (u < -0.02 || u > 1.02 || Math.abs(dx * ax + dz * az) < 0.92 * al * Math.sqrt(l2)) continue;
+        const d = Math.hypot(x0 + dx * u - x, z0 + dz * u - z); if (d < bd) { bd = d; bs = (j + u) * b.e.ds; }
+      }
+      if (bs < 0) continue; const k = a.e.p0 + i, ha = H[k], hb = sampleField(H, b.e, bs); if (Math.abs(ha - hb) > (a.e.lvl === b.e.lvl ? 6 : 4.4)) continue;   // gleiche Ebene: sie können sich nicht kreuzen
+      off = Math.max(off, Math.abs(ha - hb)); const [ua, da] = pull(a.e, i * a.e.ds), [ub, db] = pull(b.e, bs), h = (ha + hb) / 2 + Math.abs(ha - hb) / 2 * (Math.max(ua, ub) - Math.max(da, db)); meet.set(k, meet.has(k) ? Math.min(meet.get(k), h) : h);
+    }
+  }
+  return off > 0.15 ? meet : null;
+}
+
 // Kantenenden an den Kachelgrenzen verbinden (gleiche Lage, gleiche Art, möglichst gleiche Klasse)
 function stitch(net) {
   const ends = [], cell = new Map();
@@ -942,7 +969,7 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
   };
   for (const c of cross) rate(c, near);
   // Hängen beide Strecken so eng zusammen, dass die untere mit der oberen steigt, lassen sie sich nicht trennen (sonst wüchsen sie in den Himmel)
-  for (let i = cross.length - 1; i >= 0; i--) { const c = cross[i]; if (c.U.br !== 1 || c.V.br === 2) continue; spread.ties(c); if (c.pull > 0.6) { cross.splice(i, 1); if (globalThis.__weg) globalThis.__weg(c); } }
+  for (let i = cross.length - 1; i >= 0; i--) { const c = cross[i]; if (c.U.br !== 1 || c.V.br === 2) continue; spread.ties(c); if (c.pull > 0.6) { cross.splice(i, 1); } }
   // Bahn über Straße: Die Straße bleibt auf der Höhe ihrer Umgebung (nur ein Damm, den das Geländemodell über sie legt, wird
   // durchstochen); den Rest des Lichtraums gewinnt die Bahn mit ihrem Damm oder Viadukt
   const along = (e0, s0, dir, far) => {
@@ -975,6 +1002,11 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
       for (const p of [q.road.p0 + i, q.road.p0 + i + 1]) if (!meet.has(p) || Math.abs(d) > 0.05) meet.set(p, tot[p] + d);
     }
     if (off > 0.05) { levelRamps(net, at, tot, meet, (e) => Math.min(0.09, e.gmax), 0); applyCoupling(net, tot); }
+  }
+  const twins = twinTubes(net, tot, cross);
+  if (twins) {   // nur die Verschiebung klingt aus, das übrige Gefälle bleibt
+    const D = new Float64Array(net.np); for (const [p, y] of twins) twins.set(p, y - tot[p]);
+    levelRamps(net, at, D, twins, (e) => e.prof.rank >= 5 ? 0.03 : 0.05, 0); for (let p = 0; p < net.np; p++) tot[p] += D[p]; applyCoupling(net, tot);
   }
   markTroughs(net, at, cross, tot, terrainAt);
 

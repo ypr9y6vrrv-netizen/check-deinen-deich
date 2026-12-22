@@ -1,7 +1,7 @@
 // Fontänen in städtischen Brunnen: Tropfen auf Wurfbahnen, vollständig im Shader bewegt (keine Arbeit je Bild auf der CPU).
 import * as THREE from 'three';
 
-const N = 620;   // Tropfen je Fontäne
+const N = 900;   // Tropfen je Fontäne
 export function jetsMaterial() {
   return new THREE.ShaderMaterial({
     uniforms: { uTime: { value: 0 }, uScale: { value: 400 }, uColor: { value: new THREE.Color(0.8, 0.84, 0.88) } }, transparent: true, depthWrite: false,
@@ -12,8 +12,9 @@ void main() {
   float d = max(-mv.z, 0.5);
   float k = fract(aV.w * 7.31), nebel = step(0.6, k);   // feine Tropfen, dazwischen Sprühnebel
   float r = mix((0.045 + 0.075 * s) * (0.7 + k), 0.4 + 0.75 * s, nebel); vN = nebel;
-  vV = abs(aV.y - 9.81 * t) * (1.0 - nebel); vA = mix(mix(0.7, 0.34, s), 0.05 * (1.0 - 0.85 * s), nebel) * (1.0 - smoothstep(170.0, 260.0, d));
-  gl_PointSize = clamp(r * uScale / d, 1.0, 64.0);
+  vV = abs(aV.y - 9.81 * t) * (1.0 - nebel); vA = mix(mix(0.7, 0.34, s), 0.075 * (1.0 - 0.85 * s), nebel) * (1.0 - smoothstep(170.0, 260.0, d));
+  float px = r * uScale / d, deck = clamp(px / 2.4, 0.0, 1.0); vA *= deck * deck;   // kleiner als ein paar Bildpunkte: blasser statt grob
+  gl_PointSize = clamp(max(px, 2.4), 1.0, 64.0);
   gl_Position = projectionMatrix * mv;
 }`,
     fragmentShader: `uniform vec3 uColor; varying float vA, vV, vN;
@@ -31,7 +32,7 @@ export function jetsMesh(list, mat) {
   const n = list.length / 5, p = new Float32Array(n * N * 3), v = new Float32Array(n * N * 4); let s = 7;
   const r = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
   for (let i = 0; i < n; i++) for (let q = 0; q < N; q++) {
-    const o = i * N + q, h = list[i * 5 + 3] * (0.72 + 0.28 * r()), a = r() * 6.283, w = list[i * 5 + 4] * Math.sqrt(r());
+    const o = i * N + q, f = r() ** 1.4, h = list[i * 5 + 3] * (0.72 + 0.28 * r()) * (1 - 0.3 * f * f), a = r() * 6.283, w = list[i * 5 + 4] * f;   // die meisten Tropfen bleiben nah am Strahl
     p[o * 3] = list[i * 5]; p[o * 3 + 1] = list[i * 5 + 1]; p[o * 3 + 2] = list[i * 5 + 2];
     v[o * 4] = Math.cos(a) * w; v[o * 4 + 1] = Math.sqrt(19.62 * h); v[o * 4 + 2] = Math.sin(a) * w; v[o * 4 + 3] = r();
   }

@@ -6,6 +6,7 @@ import { hash32 } from '../shared/geo.js';
 import { KERB, PARK_W } from '../shared/roadclasses.js';
 import { RectGrid } from './plots.js';
 import { waterTest, inBasin } from './basins.js';
+import { tubeHeight } from './terrain.js';
 
 const KERB_W = 0.16;
 const C = {
@@ -179,6 +180,12 @@ export function buildSides(mb, e, G, V, c) {
       for (let t = 0; t < 2 && w > 0.9; t++) if (c.occ.occupied(...P(q, K[i] + w), q.h, e, null, 2.4, 0.25)) w = t ? 0 : w * 0.55;
       if (w < 0.9) continue;
       T[i] = 1; W[i] = K[i] + w;
+    }
+    // Splitter weglassen: Mittelstreifen unter 6 m und schmale Gehwegreste unter 4 m (Zwickel zwischen zwei Fahrbahnen)
+    for (let i = 0; i < m;) {
+      let j = i, w = 0; while (j + 1 < m && T[j + 1] === T[i]) j++; for (let q = i; q <= j; q++) w = Math.max(w, W[q] - K[q]);
+      if (T[i] && ring !== s && (i || e.jA) && (j < m - 1 || e.jB) && D[j].d - D[i].d < (T[i] === 2 ? 6 : w < sp.tw * 0.72 ? 4 : 0)) T.fill(0, i, j + 1);
+      i = j + 1;
     }
     const lr = s > 0 ? 1 : 0;
     if (sp && e.urb > 0.58) frontage(mb, G, D, W, T, s, c, e, blocked);
@@ -405,9 +412,11 @@ export function cornerWalk(mb, P, wA, wB, oA, oB, sp, walks, urb, occ) {
 const PATHS = {   // Breite, Gewicht
   footway: [2.1, 1], pedestrian: [4.6, 5], path: [1.5, 0.45], cycleway: [2.3, 0.3], steps: [2.2, 0.5], bridleway: [2, 0.1], living_street: [3, 1],
 };
-// c: { hAt, wide, plots, walks, size, R, tracks (eingepflasterte Gleise), basins }
+// c: { hAt, wide, tubes, plots, walks, size, R, tracks (eingepflasterte Gleise), basins }
 export function buildPaths(mb, T, k, c) {
-  const { hAt, size, plots } = c, S = 3;
+  const { size, plots } = c, S = 3;
+  // Wo das Gelände über einem Straßentunnel ausgeschnitten ist, liegt der Weg auf der Decke der Röhre
+  const hAt = (x, z) => { let y = c.hAt(x, z); if (c.tubes) c.tubes.each(x, z, (e, i, u, d, h) => { const top = h + tubeHeight(e) + 0.05; if (d < e.prof.width / 2 + 1.05 && y > h + 0.3 && y < top && !(i === 0 && u === 0) && !(i === e.x.length - 2 && u === 1)) y = top; }); return y; };
   // Gleise in der Fußgängerzone, die an der Stelle (x, z) etwa in Richtung (tx, tz) laufen: [kleinster, größter] Querabstand oder null
   const G = c.tracks && c.tracks.length ? new RectGrid(16) : null;
   if (G) for (const e of c.tracks) for (let i = 0; i < e.x.length - 1; i++) G.add(Math.min(e.x[i], e.x[i + 1]) - 8, Math.min(e.z[i], e.z[i + 1]) - 8, Math.max(e.x[i], e.x[i + 1]) + 8, Math.max(e.z[i], e.z[i + 1]) + 8, [e, i]);

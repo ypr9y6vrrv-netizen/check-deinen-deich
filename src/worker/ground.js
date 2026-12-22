@@ -235,12 +235,13 @@ export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false,
     const pv = arid ? '#a3977f' : '#7a7873';
     ctx.strokeStyle = pv; ctx.fillStyle = pv; ctx.globalAlpha = 0.85; ctx.lineWidth = 3.2 * U;
     ctx.beginPath(); for (const b of plots.list) if (!b.minH && b.area > 30) ringPath(b.outer); ctx.stroke();
+    ctx.beginPath(); for (const b of plots.list) if (b.roof) ringPath(b.outer); ctx.fill();   // unter Straßendächern ist gepflastert
     // Zufahrten (yards.js legt das Pflaster darüber; hier nur für die Ferne)
     ctx.globalAlpha = 0.9; ctx.lineWidth = 2.6 * U; ctx.beginPath();
     for (const b of plots.list) if (b.drive) { ctx.moveTo(b.drive[0] * U, b.drive[1] * U); ctx.lineTo(b.drive[2] * U, b.drive[3] * U); }
     ctx.stroke(); ctx.globalAlpha = 1;
     ctx.fillStyle = 'rgba(46,42,36,0.5)'; ctx.strokeStyle = 'rgba(40,38,34,0.3)'; ctx.lineWidth = 1.7 * U;
-    ctx.beginPath(); for (const b of plots.list) if (!b.minH) ringPath(b.outer); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); for (const b of plots.list) if (!b.minH && !b.roof) ringPath(b.outer); ctx.fill(); ctx.stroke();
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   }
   // Bahnstrecken: grauer Schotterstreifen; was als 3D-Gleis gebaut wird (tracks.js), liegt darüber

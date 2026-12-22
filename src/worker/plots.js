@@ -76,24 +76,28 @@ class Field {
 const LAND = new Set(['residential', 'commercial', 'retail', 'industrial', 'school', 'university', 'college', 'kindergarten', 'hospital', 'railway', 'garages', 'military', 'stadium', 'cemetery', 'pitch', 'playground', 'track', 'quarry', 'zoo', 'theme_park', 'bus_station', 'library']);
 const LAND_PRIO = { retail: 5, commercial: 4, industrial: 4, garages: 6, school: 6, university: 6, college: 6, kindergarten: 6, hospital: 6, railway: 3, residential: 1 };
 
+// Nummer eines Umrisses in der Kachel. Die Karte fasst Häuser mit gleichen Angaben zu einem Merkmal zusammen: die Kennung steht für viele Häuser
+export const outlineNo = (feature, polygon) => feature * 65536 + polygon;
+
 // Nutzung eines Punktes im Ortsplan
-export function preparePlots(T, E, k, minArea = 0) {
+// over: Nummer → 'unten' (kein Haus) oder 'dach' (Dach über einer Straße), siehe passages.js
+export function preparePlots(T, E, k, minArea = 0, over = null) {
   const size = E * k, L = T.layers;
   const list = [], grid = new RectGrid(28);
   const dens = new Field(size, 48), hs = new Field(size, 96), hw = new Field(size, 96), hu = new Field(size, 96);
-  if (L.building) for (const f of L.building.features) {
-    if (f.type !== 3 || !f.geom) continue;
+  if (L.building) for (let fi = 0; fi < L.building.features.length; fi++) {
+    const f = L.building.features[fi]; if (f.type !== 3 || !f.geom) continue;
     const p = f.props;
-    const hidden = p.hide_3d === true || p.hide_3d === 'true';
-    for (const poly of classifyRings(f.geom)) {
-      const area = poly.area * k * k;
+    const hidden = p.hide_3d === true || p.hide_3d === 'true', polys = classifyRings(f.geom);
+    for (let pi = 0; pi < polys.length; pi++) {
+      const poly = polys[pi], area = poly.area * k * k, what = over && over.get(outlineNo(fi, pi)); if (what === 'unten') continue;
       if (area < Math.max(4, minArea)) continue;
       const o = poly.outer; let cx = 0, cz = 0; const nv = o.length / 2;
       for (let i = 0; i < o.length; i += 2) { cx += o[i]; cz += o[i + 1]; }
       cx *= k / nv; cz *= k / nv;
       const b = bbox({ outer: cleanRing(o, k), holes: poly.holes.map(h => cleanRing(h, k)).filter(h => h.length >= 6), area, cx, cz, p, hidden, i: list.length,
         H: typeof p.render_height === 'number' ? Math.min(900, p.render_height) : 5, minH: typeof p.render_min_height === 'number' ? p.render_min_height : 0,
-        own: cx >= 0 && cx < size && cz >= 0 && cz < size });
+        own: cx >= 0 && cx < size && cz >= 0 && cz < size, roof: what === 'dach' });
       if (b.outer.length < 6) continue;
       if (hidden) continue;   // Umriss, dessen Bauteile einzeln vorhanden sind
       list.push(b);
@@ -131,6 +135,8 @@ export function preparePlots(T, E, k, minArea = 0) {
     if (c) for (const b of c) if (b !== skip && inPoly(b, x, z)) return b;
     return null;
   };
+  // alle Gebäude an einem Punkt (Grundriss und Bauteile überlappen sich oft)
+  const all = (x, z) => { const c = grid.at(x, z), r = []; if (c) for (const b of c) if (inPoly(b, x, z)) r.push(b); return r; };
   // alle Gebäude, deren Umriss-Rechteck höchstens r entfernt ist
   const around = (x, z, r) => { const s = new Set(); for (let a = -r; ; a = Math.min(r, a + 26)) { for (let b = -r; ; b = Math.min(r, b + 26)) { const c = grid.at(x + a, z + b); if (c) for (const q of c) if (q.x0 - r < x && q.x1 + r > x && q.z0 - r < z && q.z1 + r > z) s.add(q); if (b >= r) break; } if (a >= r) break; } return [...s]; };
   // Steht im Umkreis r ein Gebäude? (Kanten und Inneres)
@@ -138,7 +144,7 @@ export function preparePlots(T, E, k, minArea = 0) {
     for (const [ox, oz] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r], [r * 0.7, r * 0.7], [-r * 0.7, r * 0.7], [r * 0.7, -r * 0.7], [-r * 0.7, -r * 0.7]]) { const b = at(x + ox, z + oz); if (b) return b; }
     return null;
   };
-  return { list, size, k, at, near, around, urbanAt, typicalH, landAt, land, urban: f(total / (size * size / 1e6)), count: list.length };
+  return { list, size, k, at, all, near, around, urbanAt, typicalH, landAt, land, urban: f(total / (size * size / 1e6)), count: list.length };
 }
 
 // Straßen in der Nähe eines Punktes (Hausfront, Zufahrten)

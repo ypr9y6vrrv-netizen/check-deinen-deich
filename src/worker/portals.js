@@ -1,13 +1,13 @@
 // Tunnelportale: Straßen und Gleise melden ihre Röhrenenden. Ein einzelnes Ende bekommt einen Rahmen mit Stirnwand
 // (bridges.js), nebeneinanderliegende bekommen eine gemeinsame Wand – zurückliegende Röhren reichen dann bis dorthin.
-import { beam, tunnelPortal, C } from './bridges.js';
+import { beam, tunnelPortal, skyline, C } from './bridges.js';
 import { M } from '../shared/surf.js';
 
 const WALL = 2.6;   // Breite der Seitenpfeiler
 
 // list: { x, z, y (Fahrbahn), dx, dz (in den Tunnel hinein), hw, H, cover (Gelände über der Fahrbahn), rail }
-// onRoad(x, z, y): liegt dort eine Fahrbahn auf dieser Höhe?
-export function buildPortals(list, buf, onRoad) {
+// onRoad(x, z, y): liegt dort eine Fahrbahn auf dieser Höhe?  over(x, z, y0, y1): Höhe einer Fahrbahn dazwischen oder null
+export function buildPortals(list, buf, onRoad, over = null, tube = null) {
   for (const p of list) { p.W = p.hw + 1; p.top = Math.max(p.H + 0.9, Math.min(p.H + 2.4, p.cover + 0.75)); }
   // Gleisröhre, die innerhalb einer Straßenröhre beginnt: kein eigenes Portal
   const L = list.filter(b => !b.rail || !list.some(a => {
@@ -22,10 +22,10 @@ export function buildPortals(list, buf, onRoad) {
     if (s - a.W - b.W < 2 * WALL + 0.6 && t < 14 && t < 4 + s) par[find(i)] = find(j);
   }
   const groups = new Map(); L.forEach((p, i) => { const r = find(i); let g = groups.get(r); if (!g) groups.set(r, g = []); g.push(p); });
-  for (const g of groups.values()) if (g.length < 2 || !joint(g, buf, onRoad)) for (const p of g) tunnelPortal(buf, p, p.dx, p.dz, p.y, p.hw, p.H, p.cover);
+  for (const g of groups.values()) if (g.length < 2 || !joint(g, buf, onRoad, over, tube)) for (const p of g) tunnelPortal(buf, p, p.dx, p.dz, p.y, p.hw, p.H, p.cover, over, tube);
 }
 
-function joint(g, buf, onRoad) {
+function joint(g, buf, onRoad, over, tube) {
   let dx = 0, dz = 0, ox = 0, oz = 0; for (const p of g) { dx += p.dx; dz += p.dz; ox += p.x / g.length; oz += p.z / g.length; }
   const l = Math.hypot(dx, dz); dx /= l; dz /= l; const rx = -dz, rz = dx, at = (s, t) => [ox + rx * s + dx * t, oz + rz * s + dz * t];
   // Stirnlinie t = a + b·s: folgt den Röhrenenden (schiefe Unterführungen), liegt vor allen
@@ -65,13 +65,15 @@ function joint(g, buf, onRoad) {
   }
   const slab = (x0, x1, y0, y1, out, depth, col) => { const s = (x0 + x1) / 2, q = at(s, a + b * s), x = q[0] - mx * out, z = q[1] - mz * out; beam(buf, [x, y0, z], [x, y1, z], (x1 - x0) * k, depth, col, [ux, uz]); };
   parts.forEach((q, i) => {
-    slab(q.s0, q.s1, q.low, top, 0.6, 1.6, C.portal);
+    for (const [u, v, t] of skyline((s) => at(s, a + b * s), q.s0, q.s1, base, top - base, over, !q.over.length && tube && ((x, z) => tube(x, z, base + 1, null)))) {
+      if (base + t < q.low + 0.15) continue; slab(u, v, q.low, base + t, 0.6, 1.6, C.portal);
+      if (t === top - base) slab(u - (u === s0 ? 0.3 / k : 0), v + (v === s1 ? 0.3 / k : 0), top - 0.2, top + 0.35, 1.0, 2.2, C.fascia);
+    }
     // Zwischenraum zweier Röhren von oben schließen
     if (q.over.length || !i || i === parts.length - 1) return;
     const near = (s, side) => { let r = null; for (const p of g) { const v = side < 0 ? p.a1 : p.a0; if (Math.abs(v - s) < 0.05 && (!r || p.t > r.t)) r = p; } return r; }, lp = near(q.s0, -1), rp = near(q.s1, 1); if (!lp || !rp) return;
     const c0 = lp.c.reduce((x, y) => x.fs > y.fs ? x : y), c1 = rp.c.reduce((x, y) => x.fs < y.fs ? x : y); if (Math.max(c0.len, c1.len) < 0.15) return;
     const A = at(c0.s, c0.t), B = at(c1.s, c1.t); quad(P(at(q.s0, a + b * q.s0), roof), P(at(q.s1, a + b * q.s1), roof), P(B, roof), P(A, roof), [0, 1, 0]); quad(P(A, base), P(B, base), P(B, roof), P(A, roof), [dx, 0, dz]);
   });
-  slab(s0 - 0.3 / k, s1 + 0.3 / k, top - 0.2, top + 0.35, 1.0, 2.2, C.fascia);
   return true;
 }

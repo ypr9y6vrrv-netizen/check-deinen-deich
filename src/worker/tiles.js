@@ -21,6 +21,11 @@ export const FILTERS = { poi: (p) => PLACE_POI.has(p.class) || SHOP_POI.has(p.cl
 const RAIL_KINDS = new Set(['rail', 'light_rail', 'subway', 'tram']);
 // 0 Fernbahn/Regionalbahn · 1 S-Bahn/Stadtbahn · 2 U-Bahn · 3 Straßenbahn
 export const railKind = (p) => p.subclass === 'subway' ? 2 : p.subclass === 'tram' ? 3 : p.subclass === 'light_rail' ? 1 : 0;
+// Durchfahrt durch ein Haus (Stadttor, Hofeinfahrt): in der Karte ein kurzer „Tunnel“ ohne Ebene. Sie liegt auf Straßenhöhe (passages.js)
+const isPassage = (f) => {
+  if (f.props.brunnel !== 'tunnel' || f.props.layer) return false; const k = 2446 / 4096 * 0.62;   // Meter je Einheit (mittlere Breiten)
+  return f.geom.every(p => { let l = 0; for (let i = 0; i + 3 < p.length; i += 2) l += Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]); return l * k < 110; });
+};
 const railProfile = (p, lrt) => { const k = railKind(p); return { lrt: k === 1 && lrt, cls: 'rail', kind: k, rank: p.service ? 5 : 8 - k, width: [4.2, 4, 3.6, 2.9][k], ramp: false, oneway: 0 }; };
 const cache = new Map();
 const MAX = 90;
@@ -75,15 +80,17 @@ function prepare(buf, wanted = WANTED, lrt = false) {
       if (f.type !== 2) continue;
       if (p.class === 'rail' || p.class === 'transit') {
         const net = RAIL_KINDS.has(p.subclass) && p.service !== 'yard';
-        const rl = { parts: f.geom, props: p, net, prof: net ? railProfile(p, lrt) : null, brunnel: (p.brunnel === 'bridge' || p.brunnel === 'tunnel') ? p.brunnel : '' };
+        const pass = net && (p.subclass === 'tram' || p.subclass === 'light_rail') && isPassage(f), rl = { parts: f.geom, props: p, net, prof: net ? railProfile(p, lrt) : null, brunnel: !pass && (p.brunnel === 'bridge' || p.brunnel === 'tunnel') ? p.brunnel : '' };
+        if (pass) rl.prof.passage = true;
         if (net) railNet.push(rl);
-        if (p.brunnel === 'tunnel') continue;
+        if (rl.brunnel === 'tunnel') continue;
         rails.push(rl);
         continue;
       }
       const prof = roadProfile(p);
       if (!prof) { roads.push({ parts: f.geom, props: p, prof: null, brunnel: p.brunnel || '' }); continue; }
-      roads.push({ parts: f.geom, props: p, prof, brunnel: (p.brunnel === 'bridge' || p.brunnel === 'tunnel') ? p.brunnel : '' });
+      const pass = isPassage(f); if (pass) prof.passage = true;
+      roads.push({ parts: f.geom, props: p, prof, brunnel: !pass && (p.brunnel === 'bridge' || p.brunnel === 'tunnel') ? p.brunnel : '' });
     }
   }
   // Beim Glätten verlorene Knoten der Straßen und Weichen wiederherstellen

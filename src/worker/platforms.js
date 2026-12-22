@@ -91,7 +91,7 @@ export function buildPlatforms(c) {
   function overStreet(x, z, y, ax) {
     let hit = false; wide.each(x, z, (e, i, u, d, h) => {
       if (hit || h > y - 3.4 || e.prof.rank < 2) return; let m = 0.6 + (e.sw ? Math.max(e.sw[0], e.sw[1]) : 0);
-      if (ax) { const dx = e.x[i + 1] - e.x[i], dz = e.z[i + 1] - e.z[i]; if (Math.abs(dx * ax[0] + dz * ax[1]) > 0.88 * Math.hypot(dx, dz)) m = -1.5; }   // Straße längs neben dem Bahnsteig: Die Mauer bleibt
+      if (ax) { const dx = e.x[i + 1] - e.x[i], dz = e.z[i + 1] - e.z[i]; if (Math.abs(dx * ax[0] + dz * ax[1]) > 0.88 * Math.hypot(dx, dz)) m = -Math.min(1.5, e.prof.width * 0.12); }   // Straße längs neben dem Bahnsteig: Die Mauer bleibt
       if (d < e.prof.width / 2 + m) hit = true;
     }); return hit;
   }
@@ -102,7 +102,9 @@ export function buildPlatforms(c) {
     for (const a of O) {
       let b = null, bd = W * 1.7 + 5; for (const q of O) { const d = Math.hypot(q.s[0] - a.e[0], q.s[1] - a.e[1]) + (q === a ? 6 : 0); if (d < bd) { bd = d; b = q; } } if (!b) continue;
       const A = a.e, B = b.s, l = Math.hypot(B[0] - A[0], B[1] - A[1]); if (l < 0.3) continue; let nx = (B[1] - A[1]) / l, nz = -(B[0] - A[0]) / l; if ((a.c[0] - A[0]) * nx + (a.c[1] - A[1]) * nz < 0) { nx = -nx; nz = -nz; }
-      quad(hs, [A[0], Math.min(hAt(A[0], A[1]) - 0.3, A[2] - DECK), A[1]], [B[0], Math.min(hAt(B[0], B[1]) - 0.3, B[2] - DECK), B[1]], [B[0], B[2] - 0.05, B[1]], [A[0], A[2] - 0.05, A[1]], [nx, 0, nz], C.concrete);
+      // Widerlager in Stücken: nie auf einer Fahrbahn
+      const k = Math.max(1, Math.ceil(l / 1.1)), at = (t) => [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t], lane = (q) => { const p = at((q + 0.5) / k); let hit = false; wide.each(p[0], p[1], (e, i, u, d, h) => { if (!hit && h < p[2] - 2.5 && h > hAt(p[0], p[1]) - 3 && d < e.prof.width / 2 + 0.2) hit = true; }); return hit; };
+      for (let q = 0; q < k;) { const on = lane(q); let r = q + 1; while (r < k && lane(r) === on) r++; if (!on) { const F = at(q / k), G = at(r / k); quad(hs, [F[0], Math.min(hAt(F[0], F[1]) - 0.3, F[2] - DECK), F[1]], [G[0], Math.min(hAt(G[0], G[1]) - 0.3, G[2] - DECK), G[1]], [G[0], G[2] - 0.05, G[1]], [F[0], F[2] - 0.05, F[1]], [nx, 0, nz], C.concrete); } q = r; }
     }
     for (let i = 0; i + 1 < sl.length; i++) {
       const a = sl[i], b = sl[i + 1], l = Math.hypot(b.x - a.x, b.z - a.z), m = Math.max(1, Math.ceil(l / 1.6)); if (!streetNear(a.x, a.z, a.y) && !streetNear(b.x, b.z, b.y)) continue;

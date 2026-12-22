@@ -95,6 +95,7 @@ function crossRoads(e, idx) {
 export function buildTracks(c) {
   const { edges, yards, rails, size, wx0, wz0, hAt, wide, plots, covered, track, st, det, pave, coll } = c, R = c.R || {}, sys = c.sys || {}, all = edges.concat(yards);
   const own = (x, z) => x >= 0 && z >= 0 && x < size && z < size, blocked = onRoadway(wide);
+  const ends = new Map(); for (const e of edges) for (const k of [e.keyA, e.keyB]) { let n = ends.get(k); if (!n) ends.set(k, n = { air: 0, land: 0 }); if (e.bridge) n.air++; else n.land++; }   // Brücken- und Bodengleise je Knoten
 
   // Gleise, die die Querlinie durch (x, z) schneiden: [{ s: Abstand (rechts +), e, i, t, y, par }]
   function lateral(x, z, rx, rz, h, r, tol = 1.6) {
@@ -236,11 +237,16 @@ if (d) { const h = half(d), m = Math.min(2.05, h - 0.02); return [[Math.min(1.7,
     if (S.t === 'masonry') arches(e, S); else piers(e, S);
     // Widerlager an den Enden der Brücke
     for (const [i, dir] of [[0, 1], [n - 1, -1]]) {
-      const d = e.cd[i]; if (d > 0.6 && d < S.L - 0.6) continue; if (!own(e.x[i], e.z[i])) continue; const y = e.h[i] - 0.25, g = hAt(e.x[i], e.z[i]); if (y - g < 0.5) continue; const j = i + dir, l = Math.hypot(e.x[j] - e.x[i], e.z[j] - e.z[i]) || 1, dx = (e.x[j] - e.x[i]) / l * dir, dz = (e.z[j] - e.z[i]) / l * dir, s = dir > 0 ? 1 : -1; st.mat = S.t === 'girder' || S.t === 'masonry' ? M.BRICK : M.CONCRETE; const col = st.mat === M.BRICK ? C.brick : C.concrete;
-      const m = (oR[i] - oL[i]) / 2, w = oL[i] + oR[i], bx = e.x[i] + F.rx[i] * m - dx * s * 0.7, bz = e.z[i] + F.rz[i] * m - dz * s * 0.7; beam(st, [bx, g - 1, bz], [bx, y, bz], w, 1.4, col, [F.rx[i], F.rz[i]]);
+      const d = e.cd[i]; if (d > 0.6 && d < S.L - 0.6) continue; if (!own(e.x[i], e.z[i])) continue; const y = e.h[i] - 0.25, g = hAt(e.x[i], e.z[i]); if (y - g < 0.5) continue;
+      if (!stump(e, i)) continue;   // Weiche mitten auf der Brücke: kein Widerlager
+ const j = i + dir, l = Math.hypot(e.x[j] - e.x[i], e.z[j] - e.z[i]) || 1, dx = (e.x[j] - e.x[i]) / l * dir, dz = (e.z[j] - e.z[i]) / l * dir, s = dir > 0 ? 1 : -1; st.mat = S.t === 'girder' || S.t === 'masonry' ? M.BRICK : M.CONCRETE; const col = st.mat === M.BRICK ? C.brick : C.concrete;
+      const m = (oR[i] - oL[i]) / 2, w = oL[i] + oR[i], bx = e.x[i] + F.rx[i] * m - dx * s * 0.7, bz = e.z[i] + F.rz[i] * m - dz * s * 0.7; if ([-0.4, 0, 0.4].some(q => blocked(bx + F.rx[i] * w * q, bz + F.rz[i] * w * q, g - 1, y, -0.1))) continue; beam(st, [bx, g - 1, bz], [bx, y, bz], w, 1.4, col, [F.rx[i], F.rz[i]]);
       for (const sd of [-1, 1]) { if ((sd < 0 ? nl : nr)[i]) continue; const o = sd * ((sd < 0 ? oL : oR)[i] + 0.1), ax = e.x[i] + F.rx[i] * o, az = e.z[i] + F.rz[i] * o, ex = ax - dx * s * 5.5 + F.rx[i] * sd * 2.4, ez = az - dz * s * 5.5 + F.rz[i] * sd * 2.4; quad(st, [ax, g - 1, az], [ex, g - 1, ez], [ex, g + (y - g) * 0.25, ez], [ax, y + 0.3, az], null, col); }
     }
   }
+  function onLane(x, z, y, self) { let hit = false; wide.each(x, z, (r, i, u, d, h) => { if (!hit && r !== self && Math.abs(h - y) < 2 && d < r.prof.width / 2 + 0.2) hit = true; }); return hit; }
+  // Endet die Brücke hier wirklich? (nicht an einer Weiche, hinter der sie weitergeht)
+  function stump(e, i) { const q = ends.get(i ? e.keyB : e.keyA); return !q || q.air < 2 || q.land > 0; }
   function inside(list, d, m = 0) { return list.find(o => d > o[0] - m && d < o[1] + m); }
   // Pfeiler auf den Weltlinien; nie auf Straßen oder Gleisen unter der Brücke
   function piers(e, S) {
@@ -279,10 +285,13 @@ if (d) { const h = half(d), m = Math.min(2.05, h - 0.02); return [[Math.min(1.7,
   function arches(e, S) {
     const B = 11.5, PH = [0.07, 0.1, 0.16, 0.25, 0.36, 0.5, 0.64, 0.75, 0.84, 0.9, 0.93], n = e.x.length, LL = e.cum[n - 1], rise = Math.min(4.6, Math.max(1.2, (S.med - 1.8) * 0.6)), D = new Map(); if (LL < 0.5) return;
     for (let i = 0; i < n; i++) D.set(e.cum[i], null); PH.forEach((f, q) => { for (const l of lines(e, e.cum, B, f * B)) D.set(l.d, { f, k: l.n, q }); });
-    const cdAt = (d) => at(e, d).cd, dOf = (cd) => LL * (cd - e.cd[0]) / ((e.cd[n - 1] - e.cd[0]) || 1); for (const u of S.under) for (const v of [u[0] - 1.6, u[0], u[1], u[1] + 1.6]) { const d = dOf(v); if (d > 0 && d < LL) D.set(d, D.get(d) || null); }
+    const cdAt = (d) => at(e, d).cd, dOf = (cd) => LL * (cd - e.cd[0]) / ((e.cd[n - 1] - e.cd[0]) || 1), U = S.under.slice(), free = [!stump(e, 0), !stump(e, n - 1)], endAt = (cd) => (cd < 1.5 && !free[e.cd[0] < e.cd[n - 1] ? 0 : 1]) || (cd > S.L - 1.5 && !free[e.cd[0] < e.cd[n - 1] ? 1 : 0]);
+    // Straßen, die dicht am Ende oder schräg unter dem Viadukt liegen: dort ebenfalls Stahlträger statt Pfeiler
+    { let a = null, m = Math.ceil(LL); for (let q = 0; q <= m; q++) { const p = at(e, LL * q / m), w0 = -(e.oL[p.i] || 0), w1 = e.oR[p.i] || 0, on = q < m && [w0, (w0 + w1) / 2, w1].some(o => blocked(p.x + p.rx * o, p.z + p.rz * o, hAt(p.x, p.z) - 0.8, p.h - 1, 0.9)); if (on && a === null) a = p.cd; if (!on && a !== null) { const lo = Math.min(a, p.cd), hi = Math.max(a, p.cd); if (!U.some(u => u[0] - 1 <= lo && u[1] + 1 >= hi)) U.push([lo, hi]); a = null; } } }
+    for (const u of U) for (const v of [u[0] - 1.6, u[0], u[1], u[1] + 1.6]) { const d = dOf(v); if (d > 0 && d < LL) D.set(d, D.get(d) || null); }
     // Phase im Bogen an der Stelle d
     const phase = (d) => { const p = at(e, d), dx = e.x[p.i + 1] - e.x[p.i], dz = e.z[p.i + 1] - e.z[p.i], a = ((Math.round(Math.atan2(dz, dx) / (Math.PI / 12)) % 12) + 12) % 12 * Math.PI / 12, v = ((wx0 + p.x) * Math.cos(a) + (wz0 + p.z) * Math.sin(a)) / B; return v; };
-    const zone = (d) => { const cd = cdAt(d); if (inside(S.under, cd)) return 2; if (inside(S.under, cd, 1.6) || cd < 1.5 || cd > S.L - 1.5) return 0; const v = phase(d), f = v - Math.floor(v); return f < 0.07 || f > 0.93 ? 0 : 1; };
+    const zone = (d) => { const cd = cdAt(d); if (inside(U, cd)) return 2; if (inside(U, cd, 1.6) || endAt(cd)) return 0; const v = phase(d), f = v - Math.floor(v); return f < 0.07 || f > 0.93 ? 0 : 1; };
     const soffit = (d) => { const v = phase(d), u = Math.max(-1, Math.min(1, (v - Math.floor(v) - 0.5) / 0.43)); return -1.05 - rise * (1 - Math.sqrt(Math.max(0, 1 - u * u * 0.985))); };
     const ds = [...D.keys()].sort((a, b) => a - b), sec = (d) => { const p = at(e, d), i = p.i, a = -(e.oL[i] + (e.oL[i + 1] - e.oL[i]) * p.t), b = e.oR[i] + (e.oR[i + 1] - e.oR[i]) * p.t, X = (o, y) => [p.x + p.rx * o, y, p.z + p.rz * o]; return { p, a, b, X, g: Math.min(hAt(...X2(X(a, 0))), hAt(...X2(X(b, 0)))) - 0.8, fl: !e.nl[i] || !e.nl[i + 1], fr: !e.nr[i] || !e.nr[i + 1] }; }; let last = -1;
     for (let q = 0; q + 1 < ds.length; q++) {
@@ -295,7 +304,7 @@ if (d) { const h = half(d), m = Math.min(2.05, h - 0.02); return [[Math.min(1.7,
     }
     // Ladenfront im Bogen, 0,5 m hinter der Wand
     function shop(d0, d1, A, Z, y0, y1, sd, s) {
-      const v = phase((d0 + d1) / 2), k = Math.floor(v), ga = A.g + 0.85, gz = Z.g + 0.85; if (S.med < 4.4 || hash32(k, Math.round(wx0 / 500), 7) > 0.55) return; const la = at(e, d0), cdm = la.cd, w = 0.86 * B; if (inside(S.under, cdm, w)) return;
+      const v = phase((d0 + d1) / 2), k = Math.floor(v), ga = A.g + 0.85, gz = Z.g + 0.85; if (S.med < 4.4 || hash32(k, Math.round(wx0 / 500), 7) > 0.55) return; const la = at(e, d0), cdm = la.cd, w = 0.86 * B; if (inside(U, cdm, w)) return;
       const i = (d) => (phase(d) - k - 0.07) * B / 4 / 4, va = Math.floor(hash32(k, 3, 9) * 4), n = [A.p.rx * s, 0, A.p.rz * s], a = A.X(A[sd] - s * 0.5, 0), z = Z.X(Z[sd] - s * 0.5, 0), H = 4.2, ta = Math.min(H, y0 - ga), tz = Math.min(H, y1 - gz), u0 = i(d0 + 1e-3), u1 = i(d1 - 1e-3), V = (t) => (va + 0.004 + 0.992 * t / H) / 4, f = s > 0 ? [u0, u1] : [-u0, -u1]; if (ta < 0.1 && tz < 0.1) return;
       pave.mat = M.G_SHOP; const b = pave.count; pave.v(a[0], ga, a[2], ...n, f[0], V(0), ...C.stone); pave.v(z[0], gz, z[2], ...n, f[1], V(0), ...C.stone); pave.v(z[0], gz + tz, z[2], ...n, f[1], V(tz), ...C.stone); pave.v(a[0], ga + ta, a[2], ...n, f[0], V(ta), ...C.stone);
       // Blickrichtung: die Vorderseite zeigt nach außen (s = +1: rechts der Fahrtrichtung)
@@ -394,7 +403,7 @@ if (d) { const h = half(d), m = Math.min(2.05, h - 0.02); return [[Math.min(1.7,
         let bi = 0, bd = 1e9; const c0 = A[0]; for (let i = 0; i < r.x.length - 1; i++) { const dx = r.x[i + 1] - r.x[i], dz = r.z[i + 1] - r.z[i], l2 = dx * dx + dz * dz, t = l2 ? Math.max(0, Math.min(1, ((c0.x - r.x[i]) * dx + (c0.z - r.z[i]) * dz) / l2)) : 0, d = Math.hypot(r.x[i] + dx * t - c0.x, r.z[i] + dz * t - c0.z); if (d < bd) { bd = d; bi = i; } }
         let tx = r.x[bi + 1] - r.x[bi], tz = r.z[bi + 1] - r.z[bi]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl; const nx = -tz, nz = tx, S = A.map(o => (o.x - c0.x) * tx + (o.z - c0.z) * tz), s0 = Math.min(...S), s1 = Math.max(...S), main = A.some(o => !o.e.yard && o.e.service !== 'spur'), w = r.prof.width / 2, y = c0.h + roadLift(r), sd = c.lht ? -1 : 1, lrt = !sys.ownS && A.every(o => o.e.kind === 1), bar = main && r.prof.rank >= 3 && !lrt; let sx = 1; { const e = c0.e, m = e.x.length >> 1, dx = e.x[Math.min(m + 1, e.x.length - 1)] - e.x[m], dz = e.z[Math.min(m + 1, e.z.length - 1)] - e.z[m], l = Math.hypot(dx, dz) || 1; sx = Math.max(0.5, Math.abs(tx * dz - tz * dx) / l); }
         for (const [s, dir] of [[s0 - 3.9 / sx, 1], [s1 + 3.9 / sx, -1]]) {
-          const px = c0.x + tx * s + nx * dir * sd * (w + 0.8), pz = c0.z + tz * s + nz * dir * sd * (w + 0.8), qx = c0.x + tx * (s - dir * 1.5) + nx * dir * sd * (w + 1.1), qz = c0.z + tz * (s - dir * 1.5) + nz * dir * sd * (w + 1.1); if (!own(px, pz) || plots.at(px, pz)) continue;
+          const px = c0.x + tx * s + nx * dir * sd * (w + 0.8), pz = c0.z + tz * s + nz * dir * sd * (w + 0.8), qx = c0.x + tx * (s - dir * 1.5) + nx * dir * sd * (w + 1.1), qz = c0.z + tz * (s - dir * 1.5) + nz * dir * sd * (w + 1.1); if (!own(px, pz) || plots.at(px, pz) || onLane(px, pz, y, r) || onLane(qx, qz, y, r)) continue;
           // Andreaskreuz am Mast, darunter das Lichtzeichen
           st.mat = M.METAL; const g = Math.min(y, hAt(qx, qz)) - 0.3; beam(st, [qx, g, qz], [qx, y + 3.15, qz], 0.09, 0.09, C.steel, [nx, nz]); det.mat = M.PLAIN; const fx = -tx * dir, fz = -tz * dir, X = qx + fx * 0.09, Z = qz + fz * 0.09;
           for (const f of [-1, 1]) for (const [a, b, col] of [[-0.72, -0.4, C.red], [-0.4, 0.4, C.white], [0.4, 0.72, C.red]]) beam(det, [X + nx * a, y + 2.62 + a * f * 0.62, Z + nz * a], [X + nx * b, y + 2.62 + b * f * 0.62, Z + nz * b], 0.03, 0.17, col, [fx, fz]);

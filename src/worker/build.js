@@ -11,6 +11,7 @@ import { paintGround } from './ground.js';
 import { buildVegetation } from './vegetation.js';
 import { buildBuildings } from './buildings.js';
 import { preparePlots, RoadNear, RectGrid } from './plots.js';
+import { streetBuildings, overStreets, railLanes } from './passages.js';
 import { driveways, buildYards } from './yards.js';
 import { findBasins, basinSegs, buildBasins } from './basins.js';
 import { planPlaces, buildPlaces } from './places.js';
@@ -49,7 +50,7 @@ export async function buildTile(req) {
   if (req.cancelled && req.cancelled()) return null;
 
   // Grundstücke: Gebäude, Bebauungsdichte (Gehwege, Laternen, Verkehr), Landnutzung
-  const plots = preparePlots(T, E, k, far ? (opts.farMinArea || 140) : 0);
+  const plots = preparePlots(T, E, k, far ? (opts.farMinArea || 140) : 0, far ? streetBuildings(T, k).hit : await overStreets(T, x, y, k, getTileData));
   const urban = plots.urban; plots.tx = x; plots.ty = y;
 
   const edges = net.roads;
@@ -71,7 +72,7 @@ export async function buildTile(req) {
   let nWalk = 0, jets = [];
   if (R) {
     nWalk = R.walks.l.length;
-    buildPaths(R.pave, T, k, { basins, tracks: tprep ? tprep.edges.filter(e => e.zone) : null, hAt, wide: R.wide, plots, walks: R.walks, front: R.front, size: E * k, R: region });
+    buildPaths(R.pave, T, k, { basins, tracks: tprep ? tprep.edges.filter(e => e.zone) : null, hAt, wide: R.wide, tubes: R.tubes, plots, walks: R.walks, front: R.front, size: E * k, R: region });
     // Laternen nicht unter dem Gelände beginnen lassen
     for (let i = 0; i < R.lamps.length; i += 4) R.lamps[i + 1] = Math.max(R.lamps[i + 1] - 0.05, hAt(R.lamps[i], R.lamps[i + 2]));
   }
@@ -86,16 +87,19 @@ export async function buildTile(req) {
     transit = { track: built.track.faced().out(true, true), struct: built.struct.faced().out(true, false), detail: opts.detail !== false ? built.detail.faced().out(true, false) : null, rails: packed.rails, stops: packed.stops, bus: packed.bus, stab: packed.stab, gates: packed.gates };
   }
 
-  if (R) buildPortals(portals, halls.struct, (px, pz, py) => { let hit = false; R.wide.each(px, pz, (e, i, u, d, h) => { if (!hit && e.brunnel !== 'tunnel' && d < e.prof.width / 2 && Math.abs(h - py) < 3) hit = true; }); return hit; });
+  if (R) buildPortals(portals, halls.struct, (px, pz, py) => { let hit = false; R.wide.each(px, pz, (e, i, u, d, h) => { if (!hit && e.brunnel !== 'tunnel' && d < e.prof.width / 2 && Math.abs(h - py) < 3) hit = true; }); return hit; },
+    (px, pz, y0, y1) => { let r = null; R.wide.each(px, pz, (e, i, u, d, h) => { if (e.brunnel !== 'tunnel' && d < e.prof.width / 2 + 0.5 && h > y0 && h < y1 && (r === null || h < r)) r = h; }); return r; },
+    (px, pz, py, own) => { let hit = false; R.tubes.each(px, pz, (e, i, u, d, h) => { if (!hit && e !== own && Math.abs(h - py) < 3.2 && d < e.prof.width / 2 + 0.6) hit = true; });
+      if (!hit) R.wide.each(px, pz, (e, i, u, d, h) => { if (!hit && !e.brunnel && Math.abs(h - py) < 2.5 && d < e.prof.width / 2 - 0.1) hit = true; }); return hit; });
 
   const places = placeNames(T, k);
 
   // Einschnitte vor Tunneln und unter Brücken
-  const tro = R ? buildTroughs({ roads: edges, rails: tprep ? tprep.edges : null, hAt, struct: R.struct, soil: R.soil, plots, wide: R.wide, coll: coll2, railLid: tprep ? railLid(tprep.edges) : null }) : null;
+  const tro = R ? buildTroughs({ roads: edges, rails: tprep ? tprep.edges : null, hAt, struct: R.struct, soil: R.soil, plots, wide: R.wide, tubes: R.tubes, coll: coll2, railLid: tprep ? railLid(tprep.edges) : null }) : null;
 
   // Tankstellen, Supermärkte, Kirchen … festlegen, dann alle Häuser bauen
   const plan = far ? null : planPlaces(T, plots, region), roadsNear = far ? null : new RoadNear(edges);
-  const bld = buildBuildings(plots, { hAt, region, far, detail: opts.detail !== false, roads: roadsNear, shops: far ? null : shopIndex(T, plots), marks: plan && plan.marks });
+  const bld = buildBuildings(plots, { hAt, region, far, detail: opts.detail !== false, roads: roadsNear, edges: far ? null : tprep ? edges.concat(railLanes(tprep.edges)) : edges, wide: R ? R.wide : null, shops: far ? null : shopIndex(T, plots), marks: plan && plan.marks });
   buildStations({ st: stations, size: E * k, hAt, roads: far ? null : edges, mb: bld.mb, hs: halls.struct, gl: halls.glass, lights: R ? R.lights : new MeshBuf(), signs, coll: bld.coll, walks: R ? R.walks : { add() {}, stand() {} }, nameAt, far, plots });
 
   // Tankstellen, Parkplätze, Busbahnhöfe; Vorgärten: Zufahrten, Hecken, Zäune

@@ -87,7 +87,7 @@ export function buildYards(dt, pave, c) {
       const q = b.S.row ? hash32(b.S.g, 7, 54) : hash32(b.S.a, b.S.b, 54), t = b.D.type;
       if (t !== 'house' && t !== 'garage' && t !== 'block' && t !== 'school') return null;
       if (R.na) return q < 0.1 ? ['hedge', 0.9] : null;
-      if (t === 'block' || t === 'school') return q < 0.42 ? ['hedge', 0.8 + q] : null;
+      if (t === 'block' || t === 'school') return q < 0.42 && plots.urbanAt(b.cx, b.cz) < 0.7 ? ['hedge', 0.8 + q] : null;   // in der dichten Stadt reicht das Pflaster bis ans Haus
       return q < 0.46 ? ['hedge', 0.85 + q * 1.6] : q < 0.64 ? ['wood', 0.95 + (q - 0.46) * 2] : q < 0.74 ? ['hedge', 0.65] : null;
     }
     function plot(b, set, lo, hi) {

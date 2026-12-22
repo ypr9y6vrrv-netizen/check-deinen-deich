@@ -3,6 +3,7 @@ import { SURF_COUNT, SURF_PERIOD, surfaceOf, markLines, drawMarkings, sampleAt }
 import { analyzeJunctions, trimmedAxis, axisVectors, buildJunctionMeshes } from './junctions.js';
 import { extraAt } from './auxlanes.js';
 import { tubeHeight } from './terrain.js';
+import { Bores, liftOf } from './bores.js';
 import { bridgeDeck, bridgeStructures, pairTwins } from './bridges.js';
 import { MeshBuf } from './meshbuf.js';
 import { RoadIndex } from './overlap.js';
@@ -18,6 +19,7 @@ const COL_POST = [0.5, 0.52, 0.54];
 const COL_TUNNEL_WALL = [0.86, 0.85, 0.81];
 const COL_TUNNEL_CEIL = [0.42, 0.42, 0.43];
 const COL_TUNNEL_ROOF = [0.64, 0.64, 0.62];
+const COL_TUNNEL_PATH = [0.62, 0.62, 0.6], COL_TUNNEL_KERB = [0.78, 0.77, 0.73], COL_TUNNEL_BED = [0.33, 0.33, 0.34];
 
 // Alter des Belags: weiche, großräumige Helligkeitsschwankung (Welt-Koordinaten, ohne Sprünge an Kanten und Kacheln)
 export function wear(x, z) {
@@ -29,6 +31,31 @@ export function wear(x, z) {
 const DEFAULT_STYLE = (pr) => ({ type: 'beam', deckT: 1.6, piers: [], pylons: [], main: null, walk: pr.rank >= 4 && pr.rank <= 7, barrier: pr.cls === 'motorway' || pr.cls === 'trunk' });
 
 // o: { lht, terrainFn, hAt (gezeichnetes Gelände), rnd, marks: { yellowCenter }, tile: { tx, ty, E, k }, plots, R (regionOf), wx0, wz0 (Weltlage der Kachel) }
+// Gabelung unter der Erde: Die Röhren enden am Rückversatz der Kreuzung; Decke, Boden und Wände der Halle dazwischen
+function forkHall(J, st, terrainFn, inTube) {
+  const A = J.ends.map(q => {
+    const G = trimmedAxis(q.e), n = G.x.length, i = q.atStart ? 0 : n - 1, k = q.atStart ? 1 : n - 2; if (n < 2) return null; const l = Math.hypot(G.x[k] - G.x[i], G.z[k] - G.z[i]) || 1, dx = (G.x[k] - G.x[i]) / l, dz = (G.z[k] - G.z[i]) / l;
+    return { x: G.x[i], z: G.z[i], y: G.h[i] + q.e.lift, H: tubeHeight(q.e), w: q.e.prof.width / 2 + 1, dx, dz, ang: Math.atan2(dz, dx), e: q.e };
+  }).filter(Boolean).sort((a, b) => a.ang - b.ang);
+  if (A.length < 3) return;
+  const y0 = J.h + J.lift, H0 = Math.max(...A.map(a => a.H)), ring = [], C = COL_TUNNEL_CEIL, R = COL_TUNNEL_ROOF, P = (x, z, y, H) => ({ x, z, y, H });
+  A.forEach((a, i) => {
+    const b = A[(i + 1) % A.length]; let gap = b.ang - a.ang; if (gap <= 0) gap += Math.PI * 2;
+    const L = [P(a.x + a.dz * a.w, a.z - a.dx * a.w, a.y, a.H), P(a.x - a.dz * a.w, a.z + a.dx * a.w, a.y, a.H)]; ring.push(...L);
+    const pts = [L[1]]; if (gap > Math.PI + 0.3) pts.push(P(J.x - a.dz * a.w, J.z + a.dx * a.w, y0, a.H), P(J.x + b.dz * b.w, J.z - b.dx * b.w, y0, b.H));
+    pts.push(P(b.x + b.dz * b.w, b.z - b.dx * b.w, b.y, b.H)); ring.push(...pts.slice(1, -1)); if (gap < 0.35) return; st.mat = M.CONCRETE;
+    for (let q = 0; q + 1 < pts.length; q++) {   // Wand zur nächsten Röhre
+      const p = pts[q], r = pts[q + 1], l = Math.hypot(r.x - p.x, r.z - p.z), m = Math.max(1, Math.round(l / 2)); if (l < 0.1) continue;
+      for (let c = 0; c < m; c++) { const t0 = c / m, t1 = (c + 1) / m, tm = (t0 + t1) / 2, mix = (u, v, t) => u + (v - u) * t; if (inTube(mix(p.x, r.x, tm), mix(p.z, r.z, tm), mix(p.y, r.y, tm), null)) continue; st.wall(mix(p.x, r.x, t0), mix(p.z, r.z, t0), mix(p.x, r.x, t1), mix(p.z, r.z, t1), mix(p.y, r.y, t0) - 0.4, mix(p.y + p.H, r.y + r.H, t0), mix(p.y, r.y, t1) - 0.4, mix(p.y + p.H, r.y + r.H, t1), COL_TUNNEL_WALL, 0, 0, 0, true); }
+    }
+  });
+  const shallow = terrainFn && terrainFn(J.x, J.z) - J.h < H0 + 3.8;
+  for (const [dy, ny, col] of [[0, -1, C], ...(shallow ? [[0.02, 1, R]] : []), [null, 1, [0.4, 0.4, 0.41]]]) {
+    const o = st.v(J.x, dy === null ? y0 - 0.16 : y0 + H0 + dy, J.z, 0, ny, 0, 0, 0, ...col), v = ring.map(p => st.v(p.x, dy === null ? p.y - 0.16 : p.y + p.H + dy, p.z, 0, ny, 0, 0, 0, ...col));
+    for (let i = 0; i < v.length; i++) { const j = (i + 1) % v.length; if (ny > 0) st.i.push(o, v[j], v[i]); else st.i.push(o, v[i], v[j]); }
+  }
+}
+
 export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region = { yellowCenter: false }, tile = null, plots, R, wx0 = 0, wz0 = 0, rail = null, portals = [] }) {
   const ctx = tile ? { ...tile, terrainFn } : null;
   const bridgeRanges = new Map();
@@ -46,14 +73,19 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
   for (const e of edges) {
     const n = e.x.length, m = Math.max(1, Math.min(6, n)); let u = 0;
     for (let q = 0; q < m; q++) { const i = Math.round(q * (n - 1) / Math.max(1, m - 1)); u += plots.urbanAt(e.x[i], e.z[i]); }
-    e.urb = u / m; e.walk = e.xl || e.xr ? null : walkSpec(e.prof, e.urb, e.brunnel, R, Math.round((wx0 + e.x[0]) / 90) * 7 + Math.round((wz0 + e.z[0]) / 90)); e.wEnd = null; e.sw = null; e.bays = null;
+    e.urb = u / m; e.walk = e.xl || e.xr ? null : walkSpec(e.prof, e.urb, e.brunnel || (e.prof.passage ? 'haus' : ''), R, Math.round((wx0 + e.x[0]) / 90) * 7 + Math.round((wz0 + e.z[0]) / 90)); e.wEnd = null; e.sw = null; e.bays = null;
   }
   const junctions = analyzeJunctions(edges);
   // Wo eine andere Fahrbahn derselben Ebene anschließt oder sich überdeckt (Auffahrt, Abzweig, Kreuzung), keine Geländer,
   // Schutzwände, Leitplanken, Böschungen oder Gehwege – sonst stehen sie quer über der Fahrbahn
   const occ = new RoadIndex(edges), wide = new RoadIndex(edges, 24, 14), tubes = new RoadIndex(edges, 24, 1.5, true);
   // Liegt die Röhrenwand in der Röhre eines anderen Tunnels (Gabelung, Einfahrt)? Dort bleibt sie offen
-  const inTube = (x, z, y, e) => { let hit = false; tubes.each(x, z, (r, i, u, d, h) => { if (!hit && r !== e && Math.abs(h - y) < 2.2 && d < r.prof.width / 2 + 0.85) hit = true; }); return hit; };
+  const mouth = new Map();   // Nachbarröhre → [Abstand, Höhe] am nächsten Abschnitt
+  const tubeAt = (x, z, y, e, o = 0.85) => {   // [Decke, Boden] der Nachbarröhre oder null
+    mouth.clear(); tubes.each(x, z, (r, i, u, d, h) => { if (r === e || Math.abs(h - y) >= 2.2 || d >= r.prof.width / 2 + o) return; const q = mouth.get(r); if (!q || d < q[0]) mouth.set(r, [d, h]); });
+    if (!mouth.size) return null; let top = -Infinity, low = Infinity; for (const [r, [, h]] of mouth) { const l = h + liftOf(r.prof); top = Math.max(top, l + tubeHeight(r)); low = Math.min(low, l); } return [top, low];
+  };
+  const inTube = (x, z, y, e) => !!tubeAt(x, z, y, e), bores = new Bores(edges);
   const sides = { occ, wide, plots, lht, walks, trees: streetTrees, lamps, parked, hAt: hAt || terrainFn, paved: [], borders: [], front: new Front() };
   const verge = new Verge({ struct, hAt: hAt || terrainFn, wide, plots, rail });
   const sideOpen = (e, G, V, i, side, off) => {
@@ -76,7 +108,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
     const G = trimmedAxis(e);
     const n = G.x.length;
     const Lg = G.cum[n - 1];
-    e.lift = 0.06 + (pr.rank - (pr.ramp ? 3 : 0)) * 0.012;   // Rampen unter der Hauptfahrbahn (wo sie aufeinander liegen)
+    e.lift = liftOf(pr);   // Rampen unter der Hauptfahrbahn (wo sie aufeinander liegen)
     if (n < 2 || Lg < 0.05) continue;
     const hw = pr.width / 2;
     const V = axisVectors(G, e.trimA > 0.01 ? null : e.tanA, e.trimB > 0.01 ? null : e.tanB);
@@ -145,33 +177,48 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
     } else if (e.brunnel === 'tunnel') {
       const H = tubeHeight(e);
       const c = e.info && e.info.chain;
+      // Mündet der Tunnel direkt in eine querende Straße, beginnt die Röhre erst neben deren Fahrbahn
+      const LT = G.cum[n - 1], [sA, sB] = [[0, 1, e.clipA], [n - 1, n - 2, e.clipB]].map(([i, k, clip]) => {
+        const l = Math.hypot(G.x[k] - G.x[i], G.z[k] - G.z[i]) || 1, dx = (G.x[k] - G.x[i]) / l, dz = (G.z[k] - G.z[i]) / l; let s = 0; if (clip) return 0;
+        for (; s < Math.min(12, LT * 0.4); s += 0.5) { let hit = false; wide.each(G.x[i] + dx * s, G.z[i] + dz * s, (r, q, u, d, h) => { if (hit || r === e || Math.abs(h - G.h[i]) > 1.2 || d > r.prof.width / 2 + 0.15) return; const ex = r.x[q + 1] - r.x[q], ez = r.z[q + 1] - r.z[q]; if (Math.abs(ex * dx + ez * dz) < 0.8 * Math.hypot(ex, ez)) hit = true; }); if (!hit) break; }
+        return s;
+      });
       // Portal überall, wo eine Straße von außen anschließt (auch wenn sich der Tunnel dort gleich gabelt)
       if (c && c.L >= 40) for (const [i, k, open, clip] of [[0, 1, e._openA, e.clipA], [n - 1, n - 2, e._openB, e.clipB]]) {
-        if (!open || clip) continue; const l = Math.hypot(G.x[k] - G.x[i], G.z[k] - G.z[i]) || 1, dx = (G.x[k] - G.x[i]) / l, dz = (G.z[k] - G.z[i]) / l, y = G.h[i] + lift, gy = hAt ? hAt(G.x[i] + dx * 2, G.z[i] + dz * 2) : y;
-        portals.push({ x: G.x[i], z: G.z[i], y, dx, dz, hw, H, cover: gy - y });
+        if (!open || clip) continue; const l = Math.hypot(G.x[k] - G.x[i], G.z[k] - G.z[i]) || 1, dx = (G.x[k] - G.x[i]) / l, dz = (G.z[k] - G.z[i]) / l, y = G.h[i] + lift, f = i ? sB : sA, px = G.x[i] + dx * f, pz = G.z[i] + dz * f, gy = hAt ? hAt(px + dx * 2, pz + dz * 2) : y;
+        portals.push({ x: px, z: pz, y, dx, dz, hw, H, cover: gy - y, e });
       }
       for (let i = 0; i < n - 1; i++) {
-        const j = i + 1;
-        const yi = G.h[i] + lift, yj = G.h[j] + lift;
+        const j = i + 1, sl = Math.max(1e-6, G.cum[j] - G.cum[i]), t0 = Math.max(0, (sA - G.cum[i]) / sl), t1 = Math.min(1, (LT - sB - G.cum[i]) / sl); if (t1 - t0 < 1e-4) continue;
+        const mix = (a, b) => [a + (b - a) * t0, a + (b - a) * t1], [yi, yj] = mix(G.h[i] + lift, G.h[j] + lift);
         const oi = (hw + 1.0) * sc[i], oj = (hw + 1.0) * sc[j];
-        const lx0 = G.x[i] - rx[i] * oi, lz0 = G.z[i] - rz[i] * oi, lx1 = G.x[j] - rx[j] * oj, lz1 = G.z[j] - rz[j] * oj;
-        const rx0 = G.x[i] + rx[i] * oi, rz0 = G.z[i] + rz[i] * oi, rx1 = G.x[j] + rx[j] * oj, rz1 = G.z[j] + rz[j] * oj;
+        const [lx0, lx1] = mix(G.x[i] - rx[i] * oi, G.x[j] - rx[j] * oj), [lz0, lz1] = mix(G.z[i] - rz[i] * oi, G.z[j] - rz[j] * oj);
+        const [rx0, rx1] = mix(G.x[i] + rx[i] * oi, G.x[j] + rx[j] * oj), [rz0, rz1] = mix(G.z[i] + rz[i] * oi, G.z[j] + rz[j] * oj);
         struct.mat = M.CONCRETE;
+        const Q = [[lx0, yi + H, lz0], [rx0, yi + H, rz0], [rx1, yj + H, rz1], [lx1, yj + H, lz1]], near = bores.near(Q, e, (yi + yj) / 2), slab = bores.cut(Q, near);
         for (const [ax, az, bx, bz, right] of [[lx0, lz0, lx1, lz1, false], [rx0, rz0, rx1, rz1, true]]) {
-          const m = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / 3)); let from = -1;
-          for (let q = 0; q <= m; q++) { const t = (q + 0.5) / m, shut = q < m && !inTube(ax + (bx - ax) * t, az + (bz - az) * t, yi + (yj - yi) * t, e); if (shut && from < 0) from = q; if (!shut && from >= 0) { const a = from / m, b = q / m, ya = yi + (yj - yi) * a, yb = yi + (yj - yi) * b; struct.wall(ax + (bx - ax) * a, az + (bz - az) * a, ax + (bx - ax) * b, az + (bz - az) * b, ya - 0.4, ya + H, yb - 0.4, yb + H, COL_TUNNEL_WALL, 0, 0, 0, right); from = -1; } }
+          const m = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / (near.size ? 1 : 3))), next = (t, o) => tubeAt(ax + (bx - ax) * t, az + (bz - az) * t, yi + (yj - yi) * t, e, o); let from = -1;
+          const line = (o) => { const s = right ? 1 : -1, [x0, x1] = mix(G.x[i] + rx[i] * o * sc[i] * s, G.x[j] + rx[j] * o * sc[j] * s), [z0, z1] = mix(G.z[i] + rz[i] * o * sc[i] * s, G.z[j] + rz[j] * o * sc[j] * s); return (t) => [x0 + (x1 - x0) * t, z0 + (z1 - z0) * t]; }, kerb = line(hw + 0.14);
+          for (let q = 0; q <= m; q++) { const t = (q + 0.5) / m, N = q < m ? next(t) : null, shut = q < m && !N; if (shut && from < 0) from = q;
+            if (N) {   // offen zur Nachbarröhre: Schürze über deren tieferer Decke, Sockel unter deren höherem Boden
+              const a = q / m, b = (q + 1) / m, ya = yi + (yj - yi) * a, yb = yi + (yj - yi) * b, ym = (ya + yb) / 2, na = next(a, 1.6) || N, nb = next(b, 1.6) || N;
+              const part = (y0, y1, y2, y3) => struct.wall(ax + (bx - ax) * a, az + (bz - az) * a, ax + (bx - ax) * b, az + (bz - az) * b, y0, y1, y2, y3, COL_TUNNEL_WALL, 0, 0, 0, right);
+              if (ym + H - N[0] > 0.06) part(Math.min(ya + H, na[0] - 0.12), ya + H, Math.min(yb + H, nb[0] - 0.12), yb + H);
+              if (N[1] - ym > 0.06) part(ya - 0.4, Math.max(ya, na[1] - 0.05), yb - 0.4, Math.max(yb, nb[1] - 0.05));
+            }
+            if (!shut && from >= 0) { const a = from / m, b = q / m, ya = yi + (yj - yi) * a, yb = yi + (yj - yi) * b; struct.wall(ax + (bx - ax) * a, az + (bz - az) * a, ax + (bx - ax) * b, az + (bz - az) * b, ya - 0.4, ya + H, yb - 0.4, yb + H, COL_TUNNEL_WALL, 0, 0, 0, right);
+              // Notgehweg am Fuß der Wand
+              const [k0, k1] = kerb(a), [k2, k3] = kerb(b), w = struct.count, U = 0.08, P = (x, y, z) => struct.v(x, y, z, 0, 1, 0, 0, 0, ...COL_TUNNEL_PATH); P(k0, ya + U, k1); P(ax + (bx - ax) * a, ya + U, az + (bz - az) * a); P(ax + (bx - ax) * b, yb + U, az + (bz - az) * b); P(k2, yb + U, k3); struct.i.push(w, w + 1, w + 2, w, w + 2, w + 3);
+              struct.wall(k0, k1, k2, k3, ya - 0.12, ya + U, yb - 0.12, yb + U, COL_TUNNEL_KERB, 0, 0, 0, right); from = -1; } }
         }
         // Decke (nach unten zeigend) + Abdeckung nach oben (Portalbereich)
-        const a = struct.v(lx0, yi + H, lz0, 0, -1, 0, 0, 0, ...COL_TUNNEL_CEIL), b = struct.v(rx0, yi + H, rz0, 0, -1, 0, 0, 0, ...COL_TUNNEL_CEIL);
-        const c = struct.v(rx1, yj + H, rz1, 0, -1, 0, 0, 0, ...COL_TUNNEL_CEIL), d = struct.v(lx1, yj + H, lz1, 0, -1, 0, 0, 0, ...COL_TUNNEL_CEIL);
-        struct.i.push(a, b, c, a, c, d);
+        const plate = (dy, ny, col, L = slab) => { for (const P of L) { const v = P.map(p => struct.v(p[0], p[1] + dy, p[2], 0, ny, 0, 0, 0, ...col)); for (let q = 1; q + 1 < v.length; q++) struct.i.push(v[0], v[q], v[q + 1]); } };
+        plate(0, -1, COL_TUNNEL_CEIL);
+        struct.mat = M.ASPHALT; plate(-0.1, 1, COL_TUNNEL_BED, bores.cut(Q.map(p => [p[0], p[1] - H, p[2]]), new Set([...near].filter(B => B.y < (yi + yj) / 2 - 0.25)))); struct.mat = M.CONCRETE;   // Boden bis an die Wände
         // flach überdeckt: Betondach auf der Röhre (sichtbar, wo das Gelände über der Röhre ausgeschnitten ist)
-        if (terrainFn && Math.min(terrainFn(G.x[i], G.z[i]) - G.h[i], terrainFn(G.x[j], G.z[j]) - G.h[j]) < H + 0.8 + 3) {
-          const ta = struct.v(lx0, yi + H + 0.02, lz0, 0, 1, 0, 0, 0, ...COL_TUNNEL_ROOF), tb = struct.v(rx0, yi + H + 0.02, rz0, 0, 1, 0, 0, 0, ...COL_TUNNEL_ROOF);
-          const tc = struct.v(rx1, yj + H + 0.02, rz1, 0, 1, 0, 0, 0, ...COL_TUNNEL_ROOF), td = struct.v(lx1, yj + H + 0.02, lz1, 0, 1, 0, 0, 0, ...COL_TUNNEL_ROOF);
-          struct.i.push(ta, tb, tc, ta, tc, td);
-        }
+        if (terrainFn && Math.min(terrainFn(G.x[i], G.z[i]) - G.h[i], terrainFn(G.x[j], G.z[j]) - G.h[j]) < H + 0.8 + 3) plate(0.02, 1, COL_TUNNEL_ROOF);
         // Lichtband
+        if (near.size) { const N = tubeAt((G.x[i] + G.x[j]) / 2 - rx[i] * hw * 0.5, (G.z[i] + G.z[j]) / 2 - rz[i] * hw * 0.5, (yi + yj) / 2, e, 1); if (N && N[0] > (yi + yj) / 2 + H + 0.1) continue; }
         const lo = 0.25;
         const la = lights.v(G.x[i] - rx[i] * lo - rx[i] * hw * 0.5, yi + H - 0.05, G.z[i] - rz[i] * lo - rz[i] * hw * 0.5, 0, -1, 0, 0, 0, 1, 0.93, 0.75);
         const lb = lights.v(G.x[i] + rx[i] * lo - rx[i] * hw * 0.5, yi + H - 0.05, G.z[i] + rz[i] * lo - rz[i] * hw * 0.5, 0, -1, 0, 0, 0, 1, 0.93, 0.75);
@@ -225,11 +272,12 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
   }
   // Pfeiler, Widerlager und Tragwerke der Brücken (je Kette einmal, nur Bauteile mit Anker in dieser Kachel)
   if (bridgeRanges.size && ctx) pairTwins([...bridgeRanges.keys()], ctx.k);   // Kettenkoordinaten (Kacheleinheiten) → Meter
-  for (const [c, r] of bridgeRanges) bridgeStructures(struct, c, r.ranges, { ...ctx, wide }, r.lift);
+  for (const [c, r] of bridgeRanges) bridgeStructures(struct, c, r.ranges, { ...ctx, wide, tubes }, r.lift);
   // Kreuzungsflächen, Linien an den Zufahrten, Gehwegecken
   const jout = [];
   for (const J of junctions) {
     for (const q of J.ends) { q.cut = q.atStart ? q.e.cutA : q.e.cutB; q.G = q.e.Gl; }
+    if (J.ends.every(q => q.e.brunnel === 'tunnel')) forkHall(J, struct, terrainFn, inTube);
     const r = buildJunctionMeshes(J, road, marks, pave, { lht, walks, occ, wear: (x, z) => wear(wx0 + x, wz0 + z), surfOf: (p) => surfaceOf(p, J.urban) });
     // je Kreuzung: Mitte x, z, Höhe, Umkreis, Kante, Zahl der Randpunkte, dann die Randpunkte (x, y, z)
     // Böschung an den Ecken der Kreuzung (ohne Gehweg)
@@ -241,7 +289,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
     if (r) { jout.push(r.x, r.z, r.h, r.r, edges.indexOf(r.e), r.ring.length); for (const p of r.ring) jout.push(p[0], p[1], p[2]); }
   }
   for (const e of edges) { e.Gl = null; e.cutA = e.cutB = null; }
-  return { road, marks, struct, soil: verge.soil, banks: verge.quads, pave, lights, lamps, streetTrees, parked, walks, occ, wide, paved: sides.paved, borders: sides.borders, front: sides.front, junctions: new Float32Array(jout), nodes: junctions };
+  return { road, marks, struct, soil: verge.soil, banks: verge.quads, pave, lights, lamps, streetTrees, parked, walks, occ, wide, tubes, paved: sides.paved, borders: sides.borders, front: sides.front, junctions: new Float32Array(jout), nodes: junctions };
 }
 
 // Kanten-Daten für den Hauptthread (Verkehr, Fahrphysik)

@@ -6,6 +6,7 @@ import { hash32 } from '../shared/geo.js';
 import { M } from '../shared/surf.js';
 import { hipRoof } from './roofs.js';
 import { inRing } from './plots.js';
+import { findGates, openings, gateway, streetRoof } from './passages.js';
 
 const C = (l) => l.map(hexToRgb);
 const PAL = {
@@ -56,6 +57,19 @@ export function obb(r) {
 const turn = (o) => ({ ...o, ux: -o.uz, uz: o.ux, hl: o.hw, hw: o.hl });   // Achsen um 90° drehen
 const corners = (o) => [[-o.hl, -o.hw], [o.hl, -o.hw], [o.hl, o.hw], [-o.hl, o.hw]].map(([a, b]) => [o.cx + o.ux * a - o.uz * b, o.cz + o.uz * a + o.ux * b]);
 
+// Das Rechteck ist meist etwas größer als der Grundriss: Seiten einrücken, die dadurch in eine Fahrbahn ragen (null: geht nicht)
+function clearBox(o, lane) {
+  let r = o;
+  for (let q = 0; q < 4; q++) for (let k = 0; ; k++) {
+    const c = corners(r), a = c[q], b = c[(q + 1) & 3], n = Math.max(2, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]))); let hit = false;
+    for (let i = 0; i <= n && !hit; i++) hit = lane(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n);
+    if (!hit) break; if (k > 7) return null;
+    const s = 0.15, du = q === 1 ? -s : q === 3 ? s : 0, dv = q === 0 ? s : q === 2 ? -s : 0;   // Seite q um 0,3 m einrücken
+    r = { ...r, hl: r.hl - Math.abs(du), hw: r.hw - Math.abs(dv), cx: r.cx + r.ux * du - r.uz * dv, cz: r.cz + r.uz * du + r.ux * dv }; if (r.hw < 1.2 || r.hl < 1.2) return null;
+  }
+  return r;
+}
+
 // Ebenes Vieleck mit Außenrichtung (dx,dy,dz): Umlaufsinn und Normale passend
 function face(mb, P, uv, col, dx, dy, dz) {
   let nx = 0, ny = 0, nz = 0; const n = P.length;
@@ -67,7 +81,8 @@ function face(mb, P, uv, col, dx, dy, dz) {
   for (let i = 1; i < n - 1; i++) if (flip) mb.i.push(s, s + i + 1, s + i); else mb.i.push(s, s + i, s + i + 1);
 }
 // Wandstück (x0,z0)→(x1,z1), Außennormale (nx,nz); u läuft von außen gesehen nach rechts
-export function wall(mb, x0, z0, x1, z1, nx, nz, y0, y1, u0, u1, v0, v1, c) {
+export function wall(mb, x0, z0, x1, z1, nx, nz, y0, y1, u0, u1, v0, v1, c) { wallOf(mb, x0, z0, x1, z1, nx, nz, y0, y1, u0, u1, v0, v1, c); }
+function wallOf(mb, x0, z0, x1, z1, nx, nz, y0, y1, u0, u1, v0, v1, c) {
   const a = mb.v(x0, y0, z0, nx, 0, nz, u1, v0, c[0], c[1], c[2]);
   mb.v(x1, y0, z1, nx, 0, nz, u0, v0, c[0], c[1], c[2]);
   mb.v(x1, y1, z1, nx, 0, nz, u0, v1, c[0], c[1], c[2]);
@@ -245,20 +260,26 @@ function design(b, S, ctx) {
 }
 
 // detail: Kamine, Gauben, Dachrinnen … in einen eigenen Puffer dt (nur in der Nähe sichtbar; yards.js und places.js ergänzen ihn)
-export function buildBuildings(plots, { hAt, region: R, roads = null, shops = null, marks = null, detail = true, far = false }) {
+export function buildBuildings(plots, { hAt, region: R, roads = null, shops = null, marks = null, detail = true, far = false, edges = null, wide = null }) {
   const mb = new MeshBuf(), dt = new MeshBuf();
   const coll = [], collOff = [], collH = [];
   const signs = [];
   const L = plots.list, ctx = { plots, R, roads, shops, marks };
   if (!L.length) return { mb, dt, count: 0, coll: { pts: coll, off: collOff, h: collH }, signs };
 
+  // Fahrbahn näher als m am Punkt?
+  const onLane = wide && !far ? (x, z, m) => { let hit = false; wide.each(x, z, (e, i, u, d) => { if (e.brunnel !== 'bridge' && d < e.prof.width / 2 + m) hit = true; }); return hit; } : null;
   // 1. Umriss: rechteckige Häuser als Rechteck, sonst wie in der Karte
+  const roofs = [];
   for (const b of L) {
     if (marks && marks.get(b.i) && marks.get(b.i).skip) { b.skip = true; continue; }
+    if (b.roof) { b.skip = true; if (b.own) roofs.push(b); continue; }
     b.box = b.outer.length <= 60 && b.holes.length === 0 ? obb(b.outer) : null;
     b.rect = !!b.box && b.area / b.box.area > 0.8 && b.box.hw > 1.2;
+    if (b.rect && onLane) { const o = clearBox(b.box, (x, z) => !inRing(b.outer, x, z) && onLane(x, z, 0.25)); if (o) b.box = o; else b.rect = false; }
     b.par = b.i;
   }
+  const gates = edges ? findGates(plots, edges) : new Map();
   // 2. Hausreihen: aneinandergebaute kleine Häuser gleicher Größe bekommen dieselbe Bauart
   const find = (i) => { while (L[i].par !== i) i = L[i].par = L[L[i].par].par; return i; };
   if (!far) for (const b of L) {
@@ -287,12 +308,15 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
     if (b.skip) continue;
     const S = { a: Math.round(b.cx * 2), b: Math.round(b.cz * 2), row: false, g: 0 };
     const root = far ? b.i : find(b.i); S.row = (rows.get(root) || 0) >= 3; S.g = S.row ? Math.round(L[root].cx * 2) + 7919 * Math.round(L[root].cz * 2) : S.a + 7919 * S.b;
-    b.S = S; b.D = design(b, S, ctx);
-    if (S.row && b.D.type === 'house') { b.D.wall = b.D.wall.map((c, i) => c * 0.8 + pick(b.D.up === M.F_BRICK ? PAL.brick : PAL.house, hash32(S.g, 5))[i] * 0.2); }
-    // Basis: niedrigste Geländehöhe unter dem Grundriss
+    // Basis: niedrigste Geländehöhe unter dem Grundriss; Bauteile über einer Straße lassen die Durchfahrt frei
     let y = Infinity; const o = b.outer, st = Math.max(2, Math.floor(o.length / 20) * 2);
     for (let i = 0; i < o.length; i += st) y = Math.min(y, hAt(o[i], o[i + 1]));
-    b.base = Math.min(y, hAt(b.cx, b.cz)); b.top = b.base + b.minH + b.D.W;
+    b.base = Math.min(y, hAt(b.cx, b.cz)); if (b.deck !== undefined && b.cap === undefined && b.deck - b.base > 4 && (b.H === 5 || b.H < b.deck - b.base + 2)) b.cap = b.deck - 1.6;
+    if (b.cap !== undefined) { b.H = Math.max(2.4, b.cap - b.base); if (Math.abs(b.H - 5) < 0.01) b.H = 4.98; b.flat = true; }   // Haus unter Gleisen oder einer Brücke
+    if (b.over !== undefined) { const m = b.over + 4.7 - b.base; if (m > b.minH && m < b.minH + 9 && b.H - m > 2.6) b.minH = m; }
+    b.S = S; b.D = design(b, S, ctx); if (b.flat) { b.D.roof = 'flat'; b.D.W = Math.min(b.D.W, b.H - b.minH); }
+    if (S.row && b.D.type === 'house') { b.D.wall = b.D.wall.map((c, i) => c * 0.8 + pick(b.D.up === M.F_BRICK ? PAL.brick : PAL.house, hash32(S.g, 5))[i] * 0.2); }
+    b.top = b.base + b.minH + b.D.W;
   }
 
   // 4. Geometrie
@@ -345,17 +369,24 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
     let gh = D.gf ? (D.n <= 1 && !D.gh ? total : D.gh || D.sh) : 0;
     if (gh && total - gh < 1.5) gh = D.gf === M.G_MARKET || D.gf === M.G_HALL ? Math.min(total, gh) : total;
     const upN = D.up ? Math.max(1, Math.round((total - gh) / D.sh)) : 0, home = D.up === M.F_BRICK || D.plain === M.BRICK ? M.G_BRICK : M.G_HOME;
-    const parapet = roof === 'flat' && !b.minH && b.area > 60 ? 0.45 : roof === 'flat' && b.area > 200 ? 0.6 : 0;
+    const parapet = b.flat ? 0 : roof === 'flat' && !b.minH && b.area > 60 ? 0.45 : roof === 'flat' && b.area > 200 ? 0.6 : 0;
+    const gate = gates.get(b); let op = null, seg = 0;
+    // Wandstück mit Öffnungen für Durchfahrten
+    const wall = !gate ? wallOf : (mb, x0, z0, x1, z1, nx, nz, ya, yb, u0, u1, v0, v1, c) => {
+      if (!op.length || Math.abs(Math.hypot(x1 - x0, z1 - z0) - seg) > 0.01) return wallOf(mb, x0, z0, x1, z1, nx, nz, ya, yb, u0, u1, v0, v1, c);
+      const part = (a, e, lo, hi) => { const s = a / seg, t = e / seg; if (e - a > 0.03 && hi - lo > 0.03) wallOf(mb, x0 + (x1 - x0) * s, z0 + (z1 - z0) * s, x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, nx, nz, lo, hi, u1 + (u0 - u1) * t, u1 + (u0 - u1) * s, v0 + (v1 - v0) * (lo - ya) / (yb - ya), v0 + (v1 - v0) * (hi - ya) / (yb - ya), c); };
+      let a = 0; for (const [p, q, top] of op) { part(a, p, ya, yb); part(p, q, Math.max(ya, Math.min(yb, top)), yb); a = q; } part(a, seg, ya, yb);
+    };
     const doWalls = (rg, m, pty) => {
       for (let i = 0; i < m; i++) {
         const j = (i + 1) % m, x0 = rg[i * 2], z0 = rg[i * 2 + 1], x1 = rg[j * 2], z1 = rg[j * 2 + 1], l = Math.hypot(x1 - x0, z1 - z0);
         if (l < 0.02 || (pty && pty[i] === 1)) continue;
-        const nx = (z1 - z0) / l, nz = -(x1 - x0) / l;
+        const nx = (z1 - z0) / l, nz = -(x1 - x0) / l; if (gate) { seg = l; op = openings(gate, x0, z0, x1, z1); }
         // Sockel bis unter das Gelände
         if (!b.minH && !far) { mb.mat = M.CONCRETE; wall(mb, x0, z0, x1, z1, nx, nz, y0 - 1.5, y0 + (D.gf || !D.up ? 0.02 : 0.25), 0, l, 0, 1.5, PLINTH); }
         if (far && !b.minH) y0 = base - 1.5;
         const blind = (pty && pty[i] === 2) || l < 1.7;
-        if (blind || (!D.gf && !D.up)) { mb.mat = D.plain; wall(mb, x0, z0, x1, z1, nx, nz, y0, yt, 0, l, 0, total, blind ? dark : wallC); if (!blind && i === front && (D.door || D.gate)) gateOn(x0, z0, x1, z1, nx, nz, l); continue; }
+        if (blind || (!D.gf && !D.up)) { mb.mat = D.plain; wall(mb, x0, z0, x1, z1, nx, nz, y0, yt, 0, l, 0, total, blind ? dark : wallC); if (!blind && i === front && (D.door || D.gate) && !(op && op.length)) gateOn(x0, z0, x1, z1, nx, nz, l); continue; }
         const nb = Math.max(1, Math.round(l / D.ax)); let yb = y0;
         let a0 = Math.floor(hash32(S.a + i * 17, S.b, 73) * 4);
         if (D.up === M.F_BALCONY) a0 = nb >= 3 ? 0 : 3;
@@ -381,10 +412,11 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
     const gateOn = (x0, z0, x1, z1, nx, nz, l) => {
       const w = Math.min(l - 0.5, D.gate ? 4.2 : l > 5 ? 4.8 : 2.6), hh = Math.min(yt - y0 - 0.15, D.gate ? 3.4 : 2.25), m = 0.5, tx = (x1 - x0) / l, tz = (z1 - z0) / l;
       const ax = x0 + tx * (l * m - w / 2) + nx * 0.04, az = z0 + tz * (l * m - w / 2) + nz * 0.04;
-      mb.mat = M.G_HALL; wall(mb, ax, az, ax + tx * w, az + tz * w, nx, nz, y0, y0 + hh, 0.105, 0.425, 0.5, 0.72, [0.86, 0.86, 0.84]);
+      mb.mat = M.G_HALL; wallOf(mb, ax, az, ax + tx * w, az + tz * w, nx, nz, y0, y0 + hh, 0.105, 0.425, 0.5, 0.72, [0.86, 0.86, 0.84]);
     };
     doWalls(ring, n, party);
     for (const hr of b.holes) doWalls(hr, hr.length / 2, null);
+    if (gate) for (const g of gate) gateway(mb, b, g, yt, gate);
 
     // ---- Dach
     const rl = D.roofLay, rc = D.roofCol.map(c => Math.min(1, c * (0.93 + h(81) * 0.12)));
@@ -414,7 +446,7 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
       lid(mb, ring, useBox ? null : b.holes, yr, green ? M.GRASS : M.FLATROOF, green ? [0.55, 0.57, 0.37] : rc);
       if (detail && !far) {
         if (parapet) for (const rg of [ring, ...b.holes]) { const m = rg.length / 2; dt.mat = M.METAL; for (let i = 0; i < m; i++) { const j = (i + 1) % m, x0 = rg[i * 2], z0 = rg[i * 2 + 1], x1 = rg[j * 2], z1 = rg[j * 2 + 1], l = Math.hypot(x1 - x0, z1 - z0); if (l < 0.6) continue; wall(dt, x1, z1, x0, z0, -(z1 - z0) / l, (x1 - x0) / l, yr, yt, 0, l, 0, parapet, GUTTER); } }
-        if (b.area > 240 && !b.minH) units(b, D, yr, h);
+        if (b.area > 240 && !b.minH && !b.flat) units(b, D, yr, h);
       }
     }
     if (D.type === 'church' && !far) church(b, D, bx, yt, h);
@@ -423,6 +455,13 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
       const j = (front + 1) % n, x0 = ring[front * 2], z0 = ring[front * 2 + 1], x1 = ring[j * 2], z1 = ring[j * 2 + 1], l = Math.hypot(x1 - x0, z1 - z0) || 1;
       signs.push({ x: (x0 + x1) / 2 + (z1 - z0) / l * 0.12, y: y0 + Math.min(D.W - 0.55, (D.gh || 3) + 0.55), z: (z0 + z1) / 2 - (x1 - x0) / l * 0.12, nx: (z1 - z0) / l, nz: -(x1 - x0) / l, t: D.mark.name, bg: D.mark.bg || '#e9e7e1', fg: D.mark.fg || '#2b2b2b', w: Math.min(l * 0.7, 9, D.mark.name.length * 0.62 + 1), h: 0.95, k: 'T' });
     }
+  }
+
+  // 5. Dächer über Straßen
+  if (!far) for (const b of roofs) {
+    let y = hAt(b.cx, b.cz); const lane = (x, z, m) => { let hit = false; if (wide) wide.each(x, z, (e, i, u, d, h) => { if (e.brunnel !== 'bridge' && d < e.prof.width / 2 + m) { hit = true; y = Math.max(y, h); } }); return hit; };
+    for (let x = b.x0 + 1; x < b.x1; x += 4) for (let z = b.z0 + 1; z < b.z1; z += 4) if (inRing(b.outer, x, z)) lane(x, z, 0);
+    const y0 = y + 4.7; streetRoof(mb, b, y0, (x, z) => !lane(x, z, 0.8), hAt, (pts, lo, hi) => { collOff.push(coll.length / 2); coll.push(...pts); collH.push(lo, hi); }); count++;
   }
 
   function facesRoad(r, x0, z0, x1, z1, nx, nz) { const ex = r.x - (x0 + x1) / 2, ez = r.z - (z0 + z1) / 2, e = Math.hypot(ex, ez) || 1; return (nx * ex + nz * ez) / e > 0.55 && e < 40; }
@@ -572,7 +611,7 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
       const A = (q, y) => [px + ux * q, y, pz + uz * q];
       face(dt, [A(-w, y0), A(w, y0), A(w, y0 + hh), A(0, y0 + hh + 1), A(-w, y0 + hh)], [[0.01, 0.02], [0.11, 0.02], [0.11, 0.17], [0.06, 0.185], [0.01, 0.17]], WHITE, nx, 0, nz);
     }
-    const s = Math.max(1.9, Math.min(4.6, hw * 0.52)), west = (ux < 0 ? 1 : -1), a = west * (hl - s * 0.4), tx = cx + ux * a, tz = cz + uz * a, H = Math.max(yt + 5, b.base + D.W * 2 + 4 + h(97) * 6), sp = s * (2.6 + h(98) * 2.4);
+    const s = Math.max(1.9, Math.min(4.6, hw * 0.52)), west = (ux < 0 ? 1 : -1), room = (a) => !onLane || !onLane(cx + ux * a, cz + uz * a, s * 1.2), a = [west * (hl - s * 0.4), west * (hl - s), -west * (hl - s * 0.4), -west * (hl - s), 0].find(room) || 0, tx = cx + ux * a, tz = cz + uz * a, H = Math.max(yt + 5, b.base + D.W * 2 + 4 + h(97) * 6), sp = s * (2.6 + h(98) * 2.4);
     box(mb, tx, tz, ux, uz, s, s, b.base - 1, H, D.plain, D.wall);
     const c = [[-s, -s], [s, -s], [s, s], [-s, s]].map(([p, q]) => [tx + ux * p - uz * q, H, tz + uz * p + ux * q]), col = h(99) < 0.45 ? pick(PAL.copper, h(100)) : pick(PAL.slate, h(100));
     mb.mat = h(99) < 0.45 ? M.SEAM : M.SLATE;

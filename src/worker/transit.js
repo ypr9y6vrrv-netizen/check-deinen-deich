@@ -130,7 +130,10 @@ export function buildTransitMeshes(prep, ctx) {
     if (seenBus.some(q => Math.hypot(q[0] - x, q[1] - z) < 6)) continue;
     seenBus.push([x, z]);
     const sgn = side >= 0 ? 1 : -1;
-    const off = Math.max(Math.abs(side), hwRoad + (isBus ? 1.0 : 1.6));
+    let off = Math.max(Math.abs(side), hwRoad + (isBus ? 1.0 : 1.6));
+    // nie auf einer Fahrbahn oder im Gleis: sonst weiter hinaus bis auf den Gehweg daneben
+    const h0 = isBus ? best.r.h[best.i] : hAt(best.qx, best.qz), busy = (o) => { const x2 = best.qx + rxv * o * sgn, z2 = best.qz + rzv * o * sgn; let hit = false; ctx.wide.each(x2, z2, (e, i, u, d, h) => { if (!hit && e.prof.rank >= 2 && d < e.prof.width / 2 + 0.4 && Math.abs(h - h0) < 2.5) hit = true; }); return hit || !!stations.rails?.near(x2, z2, 1.8) || !!ctx.plots.at(x2, z2); };
+    if (busy(off)) { let o = off; while (o < off + 14 && busy(o)) o += 0.5; if (o >= off + 14) continue; off = o; }
     const px = best.qx + rxv * off * sgn, pz = best.qz + rzv * off * sgn;
     // Höhe: Straße an der Stelle + Bordstein
     let py;
@@ -139,7 +142,7 @@ export function buildTransitMeshes(prep, ctx) {
       py = r.h[best.i] + (r.h[best.i + 1] - r.h[best.i]) * best.t + roadLift(r) + (r.walk ? KERB : 0);
       if (!r.walk) py = Math.max(py - 0.06, hAt(px, pz));
       if (off > hwRoad + 3) py = hAt(px, pz);
-    } else py = hAt(px, pz);
+    } else { py = hAt(px, pz); ctx.wide.each(px, pz, (e, i, u, d, h) => { if (e.sw && d < e.prof.width / 2 + Math.max(e.sw[0], e.sw[1]) && Math.abs(h - py) < 1) py = Math.max(py, h + roadLift(e) + KERB); }); }
     // Fahrtrichtung, in der Busse hier halten: rechts der Fahrbahn (Linksverkehr: links)
     let dir = (lht ? -sgn : sgn) > 0 ? 1 : -1;
     if (isBus) {

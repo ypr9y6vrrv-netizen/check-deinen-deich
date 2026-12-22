@@ -104,14 +104,14 @@ export async function findStations(c) {
   const platAt = empty.platAt = (x, z) => { const a = pg.at(x, z); if (a) for (const r of a) if (inRing(r, x, z)) return true; return false; };
   if (!lines.length) return empty;
   const rails = empty.rails = new RailGrid(lines), hits = new Map(), G = plots.list.length ? plots : null; if (!G) return empty;
-  const get = (b) => { let o = hits.get(b); if (!o) hits.set(b, o = { b, l: 0, c: 0, s: 0, h: 0, hn: 0, sv: 0, pl: 0, cut: [], ends: [] }); return o; };
+  const get = (b) => { let o = hits.get(b); if (!o) hits.set(b, o = { b, l: 0, c: 0, s: 0, h: 0, hn: 0, sv: 0, br: 0, lo: Infinity, pl: 0, cut: [], ends: [] }); return o; };
   // Gleise durch Häuser
   for (const e of lines) for (let i = 0; i < e.x.length - 1; i++) {
     const x0 = e.x[i], z0 = e.z[i], dx = e.x[i + 1] - x0, dz = e.z[i + 1] - z0, l = Math.hypot(dx, dz); if (l < 0.01) continue;
     const m = Math.max(1, Math.round(l / 2.5)), a = Math.atan2(dz, dx) * 2;
     for (let q = 0; q < m; q++) {
       const t = (q + 0.5) / m, x = x0 + dx * t, z = z0 + dz * t;
-      for (const b of plots.around(x, z, 0.1)) { if (!inPoly(b, x, z)) continue; const o = get(b), w = l / m; o.l += w; o.c += Math.cos(a) * w; o.s += Math.sin(a) * w; if (e.service || e.yard) o.sv += w; if (e.h) { o.h += (e.h[i] + (e.h[i + 1] - e.h[i]) * t) * w; o.hn += w; } }
+      for (const b of plots.around(x, z, 0.1)) { if (!inPoly(b, x, z)) continue; const o = get(b), w = l / m; o.l += w; o.c += Math.cos(a) * w; o.s += Math.sin(a) * w; if (e.service || e.yard) o.sv += w; if (e.bridge) o.br += w; if (e.h) { const y = e.h[i] + (e.h[i + 1] - e.h[i]) * t; o.h += y * w; o.hn += w; if (y < o.lo) o.lo = y; } }
     }
   }
   // Bahnsteige in Häusern
@@ -156,13 +156,15 @@ export async function findStations(c) {
     let rail = o.hn ? o.h / o.hn : base, rn = 0, rs = 0;
     if (parts.length > 1) for (const e of lines) if (e.h) for (const i of [0, e.x.length - 1]) { const x = e.x[i], z = e.z[i]; if ((Math.abs(x) < 0.6 || Math.abs(z) < 0.6 || Math.abs(x - size) < 0.6 || Math.abs(z - size) < 0.6) && inPoly(b, x, z)) { rs += e.h[i]; rn++; } }
     if (rn) rail = rs / rn; else if (parts.length > 1) rail = mean / mn;
+    // Haus unter den Gleisen: endet knapp unter ihrer tiefsten Stelle (b.cap, absolute Höhe; buildings.js)
+    const under = () => { q.kind = 'under'; b.cap = Math.min(rail, o.lo) - 0.45; b.H = Math.max(2.4, b.cap - base); if (Math.abs(b.H - 5) < 0.01) b.H = 4.98; list.push(q); };
     const hr = rail - base, known = b.H !== 5, L = s1 - s0, W = t1 - t0, q = { b, ax, az, s0, s1, t0, t1, base, rail, hr, parts: parts.length, glass: /^#(5a81a0|94c9c1)$/i.test(b.p.colour || ''), pale: /^(#?white|gr[ae]y|#f|#e)/i.test(b.p.colour || '') };
-    if (known && hr > 2.6 && b.H <= hr + 2.4) { q.kind = 'under'; b.H = Math.max(2.4, hr - 0.45); if (Math.abs(b.H - 5) < 0.01) b.H = 4.98; if (b.minH > b.H - 2) b.minH = 0; list.push(q); continue; }
+    if (known && hr > 2.6 && b.H <= hr + 2.4) { under(); if (b.minH > b.H - 2) b.minH = 0; continue; }
     const above = b.minH >= hr + 4.4, plat = o.pl >= 2 && par > 0.8;
     if (above) { if (!plat || b.area < 450) continue; q.roofOnly = true; }   // Leipzig, Berlin: nur das Dach ist eingetragen
     if (plat) q.kind = b.area > 900 && L > W * 0.55 ? 'shed' : known && b.H >= hr + 11 && !above ? 'over' : 'flat';
-    else if (o.sv > o.l * 0.55 && o.l > 12) q.kind = 'depot';
-    else if (known && hr > 2.6) { q.kind = 'under'; b.H = Math.max(2.4, hr - 0.45); if (Math.abs(b.H - 5) < 0.01) b.H = 4.98; list.push(q); continue; }
+    else if (o.sv > o.l * 0.55 && o.l > 12 && (hr < 4.5 || b.area > 900)) q.kind = 'depot';
+    else if (hr > 2.6 && (known || hr > 4.5 || o.br > o.l * 0.5)) { under(); continue; }   // ohne Höhenangabe: Läden in den Bögen
     else q.kind = 'over';
     if (q.kind === 'shed') {
       const hq = hr > 2.6 ? Math.round(hr) : 1, top = known ? Math.max(b.H, hq + 9) : 0, clear = Math.max(b.minH > 0.5 ? b.minH : 0, hq + 6.4);

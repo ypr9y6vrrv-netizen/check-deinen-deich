@@ -1,6 +1,7 @@
 // Geländemesh einer Kachel aus Höhendaten, an Straßen angepasst (Einschnitte/Dämme)
 import { TILE_M } from '../shared/geo.js';
 import { demHeight } from './dem.js';
+import { axisVectors } from './junctions.js';
 
 // Räumlicher Index für Straßensegmente (lokale Meter)
 export class SegGrid {
@@ -189,7 +190,7 @@ export function terrainMesh(t, edges, soil = null, cuts = null) {
   }
   // Gelände, das in einer Tunnelröhre läge (unter der Decke), wird herausgeschnitten. Vor den Portalen langer Tunnel
   // zusätzlich der Streifen über der Zufahrt: dort steigt die grobe Geländezelle vom Vorplatz auf die Überdeckung an.
-  const boxes = edges ? tunnelBoxes(edges, cs) : []; if (cuts) boxes.push(...cuts);
+  const boxes = edges ? tunnelBoxes(edges, cs, t) : [], tubes = boxes.slice(); if (cuts) boxes.push(...cuts);
   const bgrid = boxes.length > 24 ? new SegGrid(size, 40) : null; if (bgrid) for (const B of boxes) bgrid.add({ ax: B.x0, az: B.z0, bx: B.x1, bz: B.z1, B }, 0);
   const idx = [], ex = [], exIdx = [];
   const vert = k => [pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2], nor[k * 3] / 127, nor[k * 3 + 1] / 127, nor[k * 3 + 2] / 127, uv[k * 2], uv[k * 2 + 1]];
@@ -256,7 +257,11 @@ export function terrainMesh(t, edges, soil = null, cuts = null) {
   }
   if (soil && soil.count) {
     const b = ex.length, S = soil.faced(), sp = S.p, sn = S.n; for (let q = 0; q < soil.count; q++) ex.push([sp[q * 3], sp[q * 3 + 1], sp[q * 3 + 2], sn[q * 3], sn[q * 3 + 1], sn[q * 3 + 2], sp[q * 3] / size, sp[q * 3 + 2] / size]);
-    for (const q of S.i) exIdx.push(b + q);
+    for (let q = 0; q < S.i.length; q += 3) {   // auch Böschungen enden an der Tunnelröhre
+      const V3 = [b + S.i[q], b + S.i[q + 1], b + S.i[q + 2]], A = V3.map(v => ex[v]), x0 = Math.min(A[0][0], A[1][0], A[2][0]), x1 = Math.max(A[0][0], A[1][0], A[2][0]), z0 = Math.min(A[0][2], A[1][2], A[2][2]), z1 = Math.max(A[0][2], A[1][2], A[2][2]), y0 = Math.min(A[0][1], A[1][1], A[2][1]);
+      const near = tubes.filter(B => B.top !== undefined && B.x1 > x0 && B.x0 < x1 && B.z1 > z0 && B.z0 < z1 && y0 < B.top), pieces = near.length ? cutTriangle(A, near) : null; if (!pieces) { exIdx.push(...V3); continue; }
+      for (const poly of pieces) { const o = ex.length; for (const p of poly) ex.push(p); for (let m = 1; m < poly.length - 1; m++) exIdx.push(o, o + m, o + m + 1); }
+    }
   }
   if (!ex.length) return { position: pos, normal: nor, uv, index: total > 65535 ? new Uint32Array(idx) : new Uint16Array(idx) };
   // zugeschnittene Dreiecke anhängen
@@ -285,7 +290,7 @@ function box(x, z, dx, dz, w, a0, a1, c0, c1) {
   return B;
 }
 
-export function tunnelBoxes(edges, cs) {
+export function tunnelBoxes(edges, cs, t) {
   tunnelPortals(edges);
   const out = [], ends = new Map();
   for (const e of edges) if (e.brunnel !== 'tunnel') for (const [k, s] of [[e.keyA, 0], [e.keyB, 1]]) { let a = ends.get(k); if (!a) ends.set(k, a = []); a.push([e, s]); }
@@ -302,15 +307,22 @@ export function tunnelBoxes(edges, cs) {
   };
   for (const e of edges) {
     if (e.brunnel !== 'tunnel') continue;
-    const hw = e.prof.width / 2, n = e.x.length, long = e.info && e.info.chain && e.info.chain.L >= 60;
+    const hw = e.prof.width / 2, n = e.x.length, long = e.info && e.info.chain && e.info.chain.L >= 60, V = axisVectors(e, e.tanA || null, e.tanB || null), side = (i, s) => { const o = (hw + 1) * V.sc[i] * s; return [e.x[i] + V.rx[i] * o, e.z[i] + V.rz[i] * o]; };
     for (let i = 0; i < n - 1; i++) {
-      if (e.hT[i] - e.h[i] > tubeCover(e) + 3 && e.hT[i + 1] - e.h[i + 1] > tubeCover(e) + 3) continue;
       let dx = e.x[i + 1] - e.x[i], dz = e.z[i + 1] - e.z[i];
       const L = Math.hypot(dx, dz);
       if (L < 0.05) continue;
       dx /= L; dz /= L;
+      if (t) {   // tief genug: das gezeichnete Gelände liegt überall über der Röhre
+        const m = Math.max(1, Math.ceil(L / 5)), H = tubeHeight(e) + 0.5; let deep = true;
+        for (let q = 0; q <= m && deep; q++) for (const o of [-hw - 1, 0, hw + 1]) if (gridHeight(t, e.x[i] + dx * L * q / m - dz * o, e.z[i] + dz * L * q / m + dx * o) < e.h[i] + (e.h[i + 1] - e.h[i]) * q / m + H) { deep = false; break; }
+        if (deep) continue;
+      }
       const pa = i === 0 && e._openA, pb = i === n - 2 && e._openB;
-      out.push(box(e.x[i], e.z[i], dx, dz, hw + 1.0, pa ? 0 : -0.5, pb ? L : L + 0.5, e.h[i] + tubeHeight(e) + 0.25, e.h[i + 1] + tubeHeight(e) + 0.25));
+      const c0 = e.h[i] + tubeHeight(e) + 0.25, c1 = e.h[i + 1] + tubeHeight(e) + 0.25, q = [side(i, -1), side(i + 1, -1), side(i + 1, 1), side(i, 1)], ok = q.every((p, a) => { const r = q[(a + 1) & 3], t = q[(a + 2) & 3]; return (r[0] - p[0]) * (t[1] - r[1]) - (r[1] - p[1]) * (t[0] - r[0]) > 0; });
+      const b = box(e.x[i], e.z[i], dx, dz, hw + 1.0, ok || pa ? 0 : -0.5, ok || pb ? L : L + 0.5, c0, c1);
+      if (ok) { b.q = q; b.x0 = Math.min(...q.map(p => p[0])); b.x1 = Math.max(...q.map(p => p[0])); b.z0 = Math.min(...q.map(p => p[1])); b.z1 = Math.max(...q.map(p => p[1])); }   // mit Gehrung, genau wie die Röhre
+      out.push(b);
       // vor dem Portal (nur lange Tunnel mit Überdeckung) ist die Fahrbahn ganz frei
       if (long && pa) approach(e.keyA);
       if (long && pb) approach(e.keyB);
@@ -321,12 +333,12 @@ export function tunnelBoxes(edges, cs) {
 
 // Dreieck (Eckpunkte [x, y, z, nx, ny, nz, u, v]) gegen Schnittkörper schneiden.
 // null = berührt keinen (Dreieck bleibt wie es ist), sonst die konvexen Teile außerhalb aller Schnittkörper.
-function cutTriangle(tri, boxes) {
+export function cutTriangle(tri, boxes) {
   let polys = null;
   for (const B of boxes) {
     if (B.q && !B.fs) { const Q = B.q; let A = 0; for (let a = 0; a < 4; a++) { const p = Q[a], r = Q[(a + 1) & 3]; A += p[0] * r[1] - r[0] * p[1]; } const sg = A > 0 ? 1 : -1; B.fs = Q.map((p, a) => { const r = Q[(a + 1) & 3], ex = r[0] - p[0], ez = r[1] - p[1]; return Math.hypot(ex, ez) < 1e-4 ? null : (v) => sg * (ex * (v[2] - p[1]) - ez * (v[0] - p[0])); }).filter(Boolean); }
     const lat = q => (q[0] - B.x) * -B.dz + (q[2] - B.z) * B.dx, al = q => (q[0] - B.x) * B.dx + (q[2] - B.z) * B.dz;
-    const fs = B.fs || [q => lat(q) + B.w, q => B.w - lat(q), q => al(q) - B.a0, q => B.a1 - al(q)];
+    const fs = B.fs ? B.fs.slice() : [q => lat(q) + B.w, q => B.w - lat(q), q => al(q) - B.a0, q => B.a1 - al(q)];
     if (B.c0 !== undefined) fs.push(q => B.c0 + (B.c1 - B.c0) * (al(q) - B.a0) / (B.a1 - B.a0) - q[1]);
     const src = polys || [tri];
     // schneller Test: liegt ein Teil ganz außerhalb einer der Halbebenen, bleibt er unberührt

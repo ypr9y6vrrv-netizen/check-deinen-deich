@@ -5,6 +5,7 @@ import { axisVectors } from './junctions.js';
 import { beam } from './bridges.js';
 import { RectGrid } from './plots.js';
 import { extraAt } from './auxlanes.js';
+import { tubeHeight } from './terrain.js';
 import { M } from '../shared/surf.js';
 
 // Welche Abschnitte liegen in einem Einschnitt? Gerechnet auf dem Netz (reicht in die Nachbarkacheln): von Tunnelmündern und
@@ -24,12 +25,12 @@ export function markTroughs(net, at, cross, tot, ground) {
   }
 }
 
-const WALL = [0.7, 0.69, 0.66], CAP = [0.8, 0.79, 0.76], FLOOR = [0.6, 0.59, 0.57], GRAVEL = [0.5, 0.48, 0.46], RAIL = [0.62, 0.66, 0.69], POST = [0.5, 0.53, 0.56];
+const WALL = [0.7, 0.69, 0.66], CAP = [0.8, 0.79, 0.76], FLOOR = [0.6, 0.59, 0.57], BED = [0.33, 0.33, 0.34], GRAVEL = [0.5, 0.48, 0.46], RAIL = [0.62, 0.66, 0.69], POST = [0.5, 0.53, 0.56];
 
 // c: { roads, rails, hAt, struct, soil, plots, wide, coll } → { cuts, floor }: Ausschnitte für das Gelände (konvexe Vierecke
 // { q: [[x, z] × 4], x0, x1, z0, z1 }) und die Flächen darin mit Höhen für die Fahrphysik (4 × x, y, z)
 export function buildTroughs(c) {
-  const { hAt, struct: st, soil, plots, wide, coll } = c, list = [], cuts = [], floor = [], grid = new RectGrid(24);
+  const { hAt, struct: st, soil, plots, wide, tubes, coll } = c, list = [], cuts = [], floor = [], grid = new RectGrid(24);
   for (const [L, rail] of [[c.roads, false], [c.rails || [], true]]) for (const e of L) {
     if (!e.tro || !e.tro.some(v => v)) continue; const n = e.x.length, V = axisVectors({ x: e.x, z: e.z }, e.tanA || null, e.tanB || null), hw = rail ? 1.7 : e.prof.width / 2, sw = !rail && e.sw ? Math.max(e.sw[0], e.sw[1]) : 0, lift = rail ? -0.36 : (e.lift || 0.1) - 0.02;
     const W = [new Float32Array(n), new Float32Array(n)], B = [new Float32Array(n), new Float32Array(n)], at = (i, s, o) => [e.x[i] + V.rx[i] * o * s * V.sc[i], e.z[i] + V.rz[i] * o * s * V.sc[i]]; let earth = true;
@@ -48,7 +49,9 @@ export function buildTroughs(c) {
   }
   const inside = (x, z, C) => { let s = 0; for (let a = 0; a < 4; a++) { const p = C.q[a], q = C.q[(a + 1) & 3], v = (q[0] - p[0]) * (z - p[1]) - (q[1] - p[1]) * (x - p[0]); if (Math.abs(v) < 1e-6) continue; if (s && v * s < 0) return false; s = v; } return true; };
   // Schließt hier eine andere Fahrbahn oder ein anderer Einschnitt etwa auf derselben Höhe an? (keine Mauer)
-  const open = (x, z, y, e) => { const c0 = grid.at(x, z); if (c0) for (const C of c0) if (C.e !== e && Math.abs(C.h - y) < 2.6 && inside(x, z, C)) return true; let hit = false; wide.each(x, z, (r, i, u, d, h) => { if (!hit && r !== e && Math.abs(h - y) < 1.1 && d < r.prof.width / 2 + 0.3) hit = true; }); return hit; };
+  const tubeAt = (x, z, y, e) => { let hit = false; if (tubes) tubes.each(x, z, (r, i, u, d, h) => { if (!hit && r !== e && y > h - 1.8 && y < h + tubeHeight(r) && d < r.prof.width / 2 + 0.95 && !(i === 0 && u === 0) && !(i === r.x.length - 2 && u === 1)) hit = true; }); return hit; };   // nicht vor dem Portal
+  const tubeLow = (x, z, y, e) => { let hit = false; if (tubes) tubes.each(x, z, (r, i, u, d, h) => { if (!hit && r !== e && y > h + 0.5 && y < h + tubeHeight(r) + 0.4 && d < r.prof.width / 2 + 0.95) hit = true; }); return hit; };   // tiefere Röhre daneben
+  const open = (x, z, y, e) => { if (tubeAt(x, z, y, e)) return true; const c0 = grid.at(x, z); if (c0) for (const C of c0) if (C.e !== e && Math.abs(C.h - y) < 2.6 && inside(x, z, C)) return true; let hit = false; wide.each(x, z, (r, i, u, d, h) => { if (!hit && r !== e && Math.abs(h - y) < 1.1 && d < r.prof.width / 2 + 0.3) hit = true; }); return hit; };
   // Wie viel tiefer liegt der Boden eines benachbarten Einschnitts an dieser Stelle?
   const below = (x, z, y, e) => { let d = 0; const c0 = grid.at(x, z); if (c0) for (const C of c0) if (C.e !== e && C.h < y && y - C.h < 2.8 && inside(x, z, C)) d = Math.max(d, y - C.h); return d; };
   // Unterkante eines Überbaus über diesem Punkt (Mauern enden darunter)
@@ -80,12 +83,22 @@ export function buildTroughs(c) {
       for (const s of [-1, 1]) {
         const k = s < 0 ? 0 : 1, a = at(i, s, W[k][i]), b = at(j, s, W[k][j]), nx = V.rx[i] * s, nz = V.rz[i] * s, f0 = rail ? hw : hw + (e.xl || e.xr ? extraAt(e, s, e.cum0[i]) : 0) - 0.05, i0 = at(i, s, f0), i1 = at(j, s, f0), dn = sw ? 0.06 : 0, ya = e.h[i] + lift, yb = e.h[j] + lift;
         // geschlossene Stücke der Mauer (dazwischen schließt eine andere Fahrbahn an: dort nur der Boden)
-        const wl = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.max(1, Math.ceil(wl / 1.4)), runs = []; let from = -1;
+        const wl = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.max(1, Math.ceil(wl / 1.4)), runs = [], cutAt = new Array(m).fill(1); let from = -1, low = false;
+        const F = (t, u, h) => { const x0 = i0[0] + (i1[0] - i0[0]) * t, z0 = i0[1] + (i1[1] - i0[1]) * t; return [x0 + (a[0] + (b[0] - a[0]) * t - x0) * u, ya + (yb - ya) * t - h, z0 + (a[1] + (b[1] - a[1]) * t - z0) * u]; };
         for (let q = 0; q <= m; q++) { const t = (q + 0.5) / m, x = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t, y = e.h[i] + (e.h[j] - e.h[i]) * t, shut = q < m && !open(x + nx * 0.15, z + nz * 0.15, y, e) && !open(x + nx * 0.6, z + nz * 0.6, y, e); if (shut && from < 0) from = q; if (!shut && from >= 0) { runs.push([from / m, q / m]); from = -1; }
-          // offene Seite zu einem tieferen Nachbarn: niedrige Stufe statt einer Lücke im Boden
-          if (q < m && !shut) { const d = Math.max(below(x + nx * 0.15, z + nz * 0.15, y, e), below(x + nx * 0.6, z + nz * 0.6, y, e)); if (d > 0.08) { const v = (w, h) => [a[0] + (b[0] - a[0]) * w, ya + (yb - ya) * w - h, a[1] + (b[1] - a[1]) * w]; st.mat = M.CONCRETE; quad(st, v(q / m, d + 0.6), v((q + 1) / m, d + 0.6), v((q + 1) / m, 0.02), v(q / m, 0.02), [nx, 0, nz], WALL); } }
+          // offene Seite zu einem tieferen Nachbarn: Der Boden endet, wo dessen Einschnitt beginnt; Stufe statt einer Lücke
+          if (q < m && !shut) {
+            const w = Math.max(0.05, Math.hypot(F(t, 1, 0)[0] - F(t, 0, 0)[0], F(t, 1, 0)[2] - F(t, 0, 0)[2])), k2 = Math.ceil(w / 0.35); let u = 1, d = 0, tub = false; for (let r = 0; r <= k2 && !d; r++) { const p = F(t, r / k2, 0); if (tubeAt(p[0] + nx * 0.1, p[2] + nz * 0.1, y, e)) { u = r / k2; tub = true; break; } d = below(p[0] + nx * 0.1, p[2] + nz * 0.1, y, e); if (d > 0.08) u = r / k2; else d = 0; } if (tub) { cutAt[q] = u; low = true; continue; } if (!d) d = below(x + nx * 0.6, z + nz * 0.6, y, e);
+            if (d > 0.08) {
+              for (let r = 0; r < 4; r++) for (const g of [0.06, 0.5, 0.94]) { const p = F((q + g) / m, u + (1 - u) * r / 3, 0); d = Math.max(d, below(p[0] + nx * 0.1, p[2] + nz * 0.1, y, e)); }   // tiefste Stelle zählt
+              cutAt[q] = u; low = true; const h = rail ? 0 : dn; st.mat = M.CONCRETE; quad(st, F(q / m, u, d + 0.6), F((q + 1) / m, u, d + 0.6), F((q + 1) / m, u, h + 0.02), F(q / m, u, h + 0.02), [nx, 0, nz], WALL);
+              if (u < 0.98) quad(st, F(q / m, u, d + 0.46), F((q + 1) / m, u, d + 0.46), F((q + 1) / m, 1, d + 0.46), F(q / m, 1, d + 0.46), [0, 1, 0], FLOOR);   // Rest bis zum Rand des Ausschnitts
+            }
+          }
         }
-        if (!earth || !runs.length) { st.mat = rail ? M.GRAVEL : M.CONCRETE; const d = runs.length ? dn : 0.1; quad(st, [i0[0], ya - d, i0[1]], [i1[0], yb - d, i1[1]], [b[0], yb - d, b[1]], [a[0], ya - d, a[1]], [0, 1, 0], rail ? GRAVEL : FLOOR); }
+        if (!earth || !runs.length) { st.mat = rail ? M.GRAVEL : M.CONCRETE; const d = runs.length ? dn : 0.1; if (!low) quad(st, F(0, 0, d), F(1, 0, d), F(1, 1, d), F(0, 1, d), [0, 1, 0], rail ? GRAVEL : FLOOR); else for (let q = 0; q < m;) { let r = q; while (r < m && cutAt[r] === cutAt[q]) r++; if (cutAt[q] > 0) quad(st, F(q / m, 0, d), F(r / m, 0, d), F(r / m, cutAt[q], d), F(q / m, cutAt[q], d), [0, 1, 0], rail ? GRAVEL : FLOOR); q = r; } }
+        // Unterlage der Fahrbahn: In spitzen Einmündungen reicht die Kreuzungsfläche nicht überall bis an den Rand
+        if (!rail) { let d = 0; for (const t of [0.05, 0.5, 0.95]) for (const u of [0.1, 0.55, 1]) { const x = e.x[i] + (e.x[j] - e.x[i]) * t, z = e.z[i] + (e.z[j] - e.z[i]) * t; const X = x + (i0[0] + (i1[0] - i0[0]) * t - x) * u, Z = z + (i0[1] + (i1[1] - i0[1]) * t - z) * u, Y = e.h[i] + (e.h[j] - e.h[i]) * t; d = Math.max(d, tubeLow(X, Z, Y, e) ? 1 : below(X, Z, Y, e)); } if (d < 0.2) { st.mat = M.ASPHALT; quad(st, [e.x[i], ya - 0.3, e.z[i]], [e.x[j], yb - 0.3, e.z[j]], [i1[0], yb - 0.17, i1[1]], [i0[0], ya - 0.17, i0[1]], [0, 1, 0], BED); } }
         for (const [t0, t1] of runs) side(T, i, s, a, b, i0, i1, ya, yb, t0, t1, l);
       }
       acc += l;

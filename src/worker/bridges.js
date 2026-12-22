@@ -2,6 +2,7 @@
 // Widerlager und die Tragwerke der Hauptöffnung (Schrägseil-Pylone mit Seilfächern, Hängebrücke, Stabbogen,
 // Fachwerk, Bogen unter der Fahrbahn). Alles wird aus der Brückenkette abgeleitet und ist damit über
 // Kachelgrenzen hinweg gleich; jedes Bauteil baut genau die Kachel, in der sein Ankerpunkt liegt.
+import { tubeHeight } from './terrain.js';
 import { profileAt } from './brunnel.js';
 import { M } from '../shared/surf.js';
 
@@ -152,12 +153,17 @@ export function onRoadway(wide) {
   return (x, z, y0, y1, r) => { let hit = false; wide.each(x, z, (e, i, u, d, h) => { if (!hit && h > y0 - 2.5 && h < y1 - 1.2 && d < e.prof.width / 2 + r) hit = true; }); return hit; };
 }
 
+// Oberkante einer Tunnelröhre an dieser Stelle (sonst −∞): Widerlager und Mauern enden darüber
+export function tubeTops(tubes) {
+  return (x, z) => { let t = -Infinity; if (tubes) tubes.each(x, z, (e, i, u, d, h) => { if (d < e.prof.width / 2 + 1.1) t = Math.max(t, h + tubeHeight(e) + 0.05); }); return t; };
+}
+
 export function bridgeStructures(buf, c, ranges, ctx, lift) {
   const st = c.style;
   if (!st) return;
   const pr = c.profRoad, hw = pr.width / 2, W = deckWidth(st, hw);
   const mine = (d) => ranges.some(([a, b]) => d >= a && d < b);
-  const terrain = (x, z) => ctx.terrainFn(x, z);
+  const terrain = (x, z) => ctx.terrainFn(x, z), under = onRoadway(ctx.wide), tops = tubeTops(ctx.tubes);
   const steel = STEEL[Math.floor(st.seed * 997) % STEEL.length];
   const deckY = (d) => profileAt(c, d) + lift;
   buf.mat = M.CONCRETE;
@@ -211,11 +217,14 @@ export function bridgeStructures(buf, c, ranges, ctx, lift) {
     const g = terrain(p.x, p.z);
     if (y - g < 0.6) continue;
     const back = [p.x - p.dx * dir * 1.5, 0, p.z - p.dz * dir * 1.5];
-    beam(buf, [back[0], g - 1, back[2]], [back[0], y - 0.2, back[2]], 2 * W + 1.2, 3, C.abut, [p.rx, p.rz]);
+    // in Stücken quer zur Brücke: nie auf einer Fahrbahn darunter, über einem Tunnel nur bis zu dessen Decke
+    const full = 2 * W + 1.2, m = Math.max(3, Math.ceil(full / 1.2)), low = []; for (let q = 0; q < m; q++) { const o = -full / 2 + full * (q + 0.5) / m, x = back[0] + p.rx * o, z = back[2] + p.rz * o; low.push(under(x, z, g - 1, y, 0.2) ? null : Math.max(g - 1, tops(x, z))); }
+    for (let q = 0; q < m;) { let r = q; while (r < m && low[r] === low[q]) r++; if (low[q] !== null && y - 0.2 - low[q] > 0.2) { const o = -full / 2 + full * (q + r) / 2 / m; beam(buf, [back[0] + p.rx * o, low[q], back[2] + p.rz * o], [back[0] + p.rx * o, y - 0.2, back[2] + p.rz * o], full * (r - q) / m, 3, C.abut, [p.rx, p.rz]); } q = r; }
     // Flügelmauern schräg nach hinten
     for (const s of [-1, 1]) {
       const ax = p.x + p.rx * s * (W + 0.4), az = p.z + p.rz * s * (W + 0.4);
       const bx = ax - p.dx * dir * 5 + p.rx * s * 2.5, bz = az - p.dz * dir * 5 + p.rz * s * 2.5;
+      if ([0, 0.5, 1].some(t => { const x = ax + (bx - ax) * t, z = az + (bz - az) * t; return under(x, z, g - 1, y, 0.2) || tops(x, z) > g; })) continue;
       beam(buf, [ax, g + (y - g) / 2 - 0.5, az], [bx, g + (y - g) / 4, bz], 0.6, y - g + 1, C.abut, null);
     }
   }
@@ -388,17 +397,23 @@ export function pairTwins(chains, unitM) {
 // ------------------------------------------------------------------ Tunnelportal
 // Rahmen mit Stirnwand am Tunnelende: p = Achspunkt, (dx, dz) zeigt in den Tunnel hinein
 // cover: Gelände über dem Portal (Höhe über der Fahrbahn); die Brüstung steht knapp darüber
-export function tunnelPortal(buf, p, dx, dz, y, hw, H, cover = H + 1.5) {
+export function tunnelPortal(buf, p, dx, dz, y, hw, H, cover = H + 1.5, over = null, tube = null) {
   const rx = -dz, rz = dx, W = hw + 1.0, wall = 2.6, top = Math.max(H + 0.9, Math.min(H + 2.4, cover + 0.75));
-  const at = (s, back) => [p.x + rx * s - dx * back, p.z + rz * s - dz * back];
+  const at = (s, back) => [p.x + rx * s - dx * back, p.z + rz * s - dz * back], face = (s0, s1, y0, y1, back, depth, col) => { const [x, z] = at((s0 + s1) / 2, back); beam(buf, [x, y0, z], [x, y1, z], s1 - s0, depth, col, [rx, rz]); };
   buf.mat = M.CONCRETE;
-  // Seitenpfeiler und Sturz (Stirnfläche nach außen)
-  for (const s of [-1, 1]) {
-    const [cx, cz] = at(s * (W + wall / 2), 0.6);
-    beam(buf, [cx, y - 1, cz], [cx, y + top, cz], wall, 1.6, C.portal, [rx, rz]);
+  // Seitenpfeiler und Sturz (Stirnfläche nach außen), oben das Gesims
+  for (const [s0, s1, low] of [[-W - wall, -W, -1], [-W, W, H], [W, W + wall, -1]]) for (const [u, v, t] of skyline((s) => at(s, 0.6), s0, s1, y, top, over, low < 0 && tube && ((x, z) => tube(x, z, y, p.e)))) {
+    if (t < low + 0.15) continue; face(u, v, y + low, y + t, 0.6, 1.6, C.portal); if (t === top) face(u - (u === -W - wall ? 0.3 : 0), v + (v === W + wall ? 0.3 : 0), y + top - 0.2, y + top + 0.35, 1.0, 2.2, C.fascia);
   }
-  const [lx, lz] = at(0, 0.6);
-  beam(buf, [lx, y + H, lz], [lx, y + top, lz], 2 * W + 2 * wall, 1.6, C.portal, [rx, rz]);
-  // Gesims oben und dunkler Rand der Öffnung
-  beam(buf, [lx - dx * 0.4, y + top - 0.2, lz - dz * 0.4], [lx - dx * 0.4, y + top + 0.35, lz - dz * 0.4], 2 * W + 2 * wall + 0.6, 2.2, C.fascia, [rx, rz]);
+}
+// Oberkante einer Stirnwand in Stücken [von, bis, Höhe]: Wo oben eine Fahrbahn über die Wand oder dicht daneben führt, endet sie
+// unter deren Belag. over(x, z, y0, y1): Höhe einer Fahrbahn an dieser Stelle zwischen y0 und y1 (oder null); tube(x, z): Röhre eines
+// Nachbartunnels (dort steht nichts)
+export function skyline(at, s0, s1, y, top, over, tube = null) {
+  const n = over || tube ? Math.max(1, Math.round((s1 - s0) / 0.65)) : 1, out = [];
+  for (let i = 0; i < n; i++) {
+    const a = s0 + (s1 - s0) * i / n, b = i === n - 1 ? s1 : s0 + (s1 - s0) * (i + 1) / n, q = at((a + b) / 2), h = tube && tube(q[0], q[1]) ? y - 9 : over ? over(q[0], q[1], y + 1.2, y + top + 0.5) : null, t = h === null ? top : Math.min(top - 0.01, h - y - 0.12), p = out[out.length - 1];
+    if (p && (p[2] === t || (p[2] !== top && t !== top && Math.abs(p[2] - t) < 0.12))) p[1] = b; else out.push([a, b, t]);
+  }
+  return out;
 }

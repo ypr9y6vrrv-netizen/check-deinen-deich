@@ -218,7 +218,7 @@ export function terrainMesh(t, edges, soil = null, cuts = null) {
   }
   // Gelände, das in einer Tunnelröhre läge (unter der Decke), wird herausgeschnitten. Vor den Portalen langer Tunnel
   // zusätzlich der Streifen über der Zufahrt: dort steigt die grobe Geländezelle vom Vorplatz auf die Überdeckung an.
-  const boxes = edges ? tunnelBoxes(edges, cs, t) : [], tubes = boxes.slice(); if (cuts) boxes.push(...cuts);
+  const boxes = edges ? (t.boxes || tunnelBoxes(edges, cs, t)).slice() : [], tubes = boxes.slice(); if (cuts) boxes.push(...cuts);
   const bgrid = boxes.length > 24 ? new SegGrid(size, 40) : null; if (bgrid) for (const B of boxes) bgrid.add({ ax: B.x0, az: B.z0, bx: B.x1, bz: B.z1, B }, 0);
   const idx = [], ex = [], exIdx = [];
   const vert = k => [pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2], nor[k * 3] / 127, nor[k * 3 + 1] / 127, nor[k * 3 + 2] / 127, uv[k * 2], uv[k * 2 + 1]];
@@ -347,7 +347,7 @@ export function tunnelBoxes(edges, cs, t) {
       const n = e.x.length; let left = cs * 1.5;
       for (let q = 0; q < n - 1 && left > 0; q++) {
         const i = s ? n - 1 - q : q, j = s ? i - 1 : i + 1, L = Math.hypot(e.x[j] - e.x[i], e.z[j] - e.z[i]); if (L < 0.05) continue;
-        if (!(e.tro && e.tro[i] && e.tro[j])) out.push(box(e.x[i], e.z[i], (e.x[j] - e.x[i]) / L, (e.z[j] - e.z[i]) / L, e.prof.width / 2 + 0.3, 0, Math.min(L, left)));
+        if (!(e.tro && e.tro[i] && e.tro[j])) { const b = box(e.x[i], e.z[i], (e.x[j] - e.x[i]) / L, (e.z[j] - e.z[i]) / L, e.prof.width / 2 + 0.3, 0, Math.min(L, left)); b.road = e; b.h = (e.h[i] + e.h[j]) / 2; out.push(b); }
         left -= L;
       }
     }
@@ -377,6 +377,9 @@ export function tunnelBoxes(edges, cs, t) {
   }
   return out;
 }
+
+// Die freigeschnittenen Streifen vor Portalen (tunnelBoxes) als Vierecke mit der Höhe der Fahrbahn
+export const approachCuts = (boxes) => boxes.filter(b => b.road).map(b => ({ q: [[b.a0, -b.w], [b.a0, b.w], [b.a1, b.w], [b.a1, -b.w]].map(([a, l]) => [b.x + b.dx * a - b.dz * l, b.z + b.dz * a + b.dx * l]), x0: b.x0, x1: b.x1, z0: b.z0, z1: b.z1, e: b.road, h: b.h }));
 
 // Dreieck (Eckpunkte [x, y, z, nx, ny, nz, u, v]) gegen Schnittkörper schneiden.
 // null = berührt keinen (Dreieck bleibt wie es ist), sonst die konvexen Teile außerhalb aller Schnittkörper.

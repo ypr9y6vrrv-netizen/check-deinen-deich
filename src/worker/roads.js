@@ -103,6 +103,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
       if (d < r.prof.width / 2 + (A && !ramps ? A[i] + (A[i + 1] - A[i]) * u : 0) - (ramps ? 0.45 : 0.1) && !(u <= 0 && i === 0 && d > r.prof.width / 4) && !(u >= 1 && i === r.x.length - 2 && d > r.prof.width / 4)) hit = true;
     }); return hit;
   };
+  const later = [];
   for (const e of edges) {
     const pr = e.prof, urbanFactor = e.urb;
     const G = trimmedAxis(e);
@@ -161,7 +162,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
     }
 
     // Gehwege, Radwege, Parkstreifen, Mittelstreifen, Straßenbäume und Laternen (enden an der Kreuzungsausrundung)
-    if (!e.brunnel && Lg > 2) buildSides(pave, e, Gl, V, sides); else if (e.walk && (e.clipA || e.clipB)) e.stub = [e.walk.tw, e.walk.tw];   // kurzer Rest an der Kachelgrenze: Der Gehweg liegt in der Nachbarkachel
+    if (!e.brunnel && Lg > 2) later.push([e, Gl, V]); else if (e.walk && (e.clipA || e.clipB)) e.stub = [e.walk.tw, e.walk.tw];   // kurzer Rest an der Kachelgrenze: Der Gehweg liegt in der Nachbarkachel
 
     if (e.brunnel === 'bridge') {
       // Überbau, Geländer, Schutzwände (Pfeiler und Tragwerke je Kette nach der Schleife)
@@ -270,6 +271,8 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
       }
     }
   }
+  // Gehwege: zuerst an den Einschnitten, denn die oberen Gehwege enden vor deren Stützmauern
+  const low = new Set(sunk); for (const pass of [true, false]) for (const [e, Gl, V] of later) if (low.has(e) === pass) buildSides(pave, e, Gl, V, sides);
   // Pfeiler, Widerlager und Tragwerke der Brücken (je Kette einmal, nur Bauteile mit Anker in dieser Kachel)
   if (bridgeRanges.size && ctx) pairTwins([...bridgeRanges.keys()], ctx.k);   // Kettenkoordinaten (Kacheleinheiten) → Meter
   for (const [c, r] of bridgeRanges) bridgeStructures(struct, c, r.ranges, { ...ctx, wide, tubes }, r.lift);

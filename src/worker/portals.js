@@ -66,7 +66,7 @@ function joint(g, buf, onRoad, over, tube) {
   const slab = (x0, x1, y0, y1, out, depth, col) => { const s = (x0 + x1) / 2, q = at(s, a + b * s), x = q[0] - mx * out, z = q[1] - mz * out; beam(buf, [x, y0, z], [x, y1, z], (x1 - x0) * k, depth, col, [ux, uz]); };
   parts.forEach((q, i) => {
     for (const [u, v, t] of skyline((s) => at(s, a + b * s), q.s0, q.s1, base, top - base, over, !q.over.length && tube && ((x, z) => tube(x, z, base + 1, null)))) {
-      if (base + t < q.low + 0.15) continue; slab(u, v, q.low, base + t, 0.6, 1.6, C.portal);
+      if (base + t < q.low + 0.15) continue; slab(u, v, q.low - (q.over.length ? 0.02 : 0), base + t, 0.6, 1.6, C.portal);
       if (t === top - base) slab(u - (u === s0 ? 0.3 / k : 0), v + (v === s1 ? 0.3 / k : 0), top - 0.2, top + 0.35, 1.0, 2.2, C.fascia);
     }
     // Zwischenraum zweier Röhren von oben schließen

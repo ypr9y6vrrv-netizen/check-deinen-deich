@@ -37,6 +37,11 @@ export function beam(buf, a, b, w, t, col, side) {
     for (const q of p) buf.v(q[0], q[1], q[2], nx, ny, nz, 0, 0, col[0], col[1], col[2]);
     buf.i.push(i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3);
   }
+  // Stirnflächen dicker Balken (Tunnelrahmen, Pylone, Leitwände): sonst sieht man von oben hinein
+  if (Math.min(w, t) >= 0.3) for (const [p, s] of [[a, -1], [b, 1]]) {
+    const i0 = buf.count; for (const [m, n] of [[1, 1], [1, -1], [-1, -1], [-1, 1]]) { const q = corner(p, m * hw, n * ht); buf.v(q[0], q[1], q[2], dx * s, dy * s, dz * s, 0, 0, col[0], col[1], col[2]); }
+    buf.i.push(i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3);
+  }
 }
 
 // Senkrechter Zylinder (runde Stütze)
@@ -403,7 +408,7 @@ export function tunnelPortal(buf, p, dx, dz, y, hw, H, cover = H + 1.5, over = n
   buf.mat = M.CONCRETE;
   // Seitenpfeiler und Sturz (Stirnfläche nach außen), oben das Gesims
   for (const [s0, s1, low] of [[-W - wall, -W, -1], [-W, W, H], [W, W + wall, -1]]) for (const [u, v, t] of skyline((s) => at(s, 0.6), s0, s1, y, top, over, low < 0 && tube && ((x, z) => tube(x, z, y, p.e)))) {
-    if (t < low + 0.15) continue; face(u, v, y + low, y + t, 0.6, 1.6, C.portal); if (t === top) face(u - (u === -W - wall ? 0.3 : 0), v + (v === W + wall ? 0.3 : 0), y + top - 0.2, y + top + 0.35, 1.0, 2.2, C.fascia);
+    if (t < low + 0.15) continue; face(u, v, y + low - (low < 0 ? 0 : 0.02), y + t, 0.6, 1.6, C.portal); if (t === top) face(u - (u === -W - wall ? 0.3 : 0), v + (v === W + wall ? 0.3 : 0), y + top - 0.2, y + top + 0.35, 1.0, 2.2, C.fascia);
   }
 }
 // Oberkante einer Stirnwand in Stücken [von, bis, Höhe]: Wo oben eine Fahrbahn über die Wand oder dicht daneben führt, endet sie

@@ -7,6 +7,7 @@ import { KERB, PARK_W } from '../shared/roadclasses.js';
 import { RectGrid } from './plots.js';
 import { waterTest, inBasin } from './basins.js';
 import { tubeHeight } from './terrain.js';
+import { extraAt } from './auxlanes.js';
 
 const KERB_W = 0.16;
 const C = {
@@ -24,6 +25,15 @@ export function walkSpec(p, urb, brunnel, R, seed) {
   const slab = city || h < 0.35, pal = slab ? C.slab : C.paver;
   return { w, bike, tw: w + bike, mat: slab ? M.SLABS : M.PAVERS, col: pal[Math.floor(h * 97) % pal.length], tree: urb > 0.5 && p.rank >= 5 && p.rank <= 7, park: p.rank === 4 && urb > 0.56 && !(p.oneway && p.width < 3.6) };
 }
+
+// Breite des Gehwegs auf der Seite k (0 links, 1 rechts) rund um die Stelle b (größte zwischen a und c); 0 = keiner
+export function walkAt(e, k, a, b, c) {
+  const S = e.swk && e.swk[k]; if (!S) return e.sw ? e.sw[k] : e.stub ? e.stub[k] : 0; let w = 0;
+  for (let i = 0; i < S.length; i += 2) if (S[i] >= a - 0.5 && S[i] <= c + 0.5) w = Math.max(w, S[i + 1]);
+  for (let i = 0; i < S.length - 2; i += 2) if (S[i] <= b && S[i + 2] >= b) w = Math.max(w, S[i + 1] + (S[i + 3] - S[i + 1]) * (b - S[i]) / (S[i + 2] - S[i] || 1));
+  return w;
+}
+export const rimOf = (w) => w ? w + 0.15 : 0.7;   // Abstand der Stützmauer eines Einschnitts vom Fahrbahnrand
 
 // Mittellinien der Gehwege und Wege, gepackt für den Hauptthread
 export class Walks {
@@ -139,10 +149,12 @@ export function buildSides(mb, e, G, V, c) {
   if (!sp && !ring && (p.rank < 5 || p.rank > 8)) return;
   const blocked = (x, z) => { const b = c.plots.at(x, z); return b && b.minH < 2.6; };
   const dirAt = (q) => (p.oneway ? [q.rz * p.oneway, -q.rx * p.oneway] : null);
-  // Einschnitt einer gleichlaufenden Straße: Der Gehweg endet vor dessen Stützmauer (quer verlaufende Unterführungen überspannt er)
+  // Einschnitt einer gleichlaufenden Straße: Der Gehweg endet vor dessen Stützmauer, die hinter dem unteren Gehweg steht (quer verlaufende
+  // Unterführungen überspannt er)
   const cutting = (x, z, y, q) => {
     if (!c.sunk) return false; let hit = false; c.sunk.each(x, z, (r, i, u, d, h) => {
-      if (hit || r === e || !(r.tro[i] || r.tro[i + 1]) || h > y - 1 || d > r.prof.width / 2 + 1) return; const dx = r.x[i + 1] - r.x[i], dz = r.z[i + 1] - r.z[i]; if (Math.abs(dx * q.rz - dz * q.rx) > 0.6 * Math.hypot(dx, dz)) hit = true;
+      if (hit || r === e || !(r.tro[i] || r.tro[i + 1]) || h > y - 1 || d > r.prof.width / 2 + 6) return; const dx = r.x[i + 1] - r.x[i], dz = r.z[i + 1] - r.z[i], l = Math.hypot(dx, dz); if (Math.abs(dx * q.rz - dz * q.rx) <= 0.6 * l) return;
+      const k = dx * (z - r.z[i]) - dz * (x - r.x[i]) > 0 ? 1 : 0, a = r.cum0[i] + l * u; if (d < r.prof.width / 2 + extraAt(r, k ? 1 : -1, a) + Math.max(1, rimOf(walkAt(r, k, a, a, a)) + 0.2)) hit = true;
     }); return hit;
   };
 

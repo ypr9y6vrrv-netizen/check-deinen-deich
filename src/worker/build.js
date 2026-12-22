@@ -6,7 +6,8 @@ import { buildNetwork } from './net.js';
 import { buildRoadMeshes, packEdges } from './roads.js';
 import { buildPaths } from './walks.js';
 import { markRegion } from './roadlayout.js';
-import { buildTerrain, terrainMesh, gridHeight, tubeCover } from './terrain.js';
+import { buildTerrain, terrainMesh, gridHeight, tubeCover, tunnelBoxes, approachCuts } from './terrain.js';
+import { sealCuts } from './seal.js';
 import { paintGround } from './ground.js';
 import { buildVegetation } from './vegetation.js';
 import { buildBuildings } from './buildings.js';
@@ -17,7 +18,7 @@ import { findBasins, basinSegs, buildBasins } from './basins.js';
 import { planPlaces, buildPlaces } from './places.js';
 import { SHOP_POI } from './tiles.js';
 import { prepareTransit, buildTransitMeshes, packTransit, railSegs } from './transit.js';
-import { findStations, buildStations } from './station.js';
+import { findStations, buildStations, RailGrid } from './station.js';
 import { buildEntrances, platformSegs } from './platforms.js';
 import { MeshBuf, transferables } from './meshbuf.js';
 import { railAt } from './verge.js';
@@ -167,6 +168,12 @@ export async function buildTile(req) {
   const [solid, solidIdx] = quads(R ? R.banks : []), [banks, bankIdx] = decks.length ? quads([...R.banks, ...decks]) : [solid, solidIdx], inDam = (px, py, pz) => { const h = solid ? quadHeight(solidIdx, solid, px, pz, py + 1) : null; return h !== null && h > py + 0.35 && h < py + 14; };
   const cuts = tro && tro.floor.length ? new Float32Array(tro.floor) : null, cutIdx = cuts && cellIndex(SZ, 10, cuts.length / 12, (i, b) => { const o = i * 12; b[0] = Math.min(cuts[o], cuts[o + 3], cuts[o + 6], cuts[o + 9]); b[2] = Math.max(cuts[o], cuts[o + 3], cuts[o + 6], cuts[o + 9]); b[1] = Math.min(cuts[o + 2], cuts[o + 5], cuts[o + 8], cuts[o + 11]); b[3] = Math.max(cuts[o + 2], cuts[o + 5], cuts[o + 8], cuts[o + 11]); });
   const parkIdx = parked && cellIndex(SZ, 24, parked.length / 5, (i, b) => { b[0] = b[2] = parked[i * 5]; b[1] = b[3] = parked[i * 5 + 2]; });
+
+  // Einschnitte ohne Lücken: fehlende Stützmauern ergänzen
+  if (R && edges.some(e => e.tro || e.brunnel === 'tunnel')) tolerant('Restmauern', () => {
+    const tris = (b) => b && (b.position ? [b.position, b.index] : b.count ? [b.p, b.i] : null), under = tprep ? tprep.edges.filter(e => e.tunnel) : []; terr.boxes = tunnelBoxes(edges, terr.cs, terr);
+    sealCuts({ cuts: [...(tro ? tro.cuts : []), ...approachCuts(terr.boxes)], lid: tro && tro.lid, hAt, size: SZ, wide: R.wide, tubes: R.tubes, rails: stations.rails, bores: under.length ? new RailGrid(under) : null, st: R.struct, faces: [R.struct, halls.struct, R.soil, bld.mb, transit && transit.struct].map(tris).filter(Boolean), coll: coll2 });
+  });
 
   { const o = bld.coll.pts.length / 2; for (const v of coll2.off) bld.coll.off.push(v + o); bld.coll.pts.push(...coll2.pts); bld.coll.h.push(...coll2.h); }
 

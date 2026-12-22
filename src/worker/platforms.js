@@ -111,6 +111,7 @@ export function buildPlatforms(c) {
     let ms = 0, mh = 0; for (const [s, h] of H) { ms += s; mh += h; } ms /= H.length; mh /= H.length; let a = 0, b = 0; for (const [s, h] of H) { a += (s - ms) * (h - mh); b += (s - ms) * (s - ms); } const inc = b > 40 ? Math.max(-0.04, Math.min(0.04, a / b)) : 0;
     const topAt = (x, z) => mh + ((x - o.cx) * ux + (z - o.cz) * uz - ms) * inc + PLAT_H[kind] + (kind === 3 ? 0.03 : 0.2);
     for (const q of sl) { q.y = topAt(q.x, q.z); q.in = own(q.x, q.z); q.cov = !!st.covered(q.x, q.z); }
+    if (globalThis.__steig) globalThis.__steig({ x: o.cx, z: o.cz, L: o.hl * 2, kind, inc, H, off: H.map(([s, h]) => h - mh - (s - ms) * inc), ids: [...adj.keys()].map(e => [e.keyA, e.keyB]) });
 
     // Umriss verfeinern und vom Lichtraum der Züge fernhalten, dann auf die eigene Kachel zuschneiden
     let R = [];

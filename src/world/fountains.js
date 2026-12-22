@@ -1,7 +1,7 @@
 // Fontänen in städtischen Brunnen: Tropfen auf Wurfbahnen, vollständig im Shader bewegt (keine Arbeit je Bild auf der CPU).
 import * as THREE from 'three';
 
-const N = 420;   // Tropfen je Fontäne
+const N = 620;   // Tropfen je Fontäne
 export function jetsMaterial() {
   return new THREE.ShaderMaterial({
     uniforms: { uTime: { value: 0 }, uScale: { value: 400 }, uColor: { value: new THREE.Color(0.8, 0.84, 0.88) } }, transparent: true, depthWrite: false,
@@ -10,9 +10,10 @@ void main() {
   float life = aV.y / 4.905, t = fract(uTime / life + aV.w) * life, s = t / life;
   vec4 mv = modelViewMatrix * vec4(position + vec3(aV.x * t, aV.y * t - 4.905 * t * t, aV.z * t), 1.0);
   float d = max(-mv.z, 0.5);
-  float r = (0.1 + 0.2 * s) * (0.6 + 0.8 * fract(aV.w * 7.31));
-  vV = abs(aV.y - 9.81 * t); vA = mix(0.42, 0.16, s) * (1.0 - smoothstep(170.0, 260.0, d));
-  gl_PointSize = min(64.0, r * uScale / d);
+  float k = fract(aV.w * 7.31), nebel = step(0.7, k);   // feine Tropfen, dazwischen Sprühnebel
+  float r = mix((0.045 + 0.075 * s) * (0.7 + k), 0.32 + 0.5 * s, nebel);
+  vV = abs(aV.y - 9.81 * t) * (1.0 - nebel); vA = mix(mix(0.7, 0.34, s), 0.09, nebel) * (1.0 - smoothstep(170.0, 260.0, d));
+  gl_PointSize = clamp(r * uScale / d, 1.0, 64.0);
   gl_Position = projectionMatrix * mv;
 }`,
     fragmentShader: `uniform vec3 uColor; varying float vA, vV;

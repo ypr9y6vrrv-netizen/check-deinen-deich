@@ -87,13 +87,18 @@ export function buildTroughs(c) {
     }
   }
   // Stirnwände: Wo der Einschnitt vor einem Tunnel endet, schließt eine Wand neben und über der Röhre den Graben ab
-  const tun = new Map(); for (const [L, rail] of [[c.roads, false], [c.rails || [], true]]) for (const e of L) if (rail ? e.tunnel : e.brunnel === 'tunnel') for (const k of [e.keyA, e.keyB]) if (!tun.has(k)) tun.set(k, e);
+  // (nicht vor einem Nachbarn auf gleicher Höhe: dort steht das gemeinsame Portal oder die Fahrbahn läuft weiter)
+  const tun = new Map(), ends = [];
+  for (const [L, rail] of [[c.roads, false], [c.rails || [], true]]) for (const e of L) if (rail ? e.tunnel : e.brunnel === 'tunnel') for (const [k, a, b] of [[e.keyA, 0, 1], [e.keyB, e.x.length - 1, e.x.length - 2]]) {
+    if (!tun.has(k)) tun.set(k, e); const dx = e.x[b] - e.x[a], dz = e.z[b] - e.z[a], l = Math.hypot(dx, dz) || 1; ends.push({ e, x: e.x[a], z: e.z[a], y: e.h[a], dx: dx / l, dz: dz / l, w: rail ? 2.4 : e.prof.width / 2 + 0.8 });
+  }
+  const mouth = (x, z, y, fx, fz, own) => ends.some(m => m.e !== own && m.dx * fx + m.dz * fz > 0.8 && Math.abs(m.y - y) < 2.6 && Math.abs((x - m.x) * m.dx + (z - m.z) * m.dz) < 14 && Math.abs((z - m.z) * m.dx - (x - m.x) * m.dz) < m.w);
   for (const T of list) {
     const { e, n, V, W, at, rail, lift } = T;
     for (const [i, key, dir] of [[0, e.keyA, -1], [n - 1, e.keyB, 1]]) {
       const t = e.tro[i] && tun.get(key); if (!t) continue; const y = e.h[i] + lift, o0 = rail ? 2.6 : t.prof.width / 2 + 0.95, H = rail ? 5.6 : t.prof.rank <= 4 ? 4.2 : t.prof.rank >= 8 ? 5.3 : 4.8, fx = V.rz[i] * dir, fz = -V.rx[i] * dir, N = [-fx, 0, -fz];
       const top = (o, s) => { const p = at(i, s, o); return Math.max(y + 0.3, hAt(p[0] + fx * 0.6, p[1] + fz * 0.6)) + 0.28; }, P = (o, s, h) => { const p = at(i, s, o); return [p[0] + fx * 0.05, h, p[1] + fz * 0.05]; }; st.mat = M.CONCRETE;
-      for (const s of [-1, 1]) { const o1 = W[s < 0 ? 0 : 1][i] + 0.4; for (let o = o0; o < o1 - 0.05; o += 2.5) { const q = Math.min(o1, o + 2.5); quad(st, P(o, s, y - 0.5), P(q, s, y - 0.5), P(q, s, top(q, s)), P(o, s, top(o, s)), N, WALL); } }
+      for (const s of [-1, 1]) { const o1 = W[s < 0 ? 0 : 1][i] + 0.4; for (let o = o0; o < o1 - 0.05; o += 1.25) { const q = Math.min(o1, o + 1.25), v = at(i, s, (o + q) / 2); if (open(v[0] - fx * 0.5, v[1] - fz * 0.5, y, e) || mouth(v[0], v[1], y, fx, fz, t)) continue; quad(st, P(o, s, y - 0.5), P(q, s, y - 0.5), P(q, s, top(q, s)), P(o, s, top(o, s)), N, WALL); } }
       if (top(0, 1) > y + H + 0.05) quad(st, P(o0, -1, y + H), P(o0, 1, y + H), P(o0, 1, top(o0, 1)), P(o0, -1, top(o0, -1)), N, WALL);
     }
   }

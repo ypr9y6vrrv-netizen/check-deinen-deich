@@ -235,7 +235,9 @@ export function buildJunctionMeshes(J, road, marks, pave, opts) {
   }
   // Linien an den Zufahrten: Haltelinie (Ampelkreuzung), Wartelinie (Einmündung in eine größere Straße), Zebrastreifen
   const major = E.filter(q => q.rank >= 5).length;
-  const signal = major >= 3 && J.urban > 0.35;
+  // Ampel: mindestens drei größere Arme, davon zwei Zufahrten; nicht an Fernstraßen, Rampen und Tunneln (dieselbe Regel wie nodeSignal in world/signals.js)
+  const comes = E.filter(q => q.rank >= 5 && !(q.e.prof.oneway && (q.e.prof.oneway === 1) === q.atStart)).length;
+  const signal = major >= 3 && comes >= 2 && J.urban > 0.35 && !E.some(q => q.rank >= 8 || q.e.prof.ramp || q.e.brunnel === 'tunnel');
   for (const q of E) {
     const G = q.G;
     if (!G || !marks) continue;
@@ -263,10 +265,11 @@ export function buildJunctionMeshes(J, road, marks, pave, opts) {
     if (hi - lo < 0.5 || pr.rank < 3) continue;
     const at = zebra ? 6.0 : 0.6;
     // Für den Verkehr: Regelung der Zufahrt (1 Ampel, 2 Vorfahrt gewähren) und Abstand der Linie vom Knoten
-    const ctl = signal && pr.rank >= 5 ? 1 : q.rank < J.maxRank && pr.rank >= 4 ? 2 : 0; q.e[q.atStart ? 'ctlA' : 'ctlB'] = ctl; if (ctl) q.e[q.atStart ? 'stopA' : 'stopB'] = (q.trim || 0) + at + 0.5;
+    // (Fernstraßen-Richtungsfahrbahnen laufen durch, auch wenn sie dort zur Autobahn werden; Rampen fädeln ohne Wartelinie ein)
+    const thru = pr.rank >= 8 && pr.oneway && !pr.ramp, ctl = signal && pr.rank >= 5 ? 1 : q.rank < J.maxRank && pr.rank >= 4 && !thru ? 2 : 0; q.e[q.atStart ? 'ctlA' : 'ctlB'] = ctl; if (ctl) q.e[q.atStart ? 'stopA' : 'stopB'] = (q.trim || 0) + at + 0.5;
     if (q.e.inner) continue;
     if (signal && pr.rank >= 5) bar(marks, G, dAt(at), dAt(at + 0.4), lo, hi, q.e.lift + 0.02, MARK_COLORS.WHITE);
-    else if (q.rank < J.maxRank && pr.rank >= 4) {
+    else if (ctl === 2 && !(pr.ramp && J.maxRank >= 8)) {
       // Wartelinie: Haifischzähne (Dreiecke mit der Spitze zum Fahrer)
       for (let w = lo + 0.1; w + 0.45 <= hi; w += 0.75) tooth(marks, G, dAt(at), dAt(at + 0.6), w, w + 0.45, q.e.lift + 0.02, MARK_COLORS.WHITE);
     }

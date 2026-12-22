@@ -8,7 +8,7 @@ import { RectGrid } from './plots.js';
 
 const KERB_W = 0.16;
 const C = {
-  kerb: [0.71, 0.7, 0.67], bike: [0.6, 0.36, 0.31], bay: [0.45, 0.45, 0.45], grass: [0.44, 0.52, 0.3], soil: [0.36, 0.31, 0.25],
+  kerb: [0.71, 0.7, 0.67], bike: [0.6, 0.36, 0.31], bay: [0.45, 0.45, 0.45], grass: [0.64, 0.75, 0.41], soil: [0.36, 0.31, 0.25],
   slab: [[0.68, 0.67, 0.64], [0.63, 0.62, 0.6], [0.72, 0.7, 0.66]], paver: [[0.66, 0.6, 0.55], [0.62, 0.5, 0.45], [0.67, 0.65, 0.61], [0.58, 0.56, 0.54]],
 };
 
@@ -188,7 +188,7 @@ export function buildSides(mb, e, G, V, c) {
     if (T[m - 1] === 1) e.wEnd[1][lr] = W[m - 1] - K[m - 1];
 
     // Geometrie
-    const sect = (i) => {
+    const sect = (i, g0) => {
       const q = D[i], y = q.h, yt = y + KERB, t = T[i], k0 = K[i], k1 = k0 + KERB_W, w = W[i], bw = t === 1 && sp.bike && w - k0 > sp.bike + 1.2 ? sp.bike : 0, nx = q.rx * s, nz = q.rz * s, r = { t, q, k0, w, y, f: [] };
       const v = (o, yy, ax, ay, az, u, col) => mb.v(q.x + nx * q.sc * o, yy, q.z + nz * q.sc * o, ax, ay, az, u, q.d, col[0], col[1], col[2]);
       const flat = (o0, o1, mat, col) => { mb.mat = mat; const a = v(o0, yt, 0, 1, 0, o0 - k0, col), b = v(o1, yt, 0, 1, 0, o1 - k0, col); r.f.push(s > 0 ? [a, b] : [b, a]); };
@@ -199,7 +199,7 @@ export function buildSides(mb, e, G, V, c) {
         flat(k1 + bw, w, sp.mat, sp.col);
         mb.mat = M.CONCRETE; const a = v(w, yt, nx, 0, nz, 0, C.kerb), b = v(w, y - 0.7, nx, 0, nz, 0.8, C.kerb); r.f.push(s > 0 ? [a, b] : [b, a]);
         r.c = (k1 + bw + w) / 2; r.cw = w - k1 - bw;
-      } else { const green = w - k0 > 1.5 && ring !== s; flat(k1, Math.max(w, k1 + 0.02), green ? M.GRASS : M.PAVERS, green ? C.grass : C.slab[1]); r.g = green; }
+      } else { const green = g0 !== undefined ? g0 : w - k0 > 1.5 && ring !== s; flat(k1, Math.max(w, k1 + 0.02), green ? M.GRASS : M.PAVERS, green ? C.grass : C.slab[1]); r.g = green; }
       return r;
     };
     // Stirnfläche am Ende eines Streifens (dir: +1 Ende, −1 Anfang)
@@ -216,7 +216,8 @@ export function buildSides(mb, e, G, V, c) {
       if (!t || (prev && prev.t !== t)) { if (prev) cap(prev, 1); prev = null; flush(); }
       if (!t || (!prev && (i === m - 1 || T[i + 1] !== t))) continue;
       const r = sect(i);
-      if (prev) { if (prev.f.length === r.f.length) for (let j = 0; j < r.f.length; j++) band(mb, prev.f[j], r.f[j]); } else if (i > 0) cap(r, -1);
+      if (prev) { const u = t === 2 && prev.g !== r.g ? sect(i, prev.g) : r; if (prev.f.length === u.f.length) for (let j = 0; j < u.f.length; j++) band(mb, prev.f[j], u.f[j]); }   // Rasen ↔ Pflaster: scharfe Kante statt Mischfläche
+      else if (i > 0) cap(r, -1);
       if (t === 1 && r.cw > 0.85) { const [x, z] = P(D[i], r.c); (line || (line = [])).push(x, r.y + KERB, z); lw = Math.min(lw, r.cw); } else flush();
       prev = r;
     }

@@ -9,6 +9,7 @@ import { box, wall, obb } from './buildings.js';
 import { trimmedAxis } from './junctions.js';
 import { MARK_COLORS } from './roadlayout.js';
 import { hexToRgb } from './meshbuf.js';
+import { railKind } from './tiles.js';
 
 const H = (h) => hexToRgb(h);
 // Hausfarben nach Namen (nur Farben und Schriftzug, keine Logos): Grund, Zweitfarbe, Schrift
@@ -28,10 +29,22 @@ const MARKET_DEF = [['#4e6f3a', '#ffffff'], ['#8a3a2c', '#ffffff'], ['#2f5f8f', 
 const ringDist = (o, x, z) => { let d = Infinity; for (let i = 0, j = o.length - 2; i < o.length; j = i, i += 2) { const ax = o[j], az = o[j + 1], dx = o[i] - ax, dz = o[i + 1] - az, l2 = dx * dx + dz * dz, t = l2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)) : 0; d = Math.min(d, Math.hypot(ax + dx * t - x, az + dz * t - z)); } return d; };
 
 // Punkte der Karte deuten. Liefert { marks (Haus-Nr. → Art, Name, Farbe), fuel, markets, zob, parking, signs }
-export function planPlaces(T, plots) {
+export function planPlaces(T, plots, R = {}) {
   const k = plots.k, S = plots.size, marks = new Map(), out = { marks, fuel: [], markets: [], zob: [], parking: [], labels: [] };
   const around = (x, z, r) => plots.around(x, z, r).map(b => [inPoly(b, x, z) ? -ringDist(b.outer, x, z) : ringDist(b.outer, x, z), b]).filter(q => q[0] <= r).sort((a, b) => a[0] - b[0]);
   const low = (b) => b.H === 5 || b.H <= 10 || b.minH >= 2.5;
+  // Abstand eines Hauses von den Gleisen der Eisenbahn (nur nahe dem Punkt x, z)
+  const track = (b, x, z) => {
+    let d = Infinity;
+    for (const r of T.rails) {
+      if (r.brunnel === 'tunnel' || railKind(r.props) > 1) continue;
+      for (const p of r.parts) for (let i = 0; i + 3 < p.length; i += 2) {
+        const ax = p[i] * k, az = p[i + 1] * k, dx = p[i + 2] * k - ax, dz = p[i + 3] * k - az, l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)); if (Math.hypot(ax + dx * t - x, az + dz * t - z) > 130) continue;
+        const n = Math.max(1, Math.ceil(Math.sqrt(l2) / 8)); for (let q = 0; q <= n; q++) { const X = ax + dx * q / n, Z = az + dz * q / n; if (Math.hypot(X - x, Z - z) < 150) d = Math.min(d, ringDist(b.outer, X, Z)); }
+      }
+    }
+    return d;
+  };
   for (const p of T.pois) {
     const x = p.u * k, z = p.v * k, own = x >= 0 && z >= 0 && x < S && z < S, seed = Math.round(x) * 7 + Math.round(z);
     if (p.cls === 'fuel' && p.sub === 'fuel') {
@@ -50,7 +63,17 @@ export function planPlaces(T, plots) {
       if (big) { marks.set(host.i, { kind: 'market', name: p.name, col: H(br[1]), bg: br[1], fg: br[2] }); if (own) out.markets.push({ x, z, b: host, name: p.name, br, seed }); }
       else if (own && p.name) out.labels.push({ x, z, b: host, t: p.name, bg: br[1], fg: br[2], w: 1 });
     } else if (p.cls === 'bus' && p.sub === 'bus_station') { if (own) out.zob.push({ x, z, name: p.name || 'ZOB', seed }); }
-    else if (p.cls === 'parking' && p.sub === 'parking') { if (own) out.parking.push({ x, z, name: p.name, seed }); }
+    else if (p.cls === 'railway' && (p.sub === 'station' || p.sub === 'halt') && p.name) {
+      // Empfangsgebäude: nicht zu hohes Haus gleich neben den Gleisen, möglichst groß und nah am Bahnhofspunkt
+      let best = null;
+      for (const [d, b] of around(x, z, 75)) {
+        if (b.skip || b.area < 110 || b.area > 9000 || b.minH > 2.5 || (b.H !== 5 && b.H > 28) || marks.has(b.i)) continue;
+        const s = d - Math.min(26, b.area / 28); if ((!best || s < best.s) && track(b, x, z) < 26) best = { s, b };
+      }
+      if (!best || out.labels.some(l => l.w === 3 && l.t === p.name)) continue;
+      const b = best.b; marks.set(b.i, { kind: 'station', name: p.name });
+      out.labels.push({ x: b.cx, z: b.cz, b, t: p.name, bg: R.de ? '#17357e' : R.uk ? '#f4f4f2' : '#22364d', fg: R.uk ? '#1b2636' : '#ffffff', w: 3 });
+    } else if (p.cls === 'parking' && p.sub === 'parking') { if (own) out.parking.push({ x, z, name: p.name, seed }); }
     else if (p.cls === 'place_of_worship' && (p.sub === 'christian' || p.sub === '')) { const nb = around(x, z, 6), b = nb.length ? nb[0][1] : null; if (b && b.area > 110 && !marks.has(b.i) && (b.H === 5 || b.H > 5)) marks.set(b.i, { kind: 'church' }); }
     else if (own && p.name && !/^(parking|railway|entrance|bus|campsite)$/.test(p.cls)) {
       const nb = around(x, z, 9); if (nb.length) out.labels.push({ x, z, b: nb[0][1], t: p.name, w: /^(police|fire_station|town_hall|hospital|school|lodging|library|cinema|theatre)$/.test(p.cls) ? 2 : 0, cls: p.cls });
@@ -64,7 +87,7 @@ export function planPlaces(T, plots) {
 export function buildPlaces(c) {
   const { T, k, size, edges, plots, plan, near, wide, hAt, dem, R, lht, pave, marks, lights, dt, coll, parked, lamps, trees, walks, paved } = c;
   const lots = [], signs = [], WHITE = MARK_COLORS.WHITE;
-  const house = (x, z) => { const b = plots.at(x, z); return !!b && b.minH < 2.6 && !b.skip; };
+  const house = (x, z) => { const b = plots.at(x, z); return !!b && b.minH < 2.6 && (!b.skip || b.hall); };
   const own = (x, z, m = 1) => x > m && z > m && x < size - m && z < size - m;
   // Gleise und Wasser
   const rg = new RectGrid(20), wg = [];
@@ -244,7 +267,7 @@ export function buildPlaces(c) {
     for (let q = 0; q < n; q += kind === 2 ? 2 : 1) {
       const h = hash32(sd, q, 87), F = F0(d + (q + (kind === 2 ? 1 : 0.5)) * w);
       if (kind === 1 && L > 34 && q % 9 === 7 && h < 0.75) {   // Bauminsel
-        const I = { ...F }, y = yL(F, IN + len * 0.5); const c2 = P(I, 0, IN + len * 0.5); box(pave, c2[0], c2[1], F.ux, F.uz, 1.05, len * 0.46, y - 0.2, y + 0.12, M.CONCRETE, [0.71, 0.7, 0.67], M.GRASS, [0.46, 0.53, 0.31]); trees.push(c2[0], y, c2[1], 0.45 + h * 0.4, 0); continue;
+        const I = { ...F }, y = yL(F, IN + len * 0.5); const c2 = P(I, 0, IN + len * 0.5); box(pave, c2[0], c2[1], F.ux, F.uz, 1.05, len * 0.46, y - 0.2, y + 0.12, M.CONCRETE, [0.71, 0.7, 0.67], M.GRASS, [0.64, 0.75, 0.41]); trees.push(c2[0], y, c2[1], 0.45 + h * 0.4, 0); continue;
       }
       if (h > fill) continue;
       const b = IN + len * 0.5 + (hash32(sd, q, 88) - 0.5) * (kind === 1 ? 0.4 : 0.1), p = P(F, (hash32(sd, q, 89) - 0.5) * 0.24, b), fl = hash32(sd, q, 90) < 0.7 ? 1 : -1, nx = -F.uz, nz = F.ux;
@@ -280,7 +303,7 @@ export function buildPlaces(c) {
     for (const [bb, dir] of rows) {
       for (let i = 0; i <= n; i++) { const q = P(F, s0 + i * B, bb + 0.05), w = P(F, s0 + i * B, bb + D); line(q[0], q[1], w[0], w[1], 0.11, lotY); }
       for (let i = 0; i < n; i++) {
-        const h = hash32(sd + i, Math.round(bb * 3), 94); if (!truck && la > 30 && i % 8 === 5 && h < 0.6) { const q = P(F, s0 + (i + 0.5) * B, bb + D / 2), y = lotY(q[0], q[1]); box(pave, q[0], q[1], F.ux, F.uz, 1.05, 2.1, y - 0.2, y + 0.12, M.CONCRETE, [0.71, 0.7, 0.67], M.GRASS, [0.46, 0.53, 0.31]); trees.push(q[0], y, q[1], 0.4 + h * 0.5, 0); continue; }
+        const h = hash32(sd + i, Math.round(bb * 3), 94); if (!truck && la > 30 && i % 8 === 5 && h < 0.6) { const q = P(F, s0 + (i + 0.5) * B, bb + D / 2), y = lotY(q[0], q[1]); box(pave, q[0], q[1], F.ux, F.uz, 1.05, 2.1, y - 0.2, y + 0.12, M.CONCRETE, [0.71, 0.7, 0.67], M.GRASS, [0.64, 0.75, 0.41]); trees.push(q[0], y, q[1], 0.4 + h * 0.5, 0); continue; }
         if (h > (truck ? 0.62 : fill)) continue;
         const q = P(F, s0 + (i + 0.5) * B + (h - 0.3) * 0.2, bb + D / 2), f = truck ? dir : hash32(sd + i, Math.round(bb * 3), 95) < 0.65 ? -dir : dir, hx = -F.uz * f, hz = F.ux * f, y = lotY(q[0], q[1]);
         parked.push(q[0], y, q[1], rot(hx, hz), (truck ? 2 : 0) + hash32(sd + i, Math.round(bb), 96));
@@ -399,9 +422,9 @@ export function buildPlaces(c) {
       }
       if (!best) continue;
       // Schilder derselben Wand nicht übereinander
-      const y = b.base + (l.w === 2 ? Math.min(4.6, b.D.W - 0.6) : Math.min(3.45, b.D.W - 0.4)), width = Math.min(best.w * 0.8, Math.max(1.5, Math.min(6, l.t.length * 0.27 + 0.5))), k0 = b.i + ':' + Math.round(best.nx * 4) + ':' + Math.round(best.nz * 4), a = seen.get(k0) || []; if (a.some(q => Math.hypot(q[0] - best.x, q[1] - best.z) < (q[2] + width) / 2 + 0.2)) continue; a.push([best.x, best.z, width]); seen.set(k0, a);
+      const y = b.base + (l.w >= 2 ? Math.min(l.w === 3 ? 4.5 : 4.6, b.D.W - 0.6) : Math.min(3.45, b.D.W - 0.4)), width = Math.min(best.w * 0.8, l.w === 3 ? Math.max(2.4, Math.min(9, l.t.length * 0.36 + 0.9)) : Math.max(1.5, Math.min(6, l.t.length * 0.27 + 0.5))), k0 = b.i + ':' + Math.round(best.nx * 4) + ':' + Math.round(best.nz * 4), a = seen.get(k0) || []; if (a.some(q => Math.hypot(q[0] - best.x, q[1] - best.z) < (q[2] + width) / 2 + 0.2)) continue; a.push([best.x, best.z, width]); seen.set(k0, a);
       const h = hash32(Math.round(l.x * 3), Math.round(l.z * 3), 103), st = l.bg ? [l.bg, l.fg] : l.w === 2 ? (l.cls === 'police' ? ['#1b3f7a', '#ffffff'] : l.cls === 'fire_station' ? ['#b3202a', '#ffffff'] : ['#e9e7e1', '#2b2b2b']) : [['#26282b', '#f2efe6'], ['#f1eee6', '#2a2a2a'], ['#5a1f26', '#f3e4c8'], ['#1f3d36', '#f0ead8'], ['#23364f', '#f4f4f4'], ['#c9a24a', '#2a2118'], ['#7a2b20', '#fff4e0'], ['#d8d3c6', '#3a3328']][Math.floor(h * 8)];
-      sign({ x: best.x + best.nx * 0.13, y, z: best.z + best.nz * 0.13, nx: best.nx, nz: best.nz, w: width, h: l.w === 2 ? 0.62 : 0.5, t: l.t, bg: st[0], fg: st[1], k: 'T' });
+      sign({ x: best.x + best.nx * 0.13, y, z: best.z + best.nz * 0.13, nx: best.nx, nz: best.nz, w: width, h: l.w === 3 ? 0.72 : l.w === 2 ? 0.62 : 0.5, t: l.t, bg: st[0], fg: st[1], k: 'T' });
     }
   }
   return { lots, signs };

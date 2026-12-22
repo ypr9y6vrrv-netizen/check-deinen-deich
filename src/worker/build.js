@@ -1,6 +1,6 @@
 // Baut eine komplette Kachel (Gelände, Bodentextur, Straßen, Bauwerke, Gebäude, Bäume, Graph)
 import { TILE_M, mercToLonLat, isLeftHandTraffic, biomeAt, mulberry32, hash32 } from '../shared/geo.js';
-import { getTileData } from './tiles.js';
+import { getTileData, getNetTile } from './tiles.js';
 import { ensureDem, demHeight } from './dem.js';
 import { buildNetwork } from './net.js';
 import { buildRoadMeshes, packEdges } from './roads.js';
@@ -20,6 +20,7 @@ import { buildEntrances, platformSegs } from './platforms.js';
 import { MeshBuf, transferables } from './meshbuf.js';
 import { railAt } from './verge.js';
 import { buildTroughs } from './trough.js';
+import { buildRoadSigns } from './roadsigns.js';
 import { cellIndex } from '../shared/grid.js';
 import { railSystem } from '../transit/cities.js';
 
@@ -82,11 +83,13 @@ export async function buildTile(req) {
     transit = { track: built.track.faced().out(true, true), struct: built.struct.faced().out(true, false), detail: opts.detail !== false ? built.detail.faced().out(true, false) : null, rails: packed.rails, stops: packed.stops, bus: packed.bus, stab: packed.stab, gates: packed.gates };
   }
 
+  const places = placeNames(T, k);
+
   // Einschnitte vor Tunneln und unter Brücken
   const tro = R ? buildTroughs({ roads: edges, rails: tprep ? tprep.edges : null, hAt, struct: R.struct, soil: R.soil, plots, wide: R.wide, coll: coll2, railLid: tprep ? railLid(tprep.edges) : null }) : null;
 
   // Tankstellen, Supermärkte, Kirchen … festlegen, dann alle Häuser bauen
-  const plan = far ? null : planPlaces(T, plots), roadsNear = far ? null : new RoadNear(edges);
+  const plan = far ? null : planPlaces(T, plots, region), roadsNear = far ? null : new RoadNear(edges);
   const bld = buildBuildings(plots, { hAt, region, far, detail: opts.detail !== false, roads: roadsNear, shops: far ? null : shopIndex(T, plots), marks: plan && plan.marks });
   buildStations({ st: stations, size: E * k, hAt, roads: far ? null : edges, mb: bld.mb, hs: halls.struct, gl: halls.glass, lights: R ? R.lights : new MeshBuf(), signs, coll: bld.coll, walks: R ? R.walks : { add() {}, stand() {} }, nameAt, far, plots });
 
@@ -96,6 +99,7 @@ export async function buildTile(req) {
     driveways(plots);
     places3d = buildPlaces({ T, k, size: E * k, edges, plots, plan, near: roadsNear, wide: R.wide, hAt, dem, R: region, lht, pave: R.pave, marks: R.marks, lights: R.lights, dt: bld.dt, mb: bld.mb, coll: bld.coll, parked: R.parked, lamps: R.lamps, trees: R.streetTrees, walks: R.walks, paved: R.paved });
     if (withTransit) buildEntrances({ T, k, size: E * k, hs: halls.struct, gl: halls.glass, signs, coll: bld.coll, plots, near: roadsNear, blocked: blockedBy(R.wide, stations.rails), hAt, land: region.de ? 'de' : region.fr ? 'fr' : region.eu ? 'eu' : '' });
+    buildRoadSigns({ T, k, size: E * k, edges, nodes: R.nodes, plots, wide: R.wide, rails: stations.rails, hAt, dt: bld.dt, marks: R.marks, signs, lamps: R.lamps, trees: R.streetTrees, R: region, lht, places: await townsAround(x, y, E, k, places), detail: opts.detail !== false });
     buildYards(bld.dt, R.pave, { plots, borders: R.borders, edges, occ: R.occ, paths: R.walks.l.slice(nWalk), hAt, R: region, size: E * k, detail: opts.detail !== false });
   }
 
@@ -123,15 +127,6 @@ export async function buildTile(req) {
     veg = v.veg; grass = v.grass;
   }
 
-  // Ortsnamen
-  const places = [];
-  if (T.layers.place) for (const f of T.layers.place.features) {
-    if (f.type !== 1 || !f.geom) continue;
-    const p = f.props;
-    const name = p['name:de'] || p.name_de || p.name;
-    if (!name) continue;
-    places.push({ name, cls: p.class, rank: p.rank || 99, x: f.geom[0][0] * k, z: f.geom[0][1] * k });
-  }
   // Straßennamen
   const names = [];
   if (T.layers.transportation_name) for (const f of T.layers.transportation_name.features) {
@@ -145,6 +140,8 @@ export async function buildTile(req) {
       names.push({ label, cls: p.class, ref: p.ref || '', name: p['name:de'] || p.name_de || p.name || '', pts });
     }
   }
+
+  if (R) clearRoads(R);
 
   // Befahrbare Plätze und geparkte Fahrzeuge mit Suchraster (Fahrphysik, Zeichnen in der Nähe)
   const lots = places3d && places3d.lots.length ? new Float32Array(places3d.lots) : null, parked = R && R.parked.length ? new Float32Array(R.parked) : null, SZ = E * k;
@@ -172,6 +169,16 @@ export async function buildTile(req) {
   return { result, transfer: transferables(result) };
 }
 
+// Nichts Festes auf einer Fahrbahn: geparkte Autos, Laternen und Straßenbäume, die auf einer (anderen) Straße stünden, entfallen
+function clearRoads(R) {
+  const on = (x, y, z, m) => { let hit = false; R.wide.each(x, z, (e, i, u, d, h) => { if (!hit && e.prof.rank > 1 && d < e.prof.width / 2 - m && Math.abs(h - y) < 1.5) hit = true; }); return hit; };
+  const keep = (a, n, bad) => { let w = 0; for (let i = 0; i < a.length; i += n) { if (bad(i)) continue; for (let q = 0; q < n; q++) a[w++] = a[i + q]; } a.length = w; };
+  const P = R.parked, L = R.lamps, B = R.streetTrees;
+  keep(P, 5, (i) => { const l = P[i + 4] >= 2 ? 6 : 1.9, dx = Math.sin(P[i + 3]) * l, dz = Math.cos(P[i + 3]) * l; return [-1, 0, 1].some(q => on(P[i] + dx * q, P[i + 1], P[i + 2] + dz * q, 0.35)); });
+  keep(L, 4, (i) => on(L[i], L[i + 1], L[i + 2], 0.05));
+  if (B) keep(B, 5, (i) => on(B[i], B[i + 1], B[i + 2], -0.1));
+}
+
 // Bauweise der Gegend: brickShare (Klinker), old (Gründerzeit), timber (Fachwerk), solar (Dachanlagen verbreitet) …
 export function regionOf(lon, lat, biome) {
   const inb = (a, b, c, d) => lon > a && lon < b && lat > c && lat < d;
@@ -183,6 +190,18 @@ export function regionOf(lon, lat, biome) {
     old: eu && !med, timber: inb(6, 14.5, 47.5, 53.6), solar: inb(5.5, 17.5, 45.8, 55.2), north, eu,
     de: inb(5.8, 15.1, 47.2, 55.1) && !inb(5.8, 10.5, 47.2, 47.55), bike: inb(3.3, 15.1, 47.3, 57.8),   // rote Radwege: Deutschland, Niederlande, Dänemark
   };
+}
+
+// Ortsnamen einer Kachel (Lage in Metern, um ox, oz verschoben)
+function placeNames(T, k, ox = 0, oz = 0) {
+  const out = []; if (T.layers.place) for (const f of T.layers.place.features) {
+    if (f.type !== 1 || !f.geom) continue; const p = f.props, name = p['name:de'] || p.name_de || p.name; if (!name) continue;
+    out.push({ name, cls: p.class, rank: p.rank || 99, x: f.geom[0][0] * k + ox, z: f.geom[0][1] * k + oz });
+  } return out;
+}
+// Orte ringsum für Ortstafeln und Wegweiser (die Nachbarkacheln sind für das Straßennetz ohnehin geladen)
+async function townsAround(x, y, E, k, own) {
+  const L = [...own], S = E * k; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { if (!dx && !dy) continue; const T = await getNetTile(x + dx, y + dy).catch(() => null); if (T && T.extent === E) for (const p of placeNames(T, k, dx * S, dy * S)) if (!L.some(q => q.name === p.name)) L.push(p); } return L;
 }
 
 // Name des nächsten Bahnhofs (S-, U- und Fernbahn; Straßenbahnhaltestellen nur, wenn nichts anderes in der Nähe ist)

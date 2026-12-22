@@ -12,7 +12,7 @@ const FIELD = {
   arid: ['#b8a676', '#a99c6c', '#c2ae7c'],
   arctic: ['#d9e0e2'],
 };
-const LANDCOVER = { wood: '#474d2c', forest: '#474d2c', scrub: '#667341', heath: '#75704a', grass: '#748948', grassland: '#7c8c4c', meadow: '#7b8e4b', park: '#6b8545', garden: '#6b8448', recreation_ground: '#738a49', village_green: '#718949', allotments: '#6d7f48', golf_course: '#6a8a45', flowerbed: '#77804e', wetland: '#66794f', sand: '#d6c69b', beach: '#dccda3', ice: '#eef4f7', glacier: '#eef4f7', rock: '#8b8882', bare_rock: '#8b8882', scree: '#9d988f', farmland: null, orchard: '#76884a', vineyard: '#7f8850', plant_nursery: '#6f7f4a' };
+const LANDCOVER = { wood: '#5a5a38', forest: '#5a5a38', scrub: '#667341', heath: '#75704a', grass: '#748948', grassland: '#7c8c4c', meadow: '#7b8e4b', park: '#6b8545', garden: '#6b8448', recreation_ground: '#738a49', village_green: '#718949', allotments: '#6d7f48', golf_course: '#6a8a45', flowerbed: '#77804e', wetland: '#66794f', sand: '#d6c69b', beach: '#dccda3', ice: '#eef4f7', glacier: '#eef4f7', rock: '#8b8882', bare_rock: '#8b8882', scree: '#9d988f', farmland: null, orchard: '#76884a', vineyard: '#7f8850', plant_nursery: '#6f7f4a' };
 // Siedlungsflächen: Grünflächen; wie viel davon gepflastert ist, richtet sich nach der Bebauungsdichte (siehe paved)
 const LAWN = '#6d8147';
 const LANDUSE = {

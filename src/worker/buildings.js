@@ -27,8 +27,14 @@ const PAL = {
   copper: C(['#7fa595', '#73998a']),
   flat: C(['#96948f', '#a8a59f', '#7f7d78', '#bab7b0', '#74726d']),
   medtile: C(['#c98a62', '#bd7a54', '#d09a74', '#b3714f']),
+  sand: C(['#c9b795', '#bfae90', '#d3c4a6', '#b5a588', '#c4b7a0', '#d8cbb1']),
+  concrete: C(['#c2beb6', '#b3afa8', '#cdcac3', '#a9a59e', '#bdb6aa']),
+  wood: C(['#a5825e', '#8c6d50', '#b9956c', '#94785c', '#7c6a58']),
+  frame: C(['#c3cacd', '#aeb7bb', '#d3d6d5', '#9aa4a9', '#c9c6bf']),
 };
-const NAMED = { white: '#f4f4f0', black: '#3a3a3a', gray: '#9a9a9a', grey: '#9a9a9a', beige: '#e6dcc3', lightyellow: '#f1e8c4', yellow: '#e2c458', red: '#a84338', brown: '#7d5c46', teal: '#4f8d8a', blue: '#5b7da6', green: '#6f8f6c', orange: '#cf8a52', silver: '#c0c4c6', lightgrey: '#cfcfcc', lightgray: '#cfcfcc', darkgrey: '#6f7072', darkgray: '#6f7072', pink: '#dcb0a8', tan: '#cdb591', cream: '#efe8d0', maroon: '#7c3b36' };
+const NAMED = { white: '#f4f4f0', black: '#3a3a3a', gray: '#9a9a9a', grey: '#9a9a9a', beige: '#e6dcc3', lightyellow: '#f1e8c4', yellow: '#e2c458', red: '#a84338', brown: '#7d5c46', teal: '#4f8d8a', blue: '#5b7da6', green: '#6f8f6c', orange: '#cf8a52', silver: '#c0c4c6', lightgrey: '#cfcfcc', lightgray: '#cfcfcc', darkgrey: '#6f7072', darkgray: '#6f7072', pink: '#dcb0a8', tan: '#cdb591', cream: '#efe8d0', maroon: '#7c3b36', lightblue: '#b7cbd6', goldenrod: '#c9a45a', gold: '#d2b058', coral: '#cf8b74', salmon: '#d9a08e', firebrick: '#96453c', indianred: '#b2695f', darkred: '#7f3a34', wheat: '#e6d5b1', ivory: '#f1eedf', sandybrown: '#d6a878', chocolate: '#9a6b48', sienna: '#94614a', khaki: '#d8cd9c', navy: '#3f4d66', darkblue: '#3f4d66', darkgreen: '#4c6650', lightgreen: '#b9cbab', olive: '#85835a', purple: '#7d6580', turquoise: '#8fbab6', linen: '#efe8dc', bisque: '#ecdcc4', peachpuff: '#eccfb6', antiquewhite: '#efe6d6', cornsilk: '#f0e9d2', slategray: '#737d87', slategrey: '#737d87', dimgray: '#6b6b69', dimgrey: '#6b6b69' };
+// In den Kacheln steht statt einer Hausfarbe oft nur eine feste Kennfarbe für das Baumaterial (building:material)
+const STOFF = { '#5a81a0': 'glas', '#bd8161': 'ziegel', '#dadbdb': 'putz', '#d48741': 'holz', '#d3c2b0': 'beton', '#b4a995': 'stein', '#9d8b75': 'lehm', '#b7b1a6': 'blech', '#6a7880': 'block', '#b3b0a9': 'fachwerk' };
 const WHITE = [0.93, 0.92, 0.89], GUTTER = [0.62, 0.65, 0.67], PLINTH = [0.56, 0.55, 0.52], CHIM = [0.6, 0.45, 0.38], CHIMG = [0.62, 0.6, 0.57], SOLAR = [0.1, 0.13, 0.2];
 
 // kleinstes umschließendes Rechteck (Kantenrichtungen des Grundrisses); Ecken im Umlaufsinn des Außenrings
@@ -94,6 +100,25 @@ function lid(mb, ring, holes, y, lay, col) {
 
 const pick = (l, h) => l[Math.min(l.length - 1, Math.floor(h * l.length))];
 const levelsOf = (H) => { const n = Math.max(1, Math.round(H / 3.66)); return Math.abs(Math.ceil(n * 3.66 - 0.01) - H) < 0.6 ? n : 0; };   // Höhe stammt aus der Geschosszahl?
+
+// Fassade nach dem eingetragenen Baumaterial
+function material(D, stoff, type, pal, h, area) {
+  const big = type === 'office' || type === 'tower' || type === 'part' || type === 'block' || type === 'school' || type === 'station', low = type === 'house' || type === 'barn' || type === 'garage' || type === 'shed';
+  const plain = (m, c) => { D.up = D.up && D.up !== M.F_HALL ? D.up : 0; D.plain = m; D.wall = c; if (!D.up && !D.gf) D.gf = 0; };
+  switch (stoff) {
+    case 'glas': D.wall = pal(PAL.frame);
+      if (big || type === 'hall' || D.W > 6.5) { D.up = M.F_GLASS; D.ax = 3.6; if (D.gf && !D.shop) { D.gf = M.G_OFFICE; D.gv = null; D.gh = Math.min(4.2, Math.max(3.4, D.W)); } if (D.roof !== 'flat') { D.roof = 'flat'; D.roofLay = M.FLATROOF; D.roofCol = pick(PAL.flat, h(19)); } }
+      else if (area > 30) { D.up = 0; D.gf = M.G_OFFICE; D.gv = null; D.gh = Math.max(2.8, D.W); D.roof = 'flat'; D.roofLay = M.FLATROOF; D.roofCol = pick(PAL.flat, h(19)); D.door = false; }
+      break;
+    case 'ziegel': D.wall = pal(PAL.brick); if (big || type === 'house') D.up = M.F_BRICK; else plain(M.BRICK, D.wall); break;
+    case 'putz': if (D.up === M.F_BRICK || D.up === M.F_SIDING || D.up === M.F_GLASS) { D.up = type === 'house' ? M.F_HOUSE : M.F_PLASTER; if (type === 'house') D.gf = M.G_HOME; } D.wall = pal(low ? PAL.house : D.up === M.F_ALTBAU ? PAL.altbau : PAL.plaster); if (!D.up) D.plain = M.PLAIN; break;
+    case 'beton': case 'block': D.wall = pal(PAL.concrete); if (big) D.up = D.up === M.F_BALCONY || (stoff === 'beton' && h(43) < 0.6) ? (D.up === M.F_BALCONY ? D.up : M.F_BAND) : M.F_PLASTER; else if (type === 'house') D.up = M.F_HOUSE; else plain(M.CONCRETE, D.wall); break;
+    case 'stein': case 'lehm': D.wall = pal(stoff === 'stein' ? PAL.sand : PAL.arid); if (big) { D.up = stoff === 'stein' ? M.F_ALTBAU : M.F_MED; D.ax = 2.9; } else if (type === 'house') D.up = M.F_HOUSE; else plain(M.PLAIN, D.wall); break;
+    case 'blech': D.wall = pal(PAL.hall); if (big) D.up = D.up === M.F_GLASS ? D.up : M.F_BAND; else if (type === 'house') D.up = M.F_SIDING; else { D.plain = M.METAL; if (type !== 'hall') D.up = 0; } break;
+    case 'holz': D.wall = pal(PAL.wood); if (big || type === 'house') { D.up = M.F_SIDING; if (type === 'house') D.gf = 0; } else plain(M.WOOD, D.wall); break;
+    case 'fachwerk': if (big || type === 'house') { D.up = M.F_TIMBER; D.wall = [0.95, 0.93, 0.88]; if (D.gf === M.G_HOME) D.gf = 0; if (D.roof !== 'flat') D.pitch = Math.max(D.pitch, 0.95); } break;
+  }
+}
 
 // Bauart, Geschosse und Dach festlegen (hängt nur von Grundriss, Lage und Zufallszahlen des Hauses ab)
 function design(b, S, ctx) {
@@ -199,10 +224,19 @@ function design(b, S, ctx) {
   }
   if (type === 'church') { D.W = known ? Math.max(5, Math.min(18, b.H * 0.6)) : Math.max(4.5, Math.min(13, Math.sqrt(a) * 0.42)); D.n = 1; D.up = 0; D.gf = 0; const br = h(4) < R.brickShare + 0.15; D.wall = br ? pal(PAL.brick) : pick(PAL.altbau, h(5)); D.plain = br ? M.BRICK : M.PLAIN; pitched('gable', 1.25, h(6) < 0.5 ? M.TILES : M.SLATE, h(6) < 0.5 ? roofTone() : pick(PAL.slate, h(8))); }
   if (type === 'kiosk') { D.W = 4.2; D.n = 1; D.up = 0; D.gf = M.G_MARKET; D.gv = [1, 1, 3, 2]; D.gh = 3.6; D.ax = 4; D.wall = [0.9, 0.9, 0.88]; D.band = mark.col || [0.4, 0.42, 0.45]; D.roof = 'flat'; }
-  // eingetragene Hausfarbe
-  let given = typeof b.p.colour === 'string' ? hexToRgb(NAMED[b.p.colour.toLowerCase()] || b.p.colour) : null;
-  if (given && /^#(d9d0c9|d6d6d6)$/i.test(b.p.colour)) given = null;
-  if (given && !mark) { D.wall = given; if (given[2] > given[0] + 0.12 && D.W > 11 && D.up !== M.F_BRICK) D.up = M.F_GLASS; }
+  // eingetragenes Baumaterial oder eingetragene Hausfarbe
+  const key = typeof b.p.colour === 'string' ? b.p.colour.toLowerCase() : '', stoff = STOFF[key];
+  if (stoff && !(mark && mark.kind !== 'station')) material(D, stoff, type, pal, h, a);
+  else if (key && !mark && !/^#(d9d0c9|d6d6d6)$/.test(key)) {
+    const c = hexToRgb(NAMED[key] || key);
+    if (c) {   // gestrichene Farbe: etwas ausgeblichen, nie reines Schwarz oder Weiß
+      const l = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2], red = c[0] > c[1] + 0.16 && c[1] < 0.56 && c[0] - c[2] > 0.18;
+      D.wall = c.map(v => Math.min(0.95, Math.max(0.2, l + (v - l) * 0.82)));
+      if (red && D.up && D.up !== M.F_HALL && D.up !== M.F_GLASS && D.up !== M.F_SIDING && !R.med) D.up = M.F_BRICK;
+      else if (D.up === M.F_BRICK && !red) D.up = type === 'house' ? M.F_HOUSE : D.n >= 3 && R.old && dens > 0.6 ? M.F_ALTBAU : M.F_PLASTER;
+      if (D.up === M.F_GLASS && l > 0.72) D.up = M.F_BAND;
+    }
+  }
   if (D.up === M.F_BRICK) D.plain = M.BRICK;
   if (D.up === M.F_SIDING && D.plain === M.PLAIN) D.plain = M.PLAIN;
   const j = 0.95 + h(6) * 0.09; D.wall = D.wall.map(c => Math.min(1, c * j));
@@ -367,7 +401,7 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
       }
     } else {
       const yr = yt - parapet, green = !far && D.type !== 'part' && h(83) < 0.06;
-      lid(mb, ring, useBox ? null : b.holes, yr, green ? M.GRASS : M.FLATROOF, green ? [0.5, 0.56, 0.36] : rc);
+      lid(mb, ring, useBox ? null : b.holes, yr, green ? M.GRASS : M.FLATROOF, green ? [0.64, 0.7, 0.42] : rc);
       if (detail && !far) {
         if (parapet) for (const rg of [ring, ...b.holes]) { const m = rg.length / 2; dt.mat = M.METAL; for (let i = 0; i < m; i++) { const j = (i + 1) % m, x0 = rg[i * 2], z0 = rg[i * 2 + 1], x1 = rg[j * 2], z1 = rg[j * 2 + 1], l = Math.hypot(x1 - x0, z1 - z0); if (l < 0.6) continue; wall(dt, x1, z1, x0, z0, -(z1 - z0) / l, (x1 - x0) / l, yr, yt, 0, l, 0, parapet, GUTTER); } }
         if (b.area > 240 && !b.minH) units(b, D, yr, h);

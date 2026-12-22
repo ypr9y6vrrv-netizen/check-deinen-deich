@@ -15,8 +15,8 @@ const DITHER = 'fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0
 const CELL = 64;      // Raster des Nahbereich-Index (m)
 const GC = 8;         // Kantenlänge eines Gras-Chunks (m)
 
-const LEAF = [92, 116, 54], DARKC = [50, 74, 48], PINEC = [74, 96, 58], BIRCHC = [122, 144, 70], OAKC = [82, 102, 50], FRUITC = [98, 122, 60], BUSHC = [86, 110, 54], POPC = [86, 114, 56];
-const BARK = [88, 72, 58], BARK2 = [108, 84, 62], PBARK = [112, 86, 70], WBARK = [214, 210, 200];
+const LEAF = [92, 116, 54], DARKC = [57, 78, 44], PINEC = [74, 96, 58], BIRCHC = [122, 144, 70], OAKC = [82, 102, 50], FRUITC = [98, 122, 60], BUSHC = [86, 110, 54], POPC = [86, 114, 56];
+const BARK = [126, 109, 92], BARK2 = [140, 114, 88], PBARK = [148, 116, 94], WBARK = [214, 210, 200];
 
 // ---------------------------------------------------------------- Texturen
 function makeAtlas(renderer) {
@@ -185,19 +185,28 @@ function makeAtlas(renderer) {
     const [x0, y0] = P(13, -0.5, 1);
     g.fillStyle = col(DARKC, 0.9, 0.1); g.beginPath(); g.ellipse(x0 + C / 2, y0 + C / 2, C * 0.48, C * 0.3, 0, 0, 6.283); g.fill();
     const stemY = (t) => y0 + C * (0.5 + 0.06 * t * t);
-    for (let side = -1; side <= 1; side += 2) for (let j = 0; j < 260; j++) {
-      const t = R(), x = x0 + C * (0.03 + t * 0.94), y = stemY(t), len = C * (0.3 - 0.22 * t) * (0.5 + R() * 0.6);
-      const a = side * (0.6 + R() * 0.7) + 0.25, ex = x + Math.cos(a) * len * 0.45, ey = y + Math.sin(a) * len;
-      const sh = 0.7 + R() * 0.55 + (side < 0 ? 0.2 : -0.1);
-      g.strokeStyle = col(DARKC, sh * 1.3); g.lineWidth = 2 + R() * 1.5; g.beginPath(); g.moveTo(x, y); g.lineTo(ex, ey); g.stroke();
+    // Seitenzweige mit Nadeln, dazwischen Luft
+    for (let side = -1; side <= 1; side += 2) for (let j = 0; j < 12; j++) {
+      const t = 0.03 + (j + R() * 0.35) / 12 * 0.93, bx = x0 + C * (0.02 + t * 0.92), by = stemY(t), len = C * (0.4 - 0.29 * t) * (0.86 + R() * 0.22), a = side * (0.92 + R() * 0.22), ca = Math.cos(a), sa = Math.sin(a), l0 = 0.8 + R() * 0.45 + (side < 0 ? 0.14 : -0.06);
+      for (let q = 0; q < len; q += 1.9) { const px = bx + ca * q, py = by + sa * q + q * q / len * 0.05, nl = 8.5 * (1 - 0.45 * q / len) * (0.8 + R() * 0.4); for (const w of [-1, 1]) { const b = a + w * (0.75 + R() * 0.3); g.strokeStyle = col(DARKC, l0 * (0.82 + R() * 0.4)); g.lineWidth = 2; g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(b) * nl, py + Math.sin(b) * nl); g.stroke(); } }
+      g.strokeStyle = col(BARK, 0.8); g.lineWidth = 1.6; g.beginPath(); g.moveTo(bx, by); g.lineTo(bx + ca * len * 0.9, by + sa * len * 0.9); g.stroke();
     }
+    for (let q = 0; q < 90; q++) { const t = R(), px = x0 + C * (0.03 + t * 0.94), py = stemY(t), b = (R() < 0.5 ? -1 : 1) * (0.5 + R() * 0.6), nl = 7 + R() * 5; g.strokeStyle = col(DARKC, 0.75 + R() * 0.5); g.lineWidth = 2; g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(b) * nl, py + Math.sin(b) * nl); g.stroke(); }
     g.strokeStyle = col(BARK, 0.9); g.lineWidth = 4; g.beginPath(); g.moveTo(x0 + C * 0.02, stemY(0)); for (let t = 0; t <= 1; t += 0.1) g.lineTo(x0 + C * (0.03 + t * 0.94), stemY(t)); g.stroke();
   });
   // 15 links Rinde (hell, wird eingefärbt), rechts Vollfläche
   inCell(15, () => {
     const [x0, y0] = P(15, -0.5, 1);
-    g.fillStyle = '#b4b0aa'; g.fillRect(x0 + 4, y0 + 2, C / 2 - 8, C - 4);
-    for (let j = 0; j < 300; j++) { const x = x0 + 4 + R() * (C / 2 - 8), y = y0 + R() * C; g.fillStyle = R() < 0.6 ? 'rgba(60,52,46,0.55)' : 'rgba(235,230,222,0.5)'; g.fillRect(x, y, 1.5 + R() * 3, 6 + R() * 30); }
+    g.save(); g.beginPath(); g.rect(x0 + 3, y0 + 1, C / 2 - 6, C - 2); g.clip();
+    g.fillStyle = '#5d564e'; g.fillRect(x0, y0, C / 2, C);   // tiefe Risse zwischen den Borkenplatten
+    const cols = 15, cw = C / 2 / cols;
+    for (let q = -1; q <= cols; q++) for (let y = y0 - R() * 20; y < y0 + C;) {
+      const h = C * (0.05 + R() * 0.1), x = x0 + (q + 0.5) * cw + (R() - 0.5) * cw * 0.5, w = cw * (0.62 + R() * 0.5), l = 160 + R() * 62, sl = (R() - 0.5) * cw * 0.7;
+      g.fillStyle = `rgb(${Math.round(l)},${Math.round(l * 0.97)},${Math.round(l * 0.92)})`; g.beginPath(); g.moveTo(x - w * 0.2, y); g.lineTo(x + w * 0.3, y + h * 0.06); g.lineTo(x + w * 0.5 + sl * 0.5, y + h * 0.5); g.lineTo(x + w * 0.22 + sl, y + h * 0.97); g.lineTo(x - w * 0.28 + sl, y + h * 0.93); g.lineTo(x - w * 0.5 + sl * 0.4, y + h * 0.45); g.closePath(); g.fill();
+      g.strokeStyle = 'rgba(255,250,240,0.28)'; g.lineWidth = 1; g.beginPath(); g.moveTo(x - w * 0.2, y + 1); g.lineTo(x - w * 0.46 + sl * 0.4, y + h * 0.45); g.stroke(); y += h * (0.92 + R() * 0.2);
+    }
+    for (let j = 0; j < 420; j++) { g.fillStyle = R() < 0.55 ? 'rgba(52,46,40,0.4)' : 'rgba(236,232,222,0.3)'; g.fillRect(x0 + R() * C / 2, y0 + R() * C, 1 + R() * 1.6, 1.5 + R() * 5); }
+    g.restore();
     g.fillStyle = '#d0d0d0'; g.fillRect(x0 + C / 2 + 4, y0 + 4, C / 2 - 8, C - 8);
   });
   const t = new THREE.CanvasTexture(cv);
@@ -249,42 +258,35 @@ class GeoBuilder {
     return g;
   }
   // Stamm/Ast als Kegelstumpf (Rinde)
-  stem(x0, y0, z0, x1, y1, z1, r0, r1, col, seg = 6) {
+  // base: Hauptstamm mit Wurzelanlauf, die Rinde liegt dreimal (gespiegelt) übereinander
+  stem(x0, y0, z0, x1, y1, z1, r0, r1, col, seg = 6, base = y0 === 0) {
     const lc = srgbToLin(col), ax = x1 - x0, ay = y1 - y0, az = z1 - z0, L = Math.hypot(ax, ay, az);
     const d = [ax / L, ay / L, az / L];
     let t1 = Math.abs(d[1]) < 0.9 ? [d[2], 0, -d[0]] : [1, 0, 0];
     let l = Math.hypot(...t1); t1 = t1.map(q => q / l);
     const t2 = [d[1] * t1[2] - d[2] * t1[1], d[2] * t1[0] - d[0] * t1[2], d[0] * t1[1] - d[1] * t1[0]];
-    const [u0, v0, u1, v1] = UV_BARK, b = this.p.length / 3;
+    const [u0, v0, u1, v1] = UV_BARK, b = this.p.length / 3, T = base ? [0, 0.045, 1 / 3, 2 / 3, 1] : [0, 1], N = T.length;
     for (let s = 0; s <= seg; s++) {
       const a = s / seg * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
       const nx = t1[0] * ca + t2[0] * sa, ny = t1[1] * ca + t2[1] * sa, nz = t1[2] * ca + t2[2] * sa;
       const u = u0 + (u1 - u0) * s / seg;
-      this.v(x0 + nx * r0, y0 + ny * r0, z0 + nz * r0, nx, ny, nz, lc[0] * 0.75, lc[1] * 0.75, lc[2] * 0.75, u, v0);
-      this.v(x1 + nx * r1, y1 + ny * r1, z1 + nz * r1, nx, ny, nz, lc[0], lc[1], lc[2], u, v1);
+      T.forEach((t, q) => {
+        const r = (r0 + (r1 - r0) * t) * (base && !q ? 1.45 + 0.35 * Math.cos(a * 3) : base && q === 1 ? 1.06 : 1), w = base ? t * 3 : t, v = v0 + (v1 - v0) * (w % 2 > 1 ? 2 - w % 2 : w % 2), k = 0.72 + 0.28 * t;
+        this.v(x0 + ax * t + nx * r, y0 + ay * t + ny * r, z0 + az * t + nz * r, nx, ny, nz, lc[0] * k, lc[1] * k, lc[2] * k, u, v);
+      });
     }
-    for (let s = 0; s < seg; s++) { const a = b + s * 2; this.i.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+    for (let s = 0; s < seg; s++) for (let q = 0; q < N - 1; q++) { const a = b + s * N + q; this.i.push(a, a + N, a + 1, a + 1, a + N, a + N + 1); }
   }
   // dunkles, geschlossenes Innenvolumen der Krone (damit sie nicht durchsichtig wirkt)
   core(cx, cy, cz, rx, ry, rz, col, f = 0.74) {
     const g = new THREE.IcosahedronGeometry(1, 0), p = g.attributes.position, lc = srgbToLin(col), b = this.p.length / 3;
     const [u0, v0, u1, v1] = UV_SOLID, um = (u0 + u1) / 2, vm = (v0 + v1) / 2;
     for (let i = 0; i < p.count; i++) {
-      const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = (0.6 + 0.4 * (y + 1) / 2) * f;
-      this.v(cx + x * rx, cy + y * ry, cz + z * rz, x, y * 0.8 + 0.3, z, lc[0] * k, lc[1] * k, lc[2] * k, um, vm);
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = (0.38 + 0.62 * (y + 1) / 2) * f;   // unten flach und dunkel: von unten soll kein „Ei“ aus der Krone ragen
+      this.v(cx + x * rx, cy + y * ry * (y < 0 ? 0.35 : 1), cz + z * rz, x, y * 0.8 + 0.3, z, lc[0] * k, lc[1] * k, lc[2] * k, um, vm);
     }
     for (let i = 0; i < p.count; i++) this.i.push(b + i);
     g.dispose();
-  }
-  // Kegel als Innenvolumen (Nadelbäume)
-  cone(y0, y1, r, col, f, seg = 7) {
-    const lc = srgbToLin(col), b = this.p.length / 3, [u0, v0, u1, v1] = UV_SOLID, um = (u0 + u1) / 2, vm = (v0 + v1) / 2;
-    for (let s = 0; s <= seg; s++) {
-      const a = s / seg * Math.PI * 2, c = Math.cos(a), q = Math.sin(a);
-      this.v(c * r, y0, q * r, c * 0.85, 0.5, q * 0.85, lc[0] * f * 0.7, lc[1] * f * 0.7, lc[2] * f * 0.7, um, vm);
-      this.v(0, y1, 0, c * 0.7, 0.7, q * 0.7, lc[0] * f, lc[1] * f, lc[2] * f, um, vm);
-    }
-    for (let s = 0; s < seg; s++) { const a = b + s * 2; this.i.push(a, a + 1, a + 2); }
   }
   // Viereck mit Textur aus dem Atlas, Normale = Beleuchtungsrichtung (kugelig um die Krone)
   card(c, t1, t2, nrm, uv, col) {
@@ -294,7 +296,7 @@ class GeoBuilder {
     this.i.push(b, b + 1, b + 2, b, b + 2, b + 3);
   }
   // Laubkrone aus Blattbüschel-Karten, gleichmäßig auf einem Ellipsoid verteilt
-  foliage(cx, cy, cz, rx, ry, rz, n, size, cell, col, seed, lo = 0.35) {
+  foliage(cx, cy, cz, rx, ry, rz, n, size, cell, col, seed, lo = 0.2) {
     const lc = srgbToLin(col), uv = UVC(cell);
     for (let k = 0; k < n; k++) {
       const t = (k + 0.5) / n, phi = Math.acos(1 - 2 * t * (1 - lo * 0.5)), th = k * 2.39996 + seed * 1.7;
@@ -345,13 +347,13 @@ function makeTreeGeos() {
     b.foliage(x, y, z, r, r * 0.9, r, Math.round(16 + r * 90), r * 0.92, 12, W1, s);
   }
   G[VT.BROAD] = b.geo();
-  // Fichte
+  // Fichte: Etagen aus benadelten Zweigen; innen zwei gekreuzte Ansichten des ganzen Baums statt eines glatten Kegels
   b = new GeoBuilder();
   b.stem(0, 0, 0, 0, 0.97, 0, 0.018, 0.004, BARK);
-  b.cone(0.14, 0.93, 0.075, DARKC, 0.8);
-  for (let t = 0; t < 11; t++) {
-    const y = 0.16 + t * 0.077, r = 0.215 * Math.pow(1 - (y - 0.1) / 0.92, 0.95) + 0.02;
-    b.tier(y, r, r * 0.45, Math.max(5, Math.round(9 - t * 0.35)), W1, t + 1);
+  for (let q = 0; q < 3; q++) { const w = q / 3 * Math.PI + 0.3, c = Math.cos(w), d = Math.sin(w); b.card([0, 0.55, 0], [c * 0.34, 0, d * 0.34], [0, 0.45, 0], [-d * 0.4, 0.8, c * 0.4], UVC(1), srgbToLin([150, 152, 150])); }
+  for (let t = 0; t < 13; t++) {
+    const y = 0.13 + t * 0.067, r = 0.215 * Math.pow(1 - (y - 0.1) / 0.92, 0.95) + 0.022;
+    b.tier(y, r, r * 0.45, Math.max(5, Math.round(10 - t * 0.35)), W1, t + 1);
   }
   b.tier(0.97, 0.05, 0.05, 4, W1, 31);
   G[VT.SPRUCE] = b.geo();
@@ -368,8 +370,8 @@ function makeTreeGeos() {
   b = new GeoBuilder();
   b.stem(0, 0, 0, 0.025, 0.94, 0, 0.016, 0.005, WBARK);
   for (const [x, y, z, r, ry, s] of [[0.01, 0.63, 0, 0.17, 0.24, 9], [0.08, 0.77, 0.05, 0.12, 0.15, 10], [-0.07, 0.5, -0.05, 0.12, 0.13, 11]]) {
-    b.core(x, y, z, r * 0.42, ry * 0.42, r * 0.42, BIRCHC, 0.7);
-    b.foliage(x, y, z, r, ry, r, Math.round(18 + r * 110), r * 0.8, 14, W1, s);
+    b.foliage(x, y, z, r * 0.55, ry * 0.6, r * 0.55, 7, r * 0.95, 14, [176, 176, 170], s + 40, 0);   // lichte Krone: innen dunklere Zweige statt eines Kerns
+    b.foliage(x, y, z, r, ry, r, Math.round(20 + r * 125), r * 0.84, 14, W1, s);
   }
   G[VT.BIRCH] = b.geo();
   // Pappel

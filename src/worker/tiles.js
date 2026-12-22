@@ -24,8 +24,8 @@ export const railKind = (p) => p.subclass === 'subway' ? 2 : p.subclass === 'tra
 const railProfile = (p, lrt) => { const k = railKind(p); return { lrt: k === 1 && lrt, cls: 'rail', kind: k, rank: p.service ? 5 : 8 - k, width: [4.2, 4, 3.6, 2.9][k], ramp: false, oneway: 0 }; };
 const cache = new Map();
 const MAX = 90;
-// Nur Verkehrsnetz und Wasser: reicht für die Höhen von Brücken und Rampen, die aus Nachbarkacheln herüberreichen
-const NET_ONLY = new Set(['transportation', 'water']);
+// Nur Verkehrsnetz, Wasser und Ortsnamen: reicht für die Höhen von Brücken und Rampen, die aus Nachbarkacheln herüberreichen, und für Ortstafeln
+const NET_ONLY = new Set(['transportation', 'water', 'place']);
 const netCache = new Map();
 const NET_MAX = 70;
 

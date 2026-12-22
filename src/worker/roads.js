@@ -241,7 +241,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
     if (r) { jout.push(r.x, r.z, r.h, r.r, edges.indexOf(r.e), r.ring.length); for (const p of r.ring) jout.push(p[0], p[1], p[2]); }
   }
   for (const e of edges) { e.Gl = null; e.cutA = e.cutB = null; }
-  return { road, marks, struct, soil: verge.soil, banks: verge.quads, pave, lights, lamps, streetTrees, parked, walks, occ, wide, paved: sides.paved, borders: sides.borders, front: sides.front, junctions: new Float32Array(jout) };
+  return { road, marks, struct, soil: verge.soil, banks: verge.quads, pave, lights, lamps, streetTrees, parked, walks, occ, wide, paved: sides.paved, borders: sides.borders, front: sides.front, junctions: new Float32Array(jout), nodes: junctions };
 }
 
 // Kanten-Daten für den Hauptthread (Verkehr, Fahrphysik)

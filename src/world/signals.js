@@ -52,22 +52,33 @@ export function signalState(sig, dx, dz, t) {
   return 2;
 }
 
+// ---------------------------------------------------------------- Modelle
+// kleine Geometrien zu einer zusammenfassen (nur Ort und Normale)
+function merge(L) {
+  const P = [], N = [], I = []; let b = 0;
+  for (let g of L) { g = g.index ? g : g.toNonIndexed(); const p = g.attributes.position, n = g.attributes.normal; for (let i = 0; i < p.count; i++) { P.push(p.getX(i), p.getY(i), p.getZ(i)); N.push(n.getX(i), n.getY(i), n.getZ(i)); } if (g.index) for (const i of g.index.array) I.push(b + i); else for (let i = 0; i < p.count; i++) I.push(b + i); b += p.count; g.dispose(); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setIndex(I); return g;
+}
+const LY = 0.3;   // Abstand der Lampen
+// Signalgeber mit n Lampen: Gehäuse, Blenden (Schuten) und Kontrastblende; Ursprung in der Mitte, vorn = −z
+function headGeo(n, plate) {
+  const L = [], h = n * LY + 0.02, add = (g, x, y, z) => { g.translate(x, y, z); L.push(g); }; add(new THREE.BoxGeometry(0.29, h, 0.2), 0, 0, 0.04);
+  if (plate) add(new THREE.BoxGeometry(0.62, h + 0.32, 0.02), 0, 0, 0.12);
+  for (let j = 0; j < n; j++) { const y = ((n - 1) / 2 - j) * LY; for (const r of [0.125, 0.112]) { const g = new THREE.CylinderGeometry(r, r, 0.2, 10, 1, true, Math.PI * 0.42, Math.PI * 1.16); g.rotateX(-Math.PI / 2); g.rotateZ(Math.PI); add(g, 0, y, -0.15); } }
+  return merge(L);
+}
+
 export class Signals {
   constructor(scene, world) {
-    this.world = world;
-    this.t = 0;
-    this.cap = 600;
-    const pole = new THREE.CylinderGeometry(0.07, 0.08, 3.4, 8); pole.translate(0, 1.7, 0);
-    const box = new THREE.BoxGeometry(0.34, 1.0, 0.28); box.translate(0, 3.0, 0);
-    const lamp = new THREE.SphereGeometry(0.1, 10, 8); lamp.scale(1, 1, 0.5);
-    this.poleMesh = new THREE.InstancedMesh(pole, new THREE.MeshStandardMaterial({ color: 0x5a5d60, roughness: 0.6, metalness: 0.5 }), this.cap);
-    this.boxMesh = new THREE.InstancedMesh(box, new THREE.MeshStandardMaterial({ color: 0x1a1b1c, roughness: 0.7 }), this.cap);
-    this.lamps = [0, 1, 2].map(() => { const m = new THREE.InstancedMesh(lamp, hdrGlow(new THREE.MeshBasicMaterial({ toneMapped: false })), this.cap); m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.cap * 3), 3); return m; });
-    for (const m of [this.poleMesh, this.boxMesh, ...this.lamps]) { m.count = 0; m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(m); }
-    this.poleMesh.castShadow = true; this.boxMesh.castShadow = true;
-    this.items = [];
-    this.timer = 0;
-    this.enabled = true;
+    this.world = world; this.t = 0; this.cap = 700; this.items = []; this.timer = 0; this.enabled = true;
+    const mat = (o) => new THREE.MeshStandardMaterial(o), steel = mat({ color: 0x7d8286, roughness: 0.55, metalness: 0.55 }), black = mat({ color: 0x191a1b, roughness: 0.65, side: THREE.DoubleSide });
+    const inst = (g, m, cap, shadow = true) => { const q = new THREE.InstancedMesh(g, m, cap); q.count = 0; q.frustumCulled = false; q.instanceMatrix.setUsage(THREE.DynamicDrawUsage); q.castShadow = shadow; scene.add(q); return q; };
+    const pole = new THREE.CylinderGeometry(0.055, 0.065, 3.5, 8); pole.translate(0, 1.75, 0);
+    const mast = merge([(() => { const g = new THREE.CylinderGeometry(0.075, 0.11, 6.1, 9); g.translate(0, 3.05, 0); return g; })(), (() => { const g = new THREE.CylinderGeometry(0.17, 0.2, 0.18, 9); g.translate(0, 0.09, 0); return g; })()]);
+    const arm = new THREE.CylinderGeometry(0.05, 0.068, 1, 8); arm.rotateZ(Math.PI / 2); arm.translate(0.5, 0, 0);   // Ausleger der Länge 1 in +x
+    const lamp = new THREE.SphereGeometry(0.1, 12, 6, 0, 6.2832, 0, Math.PI / 2); lamp.rotateX(-Math.PI / 2); lamp.scale(1, 1, 0.35);
+    this.M = { pole: inst(pole, steel, this.cap), mast: inst(mast, steel, this.cap), arm: inst(arm, steel, this.cap), head: inst(headGeo(3, false), black, this.cap * 2), over: inst(headGeo(3, true), black, this.cap), ped: inst(headGeo(2, false), black, this.cap), lamp: inst(lamp, hdrGlow(new THREE.MeshBasicMaterial({ toneMapped: false })), this.cap * 8, false) };
+    this.M.lamp.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.cap * 8 * 3), 3);
     this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._v = new THREE.Vector3(); this._s = new THREE.Vector3(1, 1, 1); this._y = new THREE.Vector3(0, 1, 0);
   }
 
@@ -87,12 +98,12 @@ export class Signals {
         const d = linkDir(l);
         if (l.e.len < 24 && innerEdge(l.e)) continue;   // Verbindungsstück innerhalb einer großen Kreuzung
         const back = Math.min(l.e.len * 0.45, (l.atStart ? l.e.stopA : l.e.stopB) || (l.e.width || 7) / 2 + 5);
-        const side = lht ? -1 : 1;
-        const rx = -d.z * side, rz = d.x * side;
-        const off = (l.e.width || 7) / 2 + 1.0;
+        const side = lht ? -1 : 1, w = l.e.width || 7;
+        const rx = -d.z * side, rz = d.x * side, off = w / 2 + 0.75;
         const x = n.x - d.x * back + rx * off, z = n.z - d.z * back + rz * off;
-        const y = n.y + 0.05;
-        this.items.push({ x, y, z, dx: d.x, dz: d.z, sig });
+        // breite oder wichtige Straßen: Mast mit Ausleger, zweiter Signalgeber über der Fahrbahn
+        const reach = l.e.rank >= 6 || l.e.lanes >= 2 ? off - (l.e.oneway ? 0 : w / 4) : 0;
+        this.items.push({ x, y: n.y + 0.12, z, dx: d.x, dz: d.z, rx, rz, reach, ped: !l.e.oneway && l.e.rank >= 5, sig });
         if (this.items.length >= this.cap) return;
       }
     }
@@ -102,27 +113,26 @@ export class Signals {
     this.t += dt;
     this.timer -= dt;
     if (this.timer <= 0) { this.timer = 0.5; this._collect(px, pz, lht); }
-    const on = [[1, 0.08, 0.05], [1, 0.62, 0.05], [0.15, 1, 0.35]], off = [[0.18, 0.04, 0.03], [0.18, 0.13, 0.03], [0.03, 0.16, 0.06]];
-    const M = this._m, q = this._q, v = this._v;
-    let k = 0;
+    const on = [[2.1, 0.07, 0.04], [1.9, 0.92, 0.03], [0.03, 1.35, 0.5]], off = [[0.16, 0.035, 0.03], [0.16, 0.115, 0.03], [0.03, 0.14, 0.055]];
+    const m4 = this._m, q = this._q, v = this._v, s1 = this._s, M = this.M, n = { pole: 0, mast: 0, arm: 0, head: 0, over: 0, ped: 0, lamp: 0 };
+    const set = (k, x, y, z) => { v.set(x, y, z); m4.compose(v, q, s1); M[k].setMatrixAt(n[k]++, m4); };
+    // Signalgeber bei (x, y, z), Blick gegen (fx, fz): Gehäuse und Lampen
+    const head = (k, x, y, z, fx, fz, L) => {
+      q.setFromAxisAngle(this._y, Math.atan2(-fx, -fz)); set(k, x, y, z);
+      L.forEach((c, j) => { if (n.lamp >= this.cap * 8) return; const i = n.lamp; set('lamp', x + fx * 0.065, y + ((L.length - 1) / 2 - j) * LY, z + fz * 0.065); M.lamp.instanceColor.setXYZ(i, c[0], c[1], c[2]); });
+    };
     for (const it of this.items) {
-      const st = signalState(it.sig, it.dx, it.dz, this.t);
-      q.setFromAxisAngle(this._y, Math.atan2(it.dx, it.dz)); // Lampen zeigen zum ankommenden Verkehr
-      v.set(it.x - origin.x, it.y, it.z - origin.z);
-      M.compose(v, q, this._s);
-      this.poleMesh.setMatrixAt(k, M); this.boxMesh.setMatrixAt(k, M);
-      const lit = [st === 2 || st === 3, st === 1 || st === 3, st === 0];
-      for (let j = 0; j < 3; j++) {
-        const ly = 3.32 - j * 0.31;
-        v.set(it.x - origin.x - it.dx * 0.15, it.y + ly, it.z - origin.z - it.dz * 0.15);
-        M.compose(v, q, this._s);
-        this.lamps[j].setMatrixAt(k, M);
-        const c = lit[j] ? on[j] : off[j];
-        this.lamps[j].instanceColor.setXYZ(k, c[0] * (lit[j] ? 3 : 1), c[1] * (lit[j] ? 3 : 1), c[2] * (lit[j] ? 3 : 1));
+      const st = signalState(it.sig, it.dx, it.dz, this.t), x = it.x - origin.x, y = it.y, z = it.z - origin.z, L = [st === 2 || st === 3 ? on[0] : off[0], st === 1 || st === 3 ? on[1] : off[1], st === 0 ? on[2] : off[2]];
+      q.identity(); set(it.reach ? 'mast' : 'pole', x, y, z);
+      if (it.reach) {
+        q.setFromAxisAngle(this._y, Math.atan2(it.rz, -it.rx)); s1.x = it.reach + 0.35; set('arm', x, y + 5.86, z); s1.x = 1;
+        head('over', x - it.rx * it.reach, y + 5.72, z - it.rz * it.reach, -it.dx, -it.dz, L);
       }
-      k++;
+      head('head', x - it.dx * 0.16, y + 2.95, z - it.dz * 0.16, -it.dx, -it.dz, L);
+      // Fußgänger queren diese Zufahrt, wenn sie Rot hat
+      if (it.ped) { const walk = st === 2; head('ped', x + it.dx * 0.06 - it.rx * 0.16, y + 2.45, z + it.dz * 0.06 - it.rz * 0.16, -it.rx, -it.rz, [walk ? off[0] : on[0], walk ? on[2] : off[2]]); }
     }
-    for (const m of [this.poleMesh, this.boxMesh, ...this.lamps]) { m.count = k; m.instanceMatrix.needsUpdate = true; }
-    for (const m of this.lamps) m.instanceColor.needsUpdate = true;
+    for (const k in M) { M[k].count = n[k]; M[k].instanceMatrix.needsUpdate = true; }
+    M.lamp.instanceColor.needsUpdate = true;
   }
 }

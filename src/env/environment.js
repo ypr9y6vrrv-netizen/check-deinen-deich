@@ -215,7 +215,7 @@ export class Environment {
     this.moon.target.position.set(focus.x, focus.y, focus.z);
     this.moon.visible = this.moon.intensity > 0.002;
     // Himmelslicht (ergänzt die Umgebungs-Map): oben Zenitfarbe, unten Boden
-    const hemiK = 0.13 + 0.26 * W.overcast + 0.1 * this.nightF;   // das Himmelslicht steckt schon in der Umgebungs-Map; nur eine kleine Aufhellung
+    const hemiK = 0.13 + 0.26 * W.overcast + 0.1 * this.nightF + 0.42 * day * (1 - 0.6 * W.overcast);   // das Himmelslicht steckt schon in der Umgebungs-Map; am Tag hellt zusätzlich Streulicht von Boden und Wänden die Schatten auf
     this.hemi.color.setRGB(zen[0] * 0.5 + hor[0] * 0.5, zen[1] * 0.5 + hor[1] * 0.5, zen[2] * 0.5 + hor[2] * 0.5).multiplyScalar(Math.PI * hemiK);
     this.hemi.color.r += this.flash * 0.8; this.hemi.color.g += this.flash * 0.85; this.hemi.color.b += this.flash;
     this.hemi.groundColor.setRGB(hor[0] * 0.35 + gsun * 0.5 + city * 6, hor[1] * 0.33 + gsun * 0.45 + city * 4, hor[2] * 0.3 + gsun * 0.35 + city * 2.5).multiplyScalar(Math.PI * hemiK * 0.6);

@@ -49,6 +49,8 @@ export function buildTroughs(c) {
   const inside = (x, z, C) => { let s = 0; for (let a = 0; a < 4; a++) { const p = C.q[a], q = C.q[(a + 1) & 3], v = (q[0] - p[0]) * (z - p[1]) - (q[1] - p[1]) * (x - p[0]); if (Math.abs(v) < 1e-6) continue; if (s && v * s < 0) return false; s = v; } return true; };
   // Schließt hier eine andere Fahrbahn oder ein anderer Einschnitt etwa auf derselben Höhe an? (keine Mauer)
   const open = (x, z, y, e) => { const c0 = grid.at(x, z); if (c0) for (const C of c0) if (C.e !== e && Math.abs(C.h - y) < 2.6 && inside(x, z, C)) return true; let hit = false; wide.each(x, z, (r, i, u, d, h) => { if (!hit && r !== e && Math.abs(h - y) < 1.1 && d < r.prof.width / 2 + 0.3) hit = true; }); return hit; };
+  // Wie viel tiefer liegt der Boden eines benachbarten Einschnitts an dieser Stelle?
+  const below = (x, z, y, e) => { let d = 0; const c0 = grid.at(x, z); if (c0) for (const C of c0) if (C.e !== e && C.h < y && y - C.h < 2.8 && inside(x, z, C)) d = Math.max(d, y - C.h); return d; };
   // Unterkante eines Überbaus über diesem Punkt (Mauern enden darunter)
   const lid = (x, z, y) => { let t = Infinity; wide.each(x, z, (r, i, u, d, h) => { if (r.brunnel === 'bridge' && h > y + 3 && d < r.prof.width / 2 + 2.4) t = Math.min(t, h - (r.info && r.info.chain && r.info.chain.style ? r.info.chain.style.deckT : 1.4) - 0.05); }); if (c.railLid) t = Math.min(t, c.railLid(x, z, y)); return t; };
   const quad = (b, A, B, C, D, n, col) => { if (!n) { const ux = B[0] - A[0], uz = B[2] - A[2], q = Math.hypot(ux, uz) || 1; n = [uz / q, 0, -ux / q]; } const v = (p) => b.v(p[0], p[1], p[2], n[0], n[1], n[2], 0, 0, col[0], col[1], col[2]), i = v(A); v(B); v(C); v(D); b.i.push(i, i + 1, i + 2, i, i + 2, i + 3); };
@@ -79,7 +81,10 @@ export function buildTroughs(c) {
         const k = s < 0 ? 0 : 1, a = at(i, s, W[k][i]), b = at(j, s, W[k][j]), nx = V.rx[i] * s, nz = V.rz[i] * s, f0 = rail ? hw : hw + (e.xl || e.xr ? extraAt(e, s, e.cum0[i]) : 0) - 0.05, i0 = at(i, s, f0), i1 = at(j, s, f0), dn = sw ? 0.06 : 0, ya = e.h[i] + lift, yb = e.h[j] + lift;
         // geschlossene Stücke der Mauer (dazwischen schließt eine andere Fahrbahn an: dort nur der Boden)
         const wl = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.max(1, Math.ceil(wl / 1.4)), runs = []; let from = -1;
-        for (let q = 0; q <= m; q++) { const t = (q + 0.5) / m, x = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t, y = e.h[i] + (e.h[j] - e.h[i]) * t, shut = q < m && !open(x + nx * 0.15, z + nz * 0.15, y, e) && !open(x + nx * 0.6, z + nz * 0.6, y, e); if (shut && from < 0) from = q; if (!shut && from >= 0) { runs.push([from / m, q / m]); from = -1; } }
+        for (let q = 0; q <= m; q++) { const t = (q + 0.5) / m, x = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t, y = e.h[i] + (e.h[j] - e.h[i]) * t, shut = q < m && !open(x + nx * 0.15, z + nz * 0.15, y, e) && !open(x + nx * 0.6, z + nz * 0.6, y, e); if (shut && from < 0) from = q; if (!shut && from >= 0) { runs.push([from / m, q / m]); from = -1; }
+          // offene Seite zu einem tieferen Nachbarn: niedrige Stufe statt einer Lücke im Boden
+          if (q < m && !shut) { const d = Math.max(below(x + nx * 0.15, z + nz * 0.15, y, e), below(x + nx * 0.6, z + nz * 0.6, y, e)); if (d > 0.08) { const v = (w, h) => [a[0] + (b[0] - a[0]) * w, ya + (yb - ya) * w - h, a[1] + (b[1] - a[1]) * w]; st.mat = M.CONCRETE; quad(st, v(q / m, d + 0.6), v((q + 1) / m, d + 0.6), v((q + 1) / m, 0.02), v(q / m, 0.02), [nx, 0, nz], WALL); } }
+        }
         if (!earth || !runs.length) { st.mat = rail ? M.GRAVEL : M.CONCRETE; const d = runs.length ? dn : 0.1; quad(st, [i0[0], ya - d, i0[1]], [i1[0], yb - d, i1[1]], [b[0], yb - d, b[1]], [a[0], ya - d, a[1]], [0, 1, 0], rail ? GRAVEL : FLOOR); }
         for (const [t0, t1] of runs) side(T, i, s, a, b, i0, i1, ya, yb, t0, t1, l);
       }

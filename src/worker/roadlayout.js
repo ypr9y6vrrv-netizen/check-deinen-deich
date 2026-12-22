@@ -161,7 +161,7 @@ export function drawMarkings(buf, G, V, lines, dy, ends, phase) {
     let d = sa - (((phase + sa) % per) + per) % per;
     for (; d < sb; d += per) {
       const s = Math.max(sa, d), e = Math.min(sb, d + on);
-      if (e - s > 0.3) stripAlong(buf, G, V, s, e, ln.off, ln.w, dy, ln.col);
+      if (e - s > Math.min(0.9, on * 0.25)) stripAlong(buf, G, V, s, e, ln.off, ln.w, dy, ln.col);   // keine Stummel an Kanten- und Kachelgrenzen
     }
   }
 }

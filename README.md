@@ -196,6 +196,7 @@ src/
   worker/junctions.js  Straßen: Kreuzungen (Rückversatz, Flächen, Ecken, Halte-/Wartelinien, Zebrastreifen)
   worker/bridges.js    Brücken: Überbau, Geländer, Pfeiler, Widerlager, Pylone/Seile, Bogen, Fachwerk, Tunnelportale
   worker/net.js        gemeinsames Höhennetz von Straßen und Gleisen (Kreuzungen, Rampen, Lichtraum)
+  worker/stationlevel.js  ebene, gemeinsame Gleishöhe je Bahnhof · worker/portals.js Tunnelportale (auch gemeinsame)
   worker/trough.js     Tröge und Stützwände tiefliegender Straßen · worker/verge.js Straßenränder, Leitplanken, Gräben
   worker/walks.js      Gehwege, Radwege, Inseln, Parkbuchten und das Wegenetz der Fußgänger
   worker/roadsigns.js  Verkehrszeichen, Wegweiser, Ortstafeln, Straßennamen

@@ -125,6 +125,11 @@ export function buildVegetation(T, E, k, c) {
     if (rl.props.brunnel === 'bridge') continue;
     g.strokeStyle = NONE; g.lineWidth = 4.5 * mU; g.stroke();
   }
+  // Bahnsteige (liegen höher als das Gelände, Büsche wüchsen durch den Belag)
+  for (const pl of T.platforms || []) {
+    if (pl.type === 3) { pathPolys(g, classifyRings(pl.parts)); g.fillStyle = g.strokeStyle = NONE; g.lineWidth = 2.4 * mU; g.fill('evenodd'); g.stroke(); }
+    else if (pl.type === 2) { pathLines(g, pl.parts); g.strokeStyle = NONE; g.lineWidth = 7 * mU; g.stroke(); }
+  }
   if (L.building) for (const f of L.building.features) {
     if (f.type !== 3 || !f.geom) continue;
     pathPolys(g, classifyRings(f.geom));

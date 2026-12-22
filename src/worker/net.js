@@ -15,6 +15,7 @@ import { ensureDem, demHeight } from './dem.js';
 import { chainOf, profileAt, chainDistance, waterOf, waterKind, maxSlope } from './brunnel.js';
 import { auxLanes } from './auxlanes.js';
 import { markTroughs } from './trough.js';
+import { stationLevels, levelRamps } from './stationlevel.js';
 import { tubeCover } from './terrain.js';
 
 const MAX_SEG = 8;       // m, Stützpunktabstand der gebauten Straßen
@@ -638,7 +639,7 @@ function solveLevels(net, H, cross, chainKey, S, again = false) {
   const onChain = new Map();
   for (const e of net.E) if (e.br === 1) { const key = chainKey(e); if (key && byChain.has(key.id)) { let a = onChain.get(key.id); if (!a) onChain.set(key.id, a = []); a.push([e, key.d0, key.sc]); } }
   // Zufahrten und Tiefgaragen: höchstens so tief, wie es der Weg bis zur Straße mit steiler Rampe (gut 20 %) zulässt
-  if (!again) for (const c of cross) if (!c.V.kind && c.V.prof.cls === 'service' && c.V.br !== 1) { const free = S.toStreet(c.V, c.sV, 90) - c.hV; if (free < 88 - c.hV) { c.capB = Math.max(0, 0.15 * free); c.len = Math.max(1, free); } }
+  if (!again) for (const c of cross) if (!c.firm && !c.V.kind && c.V.prof.cls === 'service' && c.V.br !== 1) { const free = S.toStreet(c.V, c.sV, 90) - c.hV; if (free < 88 - c.hV) { c.capB = Math.max(0, 0.15 * free); c.len = Math.max(1, free); } }
   for (let it = 0; it < 6; it++) {
     let worst = 0;
     for (const c of cross) {
@@ -650,7 +651,7 @@ function solveLevels(net, H, cross, chainKey, S, again = false) {
       const over = it ? 1.05 : 1;
       const B1 = c.B + miss * c.share * over, full = c.capB !== undefined && B1 >= c.capB; c.B = Math.min(c.V.br === 2 ? 9 : 4, full ? c.capB : B1);
       if (full && c.V.br === 2 && c.U.br !== 1) { worst = Math.max(worst, 0.07); c.off = true; continue; }   // Straße über der Garage bleibt, wo sie ist
-      c.A = Math.min(16, c.A + miss * (full ? 1 : 1 - c.share) * over);
+      if (!c.firm) c.A = Math.min(16, c.A + miss * (full ? 1 : 1 - c.share) * over);
     }
     if (worst < 0.06) break;
     up.fill(0); down.fill(0);
@@ -843,6 +844,7 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
   const terrainAt = (x, z) => demHeight(mx0 + x / s, my0 + z / s);
   const M = opts.margin ?? MARGIN, mu = M / k;
   const tiles = [{ T, tx, ty, ox: 0, oz: 0, R: [0, 0, E, E], own: true }];
+  let stations = null;
   if (mu > 0) {
     const jobs = [];
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
@@ -853,6 +855,7 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
     const mm = (M + 30) / s;
     jobs.push(ensureDem(mx0 - mm, my0 - mm, mx0 + TILE_M + mm, my0 + TILE_M + mm).then(() => null));
     for (const t of await Promise.all(jobs)) if (t) tiles.push(t);
+    stations = await stationLevels(tiles, tx, ty, s, k, RAIL_CLEAR, M + 30);
   }
 
   // Netz aufbauen; Brücken- und Tunnelstücke mit ihrer Kette
@@ -910,7 +913,17 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
   const { cross, level } = findCrossings(net, grid);
   const pins = level.filter(q => q.rail.a0 < q.rail.a1 && q.road.a0 < q.road.a1 && q.so >= q.road.a0 && q.so <= q.road.a1);
   for (const q of pins) { const nd = net.newNode(); link(net, q.rail, q.sr, nd); link(net, q.road, q.so, nd); }
+  // Bahnhöfe: gemeinsame, ebene Höhe der Gleise an den Bahnsteigen; davor und dahinter Rampen
+  const fixed = new Map();
+  if (stations) for (const e of net.E) {
+    if (e.kind !== 1 || e.br === 2 || e.rail === 3 || e.src.p.r.prof.lrt) continue;
+    for (let i = 0; i <= e.m; i++) { net.at(e, i * e.ds, P); const y = stations.at(P.x, P.z, P.dx, P.dz, e.rail); if (y !== null) fixed.set(e.p0 + i, y); }
+  }
+  const flat = (F, g) => { if (!fixed.size) return null; const low = levelRamps(net, at, F, fixed, (e) => e.br === 2 ? 0.045 : Math.min(e.gmax, g * RAIL_RAMP[e.rail][0])); applyCoupling(net, F); return low; };
+  const inStation = (e, q) => { const i = Math.max(0, Math.min(e.m, Math.round(q / e.ds))); return fixed.has(e.p0 + i); };
+  flat(H, 0.8);
   smoothBase(net, at, H, pins);
+  flat(H, 0.8);
   const spread = new Spread(net);
   sinkPortals(net, at, H, pins, spread);
 
@@ -945,13 +958,24 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
   for (const c of cross) if (c.U.rail >= 0 && c.U.br === 1 && !c.V.kind && !c.V.br && c.share > 0) {
     const Q = {}; net.at(c.V, c.sV, Q); const g = terrainAt(Q.x, Q.z), lo = Math.min(along(c.V, c.sV, 1, 70), along(c.V, c.sV, -1, 70)), dig = Math.max(0, lo < Infinity ? g - lo : 0) + 0.6; c.capB = Math.min(c.capB ?? 9, dig); c.share = 1;
   }
+  // Unter einem Bahnhof weicht die Straße aus (seine Gleise bleiben eben), über ihm die Straßenbrücke
+  if (fixed.size) for (const c of cross) { const u = c.U.kind && inStation(c.U, c.sU), v = c.V.kind && inStation(c.V, c.sV); if (u) { c.share = 1; c.firm = true; } if (v) { c.share = 0; if (u) c.off = true; } }
   const tot = solveLevels(net, H, cross, (e) => e.cdOf || null, spread);
   // Weichenstraßen: Gleise, die verschieden weit angehoben wurden, wieder zu einem glatten Verlauf verbinden
   smoothBase(net, at, tot, pins, 12, (e) => e.kind === 1 && e.br !== 2);
   smoothBase(net, at, tot, pins, 12, (e) => e.kind === 1 && e.br === 2, false);
-  // … und danach noch fehlende Durchfahrtshöhe nachholen (nur das obere Bauwerk steigt)
+  const low = flat(tot, 1.25);
+  // … und danach noch fehlende Durchfahrtshöhe nachholen (nur das obere Bauwerk steigt; an einem Bahnhof sinkt die Straße)
   const rest = cross.filter(c => (c.U.kind || c.V.kind) && c.U.br === 1 && c.V.br !== 2 && c.R - (sampleField(tot, c.U, c.sU) - sampleField(tot, c.V, c.sV)) > 0.12);
-  if (rest.length) { for (const c of rest) { c.A = c.B = 0; c.share = 0; c.off = false; c.capB = c.len = undefined; } tot.set(solveLevels(net, tot.slice(), rest, (e) => e.cdOf || null, spread, true)); }
+  if (rest.length) { for (const c of rest) { const i = c.U.kind && low ? low[c.U.p0 + Math.max(0, Math.min(c.U.m, Math.round(c.sU / c.U.ds)))] : 0; c.A = c.B = 0; c.firm = !!c.firm || (!!i && !c.V.kind); c.share = c.firm ? 1 : 0; c.off = c.firm && c.V.kind ? true : false; c.capB = c.len = undefined; } tot.set(solveLevels(net, tot.slice(), rest, (e) => e.cdOf || null, spread, true)); flat(tot, 1.25); }
+  // Bahnübergänge: Die Straße folgt dem Gleis (Höhenunterschiede kommen vom Ausgleich an Bahnhöfen)
+  if (fixed.size) {
+    const meet = new Map(); let off = 0; for (const q of pins) if (q.rail.rail <= 1 && !q.rail.src.p.r.prof.lrt) {
+      const d = sampleField(tot, q.rail, q.sr) - sampleField(tot, q.road, q.so), i = Math.max(0, Math.min(q.road.m - 1, Math.floor(q.so / q.road.ds))); off = Math.max(off, Math.abs(d));
+      for (const p of [q.road.p0 + i, q.road.p0 + i + 1]) if (!meet.has(p) || Math.abs(d) > 0.05) meet.set(p, tot[p] + d);
+    }
+    if (off > 0.05) { levelRamps(net, at, tot, meet, (e) => Math.min(0.09, e.gmax), 0); applyCoupling(net, tot); }
+  }
   markTroughs(net, at, cross, tot, terrainAt);
 
   // Ergebnis: Brückenketten mit den endgültigen Höhen (Kopie, die Ketten selbst gelten für alle Kacheln)
@@ -991,6 +1015,6 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
   // Unterführungen und Überführungen dieser Kachel (für Bauwerke, Fußgänger, Prüfungen)
   const over = [];
   for (const c of cross) if (c.x >= 0 && c.z >= 0 && c.x < S && c.z < S) over.push({ x: c.x, z: c.z, U: c.U.out || null, V: c.V.out || null, hU: sampleField(tot, c.U, c.sU), hV: sampleField(tot, c.V, c.sV), R: c.R, A: c.A, B: c.B });
-  if (opts.debug) return { roads, rails, k, over, net, tot, H, cross, at };
+  if (opts.debug) return { roads, rails, k, over, net, tot, H, cross, at, stations, fixed, level };
   return { roads, rails, k, over };
 }

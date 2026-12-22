@@ -86,24 +86,47 @@ function rows(ctx, p, gap, col, a) {
   for (let v = f.v0; v < f.v1; v += gap) { ctx.moveTo(f.u0 * f.ax - v * f.ay, f.u0 * f.ay + v * f.ax); ctx.lineTo(f.u1 * f.ax - v * f.ay, f.u1 * f.ay + v * f.ax); }
   ctx.stroke(); ctx.restore();
 }
+// Fläche über den Kachelrand hinweg: Ursprung und Richtung kommen von einer Kante, die den Rand kreuzt – die sehen beide Kacheln gleich
+function sharedFrame(p, E) {
+  const o = p.outer; let b = null;
+  for (let i = 0; i < o.length; i += 2) {
+    const j = (i + 2) % o.length, dx = o[j] - o[i], dy = o[j + 1] - o[i + 1];
+    for (const c of [0, E]) for (const k of [0, 1]) {
+      const a = o[i + k] - c, e = o[j + k] - c; if (a * e >= 0) continue; const s = o[i + 1 - k] + (k ? dx : dy) * a / (a - e); if (s < 0 || s > E) continue;
+      const key = k * 1e9 + c * 1e4 + s; if (!b || key < b.key) { const l = Math.hypot(dx, dy) * ((k ? dy : dx) < 0 ? -1 : 1); b = { key, x: k ? s : c, y: k ? c : s, ax: dx / l, ay: dy / l }; }
+    }
+  }
+  if (!b) return null; let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+  for (let i = 0; i < o.length; i += 2) { const x = o[i] - b.x, y = o[i + 1] - b.y, u = x * b.ax + y * b.ay, v = -x * b.ay + y * b.ax; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
+  return Object.assign(b, { u0, u1, v0, v1 });
+}
 // Ackerland: in Flurstücke geteilt, je Feld eigene Frucht, Saatrichtung, Fahrgassen; Raine dazwischen
-function farmland(ctx, p, fields, mU, tx, ty) {
-  const f = frame(p), h = (a, b, c = 0) => hash32(Math.round(p.outer[0]) + a * 131 + tx, Math.round(p.outer[1]) + b * 97 + ty, c), { ax, ay } = f;
-  const P = (u, v) => [u * ax - v * ay, u * ay + v * ax];
+function farmland(ctx, p, fields, mU, tx, ty, E, id) {
+  const S = sharedFrame(p, E), f = S || frame(p), ox = S ? S.x : 0, oy = S ? S.y : 0, n = (id || 0) % 1000003;   // id: OSM-Kennung, in allen Kacheln gleich
+  const h = S ? (a, b, c = 0) => hash32(n + a * 131, b * 97 + 5, c) : (a, b, c = 0) => hash32(Math.round(p.outer[0]) + a * 131 + tx, Math.round(p.outer[1]) + b * 97 + ty, c), { ax, ay } = f;
+  const P = (u, v) => [ox + u * ax - v * ay, oy + u * ay + v * ax];
   const quad = (u0, u1, v0, v1) => { ctx.beginPath(); ctx.moveTo(...P(u0, v0)); ctx.lineTo(...P(u1, v0)); ctx.lineTo(...P(u1, v1)); ctx.lineTo(...P(u0, v1)); ctx.closePath(); };
   ctx.save(); pathPolys(ctx, [p]); ctx.clip('evenodd'); ctx.lineCap = 'butt';
   const small = (f.u1 - f.u0) * (f.v1 - f.v0) < 9e4 * mU * mU;
-  for (let v = f.v0, i = 0; v < f.v1 && i < 60; i++) {
-    const dv = small ? f.v1 - f.v0 + 1 : (60 + h(i, 1) * 150) * mU;
-    for (let u = f.u0, j = 0; u < f.u1 && j < 40; j++) {
-      const du = small ? f.u1 - f.u0 + 1 : (170 + h(i, j, 2) * 330) * mU, q = h(i, j, 3), g = h(i, j, 4);
-      ctx.globalAlpha = 1; ctx.fillStyle = fields[Math.floor(q * fields.length)]; quad(u, u + du, v, v + dv); ctx.fill();
-      const lines = (gap, w, col, a) => { ctx.globalAlpha = a; ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath(); for (let o = v + gap / 2; o < v + dv; o += gap) { ctx.moveTo(...P(u, o)); ctx.lineTo(...P(u + du, o)); } ctx.stroke(); };
-      const row = (2.6 + g * 3.4) * mU; lines(row, row * 0.42, '#2b2410', 0.12);
-      if (g > 0.3) lines(24 * mU, 0.9 * mU, '#5b4a33', 0.3);
-      ctx.globalAlpha = 0.55; ctx.strokeStyle = '#66733f'; ctx.lineWidth = 2.6 * mU; quad(u, u + du, v, v + dv); ctx.stroke();
-      u += du;
-    }
+  // Stücke am Kachelrand tragen die Frucht, die sich allein aus der Kennung der Fläche ergibt: So passt sie zur Nachbarkachel
+  const cuts = (Q, c) => { const a = Q.map(q => q[c]), lo = Math.min(...a), hi = Math.max(...a); return (lo < 1 && hi > -1) || (lo < E + 1 && hi > E - 1); };
+  const parcel = (i, j, u, du, v, dv) => {
+    const Q = [P(u, v), P(u + du, v), P(u + du, v + dv), P(u, v + dv)], rim = cuts(Q, 0) || cuts(Q, 1), q = rim ? hash32(n, 17, 3) : h(i, j, 3), g = rim ? hash32(n, 29, 4) : h(i, j, 4);
+    ctx.globalAlpha = 1; ctx.fillStyle = fields[Math.floor(q * fields.length)]; quad(u, u + du, v, v + dv); ctx.fill();
+    const lines = (gap, w, col, a) => { ctx.globalAlpha = a; ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath(); for (let o = v + gap / 2; o < v + dv; o += gap) { ctx.moveTo(...P(u, o)); ctx.lineTo(...P(u + du, o)); } ctx.stroke(); };
+    const row = (2.6 + g * 3.4) * mU; lines(row, row * 0.42, '#2b2410', 0.12);
+    if (g > 0.3) lines(24 * mU, 0.9 * mU, '#5b4a33', 0.3);
+    ctx.globalAlpha = 0.55; ctx.strokeStyle = '#66733f'; ctx.lineWidth = 2.6 * mU; quad(u, u + du, v, v + dv); ctx.stroke();
+  };
+  const wide = (i) => (60 + h(i, 1) * 150) * mU, long = (i, j) => (170 + h(i, j, 2) * 330) * mU;
+  if (S) {
+    // Streifen und Stücke vom gemeinsamen Ursprung aus in beide Richtungen
+    const strip = (i, v, dv) => { let u = -h(i, 0, 6) * long(i, 0); for (let j = 0, a = u; a < f.u1 && j < 40; j++) { const du = long(i, j); if (a + du > f.u0) parcel(i, j, a, du, v, dv); a += du; } for (let j = -1, a = u; a > f.u0 && j > -40; j--) { const du = long(i, j); a -= du; if (a < f.u1) parcel(i, j, a, du, v, dv); } };
+    for (let i = 0, v = 0; v < f.v1 && i < 60; i++) { const dv = wide(i); if (v + dv > f.v0) strip(i, v, dv); v += dv; }
+    for (let i = -1, v = 0; v > f.v0 && i > -60; i--) { const dv = wide(i); v -= dv; if (v < f.v1) strip(i, v, dv); }
+  } else for (let v = f.v0, i = 0; v < f.v1 && i < 60; i++) {
+    const dv = small ? f.v1 - f.v0 + 1 : wide(i);
+    for (let u = f.u0, j = 0; u < f.u1 && j < 40; j++) { const du = small ? f.u1 - f.u0 + 1 : long(i, j); parcel(i, j, u, du, v, dv); u += du; }
     v += dv;
   }
   ctx.restore();
@@ -130,7 +153,7 @@ export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false,
     const polys = polysOf(f); if (!polys) continue;
     const cls = f.props.class, sub = f.props.subclass;
     const col = LANDCOVER[sub] !== undefined ? LANDCOVER[sub] : LANDCOVER[cls];
-    if (cls === 'farmland' && !(sub === 'orchard' || sub === 'vineyard' || sub === 'plant_nursery') || col === null) { for (const p of polys) farmland(ctx, p, fields, mU, tileX, tileY); continue; }
+    if (cls === 'farmland' && !(sub === 'orchard' || sub === 'vineyard' || sub === 'plant_nursery') || col === null) { for (const p of polys) farmland(ctx, p, fields, mU, tileX, tileY, E, f.id); continue; }
     pathPolys(ctx, polys); ctx.fillStyle = col || '#748948'; ctx.fill('evenodd');
     if (sub === 'vineyard' || sub === 'orchard' || sub === 'plant_nursery') for (const p of polys) rows(ctx, p, (sub === 'vineyard' ? 2.4 : 5) * mU, sub === 'vineyard' ? '#4f6a2f' : '#5d7a3a', 0.6);
   }

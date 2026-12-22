@@ -11,6 +11,7 @@ import { clip, ringArea } from './station.js';
 
 export const PLAT_H = [0.76, 0.96, 1.0, 0.3];     // m Bahnsteighöhe über Schienenoberkante (Fern/Regio, S-Bahn, U-Bahn, Tram)
 const CLEAR = [1.66, 1.62, 1.55, 1.36];           // m Mindestabstand Gleismitte – Bahnsteigkante
+const DECK = 1.3;                                 // m Bauhöhe eines Bahnsteigs, der über eine Straße führt
 const C = {
   concrete: [0.72, 0.71, 0.68], top: [0.68, 0.67, 0.64], edge: [0.94, 0.94, 0.91], tact: [0.86, 0.85, 0.8], steel: [0.44, 0.47, 0.5], dark: [0.11, 0.11, 0.12], seam: [0.64, 0.66, 0.68], white: [0.93, 0.93, 0.91],
   wood: [0.6, 0.45, 0.32], glass: [0.52, 0.56, 0.56], rail: [0.72, 0.74, 0.76], granite: [0.6, 0.59, 0.57], lamp: [1, 0.96, 0.88], red: [0.72, 0.12, 0.12],
@@ -73,7 +74,7 @@ export function platformSegs(st, dem) {
 
 // c: { T, k, size, edges, st (findStations), hs, gl, lights, signs, walks, hAt, urbanAt, land, nameAt }  →  Halteplätze der Züge
 export function buildPlatforms(c) {
-  const { size, edges, st, hs, gl, lights, signs, walks, hAt, urbanAt, nameAt } = c, stops = [], faces = [], rails = st.rails, done = [];
+  const { size, edges, st, hs, gl, lights, signs, walks, hAt, urbanAt, nameAt, wide } = c, stops = [], faces = [], rails = st.rails, done = [];
   const own = (x, z, m = 0) => x >= m && z >= m && x < size - m && z < size - m, usable = (e) => !e.yard && !!e.h;
   if (rails) {
     const L = st.rings.map(p => p.ring ? { ...p, a: Math.abs(area(p.ring)) } : { ...p, a: 0 }).sort((a, b) => b.a - a.a);
@@ -84,6 +85,31 @@ export function buildPlatforms(c) {
   numbers();
   bumpers();
   return stops;
+
+  // Straße unter einem Bahnsteig der Höhe y: grob in der Nähe / genau an dieser Stelle (mit Gehwegen)
+  function streetNear(x, z, y) { let hit = false; if (wide) wide.each(x, z, (e, i, u, d, h) => { if (!hit && h < y - 3.4 && e.prof.rank >= 2 && d < e.prof.width / 2 + 10) hit = true; }); return hit; }
+  function overStreet(x, z, y, ax) {
+    let hit = false; wide.each(x, z, (e, i, u, d, h) => {
+      if (hit || h > y - 3.4 || e.prof.rank < 2) return; let m = 0.6 + (e.sw ? Math.max(e.sw[0], e.sw[1]) : 0);
+      if (ax) { const dx = e.x[i + 1] - e.x[i], dz = e.z[i + 1] - e.z[i]; if (Math.abs(dx * ax[0] + dz * ax[1]) > 0.88 * Math.hypot(dx, dz)) m = -1.5; }   // Straße längs neben dem Bahnsteig: Die Mauer bleibt
+      if (d < e.prof.width / 2 + m) hit = true;
+    }); return hit;
+  }
+  // Durchfahrt unter dem Bahnsteig: Unterseite des Überbaus und Widerlager quer unter dem Bahnsteig
+  function passage(edge, sl, topAt, ax) {
+    const W = sl.reduce((a, q) => Math.max(a, q.w), 0), O = [], n = edge.length; hs.mat = M.CONCRETE;
+    for (let i = 0; i < n; i++) { const p = edge[(i + n - 1) % n], q = edge[i]; if (q[3] && !p[3]) { let j = i, m = 0; while (edge[j % n][3] && m++ < n) j++; const e = edge[j % n], c = edge[Math.floor((i + j) / 2) % n]; O.push({ s: q, e, c }); } }
+    for (const a of O) {
+      let b = null, bd = W * 1.7 + 5; for (const q of O) { const d = Math.hypot(q.s[0] - a.e[0], q.s[1] - a.e[1]) + (q === a ? 6 : 0); if (d < bd) { bd = d; b = q; } } if (!b) continue;
+      const A = a.e, B = b.s, l = Math.hypot(B[0] - A[0], B[1] - A[1]); if (l < 0.3) continue; let nx = (B[1] - A[1]) / l, nz = -(B[0] - A[0]) / l; if ((a.c[0] - A[0]) * nx + (a.c[1] - A[1]) * nz < 0) { nx = -nx; nz = -nz; }
+      quad(hs, [A[0], Math.min(hAt(A[0], A[1]) - 0.3, A[2] - DECK), A[1]], [B[0], Math.min(hAt(B[0], B[1]) - 0.3, B[2] - DECK), B[1]], [B[0], B[2] - 0.05, B[1]], [A[0], A[2] - 0.05, A[1]], [nx, 0, nz], C.concrete);
+    }
+    for (let i = 0; i + 1 < sl.length; i++) {
+      const a = sl[i], b = sl[i + 1], l = Math.hypot(b.x - a.x, b.z - a.z), m = Math.max(1, Math.ceil(l / 1.6)); if (!streetNear(a.x, a.z, a.y) && !streetNear(b.x, b.z, b.y)) continue;
+      const P = (t, v) => { const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t, w = (a.w + (b.w - a.w) * t) / 2 * v; return [x + (a.nx + (b.nx - a.nx) * t) * w, 0, z + (a.nz + (b.nz - a.nz) * t) * w]; }, Y = (p) => { p[1] = topAt(p[0], p[2]) - DECK; return p; };
+      for (let q = 0; q < m; q++) { const t = (q + 0.5) / m, y = topAt(a.x, a.z), c = P(t, 0); if (!own(c[0], c[2]) || ![-1, 0, 1].some(v => { const p = P(t, v); return overStreet(p[0], p[2], y, ax); })) continue; quad(hs, Y(P(q / m, -1)), Y(P(q / m, 1)), Y(P((q + 1) / m, 1)), Y(P((q + 1) / m, -1)), [0, -1, 0], C.concrete); }
+    }
+  }
 
   function area(r) { let a = 0; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) a += r[j] * r[i + 1] - r[i] * r[j + 1]; return a / 2; }
 
@@ -104,6 +130,8 @@ export function buildPlatforms(c) {
       const x = q.x + q.nx * q.w / 2 * side, z = q.z + q.nz * q.w / 2 * side; let b = null; rails.each(x, z, 3.6, (e, i, t, d) => { if (!usable(e)) return; const cx = e.x[i] + (e.x[i + 1] - e.x[i]) * t, cz = e.z[i] + (e.z[i + 1] - e.z[i]) * t; if (((cx - q.x) * q.nx + (cz - q.z) * q.nz) * side < 0.2 || Math.abs((e.x[i + 1] - e.x[i]) * q.tx + (e.z[i + 1] - e.z[i]) * q.tz) < 0.7 * Math.hypot(e.x[i + 1] - e.x[i], e.z[i + 1] - e.z[i])) return; if (!b || d < b.d) b = { e, i, t, d }; });
       if (!b) continue; const a = adj.get(b.e) || { n: 0, side, i: b.i }; a.n++; adj.set(b.e, a); H.push([q.s, b.e.h[b.i] + (b.e.h[b.i + 1] - b.e.h[b.i]) * b.t]); kind = Math.min(kind, b.e.kind); q[side > 0 ? 'r' : 'l'] = b.e;
     }
+    // Gleise einer anderen Ebene (Turmbahnhof) zählen nicht
+    if (H.length > 3) { const m = H.map(q => q[1]).sort((a, b) => a - b)[H.length >> 1]; for (const q of sl) for (const v of ['l', 'r']) if (q[v]) { const e = q[v], r = rails.near(q.x + q.nx * q.w / 2 * (v === 'r' ? 1 : -1), q.z + q.nz * q.w / 2 * (v === 'r' ? 1 : -1), 4, (o) => o === e); if (r && Math.abs(e.h[r.i] - m) > 3.5) q[v] = null; } for (let i = H.length - 1; i >= 0; i--) if (Math.abs(H[i][1] - m) > 3.5) H.splice(i, 1); }
     // Ein Bahnsteig liegt auf einem guten Teil seiner Länge am Gleis; sonst gehört er zu einer Station darunter (S-Bahn-Tunnel)
     // (lange Steige neben Straßenbahngleisen sind ebenfalls solche: Straßenbahnsteige messen höchstens 90 m)
     if (sl.filter(q => q.l || q.r).length < Math.max(1, sl.length * (kind === 3 && o.hl > 45 ? 0.75 : 0.35))) return;
@@ -121,13 +149,20 @@ export function buildPlatforms(c) {
     if (R.length >= 3 && ringArea(R) > 4) {
       const flat = R.flat(), tr = earcut(flat), n = hs.count; hs.mat = M.SLABS;
       for (const v of R) hs.v(v[0], topAt(v[0], v[1]), v[1], 0, 1, 0, 0, 0, ...C.top); for (let i = 0; i < tr.length; i += 3) hs.i.push(n + tr[i], n + tr[i + 2], n + tr[i + 1]);
+      const edge = [];   // Umlauf in Stücken: [x, z, y, liegt es über einer Straße?]
       for (let i = 0; i < R.length; i++) {
-        const [x0, z0] = R[i], [x1, z1] = R[(i + 1) % R.length], l = Math.hypot(x1 - x0, z1 - z0); if (l < 0.05) continue; const y0 = topAt(x0, z0), y1 = topAt(x1, z1), rim = (x0 < 0.02 && x1 < 0.02) || (z0 < 0.02 && z1 < 0.02) || (x0 > size - 0.02 && x1 > size - 0.02) || (z0 > size - 0.02 && z1 > size - 0.02); if (rim) continue;
-        const g0 = Math.min(y0 - 1.3, hAt(x0, z0) - 0.2), g1 = Math.min(y1 - 1.3, hAt(x1, z1) - 0.2), ox = (z1 - z0) / l, oz = -(x1 - x0) / l; hs.mat = M.CONCRETE; quad(hs, [x0, g0, z0], [x1, g1, z1], [x1, y1, z1], [x0, y0, z0], [ox, 0, oz], C.concrete);
+        const [x0, z0] = R[i], [x1, z1] = R[(i + 1) % R.length], l = Math.hypot(x1 - x0, z1 - z0), y0 = topAt(x0, z0), y1 = topAt(x1, z1); if (l < 0.05) continue; const rim = (x0 < 0.02 && x1 < 0.02) || (z0 < 0.02 && z1 < 0.02) || (x0 > size - 0.02 && x1 > size - 0.02) || (z0 > size - 0.02 && z1 > size - 0.02); if (rim) { edge.push([x0, z0, y0, false]); continue; }
+        const ox = (z1 - z0) / l, oz = -(x1 - x0) / l, at = (t) => [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, z0 + (z1 - z0) * t];
+        // neben der Straße Mauer bis zum Boden, über ihr nur der Überbau
+        const wall = (a, b, open) => { const A = at(a), B = at(b), ga = open ? A[1] - DECK : Math.min(A[1] - DECK, hAt(A[0], A[2]) - 0.2), gb = open ? B[1] - DECK : Math.min(B[1] - DECK, hAt(B[0], B[2]) - 0.2); hs.mat = M.CONCRETE; quad(hs, [A[0], ga, A[2]], [B[0], gb, B[2]], B, A, [ox, 0, oz], C.concrete); };
+        const m = streetNear(x0, z0, y0) || streetNear(x1, z1, y1) || streetNear((x0 + x1) / 2, (z0 + z1) / 2, y0) ? Math.max(1, Math.ceil(l / 1.4)) : 1; let from = 0, was = false;
+        for (let q = 0; q < m; q++) { const p = at((q + 0.5) / m), now = m > 1 && overStreet(p[0], p[2], p[1], [ux, uz]), a = at(q / m); if (q && now !== was) { wall(from / m, q / m, was); from = q; } was = now; edge.push([a[0], a[2], a[1], now]); }
+        wall(from / m, 1, was);
         // weiße Kante und Leitstreifen am Gleis
         const nr = rails.near((x0 + x1) / 2, (z0 + z1) / 2, 3.4, usable); if (!nr || l < 0.8) continue; hs.mat = M.PLAIN;
         for (const [d0, d1, col] of kind === 3 ? [[0, 0.3, C.edge]] : [[0.02, 0.16, C.edge], [0.85, 1.15, C.tact]]) quad(hs, [x0 - ox * d0, y0 + 0.012, z0 - oz * d0], [x1 - ox * d0, y1 + 0.012, z1 - oz * d0], [x1 - ox * d1, y1 + 0.012, z1 - oz * d1], [x0 - ox * d1, y0 + 0.012, z0 - oz * d1], [0, 1, 0], col);
       }
+      if (edge.some(q => q[3])) passage(edge, sl, topAt, [ux, uz]);
     }
     // Halteplätze: Mitte des Bahnsteigs auf jedes anliegende, etwa parallele Gleis
     const nm = nameAt(o.cx, o.cz);

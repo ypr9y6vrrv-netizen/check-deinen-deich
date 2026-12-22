@@ -63,7 +63,7 @@ export function buildTransitMeshes(prep, ctx) {
   const { edges, yards } = prep, size = E * k, gates = [];
   buildTracks({ ...ctx, edges, yards, rails: stations.rails, size, roads: roadEdges, covered: stations.covered, platAt: stations.platAt, track, st, det, gates });
   const net = edges.filter(e => !e.tunnel);
-  const stops = buildPlatforms({ T, k, size, edges, st: stations, hs: st, gl: glass, lights, signs, walks, hAt, urbanAt, nameAt });
+  const stops = buildPlatforms({ T, k, size, edges, st: stations, hs: st, gl: glass, lights, signs, walks, hAt, urbanAt, nameAt, wide: ctx.wide });
   // Haltepunkte/Straßenbahnhaltestellen ohne Bahnsteigfläche: Halteposition am nächsten Gleis passender Art
   for (const p of T.stops || []) {
     if (p.cls !== 'railway') continue;

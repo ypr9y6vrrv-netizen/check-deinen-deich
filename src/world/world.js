@@ -11,6 +11,7 @@ import { Vegetation, SNOW_LINE } from './vegetation.js';
 import { OFFLINE, absPath, loadEmbeddedPack, getPack } from '../offline.js';
 import { hdrGlow } from '../env/glow.js';
 import { patchWet } from '../env/wet.js';
+import { jetsMaterial, jetsMesh } from './fountains.js';
 
 /* global __WORKER_SOURCE__ */
 
@@ -97,6 +98,7 @@ export class World {
       building: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.86, metalness: 0 }), this.surfTex, 'building'), 'facade'),
       pave: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.9, metalness: 0 }), this.surfTex, 'building'), 'struct'),
       lamp: std({ vertexColors: true, roughness: 0.6, metalness: 0.4 }),
+      jets: jetsMaterial(),
       glow: hdrGlow(new THREE.PointsMaterial({ size: 9, map: makeGlowTexture(), color: new THREE.Color(1.0, 0.78, 0.48), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true, toneMapped: false }), 0.45),
     };
     this.setRelief(!this.settings.lite);
@@ -398,9 +400,10 @@ export class World {
     const tr = d.transit;
     if (tr) {
       if (tr.track) { const m = new THREE.Mesh(bufGeo(tr.track), this.mats.rail); m.receiveShadow = true; m.renderOrder = 1; m.name = 'track'; g.add(m); }
-      if (tr.struct) { const m = new THREE.Mesh(bufGeo(tr.struct), this.mats.struct); m.castShadow = q.shadows; m.receiveShadow = true; m.name = 'transit'; g.add(m); }
+      if (tr.struct) { const m = new THREE.Mesh(bufGeo(tr.struct), this.mats.struct); m.castShadow = q.shadows && !this.settings.lite; m.receiveShadow = true; m.name = 'transit'; g.add(m); }
     }
     this._addHalls(g, d.halls, q.shadows);
+    if (d.jets && !this.settings.lite) g.add(jetsMesh(d.jets, this.mats.jets));
     if (d.buildings) { const m = new THREE.Mesh(bufGeo(d.buildings), this.mats.building); m.castShadow = q.shadows; m.receiveShadow = true; g.add(m); }
     // Kleinteile der Häuser (Kamine, Gauben, Dachrinnen …): nur in der Nähe zeichnen
     if (d.bldDetail) { const m = new THREE.Mesh(bufGeo(d.bldDetail), this.mats.building); m.castShadow = q.shadows; m.receiveShadow = true; m.name = 'bld-detail'; g.add(m); tile.detail = [m]; } else tile.detail = null;

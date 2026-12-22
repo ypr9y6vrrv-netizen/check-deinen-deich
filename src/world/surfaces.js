@@ -338,24 +338,26 @@ export function makeSurfaceArray(renderer, S = 512) {
   };
   // ---------------------------------------------------------------- Erdgeschosse (4 Varianten übereinander; Zeile 0 = unten im Bild)
   const row = (v) => (3 - v) * 128;   // Variante v liegt bei v/4 … (v+1)/4
-  draw[M.G_HOME] = () => {
-    plaster(236);
+  const homeFloor = (brick) => {
+    if (brick) { r(0, 0, 512, 512, null, HW); bricks(0, 512, 12.8, 4, 58, 0.32); } else plaster(236);
     const dc = ['#5b6b58', '#6b3f2f', '#3f4c5c', '#7b7770'];
     for (let v = 0; v < 4; v++) {
       const y = row(v);
-      r(0, y + 108, 512, 20, '#8f8b84', 0.44); shade(0, y + 107, 512, 1.6, 0.3);   // Sockel
+      if (!brick) { r(0, y + 108, 512, 20, '#8f8b84', 0.44); shade(0, y + 107, 512, 1.6, 0.3); }   // Sockel
       for (let q = 0; q < 4; q++) {
-        const x = q * 128;
+        const x = q * 128, sill = brick ? '#8e5a4b' : undefined;
         if (v < 2 && q === (v ? 2 : 1)) {   // Haustür mit Vordach und Stufe
           door(x + 40, y + 30, 48, 94, dc[v * 2 + (R() < 0.5 ? 0 : 1)], { glass: v ? 0.5 : 0 });
           r(x + 28, y + 20, 72, 5, '#d5d3cd', 0.44); shade(x + 28, y + 25, 72, 7, 0.32);
-        } else if (v === 2) { if (q % 2) win(x + 14, y + 22, 100, 100, { panes: 3, sill: '#a5a29b', blind: 0 }); else win(x + 30, y + 30, 68, 60, { panes: 2 }); }   // Gartenseite: Terrassentüren
-        else if (v === 3) { if (q === 1) win(x + 44, y + 40, 38, 36, { panes: 1 }); else if (q !== 3) win(x + 34, y + 32, 60, 56, { panes: 2 }); }
-        else win(x + 30, y + 30, 68, 60, { panes: 2 });
+        } else if (v === 2) { if (q % 2) win(x + 14, y + 22, 100, 100, { panes: 3, sill: '#a5a29b', blind: 0 }); else win(x + 30, y + 30, 68, 60, { panes: 2, sill }); }   // Gartenseite: Terrassentüren
+        else if (v === 3) { if (q === 1) win(x + 44, y + 40, 38, 36, { panes: 1, sill }); else if (q !== 3) win(x + 34, y + 32, 60, 56, { panes: 2, sill }); }
+        else win(x + 30, y + 30, 68, 60, { panes: 2, sill });
       }
     }
     return { n: 0.04, l: 0.07 };
   };
+  draw[M.G_HOME] = () => homeFloor(false);
+  draw[M.G_BRICK] = () => homeFloor(true);   // dasselbe Erdgeschoss in Klinker
   draw[M.G_SHOP] = () => {
     plaster(226);
     const sign = [['#27506e', '#e9eef2'], ['#7c1f22', '#f3ead9'], ['#e9e6df', '#33383c'], ['#2f5b43', '#eef0e4'], ['#2b2b2d', '#e2c26c'], ['#c8702a', '#fff4e4'], ['#4a3a63', '#efeaf6'], ['#d9d5cb', '#8a2b2b']];

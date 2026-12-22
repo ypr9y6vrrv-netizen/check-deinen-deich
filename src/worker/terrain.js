@@ -77,7 +77,7 @@ export function buildTerrain(tx, ty, s, N, edges, extraSegs) {
     }
   }
   // Gleise (Einschnitte und Dämme, Tunnelrampen) wie Straßen
-  if (extraSegs) for (const sg of extraSegs) grid.add(sg, sg.hw + fade);
+  if (extraSegs) for (const sg of extraSegs) grid.add(sg, sg.hw + fade + (sg.area ? cs * 1.1 : 0));
   const V = N + 1;
   const heights = new Float32Array(V * V);
   for (let j = 0; j < V; j++) {
@@ -94,10 +94,11 @@ export function buildTerrain(tx, ty, s, N, edges, extraSegs) {
           let t = l2 > 0 ? ((x - sg.ax) * dx + (z - sg.az) * dz) / l2 : 0;
           const beside = t > 0 && t < 1;
           t = t < 0 ? 0 : t > 1 ? 1 : t;
-          const d = Math.hypot(sg.ax + dx * t - x, sg.az + dz * t - z);
-          const lim0 = sg.hw + full, lim1 = sg.hw + fade;
+          let d = Math.hypot(sg.ax + dx * t - x, sg.az + dz * t - z);
+          const hw = sg.area ? sg.hw + cs * 1.1 : sg.hw, lim0 = hw + full, lim1 = hw + fade;   // Fläche (Brunnenbecken): alle Rasterpunkte ringsum
           if (d > lim1) continue;
           const w = d <= lim0 ? 1 : 1 - (d - lim0) / (lim1 - lim0);
+          if (sg.area) d = Math.max(0, d - sg.hw) - 1;   // innen gewinnt sie
           if (beside && w > sideW) sideW = w;
           const hh = sg.ha + (sg.hb - sg.ha) * t - (sg.lift ?? 0.3);
           // bei Überlagerung (Kreuzung auf zwei Ebenen) gewinnt die tiefere Straße – kein Erddamm über der unteren Fahrbahn

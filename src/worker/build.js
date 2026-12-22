@@ -12,6 +12,7 @@ import { buildVegetation } from './vegetation.js';
 import { buildBuildings } from './buildings.js';
 import { preparePlots, RoadNear, RectGrid } from './plots.js';
 import { driveways, buildYards } from './yards.js';
+import { findBasins, basinSegs, buildBasins } from './basins.js';
 import { planPlaces, buildPlaces } from './places.js';
 import { SHOP_POI } from './tiles.js';
 import { prepareTransit, buildTransitMeshes, packTransit } from './transit.js';
@@ -20,6 +21,7 @@ import { buildEntrances, platformSegs } from './platforms.js';
 import { MeshBuf, transferables } from './meshbuf.js';
 import { railAt } from './verge.js';
 import { buildTroughs } from './trough.js';
+import { buildPortals } from './portals.js';
 import { buildRoadSigns } from './roadsigns.js';
 import { cellIndex } from '../shared/grid.js';
 import { railSystem } from '../transit/cities.js';
@@ -60,15 +62,16 @@ export async function buildTile(req) {
   if (req.cancelled && req.cancelled()) return null;
   const halls = { struct: new MeshBuf(), glass: new MeshBuf() }, signs = [], coll2 = { pts: [], off: [], h: [] }, nameAt = stationNames(T, k);
   if (tprep) tprep.segs.push(...platformSegs(stations, dem));
-  const terr = buildTerrain(x, y, s, opts.terrainN || 96, edges, tprep ? tprep.segs : null);
+  const basins = findBasins(T, k, E * k, far ? null : plots), segs = [...(tprep ? tprep.segs : []), ...basinSegs(basins, dem, edges)];
+  const terr = buildTerrain(x, y, s, opts.terrainN || 96, edges, segs.length ? segs : null);
   const hAt = (lx, lz) => gridHeight(terr, lx, lz);
-  const R = far ? null : buildRoadMeshes(edges, {
-    lht, terrainFn: dem, rnd, hAt, marks: markRegion(center.lon, center.lat), tile: { tx: x, ty: y, E, k }, plots, R: region, wx0: mx0 * s, wz0: my0 * s, rail: tprep ? railAt([...tprep.edges, ...tprep.yards]) : null,
+  const portals = [], R = far ? null : buildRoadMeshes(edges, {
+    portals, lht, terrainFn: dem, rnd, hAt, marks: markRegion(center.lon, center.lat), tile: { tx: x, ty: y, E, k }, plots, R: region, wx0: mx0 * s, wz0: my0 * s, rail: tprep ? railAt([...tprep.edges, ...tprep.yards]) : null,
   });
-  let nWalk = 0;
+  let nWalk = 0, jets = [];
   if (R) {
     nWalk = R.walks.l.length;
-    buildPaths(R.pave, T, k, { tracks: tprep ? tprep.edges.filter(e => e.zone) : null, hAt, wide: R.wide, plots, walks: R.walks, front: R.front, size: E * k, R: region });
+    buildPaths(R.pave, T, k, { basins, tracks: tprep ? tprep.edges.filter(e => e.zone) : null, hAt, wide: R.wide, plots, walks: R.walks, front: R.front, size: E * k, R: region });
     // Laternen nicht unter dem Gelände beginnen lassen
     for (let i = 0; i < R.lamps.length; i += 4) R.lamps[i + 1] = Math.max(R.lamps[i + 1] - 0.05, hAt(R.lamps[i], R.lamps[i + 2]));
   }
@@ -77,11 +80,13 @@ export async function buildTile(req) {
   if (tprep) {
     const built = buildTransitMeshes(tprep, {
       hAt, roadEdges: edges, T, tx: x, ty: y, E, k, lht, rnd, stations, plots, R: region, sys: railSystem(center.lat, center.lon), wx0: mx0 * s, wz0: my0 * s, terrainFn: dem, wide: R.wide, pave: R.pave, soil: R.soil, coll: coll2,
-      urbanAt: plots.urbanAt, walks: R.walks, signs, lights: R.lights, glass: halls.glass, nameAt,
+      urbanAt: plots.urbanAt, walks: R.walks, signs, lights: R.lights, glass: halls.glass, nameAt, portals,
     });
     const packed = packTransit(tprep, built, (re) => edges.indexOf(re));
     transit = { track: built.track.faced().out(true, true), struct: built.struct.faced().out(true, false), detail: opts.detail !== false ? built.detail.faced().out(true, false) : null, rails: packed.rails, stops: packed.stops, bus: packed.bus, stab: packed.stab, gates: packed.gates };
   }
+
+  if (R) buildPortals(portals, halls.struct, (px, pz, py) => { let hit = false; R.wide.each(px, pz, (e, i, u, d, h) => { if (!hit && e.brunnel !== 'tunnel' && d < e.prof.width / 2 && Math.abs(h - py) < 3) hit = true; }); return hit; });
 
   const places = placeNames(T, k);
 
@@ -97,6 +102,7 @@ export async function buildTile(req) {
   let places3d = null;
   if (R) {
     driveways(plots);
+    jets = buildBasins(basins, { mb: halls.struct, glass: halls.glass, coll: bld.coll, hAt, front: R.front });
     places3d = buildPlaces({ T, k, size: E * k, edges, plots, plan, near: roadsNear, wide: R.wide, hAt, dem, R: region, lht, pave: R.pave, marks: R.marks, lights: R.lights, dt: bld.dt, mb: bld.mb, coll: bld.coll, parked: R.parked, lamps: R.lamps, trees: R.streetTrees, walks: R.walks, paved: R.paved });
     if (withTransit) buildEntrances({ T, k, size: E * k, hs: halls.struct, gl: halls.glass, signs, coll: bld.coll, plots, near: roadsNear, blocked: blockedBy(R.wide, stations.rails), hAt, land: region.de ? 'de' : region.fr ? 'fr' : region.eu ? 'eu' : '' });
     buildRoadSigns({ T, k, size: E * k, edges, nodes: R.nodes, plots, wide: R.wide, rails: stations.rails, hAt, dt: bld.dt, marks: R.marks, signs, lamps: R.lamps, trees: R.streetTrees, R: region, lht, places: await townsAround(x, y, E, k, places), detail: opts.detail !== false });
@@ -141,7 +147,7 @@ export async function buildTile(req) {
     }
   }
 
-  if (R) clearRoads(R);
+  if (R) clearRoads(R, plots);
 
   // Befahrbare Plätze und geparkte Fahrzeuge mit Suchraster (Fahrphysik, Zeichnen in der Nähe)
   const lots = places3d && places3d.lots.length ? new Float32Array(places3d.lots) : null, parked = R && R.parked.length ? new Float32Array(R.parked) : null, SZ = E * k;
@@ -163,18 +169,18 @@ export async function buildTile(req) {
     lots, lotIdx, banks, bankIdx, cuts, cutIdx, parkIdx, signs: places3d ? [...bld.signs, ...places3d.signs, ...signs] : null, land: region.de ? 'de' : region.na ? 'us' : region.uk ? 'uk' : region.jp ? 'jp' : region.eu ? 'eu' : '',
     veg, grass, places: far ? [] : places, names: far ? [] : names,
     edges: far ? null : packEdges(edges),
-    transit, halls: { struct: halls.struct.faced().out(true, false), glass: halls.glass.faced().out(true, false) },
+    transit, jets: jets.length ? new Float32Array(jets) : null, halls: { struct: halls.struct.faced().out(true, false), glass: halls.glass.faced().out(true, false) },
     far,
   };
   return { result, transfer: transferables(result) };
 }
 
-// Nichts Festes auf einer Fahrbahn: geparkte Autos, Laternen und Straßenbäume, die auf einer (anderen) Straße stünden, entfallen
-function clearRoads(R) {
+// Nichts Festes auf einer Fahrbahn: geparkte Autos, Laternen und Straßenbäume, die auf einer (anderen) Straße stünden, entfallen – ebenso Autos in Häusern
+function clearRoads(R, plots) {
   const on = (x, y, z, m) => { let hit = false; R.wide.each(x, z, (e, i, u, d, h) => { if (!hit && e.prof.rank > 1 && d < e.prof.width / 2 - m && Math.abs(h - y) < 1.5) hit = true; }); return hit; };
   const keep = (a, n, bad) => { let w = 0; for (let i = 0; i < a.length; i += n) { if (bad(i)) continue; for (let q = 0; q < n; q++) a[w++] = a[i + q]; } a.length = w; };
   const P = R.parked, L = R.lamps, B = R.streetTrees;
-  keep(P, 5, (i) => { const l = P[i + 4] >= 2 ? 6 : 1.9, dx = Math.sin(P[i + 3]) * l, dz = Math.cos(P[i + 3]) * l; return [-1, 0, 1].some(q => on(P[i] + dx * q, P[i + 1], P[i + 2] + dz * q, 0.35)); });
+  keep(P, 5, (i) => { const l = P[i + 4] >= 2 ? 6 : 1.9, dx = Math.sin(P[i + 3]) * l, dz = Math.cos(P[i + 3]) * l; const b = plots.at(P[i], P[i + 2]); return (b && b.minH < 2.2 && (!b.skip || b.hall)) || [-1, 0, 1].some(q => on(P[i] + dx * q, P[i + 1], P[i + 2] + dz * q, 0.35)); });
   keep(L, 4, (i) => on(L[i], L[i + 1], L[i + 2], 0.05));
   if (B) keep(B, 5, (i) => on(B[i], B[i + 1], B[i + 2], -0.1));
 }

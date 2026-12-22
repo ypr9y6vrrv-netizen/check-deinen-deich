@@ -30,7 +30,7 @@ const ringDist = (o, x, z) => { let d = Infinity; for (let i = 0, j = o.length -
 
 // Punkte der Karte deuten. Liefert { marks (Haus-Nr. → Art, Name, Farbe), fuel, markets, zob, parking, signs }
 export function planPlaces(T, plots, R = {}) {
-  const k = plots.k, S = plots.size, marks = new Map(), out = { marks, fuel: [], markets: [], zob: [], parking: [], labels: [] };
+  const k = plots.k, S = plots.size, marks = new Map(), out = { marks, fuel: [], markets: [], zob: [], parking: [], labels: [] }, named = new Set();
   const around = (x, z, r) => plots.around(x, z, r).map(b => [inPoly(b, x, z) ? -ringDist(b.outer, x, z) : ringDist(b.outer, x, z), b]).filter(q => q[0] <= r).sort((a, b) => a[0] - b[0]);
   const low = (b) => b.H === 5 || b.H <= 10 || b.minH >= 2.5;
   // Abstand eines Hauses von den Gleisen der Eisenbahn (nur nahe dem Punkt x, z)
@@ -70,9 +70,8 @@ export function planPlaces(T, plots, R = {}) {
         if (b.skip || b.area < 110 || b.area > 9000 || b.minH > 2.5 || (b.H !== 5 && b.H > 28) || marks.has(b.i)) continue;
         const s = d - Math.min(26, b.area / 28); if ((!best || s < best.s) && track(b, x, z) < 26) best = { s, b };
       }
-      if (!best || out.labels.some(l => l.w === 3 && l.t === p.name)) continue;
-      const b = best.b; marks.set(b.i, { kind: 'station', name: p.name });
-      out.labels.push({ x: b.cx, z: b.cz, b, t: p.name, bg: R.de ? '#17357e' : R.uk ? '#f4f4f2' : '#22364d', fg: R.uk ? '#1b2636' : '#ffffff', w: 3 });
+      if (!best || named.has(p.name)) continue;
+      named.add(p.name); marks.set(best.b.i, { kind: 'station', name: p.name, bg: R.de ? '#17357e' : R.uk ? '#f4f4f2' : '#22364d', fg: R.uk ? '#1b2636' : '#ffffff' });
     } else if (p.cls === 'parking' && p.sub === 'parking') { if (own) out.parking.push({ x, z, name: p.name, seed }); }
     else if (p.cls === 'place_of_worship' && (p.sub === 'christian' || p.sub === '')) { const nb = around(x, z, 6), b = nb.length ? nb[0][1] : null; if (b && b.area > 110 && !marks.has(b.i) && (b.H === 5 || b.H > 5)) marks.set(b.i, { kind: 'church' }); }
     else if (own && p.name && !/^(parking|railway|entrance|bus|campsite)$/.test(p.cls)) {
@@ -422,9 +421,9 @@ export function buildPlaces(c) {
       }
       if (!best) continue;
       // Schilder derselben Wand nicht übereinander
-      const y = b.base + (l.w >= 2 ? Math.min(l.w === 3 ? 4.5 : 4.6, b.D.W - 0.6) : Math.min(3.45, b.D.W - 0.4)), width = Math.min(best.w * 0.8, l.w === 3 ? Math.max(2.4, Math.min(9, l.t.length * 0.36 + 0.9)) : Math.max(1.5, Math.min(6, l.t.length * 0.27 + 0.5))), k0 = b.i + ':' + Math.round(best.nx * 4) + ':' + Math.round(best.nz * 4), a = seen.get(k0) || []; if (a.some(q => Math.hypot(q[0] - best.x, q[1] - best.z) < (q[2] + width) / 2 + 0.2)) continue; a.push([best.x, best.z, width]); seen.set(k0, a);
+      const y = b.base + (l.w === 2 ? Math.min(4.6, b.D.W - 0.6) : Math.min(3.45, b.D.W - 0.4)), width = Math.min(best.w * 0.8, Math.max(1.5, Math.min(6, l.t.length * 0.27 + 0.5))), k0 = b.i + ':' + Math.round(best.nx * 4) + ':' + Math.round(best.nz * 4), a = seen.get(k0) || []; if (a.some(q => Math.hypot(q[0] - best.x, q[1] - best.z) < (q[2] + width) / 2 + 0.2)) continue; a.push([best.x, best.z, width]); seen.set(k0, a);
       const h = hash32(Math.round(l.x * 3), Math.round(l.z * 3), 103), st = l.bg ? [l.bg, l.fg] : l.w === 2 ? (l.cls === 'police' ? ['#1b3f7a', '#ffffff'] : l.cls === 'fire_station' ? ['#b3202a', '#ffffff'] : ['#e9e7e1', '#2b2b2b']) : [['#26282b', '#f2efe6'], ['#f1eee6', '#2a2a2a'], ['#5a1f26', '#f3e4c8'], ['#1f3d36', '#f0ead8'], ['#23364f', '#f4f4f4'], ['#c9a24a', '#2a2118'], ['#7a2b20', '#fff4e0'], ['#d8d3c6', '#3a3328']][Math.floor(h * 8)];
-      sign({ x: best.x + best.nx * 0.13, y, z: best.z + best.nz * 0.13, nx: best.nx, nz: best.nz, w: width, h: l.w === 3 ? 0.72 : l.w === 2 ? 0.62 : 0.5, t: l.t, bg: st[0], fg: st[1], k: 'T' });
+      sign({ x: best.x + best.nx * 0.13, y, z: best.z + best.nz * 0.13, nx: best.nx, nz: best.nz, w: width, h: l.w === 2 ? 0.62 : 0.5, t: l.t, bg: st[0], fg: st[1], k: 'T' });
     }
   }
   return { lots, signs };

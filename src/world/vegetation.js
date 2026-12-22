@@ -198,14 +198,15 @@ function makeAtlas(renderer) {
   inCell(15, () => {
     const [x0, y0] = P(15, -0.5, 1);
     g.save(); g.beginPath(); g.rect(x0 + 3, y0 + 1, C / 2 - 6, C - 2); g.clip();
-    g.fillStyle = '#5d564e'; g.fillRect(x0, y0, C / 2, C);   // tiefe Risse zwischen den Borkenplatten
-    const cols = 15, cw = C / 2 / cols;
-    for (let q = -1; q <= cols; q++) for (let y = y0 - R() * 20; y < y0 + C;) {
-      const h = C * (0.05 + R() * 0.1), x = x0 + (q + 0.5) * cw + (R() - 0.5) * cw * 0.5, w = cw * (0.62 + R() * 0.5), l = 160 + R() * 62, sl = (R() - 0.5) * cw * 0.7;
-      g.fillStyle = `rgb(${Math.round(l)},${Math.round(l * 0.97)},${Math.round(l * 0.92)})`; g.beginPath(); g.moveTo(x - w * 0.2, y); g.lineTo(x + w * 0.3, y + h * 0.06); g.lineTo(x + w * 0.5 + sl * 0.5, y + h * 0.5); g.lineTo(x + w * 0.22 + sl, y + h * 0.97); g.lineTo(x - w * 0.28 + sl, y + h * 0.93); g.lineTo(x - w * 0.5 + sl * 0.4, y + h * 0.45); g.closePath(); g.fill();
-      g.strokeStyle = 'rgba(255,250,240,0.28)'; g.lineWidth = 1; g.beginPath(); g.moveTo(x - w * 0.2, y + 1); g.lineTo(x - w * 0.46 + sl * 0.4, y + h * 0.45); g.stroke(); y += h * (0.92 + R() * 0.2);
-    }
-    for (let j = 0; j < 420; j++) { g.fillStyle = R() < 0.55 ? 'rgba(52,46,40,0.4)' : 'rgba(236,232,222,0.3)'; g.fillRect(x0 + R() * C / 2, y0 + R() * C, 1 + R() * 1.6, 1.5 + R() * 5); }
+    g.fillStyle = '#a49c90'; g.fillRect(x0, y0, C / 2, C);
+    // Borke: lange, senkrechte Furchen und helle Grate, dazwischen kurze Querrisse
+    const vein = (n, len, w0, w1, dark, a) => { for (let q = 0; q < n; q++) {
+      let x = x0 + R() * C / 2, y = y0 + (R() * 1.2 - 0.2) * C; const L = C * len * (0.5 + R()), l = dark ? 62 + R() * 40 : 196 + R() * 46;
+      g.strokeStyle = `rgba(${Math.round(l)},${Math.round(l * 0.95)},${Math.round(l * 0.88)},${a * (0.6 + R() * 0.4)})`; g.lineWidth = w0 + R() * (w1 - w0); g.lineCap = 'round'; g.beginPath(); g.moveTo(x, y);
+      for (let d = 0; d < L; d += 7) { x += (R() - 0.5) * 3.4; y += 7; g.lineTo(x, y); } g.stroke();
+    } };
+    vein(70, 0.4, 3, 6, false, 0.5); vein(95, 0.36, 1.4, 3.4, true, 0.75); vein(120, 0.16, 0.8, 1.6, true, 0.6); vein(80, 0.14, 0.8, 1.8, false, 0.5);
+    g.strokeStyle = 'rgba(70,62,54,0.5)'; for (let q = 0; q < 70; q++) { const x = x0 + R() * C / 2, y = y0 + R() * C; g.lineWidth = 0.8 + R(); g.beginPath(); g.moveTo(x, y); g.lineTo(x + 3 + R() * 7, y + (R() - 0.5) * 4); g.stroke(); }
     g.restore();
     g.fillStyle = '#d0d0d0'; g.fillRect(x0 + C / 2 + 4, y0 + 4, C / 2 - 8, C - 8);
   });
@@ -319,17 +320,17 @@ class GeoBuilder {
     }
   }
   // Fichtenetage: Zweige radial vom Stamm, hängend
-  tier(y, r, droop, n, col, seed, cell = 13) {
+  tier(y, r, droop, n, col, seed, cell = 13, wide = 0.42, dim = 1) {
     const lc = srgbToLin(col), uv = UVC(cell);
     for (let j = 0; j < n; j++) {
       const a = j / n * 6.283 + seed * 0.77 + hash32(j, seed, 9) * 0.5, ca = Math.cos(a), sa = Math.sin(a);
       const len = r * (0.85 + hash32(j, seed, 3) * 0.3), dr = droop * (0.8 + hash32(j, seed, 4) * 0.4);
       // Längsachse: vom Stamm nach außen und unten, Querachse waagerecht
       let lx = ca, ly = -dr / len, lz = sa; const ll = Math.hypot(lx, ly, lz); lx /= ll; ly /= ll; lz /= ll;
-      const w = len * 0.42;
+      const w = len * wide;
       const c = [ca * len * 0.5, y - dr * 0.5, sa * len * 0.5];
       const t1 = [lx * len * 0.5, ly * len * 0.5, lz * len * 0.5], t2 = [-sa * w, 0.05 * w, ca * w];
-      const nl = Math.hypot(ca * 0.5, 0.85, sa * 0.5), ao = 0.7 + 0.3 * hash32(j, seed, 5);
+      const nl = Math.hypot(ca * 0.5, 0.85, sa * 0.5), ao = (0.7 + 0.3 * hash32(j, seed, 5)) * dim;
       this.card(c, t1, t2, [ca * 0.5 / nl, 0.85 / nl, sa * 0.5 / nl], uv, [lc[0] * ao, lc[1] * ao, lc[2] * ao]);
     }
   }
@@ -347,14 +348,16 @@ function makeTreeGeos() {
     b.foliage(x, y, z, r, r * 0.9, r, Math.round(16 + r * 90), r * 0.92, 12, W1, s);
   }
   G[VT.BROAD] = b.geo();
-  // Fichte: Etagen aus benadelten Zweigen; innen zwei gekreuzte Ansichten des ganzen Baums statt eines glatten Kegels
+  // Fichte: Etagen aus benadelten Zweigen; innen Zweigbüschel, um den Stamm eine schmale Ansicht des ganzen Baums
   b = new GeoBuilder();
   b.stem(0, 0, 0, 0, 0.97, 0, 0.018, 0.004, BARK);
-  for (let q = 0; q < 3; q++) { const w = q / 3 * Math.PI + 0.3, c = Math.cos(w), d = Math.sin(w); b.card([0, 0.55, 0], [c * 0.34, 0, d * 0.34], [0, 0.45, 0], [-d * 0.4, 0.8, c * 0.4], UVC(1), srgbToLin([150, 152, 150])); }
-  for (let t = 0; t < 13; t++) {
-    const y = 0.13 + t * 0.067, r = 0.215 * Math.pow(1 - (y - 0.1) / 0.92, 0.95) + 0.022;
-    b.tier(y, r, r * 0.45, Math.max(5, Math.round(10 - t * 0.35)), W1, t + 1);
+  for (let q = 0; q < 3; q++) { const w = q / 3 * Math.PI + 0.3, c = Math.cos(w), d = Math.sin(w); b.card([0, 0.5, 0], [c * 0.045, 0, d * 0.045], [0, 0.42, 0], [-d * 0.3, 0.9, c * 0.3], UVC(1), srgbToLin([236, 240, 226])); }
+  for (let t = 0; t < 16; t++) {
+    const y = 0.12 + t * 0.0545, r = 0.215 * Math.pow(1 - (y - 0.1) / 0.92, 0.95) + 0.022;
+    b.tier(y, r, r * 0.42, Math.max(5, Math.round(12 - t * 0.42)), W1, t + 1, 13, 0.31);
+    if (t < 12) b.tier(y - 0.022, r * 0.62, r * 0.2, 6, W1, t + 41, 13, 0.4, 0.72);   // kürzere Zweige dazwischen
   }
+  for (let q = 0; q < 7; q++) { const y = 0.17 + q * 0.1, r = 0.12 * (1 - (y - 0.1) / 0.95) + 0.012; b.foliage(0, y, 0, r, 0.045, r, 6, r * 1.15, 13, W1, 51 + q, 0.6); }
   b.tier(0.97, 0.05, 0.05, 4, W1, 31);
   G[VT.SPRUCE] = b.geo();
   // Kiefer

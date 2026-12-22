@@ -3,7 +3,7 @@ import { SURF_COUNT, SURF_PERIOD, surfaceOf, markLines, drawMarkings, sampleAt }
 import { analyzeJunctions, trimmedAxis, axisVectors, buildJunctionMeshes } from './junctions.js';
 import { extraAt } from './auxlanes.js';
 import { tubeHeight } from './terrain.js';
-import { bridgeDeck, bridgeStructures, tunnelPortal, pairTwins } from './bridges.js';
+import { bridgeDeck, bridgeStructures, pairTwins } from './bridges.js';
 import { MeshBuf } from './meshbuf.js';
 import { RoadIndex } from './overlap.js';
 import { M } from '../shared/surf.js';
@@ -29,7 +29,7 @@ export function wear(x, z) {
 const DEFAULT_STYLE = (pr) => ({ type: 'beam', deckT: 1.6, piers: [], pylons: [], main: null, walk: pr.rank >= 4 && pr.rank <= 7, barrier: pr.cls === 'motorway' || pr.cls === 'trunk' });
 
 // o: { lht, terrainFn, hAt (gezeichnetes Gelände), rnd, marks: { yellowCenter }, tile: { tx, ty, E, k }, plots, R (regionOf), wx0, wz0 (Weltlage der Kachel) }
-export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region = { yellowCenter: false }, tile = null, plots, R, wx0 = 0, wz0 = 0, rail = null }) {
+export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region = { yellowCenter: false }, tile = null, plots, R, wx0 = 0, wz0 = 0, rail = null, portals = [] }) {
   const ctx = tile ? { ...tile, terrainFn } : null;
   const bridgeRanges = new Map();
   const road = new MeshBuf();
@@ -148,7 +148,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
       // Portal überall, wo eine Straße von außen anschließt (auch wenn sich der Tunnel dort gleich gabelt)
       if (c && c.L >= 40) for (const [i, k, open, clip] of [[0, 1, e._openA, e.clipA], [n - 1, n - 2, e._openB, e.clipB]]) {
         if (!open || clip) continue; const l = Math.hypot(G.x[k] - G.x[i], G.z[k] - G.z[i]) || 1, dx = (G.x[k] - G.x[i]) / l, dz = (G.z[k] - G.z[i]) / l, y = G.h[i] + lift, gy = hAt ? hAt(G.x[i] + dx * 2, G.z[i] + dz * 2) : y;
-        tunnelPortal(struct, { x: G.x[i], z: G.z[i] }, dx, dz, y, hw, H, gy - y);
+        portals.push({ x: G.x[i], z: G.z[i], y, dx, dz, hw, H, cover: gy - y });
       }
       for (let i = 0; i < n - 1; i++) {
         const j = i + 1;

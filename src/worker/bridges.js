@@ -5,7 +5,7 @@
 import { profileAt } from './brunnel.js';
 import { M } from '../shared/surf.js';
 
-const C = {
+export const C = {
   concrete: [0.75, 0.74, 0.71], fascia: [0.82, 0.81, 0.78], under: [0.56, 0.56, 0.54], walk: [0.68, 0.67, 0.64],
   rail: [0.66, 0.69, 0.72], post: [0.5, 0.53, 0.56], barrier: [0.78, 0.78, 0.75], cable: [0.9, 0.91, 0.92], abut: [0.7, 0.69, 0.66], portal: [0.68, 0.68, 0.65],
 };

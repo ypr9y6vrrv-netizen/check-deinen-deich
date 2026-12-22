@@ -173,7 +173,7 @@ export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false,
   // Wasser
   if (L.water) {
     for (const f of L.water.features) {
-      const polys = polysOf(f); if (!polys) continue;
+      const polys = polysOf(f); if (!polys || f.basin) continue;   // Brunnen und Becken: basins.js
       if (f.props.brunnel === 'tunnel') continue;
       pathPolys(ctx, polys);
       ctx.fillStyle = '#3c6a86'; ctx.fill('evenodd');

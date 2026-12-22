@@ -5,6 +5,7 @@ import { M } from '../shared/surf.js';
 import { hash32 } from '../shared/geo.js';
 import { KERB, PARK_W } from '../shared/roadclasses.js';
 import { RectGrid } from './plots.js';
+import { waterTest, inBasin } from './basins.js';
 
 const KERB_W = 0.16;
 const C = {
@@ -187,7 +188,8 @@ export function buildSides(mb, e, G, V, c) {
     if (T[0] === 1) e.wEnd[0][lr] = W[0] - K[0];
     if (T[m - 1] === 1) e.wEnd[1][lr] = W[m - 1] - K[m - 1];
 
-    // Geometrie
+    // Geometrie: Schnitte, die auf gerader Strecke zwischen zwei anderen liegen, entfallen
+    const keep = thin(D, T, K, W, m);
     const sect = (i, g0) => {
       const q = D[i], y = q.h, yt = y + KERB, t = T[i], k0 = K[i], k1 = k0 + KERB_W, w = W[i], bw = t === 1 && sp.bike && w - k0 > sp.bike + 1.2 ? sp.bike : 0, nx = q.rx * s, nz = q.rz * s, r = { t, q, k0, w, y, f: [] };
       const v = (o, yy, ax, ay, az, u, col) => mb.v(q.x + nx * q.sc * o, yy, q.z + nz * q.sc * o, ax, ay, az, u, q.d, col[0], col[1], col[2]);
@@ -213,6 +215,7 @@ export function buildSides(mb, e, G, V, c) {
     const flush = () => { if (line) c.walks.add(line, lw, e.urb * (p.rank >= 5 ? 1.5 : 1)); line = null; lw = 9; };
     for (let i = 0; i < m; i++) {
       const t = T[i];
+      if (t && !keep[i]) continue;
       if (!t || (prev && prev.t !== t)) { if (prev) cap(prev, 1); prev = null; flush(); }
       if (!t || (!prev && (i === m - 1 || T[i + 1] !== t))) continue;
       const r = sect(i);
@@ -342,6 +345,21 @@ function at(G, d, o) {
   return o;
 }
 
+// Welche Schnitte eines Gehwegs nötig sind: weggelassen wird, was höchstens 1,5 cm seitlich und 3 cm in der Höhe von der Geraden abweicht
+function thin(D, T, K, W, m) {
+  const keep = new Uint8Array(m).fill(1); let a = 0;
+  for (let i = 1; i < m - 1; i++) {
+    if (!T[i] || T[i] !== T[i - 1] || T[i] !== T[i + 1] || D[i + 1].d - D[a].d > 45) { a = i; continue; }
+    const p = D[a], q = D[i + 1], dx = q.x - p.x, dz = q.z - p.z, l = Math.hypot(dx, dz) || 1; let ok = true;
+    for (let j = a + 1; j <= i && ok; j++) {
+      const o = D[j], t = ((o.x - p.x) * dx + (o.z - p.z) * dz) / (l * l), f = (v) => v[a] + (v[i + 1] - v[a]) * t;
+      ok = Math.abs((o.x - p.x) * dz - (o.z - p.z) * dx) / l < 0.015 && Math.abs(p.h + (q.h - p.h) * t - o.h) < 0.03 && Math.abs(f(W) - W[j]) < 0.04 && Math.abs(f(K) - K[j]) < 0.02;
+    }
+    if (ok) keep[i] = 0; else a = i;
+  }
+  return keep;
+}
+
 // Abstand bis zum Rand der Gegenfahrbahn auf der Seite s (0 = keine, < 0 = überdeckt)
 function twinGap(idx, e, x, z, q, dir, s) {
   let best = 0;
@@ -387,7 +405,7 @@ export function cornerWalk(mb, P, wA, wB, oA, oB, sp, walks, urb, occ) {
 const PATHS = {   // Breite, Gewicht
   footway: [2.1, 1], pedestrian: [4.6, 5], path: [1.5, 0.45], cycleway: [2.3, 0.3], steps: [2.2, 0.5], bridleway: [2, 0.1], living_street: [3, 1],
 };
-// c: { hAt, wide, plots, walks, size, R, tracks (eingepflasterte Gleise) }
+// c: { hAt, wide, plots, walks, size, R, tracks (eingepflasterte Gleise), basins }
 export function buildPaths(mb, T, k, c) {
   const { hAt, size, plots } = c, S = 3;
   // Gleise in der Fußgängerzone, die an der Stelle (x, z) etwa in Richtung (tx, tz) laufen: [kleinster, größter] Querabstand oder null
@@ -410,7 +428,8 @@ export function buildPaths(mb, T, k, c) {
       end();
     }
   };
-  // Freier Punkt? Nicht auf Fahrbahn, Straßen-Gehweg oder unter einem Haus
+  const water = waterTest(T, k, size), wet = (x, z) => water(x, z) || (c.basins.length && inBasin(c.basins, x, z, 0.8));
+  // Freier Punkt? Nicht auf Fahrbahn, Straßen-Gehweg, im Wasser oder unter einem Haus
   const free = (x, z, dx, dz) => {
     if (x < 0 || z < 0 || x > size || z > size) return false;
     let hit = false; const g = hAt(x, z);
@@ -424,7 +443,7 @@ export function buildPaths(mb, T, k, c) {
       if (Math.abs(sx * dx + sz * dz) / l > 0.93 && (w || o < 0.8)) hit = true;   // straßenbegleitend: den Gehweg gibt es schon
     });
     if (hit) return false;
-    const b = plots.at(x, z); return !(b && b.minH < 2.6);
+    const b = plots.at(x, z); return !(b && b.minH < 2.6) && !wet(x, z);
   };
   let id = 0;
   for (const r of T.roads) {

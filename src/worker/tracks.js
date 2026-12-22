@@ -6,7 +6,7 @@
 import { M } from '../shared/surf.js';
 import { hash32 } from '../shared/geo.js';
 import { railU, SLOT, RAIL_LEN } from '../shared/railtex.js';
-import { beam, bridgeStructures, chainAt, tunnelPortal, onRoadway } from './bridges.js';
+import { beam, bridgeStructures, chainAt, onRoadway } from './bridges.js';
 
 // Gleisarten: 0 Fernbahn/Regionalbahn · 1 S-Bahn/Stadtbahn · 2 U-Bahn · 3 Straßenbahn
 export const HW = [2.1, 2.0, 1.8, 1.45];                 // halbe Breite des Gleiskörpers
@@ -311,7 +311,7 @@ if (d) { const h = half(d), m = Math.min(2.05, h - 0.02); return [[Math.min(1.7,
     for (const e of edges) {
       if (!e.tunnel) continue; const n = e.x.length;
       for (const [i, key] of [[0, e.keyA], [n - 1, e.keyB]]) {
-        if (!open.has(key)) continue; const step = i === 0 ? 1 : -1; let m = i; while (m + step >= 0 && m + step < n && e.depth[m] < 4.5) m += step; const m2 = Math.max(0, Math.min(n - 1, m - step)); let dx = e.x[m] - e.x[m2], dz = e.z[m] - e.z[m2]; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l; tunnelPortal(st, { x: e.x[m], z: e.z[m] }, dx, dz, e.h[m] - 0.1, HW[e.kind] + 0.6, 5.4);
+        if (!open.has(key)) continue; const step = i === 0 ? 1 : -1; let m = i; while (m + step >= 0 && m + step < n && e.depth[m] < 4.5) m += step; const m2 = m === i ? m + step : m; let dx = e.x[m2] - e.x[m2 - step], dz = e.z[m2] - e.z[m2 - step]; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l; c.portals.push({ x: e.x[m], z: e.z[m], y: e.h[m] - 0.1, dx, dz, hw: HW[e.kind] + 0.6, H: 5.4, cover: 6.9, rail: true });
       }
     }
   }

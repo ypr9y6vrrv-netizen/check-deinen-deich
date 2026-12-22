@@ -101,10 +101,12 @@ export function buildPlatforms(c) {
     // Anliegende Gleise und ihre Höhe
     const adj = new Map(), H = []; let kind = 9;
     for (const q of sl) for (const side of [-1, 1]) {
-      const x = q.x + q.nx * q.w / 2 * side, z = q.z + q.nz * q.w / 2 * side; let b = null; rails.each(x, z, 3.6, (e, i, t, d) => { if (!usable(e)) return; const cx = e.x[i] + (e.x[i + 1] - e.x[i]) * t, cz = e.z[i] + (e.z[i + 1] - e.z[i]) * t; if (((cx - q.x) * q.nx + (cz - q.z) * q.nz) * side < 0.2) return; if (!b || d < b.d) b = { e, i, t, d }; });
+      const x = q.x + q.nx * q.w / 2 * side, z = q.z + q.nz * q.w / 2 * side; let b = null; rails.each(x, z, 3.6, (e, i, t, d) => { if (!usable(e)) return; const cx = e.x[i] + (e.x[i + 1] - e.x[i]) * t, cz = e.z[i] + (e.z[i + 1] - e.z[i]) * t; if (((cx - q.x) * q.nx + (cz - q.z) * q.nz) * side < 0.2 || Math.abs((e.x[i + 1] - e.x[i]) * q.tx + (e.z[i + 1] - e.z[i]) * q.tz) < 0.7 * Math.hypot(e.x[i + 1] - e.x[i], e.z[i + 1] - e.z[i])) return; if (!b || d < b.d) b = { e, i, t, d }; });
       if (!b) continue; const a = adj.get(b.e) || { n: 0, side, i: b.i }; a.n++; adj.set(b.e, a); H.push([q.s, b.e.h[b.i] + (b.e.h[b.i + 1] - b.e.h[b.i]) * b.t]); kind = Math.min(kind, b.e.kind); q[side > 0 ? 'r' : 'l'] = b.e;
     }
-    if (!H.length) return;
+    // Ein Bahnsteig liegt auf einem guten Teil seiner Länge am Gleis; sonst gehört er zu einer Station darunter (S-Bahn-Tunnel)
+    // (lange Steige neben Straßenbahngleisen sind ebenfalls solche: Straßenbahnsteige messen höchstens 90 m)
+    if (sl.filter(q => q.l || q.r).length < Math.max(1, sl.length * (kind === 3 && o.hl > 45 ? 0.75 : 0.35))) return;
     // Oberfläche folgt der Neigung der Gleise
     let ms = 0, mh = 0; for (const [s, h] of H) { ms += s; mh += h; } ms /= H.length; mh /= H.length; let a = 0, b = 0; for (const [s, h] of H) { a += (s - ms) * (h - mh); b += (s - ms) * (s - ms); } const inc = b > 40 ? Math.max(-0.04, Math.min(0.04, a / b)) : 0;
     const topAt = (x, z) => mh + ((x - o.cx) * ux + (z - o.cz) * uz - ms) * inc + PLAT_H[kind] + (kind === 3 ? 0.03 : 0.2);

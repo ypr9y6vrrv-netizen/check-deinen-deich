@@ -293,7 +293,7 @@ const skipField = (b, p, w) => { if (w === 0) varintAt(b, p); else if (w === 1) 
 
 const putVarint = (n) => { const b = []; while (n > 127) { b.push((n & 127) | 128); n = Math.floor(n / 128); } b.push(n); return Buffer.from(b); };
 
-// poi-Ebene auf Haltestellen kürzen (class bus | railway): einzelne Objekte fallen weg, Schlüssel-/Wertetabellen bleiben.
+// poi-Ebene auf die im Spiel benutzten Punkte kürzen (Haltestellen, Läden, Tankstellen, Parkplätze …): einzelne Objekte fallen weg, Schlüssel-/Wertetabellen bleiben.
 // Entspricht FILTERS.poi aus src/worker/tiles.js (wird beim Packen per Probe gegen die volle Kachel geprüft).
 function filterPoiLayer(raw) {
   const p = { i: 0 }, fields = [], keys = [], values = [];
@@ -318,7 +318,7 @@ function filterPoiLayer(raw) {
       const t = varintAt(raw, q), ff = t >> 3, ww = t & 7;
       if (ff === 2 && ww === 2) {
         const l = varintAt(raw, q), e2 = q.i + l;
-        while (q.i < e2) { const k = varintAt(raw, q), v = varintAt(raw, q); if (k === classKey && (values[v] === 'bus' || values[v] === 'railway')) keep = true; }
+        while (q.i < e2) { const k = varintAt(raw, q), v = varintAt(raw, q); if (k === classKey && FILTERS.poi({ class: values[v] })) keep = true; }
       } else if (ww === 2) { const l = varintAt(raw, q); q.i += l; } else skipField(raw, q, ww);
     }
     if (keep) out.push(raw.subarray(fl.start, fl.e));

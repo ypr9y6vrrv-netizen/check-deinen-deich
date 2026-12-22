@@ -99,7 +99,7 @@ class App {
     this.postOn = true;
     this.rain = new RainFX(this.scene);
     WET_NOISE.value = this.env.skyR.noise;
-    this._camPrev = new THREE.Vector3(); this._camVel = new THREE.Vector3();
+    this._camPrev = new THREE.Vector3(); this._camVel = new THREE.Vector3(); this._jetSun = new THREE.Color();
     this.traffic = new Traffic(this.scene, this.world);
     this.parked = new Parked(this.scene, this.world);
     this.peds = new Peds(this.scene, this.world);
@@ -771,6 +771,7 @@ class App {
       ambient: fi.ambient, sunCol: fi.sunCol, inTunnel: this.tunnelF > 0.5,
       car: this.started ? { x: focus.x, y: focus.y, z: focus.z, fx: car.fx, fz: car.fz, vx: car.vx, vz: car.vz, u: car.u, pitch: car.pitch || 0, rearOff: car.spec.dims.L * 0.33, width: car.spec.dims.W } : null,
     });
+    { const u = W.mats.jets.uniforms; u.uTime.value = this.rain.time % 3600; u.uScale.value = this.rain.sprayU.uScale.value; u.uColor.value.copy(fi.ambient).multiplyScalar(1.15).add(this._jetSun.copy(fi.sunCol).multiplyScalar(0.12 * fi.sunVis)); }
     W.setNight(envInfo.night, this.time.hour);
     if (this.started) {
       // Wind (Rotorausrichtung): je Tag eine Richtung, meist aus West

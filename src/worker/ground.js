@@ -12,7 +12,7 @@ const FIELD = {
   arid: ['#b8a676', '#a99c6c', '#c2ae7c'],
   arctic: ['#d9e0e2'],
 };
-const LANDCOVER = { wood: '#5a5a38', forest: '#5a5a38', scrub: '#667341', heath: '#75704a', grass: '#748948', grassland: '#7c8c4c', meadow: '#7b8e4b', park: '#6b8545', garden: '#6b8448', recreation_ground: '#738a49', village_green: '#718949', allotments: '#6d7f48', golf_course: '#6a8a45', flowerbed: '#77804e', wetland: '#66794f', sand: '#d6c69b', beach: '#dccda3', ice: '#eef4f7', glacier: '#eef4f7', rock: '#8b8882', bare_rock: '#8b8882', scree: '#9d988f', farmland: null, orchard: '#76884a', vineyard: '#7f8850', plant_nursery: '#6f7f4a' };
+const LANDCOVER = { wood: '#5a5a38', forest: '#5a5a38', scrub: '#667341', heath: '#75704a', grass: '#748948', grassland: '#7c8c4c', meadow: '#7b8e4b', park: '#6b8545', garden: '#6b8448', recreation_ground: '#738a49', village_green: '#718949', allotments: '#6d7f48', golf_course: '#6a8a45', flowerbed: '#77804e', wetland: '#66794f', sand: '#d6c69b', beach: '#dccda3', ice: '#eef4f7', glacier: '#eef4f7', rock: '#8c7d6e', bare_rock: '#8c7d6e', scree: '#9c8d7c', farmland: null, orchard: '#76884a', vineyard: '#7f8850', plant_nursery: '#6f7f4a' };
 // Siedlungsflächen: Grünflächen; wie viel davon gepflastert ist, richtet sich nach der Bebauungsdichte (siehe paved)
 const LAWN = '#6d8147';
 const LANDUSE = {
@@ -274,7 +274,8 @@ export function pavedMask(plots, col) {
   const S = 192, cv = new OffscreenCanvas(S, S), c = cv.getContext('2d', { willReadFrequently: true }), img = c.createImageData(S, S), st = plots.size / S, ox = (plots.tx || 0) * S, oy = (plots.ty || 0) * S;
   for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
     const u = plots.urbanAt((i + 0.5) * st, (j + 0.5) * st), n = (hash32((ox + i) >> 2, (oy + j) >> 2, 5) - 0.5) * 0.36;
-    const t = Math.max(0, Math.min(1, (u + n - 0.7) / 0.08)), q = (j * S + i) * 4, v = (hash32(ox + i, oy + j, 9) - 0.5) * 9;
+    // Viele kleine Häuschen (Ferienhütten, Kleingärten) machen noch keine Stadt: gepflastert ist nur, wo auch viel Fläche überbaut ist
+    const t = Math.max(0, Math.min(1, (u + n - 0.7) / 0.08)) * (u > 0.5 ? Math.max(0, Math.min(1, (plots.coverAt((i + 0.5) * st, (j + 0.5) * st) - 0.12) / 0.07)) : 0), q = (j * S + i) * 4, v = (hash32(ox + i, oy + j, 9) - 0.5) * 9;
     img.data[q] = col[0] + v; img.data[q + 1] = col[1] + v; img.data[q + 2] = col[2] + v; img.data[q + 3] = 255 * t * t * (3 - 2 * t);
   }
   c.putImageData(img, 0, 0);

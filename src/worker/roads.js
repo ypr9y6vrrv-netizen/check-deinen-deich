@@ -4,7 +4,7 @@ import { analyzeJunctions, trimmedAxis, axisVectors, buildJunctionMeshes } from 
 import { extraAt } from './auxlanes.js';
 import { tubeHeight } from './terrain.js';
 import { Bores, liftOf } from './bores.js';
-import { bridgeDeck, bridgeStructures, pairTwins } from './bridges.js';
+import { bridgeDeck, bridgeStructures, pairTwins, DEFAULT_STYLE, deckEnd, forkDeck } from './bridges.js';
 import { MeshBuf } from './meshbuf.js';
 import { RoadIndex } from './overlap.js';
 import { M } from '../shared/surf.js';
@@ -29,7 +29,6 @@ export function wear(x, z) {
 }
 
 // Meshes für Fahrbahn, Markierungen, Kreuzungen, Bauwerke, Leitplanken, Lampen
-const DEFAULT_STYLE = (pr) => ({ type: 'beam', deckT: 1.6, piers: [], pylons: [], main: null, walk: pr.rank >= 4 && pr.rank <= 7, barrier: pr.cls === 'motorway' || pr.cls === 'trunk' });
 
 // o: { lht, terrainFn, hAt (gezeichnetes Gelände), rnd, marks: { yellowCenter }, tile: { tx, ty, E, k }, plots, R (regionOf), wx0, wz0 (Weltlage der Kachel) }
 // Gabelung unter der Erde: Die Röhren enden am Rückversatz der Kreuzung; Decke, Boden und Wände der Halle dazwischen
@@ -110,7 +109,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
     const G = trimmedAxis(e);
     const n = G.x.length;
     const Lg = G.cum[n - 1];
-    e.lift = liftOf(pr);   // Rampen unter der Hauptfahrbahn (wo sie aufeinander liegen)
+    e.lift = liftOf(pr) + (e.tie || 0) * 0.005;   // Rampen unter der Hauptfahrbahn (wo sie aufeinander liegen)
     if (n < 2 || Lg < 0.05) continue;
     const hw = pr.width / 2;
     const V = axisVectors(G, e.trimA > 0.01 ? null : e.tanA, e.trimB > 0.01 ? null : e.tanB);
@@ -159,7 +158,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
     // Böschung oder Stützmauer: Fahrbahnränder bis ins Gelände ziehen (keine schwebenden Straßen)
     if (!e.brunnel) for (const side of [-1, 1]) {
       const P = []; for (let i = 0; i < n; i++) P.push({ x: G.x[i] + rx[i] * (hw + 0.02 + Xi(i, side)) * sc[i] * side, y: Gl.h[i], z: G.z[i] + rz[i] * (hw + 0.02 + Xi(i, side)) * sc[i] * side, nx: rx[i] * side, nz: rz[i] * side });
-      const ow = pr.oneway || 0; verge.run(P, (x, z, y, i) => occ.occupied(x, z, y - lift, e, ow ? [(G.x[i + 1] - G.x[i]) * ow, (G.z[i + 1] - G.z[i]) * ow] : null, 1.2, 0.15, true), pr.cls !== 'motorway' && pr.cls !== 'trunk');
+      const ow = pr.oneway || 0; verge.run(P, (x, z, y, i) => occ.occupied(x, z, y - lift, e, ow ? [(G.x[i + 1] - G.x[i]) * ow, (G.z[i + 1] - G.z[i]) * ow] : null, 1.2, 0.15, true), pr.cls !== 'motorway' && pr.cls !== 'trunk', false, (x, z, y) => { const h = occ.level(x, z, y - lift, e); return h === null ? null : h + lift; });
     }
     // Sackgasse auf einem Damm: Abschluss quer zur Straße
     if (!e.brunnel) for (const [i, k, end] of [[0, 1, !e.clipA && !e.jA && !e.tanA], [n - 1, n - 2, !e.clipB && !e.jB && !e.tanB]]) {
@@ -175,6 +174,8 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
       const c = e.info && e.info.chain;
       const st = (c && c.style) || DEFAULT_STYLE(pr);
       bridgeDeck(struct, Gl, V, pr, st, null, (i, side) => sideOpen(e, G, V, i, side, hw + 0.8 + Xi(i, side)), aux ? Xi : null);
+      // Stirnseiten, wo der Überbau an einer Kreuzung oder ganz endet
+      if (!e.clipA && (e.jA || !e.tanA)) deckEnd(struct, Gl, V, pr, st, false); if (!e.clipB && (e.jB || !e.tanB)) deckEnd(struct, Gl, V, pr, st, true);
       if (c && c.style && e.cd) {
         let r = bridgeRanges.get(c);
         if (!r) bridgeRanges.set(c, r = { ranges: [], lift });
@@ -305,11 +306,12 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
       const P = cb.pts.map((p, i, A) => { const a = A[Math.max(0, i - 1)], b = A[Math.min(A.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1; let nx = (b[2] - a[2]) / l, nz = -(b[0] - a[0]) / l; if (nx * (p[0] - r.x) + nz * (p[2] - r.z) < 0) { nx = -nx; nz = -nz; } return { x: p[0], y: p[1], z: p[2], nx, nz }; });
       verge.run(P, (x, z, y) => occ.occupied(x, z, y, cb.a.e, null, 1.2, 0.15, true));
     }
+    if (r) forkDeck(struct, r, J, hAt || terrainFn);
     if (r) { jout.push(r.x, r.z, r.h, r.r, edges.indexOf(r.e), r.ring.length); for (const p of r.ring) jout.push(p[0], p[1], p[2]); }
   }
   verge.close(ctx ? ctx.E * ctx.k : 0);
   for (const e of edges) { e.Gl = null; e.cutA = e.cutB = null; }
-  return { road, marks, struct, soil: verge.soil, banks: verge.quads, pave, lights, lamps, streetTrees, parked, walks, occ, wide, tubes, paved: sides.paved, borders: sides.borders, front: sides.front, junctions: new Float32Array(jout), nodes: junctions };
+  return { road, marks, struct, soil: verge.soil, banks: verge.quads, skin: verge.skin, pave, lights, lamps, streetTrees, parked, walks, occ, wide, tubes, paved: sides.paved, borders: sides.borders, front: sides.front, junctions: new Float32Array(jout), nodes: junctions };
 }
 
 // Kanten-Daten für den Hauptthread (Verkehr, Fahrphysik)

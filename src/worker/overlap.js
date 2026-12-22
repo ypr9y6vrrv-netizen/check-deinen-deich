@@ -36,6 +36,16 @@ export class RoadIndex {
     }
   }
 
+  // Höhe der höchsten anderen Fahrbahn unter (x, z), höchstens tol über oder unter y – sonst null
+  level(x, z, y, self, tol = 1.2) {
+    const a = this.map.get(Math.floor(x / this.cell) * 65536 + Math.floor(z / this.cell)); if (!a) return null; const S = a.s, R = a.r; let top = null;
+    for (let o = 0, q = 0; o < S.length; o += 6, q += 2) {
+      const e = R[q]; if (e === self) continue; const dx = S[o + 2], dz = S[o + 3], l2 = S[o + 4], px = S[o] - x, pz = S[o + 1] - z; let u = l2 > 0 ? -(px * dx + pz * dz) / l2 : 0; u = u < 0 ? 0 : u > 1 ? 1 : u;
+      const ex = px + dx * u, ez = pz + dz * u, d2 = ex * ex + ez * ez; if (d2 > S[o + 5] || Math.sqrt(d2) > e.prof.width / 2 + 0.05) continue; const i = R[q + 1], h = e.h[i] + (e.h[i + 1] - e.h[i]) * u; if (Math.abs(h - y) <= tol && (top === null || h > top)) top = h;
+    }
+    return top;
+  }
+
   // Liegt (x, z) auf einer anderen Fahrbahn (nicht self) etwa auf Höhe y? Gegenrichtung (zwei Richtungsfahrbahnen
   // nebeneinander) zählt nicht – dort gehört die Schutzplanke in die Mitte. dir: Fahrtrichtung von self an dieser Stelle.
   // blunt: Eine Fahrbahn endet gerade an ihrem letzten Punkt (sonst mit einem Halbkreis dahinter)

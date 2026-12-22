@@ -310,16 +310,24 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
     b.rowHit = hit;
   }
   const rows = new Map(); if (!far) for (const b of L) if (b.rowHit) { const r = find(b.i); rows.set(r, (rows.get(r) || 0) + 1); }
-  // Turmaufsätze, deren Zwischenstück in der Karte fehlt, bis auf das darunterliegende Bauteil verlängern (sonst schweben sie)
+  // Bauteile, unter denen in der Karte etwas fehlt (Turmaufsätze ohne Zwischenstück, Obergeschosse ohne Erdgeschoss), bis auf das nächste Bauteil
+  // oder den Boden verlängern, sonst schweben sie. Frei bleiben dünne Dächer, Bauteile über Straßen und Gleisen und alles, was seitlich
+  // an einem höheren Bauteil hängt (Übergang, Erker)
+  const under = (b, x, z) => { let h = 0; for (const o of plots.around(x, z, 0.5)) if (o !== b && !o.skip && o.minH < b.minH - 0.3 && inRing(o.outer, x, z)) h = Math.max(h, Math.min(o.H, b.minH)); return h; };
+  const tall = (b, x, z) => { for (const o of plots.around(x, z, 0.5)) if (o !== b && !o.skip && o.minH < b.minH && o.H > b.minH + 0.5 && inRing(o.outer, x, z)) return true; return false; };
   for (const b of L) {
-    if (b.skip || b.minH < 6 || b.area > 900) continue;
-    let top = 0; for (const o of plots.around(b.cx, b.cz, 0.5)) if (o !== b && !o.skip && o.minH < b.minH - 0.3 && inRing(o.outer, b.cx, b.cz)) top = Math.max(top, Math.min(o.H, b.minH));
-    if (top < 4.6 || b.minH - top < 0.6) continue;
-    let held = false;   // seitlich an einem höheren Bauteil befestigt (Übergang, Erker): bleibt frei
-    for (let i = 0; i < b.outer.length && !held; i += 2) { const dx = b.outer[i] - b.cx, dz = b.outer[i + 1] - b.cz, l = Math.hypot(dx, dz) || 1, x = b.outer[i] + dx / l * 0.4, z = b.outer[i + 1] + dz / l * 0.4; for (const o of plots.around(x, z, 0.5)) if (o !== b && !o.skip && o.minH < b.minH && o.H > b.minH + 0.5 && inRing(o.outer, x, z)) { held = true; break; } }
-    if (!held) b.low = top;
+    if (b.skip || b.minH < 2.6 || b.H - b.minH < 2.5 || b.over !== undefined || b.pass) continue; const P = b.outer, mid = inRing(P, b.cx, b.cz), c = mid ? under(b, b.cx, b.cz) : Infinity; let low = c;
+    if (!(b.minH >= 6 && b.area <= 900 && mid && c >= 4.6 && b.minH - c >= 0.6)) {   // sonst: Ruht es irgendwo auf?
+      let rest = mid && b.minH - c < 0.8; const n = P.length / 2, st = Math.max(1, Math.floor(n / 12)); for (let i = 0; i < n && !rest; i += st) for (const f of [0.35, 0.85]) { const x = b.cx + (P[i * 2] - b.cx) * f, z = b.cz + (P[i * 2 + 1] - b.cz) * f; if (!inRing(P, x, z)) continue; const h = under(b, x, z); if (b.minH - h < 0.8) { rest = true; break; } low = Math.min(low, h); }
+      if (rest || low === Infinity) continue;
+    }
+    let held = false; for (let i = 0; i < P.length && !held; i += 2) {
+      const dx = P[i] - b.cx, dz = P[i + 1] - b.cz, l = Math.hypot(dx, dz) || 1, j = (i + 2) % P.length, ex = P[j] - P[i], ez = P[j + 1] - P[i + 1], m = Math.hypot(ex, ez) || 1, x = P[i] + ex / 2, z = P[i + 1] + ez / 2;
+      held = tall(b, P[i] + dx / l * 0.4, P[i + 1] + dz / l * 0.4) || tall(b, x + ez / m * 0.5, z - ex / m * 0.5) || tall(b, x - ez / m * 0.5, z + ex / m * 0.5);
+    }
+    if (!held) b.low = low;
   }
-  for (const b of L) if (b.low) b.minH = b.low;
+  for (const b of L) if (b.low !== undefined) b.minH = b.low;
   // 3. Bauart und Höhe
   const plan = (b) => {
     const S = { a: Math.round(b.cx * 2), b: Math.round(b.cz * 2), row: false, g: 0 };
@@ -329,7 +337,7 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
     for (let i = 0; i < o.length; i += st) y = Math.min(y, hAt(o[i], o[i + 1]));
     b.base = Math.min(y, hAt(b.cx, b.cz)); if (b.deck !== undefined && b.cap === undefined && b.deck - b.base > 4 && (b.H === 5 || b.H < b.deck - b.base + 2 || b.deckLen > 20)) b.cap = b.deck - 1.6;   // mehr als 20 m Hochstraße: Das Haus steht unter ihr
     if (b.cap !== undefined) { b.H = Math.max(2.4, b.cap - b.base); if (Math.abs(b.H - 5) < 0.01) b.H = 4.98; b.flat = true; }   // Haus unter Gleisen oder einer Brücke
-    if (b.over !== undefined) { const m = b.over + 4.7 - b.base; if (m > b.minH && m < b.minH + 9 && b.H - m > 2.6) b.minH = m; }
+    if (b.over !== undefined) { const m = b.over + 4.7 - b.base; if (m > b.minH && m < b.minH + 9) { if (b.H - m > 2.6) b.minH = m; else if (b.minH <= 2.5) { b.H = m + Math.max(0.6, b.H - b.minH); b.minH = m; } } }   // niedrige Vordächer rücken ganz nach oben
     b.S = S; b.D = design(b, S, ctx); if (b.flat) { b.D.roof = 'flat'; b.D.W = Math.min(b.D.W, b.H - b.minH); }
     if (S.row && b.D.type === 'house') { b.D.wall = b.D.wall.map((c, i) => c * 0.8 + pick(b.D.up === M.F_BRICK ? PAL.brick : PAL.house, hash32(S.g, 5))[i] * 0.2); }
     b.top = b.base + b.minH + b.D.W;

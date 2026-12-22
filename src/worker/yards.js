@@ -50,17 +50,20 @@ export function buildYards(dt, pave, c) {
   function drive(b) {
     const [x, z, px, pz, w] = b.drive, r = b.D.road, e = r.e, L = Math.hypot(px - x, pz - z), tw = e.walk ? e.walk.tw : 0, end = L - e.prof.width / 2 - tw + (tw ? 0.25 : 0.1);
     if (end < 1.2 || (tw && e.urb > 0.58 && end < 8.9)) return;   // dort liegt schon das Pflaster vor den Häusern
-    const tx = (px - x) / L, tz = (pz - z) / L, n = Math.max(2, Math.ceil(end / 3.2)), h = hash32(b.S.a, b.S.b, 53), yE = e.h[r.i] + (e.h[r.i + 1] - e.h[r.i]) * r.t + (e.lift || 0.1) + (tw ? KERB - 0.03 : -0.03);
+    const tx = (px - x) / L, tz = (pz - z) / L, h = hash32(b.S.a, b.S.b, 53), yE = e.h[r.i] + (e.h[r.i + 1] - e.h[r.i]) * r.t + (e.lift || 0.1) + (tw ? KERB - 0.03 : -0.03);
     if (occ.occupied(x + tx * end * 0.5, z + tz * end * 0.5, yE, e, null, 3, 0.4)) return;
+    const dy = yE - hAt(x + tx * end, z + tz * end), up = dy > 0.25, n = Math.max(2, Math.ceil(end / (up ? 1.5 : 3.2))), soft = Math.min(end, Math.max(2.6, dy * 5)); if (Math.abs(dy) > 1.3) return;   // Stützmauer oder hohe Böschung dazwischen
     // Kreuzt sie eine andere Zufahrt, liegt sie ein wenig höher (gleich hohe Flächen flimmern)
     const box = { x0: Math.min(x, x + tx * end) - w / 2, x1: Math.max(x, x + tx * end) + w / 2, z0: Math.min(z, z + tz * end) - w / 2, z1: Math.max(z, z + tz * end) + w / 2, up: 0 }, used = new Set();
     for (let a = box.x0; ; a = Math.min(box.x1, a + 15)) { for (let b2 = box.z0; ; b2 = Math.min(box.z1, b2 + 15)) { for (const o of laid.at(a, b2) || []) if (o.x0 < box.x1 && o.x1 > box.x0 && o.z0 < box.z1 && o.z1 > box.z0) used.add(o.up); if (b2 >= box.z1) break; } if (a >= box.x1) break; }
     while (used.has(box.up) && box.up < 3) box.up++; laid.add(box.x0, box.z0, box.x1, box.z1, box); const lift = 0.084 + box.up * 0.009;
-    pave.mat = h < 0.8 ? M.PAVERS : M.CONCRETE; const col = PAVES[Math.floor(h * 97) % 4]; let pr = null;
+    pave.mat = h < 0.8 ? M.PAVERS : M.CONCRETE; const col = PAVES[Math.floor(h * 97) % 4]; let pr = null, py = null;
     for (let i = 0; i <= n; i++) {
-      const d = end * i / n, cx = x + tx * d, cz = z + tz * d, k = Math.max(0, 1 - (end - d) / 2.6), a = [];
-      for (const o of [-w / 2, w / 2]) { const vx = cx - tz * o, vz = cz + tx * o, g = hAt(vx, vz) + lift; a.push(pave.v(vx, g + (yE + box.up * 0.009 - g) * k * k * (3 - 2 * k), vz, 0, 1, 0, o + w / 2, d, col[0], col[1], col[2])); }
-      if (pr) pave.i.push(pr[0], pr[1], a[0], pr[1], a[1], a[0]); pr = a;
+      const d = end * i / n, cx = x + tx * d, cz = z + tz * d, k = Math.max(0, 1 - (end - d) / soft), a = [], y = [];
+      for (const o of [-w / 2, w / 2]) { const vx = cx - tz * o, vz = cz + tx * o, g = hAt(vx, vz) + lift, yv = g + (yE + box.up * 0.009 - g) * k * k * (3 - 2 * k); y.push(vx, yv, vz, g - lift - 0.1); a.push(pave.v(vx, yv, vz, 0, 1, 0, o + w / 2, d, col[0], col[1], col[2])); }
+      if (pr) { pave.i.push(pr[0], pr[1], a[0], pr[1], a[1], a[0]);
+        if (up) for (const q of [0, 4]) if (Math.max(y[q + 1] - y[q + 3], py[q + 1] - py[q + 3]) > 0.22) { const s = q ? 1 : -1, v = (P, yy) => pave.v(P[q], yy, P[q + 2], -tz * s, 0, tx * s, 0, yy, col[0] * 0.9, col[1] * 0.9, col[2] * 0.9), i0 = v(py, py[q + 3]), i1 = v(y, y[q + 3]), i2 = v(y, y[q + 1]), i3 = v(py, py[q + 1]); pave.i.push(i0, i1, i2, i0, i2, i3); } }   // Seiten, wo sie über dem Gelände ansteigt
+      pr = a; py = y;
     }
     b.driveW = w;
   }

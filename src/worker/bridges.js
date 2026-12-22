@@ -72,6 +72,7 @@ function inWater(c, d) {
   return null;
 }
 
+export const DEFAULT_STYLE = (pr) => ({ type: 'beam', deckT: 1.6, piers: [], pylons: [], main: null, walk: pr.rank >= 4 && pr.rank <= 7, barrier: pr.cls === 'motorway' || pr.cls === 'trunk' });
 function deckWidth(st, hw) { return hw + (st.walk ? 2.2 : st.barrier ? 1.3 : 0.8); }
 
 // ------------------------------------------------------------------ Überbau einer Brückenkante
@@ -133,6 +134,31 @@ export function bridgeDeck(buf, G, V, pr, st, steelCol, open = null, extra = nul
     acc = (acc + seg) % 2.5;
   }
   void steelCol;
+}
+
+// Stirnfläche des Überbaus an einem Ende der Kante (dort schließt eine Kreuzung an oder die Brücke hört auf)
+export function deckEnd(buf, G, V, pr, st, last) {
+  const hw = pr.width / 2, W = deckWidth(st, hw), T = st.deckT, box = st.type === 'slab' || st.type === 'arch' || st.type === 'truss' ? 0.96 : 0.66, i = last ? G.x.length - 1 : 0, k = last ? i - 1 : 1, l = Math.hypot(G.x[i] - G.x[k], G.z[i] - G.z[k]) || 1, nx = (G.x[i] - G.x[k]) / l, nz = (G.z[i] - G.z[k]) / l;
+  buf.mat = M.CONCRETE; const v = (o, dy) => buf.v(G.x[i] + V.rx[i] * o * V.sc[i], G.h[i] + dy, G.z[i] + V.rz[i] * o * V.sc[i], nx, 0, nz, 0, 0, ...C.fascia);
+  const a = v(-W, 0.2), b = v(-W, -0.45), c = v(-W * box, -T), d = v(W * box, -T), e = v(W, -0.45), f = v(W, 0.2), g = v(hw, 0.2), h = v(hw, -0.02), p = v(-hw, -0.02), q = v(-hw, 0.2); buf.i.push(a, b, p, a, p, q, b, c, p, c, d, p, d, h, p, d, e, h, e, f, h, f, g, h);
+}
+
+// Kreuzung oder Gabelung auf einer Brücke: Unterseite der Platte, an den freien Rändern Kappe, Gesims und Geländer
+export function forkDeck(buf, r, J, hAt) {
+  const air = J.ends.filter(q => q.e.brunnel === 'bridge'); if (!air.length || !hAt || (r.h - hAt(r.x, r.z) < 0.8 && !r.ring.some(p => p[1] - hAt(p[0], p[2]) > 1.2))) return;
+  const style = (q) => (q.e.info && q.e.info.chain && q.e.info.chain.style) || DEFAULT_STYLE(q.e.prof), T = Math.min(...air.map(q => style(q).deckT)), n = r.ring.length; buf.mat = M.CONCRETE;
+  const c = buf.v(r.x, r.h - T, r.z, 0, -1, 0, 0, 0, ...C.under), I = r.ring.map(p => buf.v(p[0], p[1] - T, p[2], 0, -1, 0, 0, 0, ...C.under)); for (let i = 0; i < n; i++) buf.i.push(c, I[i], I[(i + 1) % n]);
+  for (const cb of r.curbs) {
+    const wA = cb.a.e.brunnel === 'bridge', wB = cb.b.e.brunnel === 'bridge', A = cb.pts, m = A.length; if (!wA && !wB) continue; const w = [];
+    for (let i = 0; i < m; i++) { const a = A[Math.max(0, i - 1)], b = A[Math.min(m - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1; let nx = (b[2] - a[2]) / l, nz = -(b[0] - a[0]) / l; if (nx * (A[i][0] - r.x) + nz * (A[i][2] - r.z) < 0) { nx = -nx; nz = -nz; } w.push([nx, nz]); }
+    const P = (i, o, y) => [A[i][0] + w[i][0] * o, A[i][1] + y, A[i][2] + w[i][1] * o], D = 0.5;
+    for (let i = 0; i + 1 < m; i++) {
+      const N = [w[i][0], 0, w[i][1]]; buf.mat = M.CONCRETE; quad(buf, P(i, 0, 0.19), P(i + 1, 0, 0.19), P(i + 1, D, 0.19), P(i, D, 0.19), C.concrete, [0, 1, 0]); quad(buf, P(i, 0, -0.05), P(i + 1, 0, -0.05), P(i + 1, 0, 0.19), P(i, 0, 0.19), C.concrete, [-N[0], 0, -N[2]]);
+      quad(buf, P(i, D, 0.19), P(i + 1, D, 0.19), P(i + 1, D, -0.45), P(i, D, -0.45), C.fascia, N); quad(buf, P(i, D, -0.45), P(i + 1, D, -0.45), P(i + 1, 0, -T), P(i, 0, -T), C.under, [N[0] * 0.8, -0.6, N[2] * 0.8]);
+      buf.mat = M.METAL; beam(buf, P(i, D - 0.12, 1.3), P(i + 1, D - 0.12, 1.3), 0.08, 0.1, C.rail, null); beam(buf, P(i, D - 0.12, 0.75), P(i + 1, D - 0.12, 0.75), 0.05, 0.06, C.rail, null); beam(buf, P(i, D - 0.12, 0.2), P(i, D - 0.12, 1.35), 0.07, 0.07, C.post, w[i]);
+    }
+    beam(buf, P(m - 1, D - 0.12, 0.2), P(m - 1, D - 0.12, 1.35), 0.07, 0.07, C.post, w[m - 1]);
+  }
 }
 
 function quad(buf, a, b, c, d, col, nrm) {

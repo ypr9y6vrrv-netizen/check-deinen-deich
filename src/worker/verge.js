@@ -16,12 +16,12 @@ function straight(P, a, b) {
 
 export class Verge {
   // hAt: gezeichnetes Gelände, wide: Fahrbahnen (großer Suchradius), plots: Grundstücke, rail(x, z): liegt dort ein Gleis?
-  constructor({ struct, hAt, wide, plots, rail }) { this.struct = struct; this.hAt = hAt; this.wide = wide; this.plots = plots; this.rail = rail; this.soil = new MeshBuf(); this.quads = []; this.tails = []; }
+  constructor({ struct, hAt, wide, plots, rail }) { this.struct = struct; this.hAt = hAt; this.wide = wide; this.plots = plots; this.rail = rail; this.soil = new MeshBuf(); this.quads = []; this.skin = []; this.tails = []; }   // quads: für die Fahrphysik, skin: alle Böschungsflächen (Fußwege liegen darauf)
 
   // Darf an dieser Stelle eine Böschung liegen (keine Fahrbahn auf gleicher oder tieferer Ebene, kein Haus, kein Gleis)?
-  _free(x, z, y) {
+  _free(x, z, y, gap = 0.5) {
     if (this.plots.at(x, z) || (this.rail && this.rail(x, z, y))) return false; let ok = true;
-    this.wide.each(x, z, (e, i, u, d, h) => { if (ok && h < y + 2 && d < e.prof.width / 2 + 0.5) ok = false; }); return ok;
+    this.wide.each(x, z, (e, i, u, d, h) => { if (ok && h < y + 2 && d < e.prof.width / 2 + gap) ok = false; }); return ok;
   }
   // deep: auch Fahrbahnen im Einschnitt daneben, samt ihrer Stützmauer; span: so viel tiefer darf sie liegen
   _road(x, z, y, deep = false, span = 3) { let hit = false; this.wide.each(x, z, (e, i, u, d, h) => { if (h < y + 0.4 && (h > y - span ? d < e.prof.width / 2 + 0.05 : deep) && d < e.prof.width / 2 + (deep && h < y - 1.2 ? 0.75 : 0.05)) hit = true; }); return hit; }
@@ -38,8 +38,9 @@ export class Verge {
   }
 
   // Reihe von Randpunkten { x, y, z, nx, nz (nach außen) }; open(x, z, y, i): Schließt dort (bei Stück i) eine andere Fahrbahn an? Dann bleibt
-  // der Rand offen, die Grenze wird genau eingekreist. rails: Geländer auf Mauern; cut: Die Reihe geht an ihren Enden nirgends weiter
-  run(P, open = null, rails = true, cut = false) {
+  // der Rand offen, die Grenze wird genau eingekreist. rails: Geländer auf Mauern; cut: Die Reihe geht an ihren Enden nirgends weiter.
+  // low(x, z, y): Höhe der Fahrbahn daneben – liegt sie etwas tiefer, schließt eine Bordkante den Absatz
+  run(P, open = null, rails = true, cut = false, low = null) {
     const n = P.length; if (n < 2) return; const D = P.map(p => p.y - this.hAt(p.x + p.nx * NEAR, p.z + p.nz * NEAR)), F = new Array(n), L = [];   // L: Stücke { a, b, fa, fb, k: 1 Böschung, 2 Mauer }
     const shut = (p, i) => !open || !open(p.x + p.nx * 0.5, p.z + p.nz * 0.5, p.y, i), foot = (i) => F[i] === undefined ? (F[i] = this._foot(P[i])) : F[i];
     const mix = (a, b, t) => { const nx = a.nx + (b.nx - a.nx) * t, nz = a.nz + (b.nz - a.nz) * t, l = Math.hypot(nx, nz) || 1; return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t, nx: nx / l, nz: nz / l }; };
@@ -53,7 +54,12 @@ export class Verge {
         const fa = t0 > 0 ? this._foot(A) : foot(i), fb = t1 < 1 ? this._foot(B) : foot(i + 1), k = fa && fb && !(M && this._road(...M)) ? 1 : 2; if (k === 1 && fa.d < 0.2 && fb.d < 0.2) return;
         if (k === 1) this._slope(A, B, fa, fb); else if (!this._wall(A, B, rails)) return; L.push({ a: A, b: B, fa, fb, k });
       };
-      let u = null, was = on(0); if (was) u = 0; for (let q = 1; q <= m; q++) { const now = on(q / m); if (now && !was) u = edge(q / m, (q - 1) / m); else if (!now && was) { put(u, edge((q - 1) / m, q / m)); u = null; } was = now; } if (u !== null) put(u, 1);
+      let u = null, was = on(0), o = was ? null : 0; if (was) u = 0; const step = (t0, t1) => {
+        if (!low || (t1 - t0) * l < 0.1) return; const k = Math.max(1, Math.ceil((t1 - t0) * l / 1.8)), S = []; for (let q = 0; q <= k; q++) { const t = t0 + (t1 - t0) * q / k, p = t <= 0 ? a : t >= 1 ? b : mix(a, b, t); S.push([p, low(p.x + p.nx * 0.2, p.z + p.nz * 0.2, p.y)]); }
+        for (let q = 1; q <= k; q++) if (S[q][1] === null) S[q][1] = S[q - 1][1]; for (let q = k - 1; q >= 0; q--) if (S[q][1] === null) S[q][1] = S[q + 1][1];   // am Rand der Nachbarfahrbahn gilt deren letzte Höhe, sonst bliebe dort eine Lücke
+        for (let q = 0; q < k; q++) { const [p, y] = S[q], [r, v] = S[q + 1]; if (y !== null && v !== null && Math.max(p.y - y, r.y - v) > 0.06) this._step(p, r, y, v); }
+      };
+      for (let q = 1; q <= m; q++) { const now = on(q / m); if (now && !was) { u = edge(q / m, (q - 1) / m); step(o, u); o = null; } else if (!now && was) { o = edge((q - 1) / m, q / m); put(u, o); u = null; } was = now; } if (u !== null) put(u, 1); if (o !== null) step(o, 1);
     }
     // Wo eine Böschung oder Mauer endet, schließt eine Wange sie quer zur Straße ab; am Ende der Reihe nur, wenn sie nicht nebenan weitergeht (close)
     for (let q = 0; q <= L.length; q++) {
@@ -61,6 +67,12 @@ export class Verge {
       if (u) { if (u.b === P[n - 1] && !cut) this.tails.push([u.b, u.k === 1 ? u.fb : null]); else this._stop(u.b, u.k === 1 ? u.fb : null, false); }
       if (v) { if (v.a === P[0] && !cut) this.tails.push([v.a, v.k === 1 ? v.fa : null]); else this._stop(v.a, v.k === 1 ? v.fa : null, false); }
     }
+  }
+
+  // Bordkante zwischen zwei Fahrbahnen, die sich berühren, aber etwas verschieden hoch liegen (ya, yb: Höhe der tieferen)
+  _step(a, b, ya, yb) {
+    const s = this.struct, nx = (a.nx + b.nx) / 2, nz = (a.nz + b.nz) / 2, v = (p, y) => s.v(p.x + p.nx * 0.01, y, p.z + p.nz * 0.01, nx, 0, nz, 0, 0, ...CAP); s.mat = M.CONCRETE;
+    const i0 = v(a, Math.min(a.y, ya) - 0.15), i1 = v(b, Math.min(b.y, yb) - 0.15), i2 = v(b, b.y + 0.004), i3 = v(a, a.y + 0.004); s.i.push(i0, i1, i2, i0, i2, i3);
   }
 
   // Freies Ende schließen: f: Fuß der Böschung, null: Mauer
@@ -84,26 +96,30 @@ export class Verge {
 
   // Außenkante eines Gehwegs: kurze Böschung bis auf das Gelände, damit dort keine Stufe steht
   rim(P) {
-    let pa = null, fa = null, last = 0;
+    const D = P.map(p => p.y - this.hAt(p.x + p.nx * 0.6, p.z + p.nz * 0.6)); let pa = null, fa = null, last = 0, on = false;
+    const even = (a, b) => { const l = Math.hypot(P[b].x - P[a].x, P[b].z - P[a].z) || 1; for (let i = a + 1; i < b; i++) { const t = Math.hypot(P[i].x - P[a].x, P[i].z - P[a].z) / l; if (Math.abs(D[a] + (D[b] - D[a]) * t - D[i]) > 0.1) return false; } return true; };   // steigt oder fällt das Gelände daneben gleichmäßig?
     for (let i = 0; i < P.length; i++) {
-      const p = P[i]; if (pa && i < P.length - 1 && straight(P, last, i + 1)) continue;   // gerade Stücke bis 13 m in einem Stück
-      const f = this._lip(p), l = pa ? Math.hypot(p.x - pa.x, p.z - pa.z) : 0;
-      if (fa && f && l > 0.02 && (l < 3 || this._free((pa.x + pa.nx * fa.o + p.x + p.nx * f.o) / 2, (pa.z + pa.nz * fa.o + p.z + p.nz * f.o) / 2, p.y))) this._slope(pa, p, fa, f, 0.2);
+      const p = P[i]; if (pa && i < P.length - 1 && straight(P, last, i + 1) && even(last, i + 1)) continue;   // gerade Stücke bis 13 m in einem Stück
+      const f = this._lip(p, D[i]), l = pa ? Math.hypot(p.x - pa.x, p.z - pa.z) : 0;
+      if (fa && f && !(fa.flat && f.flat) && l > 0.02 && (l < 3 || this._free((pa.x + pa.nx * fa.o + p.x + p.nx * f.o) / 2, (pa.z + pa.nz * fa.o + p.z + p.nz * f.o) / 2, p.y, 0.15))) { if (!on && fa.d > 0.15) this._cheek(pa, fa, false); this._slope(pa, p, fa, f, 0.2); on = true; }
+      else if (on && pa) { if (fa.d > 0.15) this._cheek(pa, fa, false); on = false; }
       pa = p; fa = f; last = i;
     }
+    if (on && fa.d > 0.15) this._cheek(pa, fa, false);   // Enden schließen
   }
 
-  _lip(p) {
-    const d = p.y - this.hAt(p.x + p.nx * 0.6, p.z + p.nz * 0.6); if (d < 0.08 || d > 1.6) return null;
-    const o = Math.max(0.45, Math.min(2.6, d * 1.9)); for (const q of [0.4, 1]) if (!this._free(p.x + p.nx * o * q, p.z + p.nz * o * q, p.y)) return null;   // auch keine eigene Fahrbahn (spitze Ecken)
-    return { o, y: Math.min(p.y - 0.05, this.hAt(p.x + p.nx * o, p.z + p.nz * o) - 0.06), d };
+  // d: So hoch liegt der Rand über dem Gelände. flat: fast eben, dort läuft die Böschung des Nachbarpunkts aus
+  _lip(p, d) {
+    if (d > 1.6) return null; const flat = d < 0.08, o = Math.max(0.45, Math.min(2.6, d * 1.9)); for (const q of [0.4, 1]) if (!this._free(p.x + p.nx * o * q, p.z + p.nz * o * q, p.y, 0.15)) return null;   // auch keine eigene Fahrbahn (spitze Ecken)
+    return { o, y: Math.min(p.y - 0.05, this.hAt(p.x + p.nx * o, p.z + p.nz * o) - 0.06), d, flat };
   }
 
   _slope(a, b, fa, fb, drive = 1) {
     const s = this.soil, A = [a.x, a.y - 0.03, a.z], B = [b.x, b.y - 0.03, b.z], C = [b.x + b.nx * fb.o, fb.y, b.z + b.nz * fb.o], D = [a.x + a.nx * fa.o, fa.y, a.z + a.nz * fa.o];
-    const no = (p, f) => { const g = Math.max(0, p.y - f.y) / f.o, l = Math.hypot(g, 1); return [p.nx * g / l, 1 / l, p.nz * g / l]; }, na = no(a, fa), nb = no(b, fb);
+    const no = (p, f) => { const g = Math.max(0, p.y - f.y) / f.o * Math.min(1, 0.35 + Math.max(0, f.d) * 0.5), l = Math.hypot(g, 1); return [p.nx * g / l, 1 / l, p.nz * g / l]; }, na = no(a, fa), nb = no(b, fb);
     const v = (p, q) => s.v(p[0], p[1], p[2], q[0], q[1], q[2], 0, 0, 1, 1, 1), i0 = v(A, na), i1 = v(B, nb), i2 = v(C, nb), i3 = v(D, na); s.i.push(i0, i1, i2, i0, i2, i3);
     if (fa.d > drive || fb.d > drive) this.quads.push(...A, ...B, ...C, ...D);   // auch für die Fahrphysik
+    if (fa.d > 0.1 || fb.d > 0.1) this.skin.push(...A, ...B, ...C, ...D);
   }
 
   // Abschluss einer Böschung quer zur Straße: Beton neben einer Mauer oder Brücke, sonst Erde

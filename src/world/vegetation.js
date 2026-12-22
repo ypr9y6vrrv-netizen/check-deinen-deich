@@ -185,14 +185,15 @@ function makeAtlas(renderer) {
     const [x0, y0] = P(13, -0.5, 1);
     g.fillStyle = col(DARKC, 0.9, 0.1); g.beginPath(); g.ellipse(x0 + C / 2, y0 + C / 2, C * 0.48, C * 0.3, 0, 0, 6.283); g.fill();
     const stemY = (t) => y0 + C * (0.5 + 0.06 * t * t);
+    // Holz zuerst und dünn: Die Nadeln decken es fast ganz zu
+    g.strokeStyle = col(BARK, 0.5); g.lineCap = 'round'; for (let t = 0; t < 1; t += 0.1) { g.lineWidth = 2.6 - 1.7 * t; g.beginPath(); g.moveTo(x0 + C * (0.02 + t * 0.95), stemY(t)); g.lineTo(x0 + C * (0.02 + (t + 0.1) * 0.95), stemY(t + 0.1)); g.stroke(); }
     // Seitenzweige mit Nadeln, dazwischen Luft
     for (let side = -1; side <= 1; side += 2) for (let j = 0; j < 12; j++) {
       const t = 0.03 + (j + R() * 0.35) / 12 * 0.93, bx = x0 + C * (0.02 + t * 0.92), by = stemY(t), len = C * (0.4 - 0.29 * t) * (0.86 + R() * 0.22), a = side * (0.92 + R() * 0.22), ca = Math.cos(a), sa = Math.sin(a), l0 = 0.8 + R() * 0.45 + (side < 0 ? 0.14 : -0.06);
+      g.strokeStyle = col(BARK, 0.45); g.lineWidth = 1; g.beginPath(); g.moveTo(bx, by); g.lineTo(bx + ca * len * 0.85, by + sa * len * 0.85); g.stroke();
       for (let q = 0; q < len; q += 1.9) { const px = bx + ca * q, py = by + sa * q + q * q / len * 0.05, nl = 8.5 * (1 - 0.45 * q / len) * (0.8 + R() * 0.4); for (const w of [-1, 1]) { const b = a + w * (0.75 + R() * 0.3); g.strokeStyle = col(DARKC, l0 * (0.82 + R() * 0.4)); g.lineWidth = 2; g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(b) * nl, py + Math.sin(b) * nl); g.stroke(); } }
-      g.strokeStyle = col(BARK, 0.8); g.lineWidth = 1.6; g.beginPath(); g.moveTo(bx, by); g.lineTo(bx + ca * len * 0.9, by + sa * len * 0.9); g.stroke();
     }
     for (let q = 0; q < 90; q++) { const t = R(), px = x0 + C * (0.03 + t * 0.94), py = stemY(t), b = (R() < 0.5 ? -1 : 1) * (0.5 + R() * 0.6), nl = 7 + R() * 5; g.strokeStyle = col(DARKC, 0.75 + R() * 0.5); g.lineWidth = 2; g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(b) * nl, py + Math.sin(b) * nl); g.stroke(); }
-    g.strokeStyle = col(BARK, 0.9); g.lineWidth = 4; g.beginPath(); g.moveTo(x0 + C * 0.02, stemY(0)); for (let t = 0; t <= 1; t += 0.1) g.lineTo(x0 + C * (0.03 + t * 0.94), stemY(t)); g.stroke();
   });
   // 15 links Rinde (hell, wird eingefärbt), rechts Vollfläche
   inCell(15, () => {

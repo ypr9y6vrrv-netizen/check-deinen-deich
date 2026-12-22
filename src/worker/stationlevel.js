@@ -131,9 +131,10 @@ function along(l) {
 
 // Gleise vor und hinter dem Bahnhof laufen mit höchstens der Neigung g auf dessen Höhe zu. fixed: Höhenpunkt → Sollhöhe.
 // Liefert je Höhenpunkt 1, wo dabei ein Gleis tiefer gelegt wurde (dort fehlt sonst Durchfahrtshöhe über einer Straße)
-export function levelRamps(net, at, H, fixed, grade, kind = 1) {
+// apart: Knoten, deren Enden verschiedene Sollwerte haben dürfen (H ist dann eine Verschiebung, die sie erst zusammenführt)
+export function levelRamps(net, at, H, fixed, grade, kind = 1, apart = null) {
   const E = net.E.filter(e => e.kind === kind), lo = new Float64Array(net.np).fill(-1e9), hi = new Float64Array(net.np).fill(1e9), low = new Uint8Array(net.np); for (const [p, y] of fixed) { lo[p] = y; hi[p] = y; }
-  const nodes = []; for (const Q of at.values()) { const J = Q.filter(q => q.e.kind === kind); if (J.length > 1) nodes.push(J.map(q => q.e.p0 + (q.s ? q.e.m : 0))); }
+  const nodes = []; for (const [id, Q] of at) { if (apart && apart.has(id)) continue; const J = Q.filter(q => q.e.kind === kind); if (J.length > 1) nodes.push(J.map(q => q.e.p0 + (q.s ? q.e.m : 0))); }
   // An einem Knoten gilt für alle Enden derselbe Wert
   for (const J of nodes) { let a = 0, n = 0; for (const p of J) if (fixed.has(p)) { a += fixed.get(p); n++; } if (n) for (const p of J) { fixed.set(p, a / n); lo[p] = hi[p] = a / n; } }
   const G = E.map(e => grade(e) * e.ds), tie = []; for (const e of E) if (e.al) for (const [i, t] of e.al) if (t.e.kind === kind) tie.push(e.p0 + i, t.e.p0 + Math.max(0, Math.min(t.e.m, Math.round(t.s / t.e.ds))));

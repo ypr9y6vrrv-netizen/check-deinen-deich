@@ -103,7 +103,7 @@ export const outlineNo = (feature, polygon) => feature * 65536 + polygon;
 export function preparePlots(T, E, k, minArea = 0, over = null) {
   const size = E * k, L = T.layers;
   const list = [], grid = new RectGrid(28);
-  const dens = new Field(size, 48), hs = new Field(size, 96), hw = new Field(size, 96), hu = new Field(size, 96);
+  const dens = new Field(size, 48), cov = new Field(size, 48), hs = new Field(size, 96), hw = new Field(size, 96), hu = new Field(size, 96);
   if (L.building) for (let fi = 0; fi < L.building.features.length; fi++) {
     const f = L.building.features[fi]; if (f.type !== 3 || !f.geom) continue;
     const p = f.props;
@@ -122,15 +122,15 @@ export function preparePlots(T, E, k, minArea = 0, over = null) {
       list.push(b);
       if (!minArea) grid.add(b.x0 - 1, b.z0 - 1, b.x1 + 1, b.z1 + 1, b);
       if (b.minH > 2) continue;
-      dens.add(cx, cz, Math.max(0.15, Math.min(1.5, area / 150)));
+      dens.add(cx, cz, Math.max(0.15, Math.min(1.5, area / 150))); cov.add(cx, cz, Math.min(area, 4000));
       const w = Math.min(area, 900);
       if (area > 60) { if (b.H !== 5) { hs.add(cx, cz, b.H * w); hw.add(cx, cz, w); } else hu.add(cx, cz, w); }
     }
   }
   const total = dens.d.reduce((a, v) => a + v, 0);
-  dens.blur(2); hs.blur(1); hw.blur(1); hu.blur(1);
+  dens.blur(2); cov.blur(2); hs.blur(1); hw.blur(1); hu.blur(1);
   const f = (d) => Math.max(0, Math.min(1, Math.log10(1 + d / 60) / 1.6));   // d: Gebäude je km²
-  const urbanAt = (x, z) => f(dens.at(x, z) / (0.048 * 0.048));
+  const urbanAt = (x, z) => f(dens.at(x, z) / (0.048 * 0.048)), coverAt = (x, z) => cov.at(x, z) / (48 * 48);   // coverAt: überbauter Anteil der Fläche
   // übliche Höhe der Umgebung (0 = unbekannt)
   const typicalH = (x, z) => { const a = hw.at(x, z), b = hu.at(x, z); return a < 60 || a < b * 0.06 ? 0 : hs.at(x, z) / a; };
 
@@ -165,7 +165,7 @@ export function preparePlots(T, E, k, minArea = 0, over = null) {
     for (const [ox, oz] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r], [r * 0.7, r * 0.7], [-r * 0.7, r * 0.7], [r * 0.7, -r * 0.7], [-r * 0.7, -r * 0.7]]) { const b = at(x + ox, z + oz); if (b) return b; }
     return null;
   };
-  return { list, size, k, at, all, near, around, within, urbanAt, typicalH, landAt, land, urban: f(total / (size * size / 1e6)), count: list.length };
+  return { list, size, k, at, all, near, around, within, urbanAt, coverAt, typicalH, landAt, land, urban: f(total / (size * size / 1e6)), count: list.length };
 }
 
 // Straßen in der Nähe eines Punktes (Hausfront, Zufahrten)

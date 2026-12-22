@@ -5,6 +5,7 @@ import { M } from '../shared/surf.js';
 import { hash32 } from '../shared/geo.js';
 import { KERB, PARK_W } from '../shared/roadclasses.js';
 import { RectGrid } from './plots.js';
+import { cellIndex, cellsNear, quadHeight } from '../shared/grid.js';
 import { waterTest, inBasin } from './basins.js';
 import { tubeHeight } from './terrain.js';
 import { extraAt } from './auxlanes.js';
@@ -446,6 +447,7 @@ function twinGap(idx, e, x, z, q, dir, s) {
 
 // Gehwegecke an einer Kreuzung: P = Bordsteinlinie [x, Fahrbahnhöhe, z] von Arm a nach Arm b (außen liegt links der Laufrichtung),
 // wA/wB: Gehwegbreite an beiden Enden, oA/oB: Richtung quer nach außen an den Enden
+const FIT = [1, 0.75, 0.55, 0.4, 0.28];   // Breiten, die an engen Ecken nacheinander versucht werden
 export function cornerWalk(mb, P, wA, wB, oA, oB, sp, walks, urb, occ, rim = null) {
   const n = P.length; let len = 0; const cum = [0];
   for (let i = 1; i < n; i++) cum.push(len += Math.hypot(P[i][0] - P[i - 1][0], P[i][2] - P[i - 1][2]));
@@ -457,22 +459,42 @@ export function cornerWalk(mb, P, wA, wB, oA, oB, sp, walks, urb, occ, rim = nul
     edge = [];
   };
   const flush = () => { if (walks && line.length >= 6 && Math.min(wA, wB) > 1) walks.add(line, Math.min(wA, wB) - 0.2, urb); line = []; };
+  const O = [];   // je Punkt: Richtung nach außen, Breite und Außenkante (X, Y, Z)
   for (let i = 0; i < n; i++) {
     let ox, oz;
     if (i === 0) [ox, oz] = oA; else if (i === n - 1) [ox, oz] = oB;
     else { const a = P[i - 1], b = P[i + 1], l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1; ox = (b[2] - a[2]) / l; oz = -(b[0] - a[0]) / l; }
-    const f = cum[i] / len, t = f * f * (3 - 2 * f), [x, y, z] = P[i], yt = y + KERB, r = [];
-    let w = Math.max(0.24, wA + (wB - wA) * t);
-    if (w > 0.3 && occ && (occ.occupied(x + ox * w * 0.5, z + oz * w * 0.5, y, null, null, 1.2, 0) || occ.occupied(x + ox * w * 0.95, z + oz * w * 0.95, y, null, null, 1.2, 0))) w = 0.24;   // andere Fahrbahn dicht daneben
-    const v = (o, yy, ax, ay, az, u, col) => mb.v(x + ox * o, yy, z + oz * o, ax, ay, az, u, cum[i], col[0], col[1], col[2]);
-    const flat = (o0, o1, mat, col) => { mb.mat = mat; const a = v(o0, yt, 0, 1, 0, o0, col), b = v(o1, yt, 0, 1, 0, o1, col); r.push([b, a]); };
+    const f = cum[i] / len, t = f * f * (3 - 2 * f), [x, y, z] = P[i];
+    let w = Math.max(0.24, wA + (wB - wA) * t), tight = false;
+    if (w > 0.3 && occ) {   // andere Fahrbahn dicht daneben: so breit, wie es noch passt
+      const w0 = w; let q = 0; for (; q < FIT.length; q++) { w = w0 * FIT[q]; if (w > 0.3 && !occ.occupied(x + ox * w * 0.5, z + oz * w * 0.5, y, null, null, 1.2, 0) && !occ.occupied(x + ox * w * 0.95, z + oz * w * 0.95, y, null, null, 1.2, 0)) break; }
+      if (q === FIT.length) { w = 0.24; tight = true; }
+    }
+    O.push({ ox, oz, w, tight, X: x + ox * w, Y: y + KERB, Z: z + oz * w });
+  }
+  // An engen Ecken liefen die Außenpunkte übereinander zurück (am Hang als steile Stufe im Pflaster), und wo nur eine der beiden Straßen einen
+  // Gehweg hat, endete er schräg mit einer Betonkante. Dann reicht er bis zum Schnittpunkt der beiden Außenkanten, bei nur einem Gehweg also
+  // gerade bis an die Seitenstraße: ein Fächer von diesem einen Punkt zum Bordstein
+  const A = O[0], B = O[n - 1], bareA = A.w < 0.3, bareB = B.w < 0.3, bare = bareA !== bareB && Math.max(A.w, B.w) > 0.9;
+  let fold = false; for (let i = 1; i < n; i++) if ((O[i].X - O[i - 1].X) * (P[i][0] - P[i - 1][0]) + (O[i].Z - O[i - 1].Z) * (P[i][2] - P[i - 1][2]) < -1e-6) fold = true;
+  let apex = 0; if ((fold || bare) && n > 2 && !O.some(q => q.tight)) {
+    const ax = -A.oz, az = A.ox, bx = -B.oz, bz = B.ox, dx = B.X - A.X, dz = B.Z - A.Z, det = ax * bz - az * bx, d = Math.abs(det); let s = -99, t = -99; if (d > 0.05) { s = (dx * bz - dz * bx) / det; t = (ax * dz - az * dx) / det; }
+    const free = (x, z) => !occ || !occ.occupied(x, z, (A.Y + B.Y) / 2 - KERB, null, null, 1.2, -0.2), far = bare ? 5 : 12;
+    let ok = s > (bareA ? -5 : -0.05) && t > (bareB ? -5 : -0.05) && s < far && t < far && (!bare || d > 0.4), X = A.X + ax * s, Z = A.Z + az * s; if (ok && bare && !(free(X, Z) && free((A.X + X) / 2, (A.Z + Z) / 2) && free((B.X + X) / 2, (B.Z + Z) / 2))) ok = false;
+    if (!ok) { X = A.X + dx / 2; Z = A.Z + dz / 2; } const u = Math.hypot(X - A.X, Z - A.Z), v = Math.hypot(X - B.X, Z - B.Z), Y = A.Y + (B.Y - A.Y) * (u + v > 0.01 ? u / (u + v) : 0.5);
+    if (ok || fold && free(X, Z)) { for (let i = 1; i < n - 1; i++) { O[i].X = X; O[i].Y = Y; O[i].Z = Z; } if (ok) apex = 1; }
+  }
+  for (let i = 0; i < n; i++) {
+    const { ox, oz, w, tight, X, Y, Z } = O[i], [x, y, z] = P[i], yt = y + KERB, r = [];
+    const v = (o, yy, ax, ay, az, u, col) => mb.v(x + ox * o, yy, z + oz * o, ax, ay, az, u, cum[i], col[0], col[1], col[2]), out = (yy, ax, ay, az, u, col) => mb.v(X, yy, Z, ax, ay, az, u, cum[i], col[0], col[1], col[2]);
     mb.mat = M.CONCRETE; { const a = v(0, y - 0.12, -ox, 0, -oz, 0, C.kerb), b = v(0, yt, -ox, 0, -oz, 0.25, C.kerb); r.push([b, a]); }
-    flat(0, KERB_W, M.CONCRETE, C.kerb); flat(KERB_W, w, sp.mat, sp.col);
-    mb.mat = M.CONCRETE; { const a = v(w, yt, ox, 0, oz, 0, C.kerb), b = v(w, y - 0.7, ox, 0, oz, 0.8, C.kerb); r.push([b, a]); }
+    { const a = v(0, yt, 0, 1, 0, 0, C.kerb), b = v(KERB_W, yt, 0, 1, 0, KERB_W, C.kerb); r.push([b, a]); }
+    mb.mat = sp.mat; { const a = v(KERB_W, yt, 0, 1, 0, KERB_W, sp.col), b = out(Y, 0, 1, 0, w, sp.col); r.push([b, a]); }
+    mb.mat = M.CONCRETE; { const a = out(Y, ox, 0, oz, 0, C.kerb), b = out(Y - KERB - 0.7, ox, 0, oz, 0.8, C.kerb); r.push([b, a]); }
     if (prev) for (let j = 0; j < r.length; j++) band(mb, prev[j], r[j]);
     prev = r;
     if (w > 1) line.push(x + ox * (w / 2 + 0.08), yt, z + oz * (w / 2 + 0.08)); else flush();
-    if (w > 0.3) edge.push({ x: x + ox * w, y: yt, z: z + oz * w, nx: ox, nz: oz }); else seam();
+    if (!tight) { const q = edge[edge.length - 1]; if (!q || Math.hypot(q.x - X, q.z - Z) > 0.02) edge.push({ x: X, y: Y, z: Z, nx: ox, nz: oz }); if (apex === 1 && i === 1) { const e = edge[edge.length - 1]; seam(); edge.push({ ...e }); } } else seam();   // auch hinter dem bloßen Bordstein, wo der Gehweg um die Ecke ausläuft
   }
   flush(); seam();
 }
@@ -481,11 +503,18 @@ export function cornerWalk(mb, P, wA, wB, oA, oB, sp, walks, urb, occ, rim = nul
 const PATHS = {   // Breite, Gewicht
   footway: [2.1, 1], pedestrian: [4.6, 5], path: [1.5, 0.45], cycleway: [2.3, 0.3], steps: [2.2, 0.5], bridleway: [2, 0.1], living_street: [3, 1],
 };
-// c: { hAt, wide, tubes, plots, walks, size, R, tracks (eingepflasterte Gleise), basins }
+// c: { hAt, wide, tubes, plots, walks, size, R, tracks (eingepflasterte Gleise), basins, skin (Böschungen: Vierecke) }
 export function buildPaths(mb, T, k, c) {
   const { size, plots } = c, S = 3;
   // Wo das Gelände über einem Straßentunnel ausgeschnitten ist, liegt der Weg auf der Decke der Röhre
   const hAt = (x, z) => { let y = c.hAt(x, z); if (c.tubes) c.tubes.each(x, z, (e, i, u, d, h) => { const top = h + tubeHeight(e) + 0.05; if (d < e.prof.width / 2 + 1.05 && y > h + 0.3 && y < top && !(i === 0 && u === 0) && !(i === e.x.length - 2 && u === 1)) y = top; }); return y; };
+  // Böschungen am Straßenrand: Der Weg liegt darauf, nicht darunter; am Gehweg der Straße endet er knapp unter dessen Belag
+  const K = c.skin && c.skin.length ? c.skin : null, KI = K && cellIndex(size, 6, K.length / 12, (i, b) => { const o = i * 12; b[0] = Math.min(K[o], K[o + 3], K[o + 6], K[o + 9]); b[2] = Math.max(K[o], K[o + 3], K[o + 6], K[o + 9]); b[1] = Math.min(K[o + 2], K[o + 5], K[o + 8], K[o + 11]); b[3] = Math.max(K[o + 2], K[o + 5], K[o + 8], K[o + 11]); });
+  const bank = (x, z) => { let q = false; if (KI) cellsNear(KI, x, z, 1.5, () => { q = true; }); return q; };
+  const top = (x, z) => {
+    const g = hAt(x, z); if (!KI) return g; let y = g; const b = quadHeight(KI, K, x, z, g + 1); if (b !== null && b > g && b < g + 3) y = b;
+    if (bank(x, z)) c.wide.each(x, z, (e, i, u, d, h) => { const w = e.walk ? e.walk.tw : 0, o = d - e.prof.width / 2; if (w && o > 0 && o < w && h > g - 0.3 && h < g + 3) y = Math.max(y, h + e.lift + KERB - 0.1); }); return y;
+  };
   // Gleise in der Fußgängerzone, die an der Stelle (x, z) etwa in Richtung (tx, tz) laufen: [kleinster, größter] Querabstand oder null
   const G = c.tracks && c.tracks.length ? new RectGrid(16) : null;
   if (G) for (const e of c.tracks) for (let i = 0; i < e.x.length - 1; i++) G.add(Math.min(e.x[i], e.x[i + 1]) - 8, Math.min(e.z[i], e.z[i + 1]) - 8, Math.max(e.x[i], e.x[i + 1]) + 8, Math.max(e.z[i], e.z[i + 1]) + 8, [e, i]);
@@ -539,8 +568,8 @@ export function buildPaths(mb, T, k, c) {
       const mx = part[0] * k, mz = part[1] * k, h = hash32(Math.round(mx), Math.round(mz), 77), u = plots.urbanAt(mx, mz), lift = 0.045 + level(part, h) * 0.0045;
       const mat = gravel ? M.GRAVEL : sub === 'cycleway' ? M.ASPHALT : u > 0.7 ? M.SLABS : h < 0.45 ? M.PAVERS : M.ASPHALT;
       const col = gravel ? [0.7, 0.64, 0.53] : mat === M.ASPHALT ? (sub === 'cycleway' && c.R.bike ? [0.56, 0.4, 0.37] : [0.52, 0.52, 0.51]) : mat === M.SLABS ? C.slab[Math.floor(h * 97) % 3] : C.paver[Math.floor(h * 97) % 4];
-      let run = null, from = null;   // from, to: Wo der Weg neben einem Straßen-Gehweg aufhört, mündet er in diesen
-      const link = (p, tx, tz) => { free(p[0], p[1], tx, tz, ROOM); return side; };
+      let run = null, from = null, gone = null;   // from, to: Wo der Weg neben einem Straßen-Gehweg aufhört, mündet er in diesen; gone: dieser Gehweg am letzten nicht gezeichneten Punkt
+      const link = (p, tx, tz) => { free(p[0], p[1], tx, tz, ROOM); return side; }, tie = (s, tx, tz) => s && s[2] > 0.1 && s[2] < 3.5 ? [...s, tx, tz] : null;
       const end = (to = null) => {
         if (run && run.length >= 4) {
           let L = 0; for (let i = 2; i < run.length; i += 2) L += Math.hypot(run[i] - run[i - 2], run[i + 1] - run[i - 1]);
@@ -555,14 +584,14 @@ export function buildPaths(mb, T, k, c) {
       for (let i = 0; i + 3 < part.length; i += 2) {
         const ax = part[i] * k, az = part[i + 1] * k, dx = part[i + 2] * k - ax, dz = part[i + 3] * k - az, l = Math.hypot(dx, dz); if (l < 0.05) continue;
         const tx = dx / l, tz = dz / l, m = Math.max(1, Math.ceil(l / S)); let was = free(ax + tx * 0.01, az + tz * 0.01, tx, tz, ROOM), pd = 0;
-        if (!was) end(); else if (!run) run = [ax, az];
+        if (!was) end(tie(side, tx, tz)); else if (!run) { run = [ax, az]; from = tie(gone, tx, tz); }
         for (let q = 1; q <= m; q++) {
-          const d = l * q / m, ok = free(ax + tx * d, az + tz * d, tx, tz, ROOM);
+          const d = l * q / m, ok = free(ax + tx * d, az + tz * d, tx, tz, ROOM), sd = side;
           if (ok !== was) {   // Grenze genau suchen (Bordstein, Hauswand, Kachelrand)
             let a = pd, b = d; for (let it = 0; it < 5; it++) { const w = (a + b) / 2; if (free(ax + tx * w, az + tz * w, tx, tz, ROOM) === was) a = w; else b = w; }
-            const e = was ? a : b, s = link(was ? [ax + tx * b, az + tz * b] : [ax + tx * a, az + tz * a], tx, tz), j = s && s[2] > 0.1 && s[2] < 3.5 ? [...s, tx, tz] : null; if (was) { run.push(ax + tx * e, az + tz * e); end(j); } else { run = [ax + tx * e, az + tz * e]; from = j; }
+            const e = was ? a : b, j = tie(link(was ? [ax + tx * b, az + tz * b] : [ax + tx * a, az + tz * a], tx, tz), tx, tz); if (was) { run.push(ax + tx * e, az + tz * e); end(j); } else { run = [ax + tx * e, az + tz * e]; from = j; }
           }
-          if (ok) run.push(ax + tx * d, az + tz * d);
+          if (ok) run.push(ax + tx * d, az + tz * d); else gone = sd;
           was = ok; pd = d;
         }
       }
@@ -576,8 +605,9 @@ export function buildPaths(mb, T, k, c) {
   }
   // Streifen auf dem Gelände: nur so viele Stützpunkte, wie Richtung und Höhe brauchen
   function strip(R, w, lift, mat, col, g) {
+    if (KI) { const F = [R[0], R[1]]; for (let i = 2; i < R.length; i += 2) { const x = R[i - 2], z = R[i - 1], dx = R[i] - x, dz = R[i + 1] - z, l = Math.hypot(dx, dz), m = l > 0.4 && (bank(x, z) || bank(x + dx, z + dz)) ? Math.ceil(l / 0.4) : 1; for (let q = 1; q <= m; q++) F.push(x + dx * q / m, z + dz * q / m); } R = F; }   // an Böschungen fein
     const n = R.length / 2, y = new Float64Array(n), keep = [0]; let L = 0;
-    for (let i = 0; i < n; i++) { const fy = c.front ? c.front.at(R[i * 2], R[i * 2 + 1]) : null; y[i] = fy !== null ? Math.max(fy - lift, hAt(R[i * 2], R[i * 2 + 1])) : hAt(R[i * 2], R[i * 2 + 1]); if (i) L += Math.hypot(R[i * 2] - R[i * 2 - 2], R[i * 2 + 1] - R[i * 2 - 1]); }
+    for (let i = 0; i < n; i++) { const fy = c.front ? c.front.at(R[i * 2], R[i * 2 + 1]) : null, ty = top(R[i * 2], R[i * 2 + 1]); y[i] = fy !== null ? Math.max(fy - lift, ty) : ty; if (i) L += Math.hypot(R[i * 2] - R[i * 2 - 2], R[i * 2 + 1] - R[i * 2 - 1]); }
     if (L < 2.5) return;
     for (let a = 0, j = 2; j < n; j++) {
       const dx = R[j * 2] - R[a * 2], dz = R[j * 2 + 1] - R[a * 2 + 1], l2 = dx * dx + dz * dz; let bad = l2 > 26 * 26;
@@ -593,7 +623,7 @@ export function buildPaths(mb, T, k, c) {
       let tx = R[b * 2] - R[a * 2], tz = R[b * 2 + 1] - R[a * 2 + 1]; const l = Math.hypot(tx, tz) || 1; tx /= l; tz /= l;
       if (q) d += Math.hypot(x - R[keep[q - 1] * 2], z - R[keep[q - 1] * 2 + 1]);
       const o = w / 2, lx = x + tz * o, lz = z - tx * o, rx = x - tz * o, rz = z + tx * o;
-      const c0 = [mb.v(lx, hAt(lx, lz) + lift, lz, 0, 1, 0, 0, d, ...col), mb.v(rx, hAt(rx, rz) + lift, rz, 0, 1, 0, w, d, ...col)];
+      const c0 = [mb.v(lx, top(lx, lz) + lift, lz, 0, 1, 0, 0, d, ...col), mb.v(rx, top(rx, rz) + lift, rz, 0, 1, 0, w, d, ...col)];
       if (pr && !cliff(q)) band(mb, pr, c0); else if (pr) { line.push(NaN, 0, 0); } pr = c0; line.push(x, y[i] + lift, z);
     }
     // Gehlinie: Stücke mit genug Platz über dem Kopf

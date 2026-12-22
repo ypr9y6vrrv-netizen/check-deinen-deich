@@ -237,6 +237,61 @@ function twinTubes(net, H, cross) {
   return off > 0.15 ? meet : null;
 }
 
+// Straßen, deren Flächen sich in der Karte überdecken oder fast berühren (zwei Richtungsfahrbahnen, Nebenfahrbahnen): gemeinsame Höhe,
+// die größere Straße zählt mehr – sonst stünde mitten auf dem Asphalt eine Stufe. Große Unterschiede bleiben (dort steht wirklich eine
+// Mauer), ebenso die Höhen an Überführungen und Bahnübergängen. Ergebnis: Höhenpunkt → Verschiebung, oder null
+function twinRoads(net, H, { G, cell }, cross, pins, S) {
+  const P = {}, held = new Map(), rows = [], lap = new Map(); let far = 0; const put = (e, s) => { let a = held.get(e); if (!a) held.set(e, a = []); a.push(s); }, power = (e) => 2 ** e.prof.rank * e.hw;
+  for (const c of cross) { if (sampleField(H, c.U, c.sU) - sampleField(H, c.V, c.sV) - c.R > 0.8) continue; if (!c.U.kind) put(c.U, c.sU); if (!c.V.kind) put(c.V, c.sV); }   // nur wo die Durchfahrtshöhe knapp ist
+  for (const q of pins) put(q.road, q.so);
+  const free = (e, s) => { let f = 1; const a = held.get(e); if (a) for (const q of a) f = Math.min(f, smooth(10, 40, Math.abs(q - s))); return f; };
+  for (const e of net.E) {
+    if (e.kind || e.br === 2 || e.L < 1) continue; const wide = e.hw + 9;
+    for (let i = 0; i <= e.m; i++) {
+      if (e.al && e.al.has(i)) continue; const s0 = i * e.ds; net.at(e, s0, P); const { x, z, dx, dz } = P; if (x < -170 || z < -170 || x > S + 170 || z > S + 170) continue;
+      const near = new Map(), k = e.p0 + i;
+      for (let X = Math.floor((x - wide) / cell), X1 = Math.floor((x + wide) / cell); X <= X1; X++) for (let Z = Math.floor((z - wide) / cell), Z1 = Math.floor((z + wide) / cell); Z <= Z1; Z++) {
+        const L = G.get(X * 100003 + Z); if (!L) continue;
+        for (let q = 0; q < L.length; q += 2) {
+          const f = L[q]; if (f === e || f.kind || f.br === 2 || f.br !== e.br && f.lvl !== e.lvl) continue; const j = L[q + 1], ax = f.x[j], az = f.z[j], ux = f.x[j + 1] - ax, uz = f.z[j + 1] - az, l2 = ux * ux + uz * uz; if (l2 < 0.01) continue;
+          const t = ((x - ax) * ux + (z - az) * uz) / l2; if (t < -0.02 || t > 1.02) continue; const d = Math.hypot(ax + ux * t - x, az + uz * t - z); if (d > e.hw + f.hw + 0.8) continue;
+          if (Math.abs(ux * dx + uz * dz) < 0.6 * Math.sqrt(l2)) continue; const o = near.get(f); if (!o || d < o.d) near.set(f, { d, s: f.c[j] + (f.c[j + 1] - f.c[j]) * t });
+        }
+      }
+      if (!near.size) continue; const list = [], own = free(e, s0);
+      // Gleich gebaute Straßen, die wirklich übereinanderliegen (nicht bloß am gemeinsamen Knoten zusammentreffen)
+      for (const [f, o] of near) {
+        if (o.d > e.hw + f.hw - 0.1 || f.prof.rank !== e.prof.rank || !f.prof.ramp !== !e.prof.ramp) continue; const m = Math.min(s0, e.L - s0, o.s, f.L - o.s);
+        if (m < 14 && (e.na === f.na || e.na === f.nb || e.nb === f.na || e.nb === f.nb)) continue; for (const [a, b] of [[e, f], [f, e]]) { const q = lap.get(a); if (q) q.add(b); else lap.set(a, new Set([b])); }
+      }
+      for (const [f, o] of near) { const dh = Math.abs(sampleField(H, f, o.s) - H[k]), of = free(f, o.s), pair = f.prof.cls === e.prof.cls && f.prof.rank >= 5 ? 1 : 0, g = (f.lvl !== e.lvl && dh > 1.2 ? 0 : 1 - smooth(1.2 + pair, 2.4 + pair * 1.2, dh)) * Math.max(own, of); if (g < 0.01) continue; far = Math.max(far, dh); list.push([f, o.s, g * power(f) / Math.max(0.002, of)]); }
+      if (list.length) rows.push({ k, list, w: power(e) / Math.max(0.002, own) });
+    }
+  }
+  for (const [e, L] of lap) { let m = 0; for (const f of L) if (f.tie !== undefined) m |= 1 << f.tie; e.tie = 0; while (e.tie < 3 && m & 1 << e.tie) e.tie++; }   // je 5 mm verschieden hoch gebaut, sonst flimmern sie
+  if (far < 0.08) return null;
+  const D = new Float64Array(net.np), out = new Map();
+  for (let pass = 0; pass < 4; pass++) {
+    const N = rows.map((r) => { let a = r.w * (H[r.k] + D[r.k]), b = r.w; for (const [f, s, w] of r.list) { a += w * (sampleField(H, f, s) + sampleField(D, f, s)); b += w; } return a / b - H[r.k]; });
+    rows.forEach((r, i) => { D[r.k] = N[i]; });
+  }
+  for (const r of rows) out.set(r.k, D[r.k]);
+  return out;
+}
+
+// Abschluss: Straßen, die am gemeinsamen Punkt noch verschieden hoch enden (die einen folgen einer überdeckten Hauptstraße, die anderen
+// nicht), laufen dort auf eine Höhe zusammen – sonst stünde mitten in der Kreuzung eine Stufe. Größere Straßen zählen mehr
+function joinNodes(net, at, H, pins) {
+  const fix = new Map(), apart = new Set();
+  for (const [id, Q] of at) {
+    let lo = Infinity, hi = -Infinity, a = 0, b = 0; for (const { e, s } of Q) { if (e.kind) continue; const h = H[e.p0 + (s ? e.m : 0)], w = 2 ** e.prof.rank * e.hw; lo = Math.min(lo, h); hi = Math.max(hi, h); a += w * h; b += w; }
+    if (hi - lo > 0.03) apart.add(id); else continue; for (const { e, s } of Q) if (!e.kind) { const p = e.p0 + (s ? e.m : 0); fix.set(p, a / b - H[p]); }
+  }
+  if (!fix.size) return;
+  for (const { road: e, so } of pins) { const i = Math.max(0, Math.min(e.m - 1, Math.floor(so / e.ds))); for (const p of [e.p0 + i, e.p0 + i + 1]) if (!fix.has(p)) fix.set(p, 0); }   // Bahnübergänge bleiben
+  const D = new Float64Array(net.np); levelRamps(net, at, D, fix, (e) => e.prof.rank >= 5 ? 0.03 : 0.05, 0, apart); for (let p = 0; p < net.np; p++) H[p] += D[p];
+}
+
 // Kantenenden an den Kachelgrenzen verbinden (gleiche Lage, gleiche Art, möglichst gleiche Klasse)
 function stitch(net) {
   const ends = [], cell = new Map();
@@ -257,6 +312,14 @@ function stitch(net) {
   }
   const node = (q) => q.s ? q.e.nb : q.e.na;
   for (const q of ends) if (q.best && (q.best.best === q || !q.best.best)) net.union(node(q), node(q.best));
+  // Gemeinsamer Endpunkt und gemeinsame Richtung an der Grenze: Beide Kacheln rechnen dasselbe, sonst klafft außen in der Kurve ein Spalt
+  const out = (q) => { const X = q.e.x, Z = q.e.z, i = q.s ? X.length - 1 : 0, k = q.s ? i - 1 : 1, dx = X[i] - X[k], dz = Z[i] - Z[k], l = Math.hypot(dx, dz); return l > 0.02 ? [dx / l, dz / l, l] : null; };
+  for (const q of ends) {
+    const o = q.best; if (!o || o.best !== q || q.done || q.e.prof !== o.e.prof && (q.e.kind || Math.abs(q.e.hw - o.e.hw) > 0.6)) continue; q.done = o.done = true; const a = out(q), b = out(o); if (!a || !b) continue;
+    let tx = a[0] - b[0], tz = a[1] - b[1]; const l = Math.hypot(tx, tz); if (l < 1.7) continue; tx /= l; tz /= l;   // höchstens gut 60° Knick
+    for (const [p, f] of [[q, 1], [o, -1]]) p.e[p.s ? 'seamB' : 'seamA'] = [tx * f * (p.s ? 1 : -1), tz * f * (p.s ? 1 : -1)];
+    if (Math.hypot(o.x - q.x, o.z - q.z) * 2 < Math.min(a[2], b[2])) { const x = (q.x + o.x) / 2, z = (q.z + o.z) / 2; for (const p of [q, o]) { const i = p.s ? p.e.x.length - 1 : 0; p.e.x[i] = x; p.e.z[i] = z; } }
+  }
   // Kreuzung oder Weiche genau auf der Grenze: alle Enden an derselben Stelle gehören zusammen
   for (const a of cell.values()) for (let i = 1; i < a.length; i++) for (let j = 0; j < i; j++) if (a[i].e.kind === a[j].e.kind && a[i].e.br === a[j].e.br && Math.hypot(a[i].x - a[j].x, a[i].z - a[j].z) < 0.2) net.union(node(a[i]), node(a[j]));
 }
@@ -1018,6 +1081,9 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
     const D = new Float64Array(net.np); for (const [p, y] of twins) twins.set(p, y - tot[p]);
     levelRamps(net, at, D, twins, (e) => e.prof.rank >= 5 ? 0.03 : 0.05, 0); for (let p = 0; p < net.np; p++) tot[p] += D[p]; applyCoupling(net, tot);
   }
+  const level2 = twinRoads(net, tot, grid, cross, pins, S);
+  if (level2) { const D = new Float64Array(net.np); levelRamps(net, at, D, level2, (e) => e.prof.rank >= 5 ? 0.03 : 0.05, 0); for (let p = 0; p < net.np; p++) tot[p] += D[p]; applyCoupling(net, tot); }
+  joinNodes(net, at, tot, pins);
   markTroughs(net, at, cross, tot, terrainAt);
 
   // Ergebnis: Brückenketten mit den endgültigen Höhen (Kopie, die Ketten selbst gelten für alle Kacheln)
@@ -1043,6 +1109,7 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
     const q = e.src, n = q.x.length, p = q.p;
     if (e.kind && e.L < 1) continue;
     const o = { ri: p.ri, pi: p.pi, props: p.r.props, lvl: p.lvl, keyA: q.keyA, keyB: q.keyB, clipA: q.clipA, clipB: q.clipB, x: q.x, z: q.z, d: q.d, info: null, cd: null, h: new Float32Array(n), hT: new Float32Array(n) };
+    o.seamA = e.seamA || null; o.seamB = e.seamB || null;
     if (e.tro) { o.tro = new Uint8Array(n); for (let i = 0; i < n; i++) o.tro[i] = e.tro[Math.min(e.m, Math.round(q.c[i] / e.ds))] > 0 ? 1 : 0; }
     if (e.info) { o.info = { chain: chains.get(e.info.chain), off: e.info.off, scale: e.info.scale }; o.cd = new Float32Array(n); }
     for (let i = 0; i < n; i++) { o.h[i] = sampleField(tot, e, q.c[i]); o.hT[i] = terrainAt(q.x[i], q.z[i]); if (o.cd) o.cd[i] = e.info.off + e.info.scale * q.d[i]; }
@@ -1050,7 +1117,7 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
       Object.assign(o, { kind: p.kind, tunnel: p.br === 2, bridge: p.br === 1, service: p.r.props.service || '', emb: !!e.emb, zone: !e.emb && !!q.zone, len: e.L, cross: [], depth: new Float32Array(n) });
       if (o.tunnel) for (let i = 0; i < n; i++) o.depth[i] = Math.max(0, o.hT[i] - o.h[i]);
       rails.push(o);
-    } else { o.prof = p.r.prof; o.brunnel = p.r.brunnel; o.xl = e.xl || null; o.xr = e.xr || null; roads.push(o); }
+    } else { o.prof = p.r.prof; o.brunnel = p.r.brunnel; o.tie = e.tie || 0; o.xl = e.xl || null; o.xr = e.xr || null; roads.push(o); }
     e.out = o;
   }
   for (const q of level) if (q.rail.out && q.road.out) { net.at(q.road, q.so, P); q.rail.out.cross.push({ x: P.x, z: P.z, h: sampleField(tot, q.road, q.so), w: q.road.prof.width / 2, r: q.road.out }); }

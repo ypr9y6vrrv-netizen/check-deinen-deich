@@ -26,7 +26,7 @@ export function analyzeJunctions(edges) {
     const cum = new Float64Array(n);
     for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + Math.hypot(e.x[i] - e.x[i - 1], e.z[i] - e.z[i - 1]);
     e.cum0 = cum; e.len = cum[n - 1];
-    e.trimA = 0; e.trimB = 0; e.tanA = null; e.tanB = null; e.jA = null; e.jB = null; e.mergeA = null; e.mergeB = null;
+    e.trimA = 0; e.trimB = 0; e.tanA = e.seamA || null; e.tanB = e.seamB || null; e.jA = null; e.jB = null; e.mergeA = null; e.mergeB = null;
     for (const atStart of [true, false]) {
       if (atStart ? e.clipA : e.clipB) continue;   // Kachelrand: Fortsetzung in der Nachbarkachel
       const key = atStart ? e.keyA : e.keyB;
@@ -116,6 +116,12 @@ export function analyzeJunctions(edges) {
       if (q.atStart) { q.e.trimA = trim[i]; q.e.jA = J; } else { q.e.trimB = trim[i]; q.e.jB = J; }
     }
     junctions.push(J);
+  }
+  // Flächen dicht beieinanderliegender Kreuzungen überdecken sich: je 5 mm verschieden hoch (und nie gleich hoch wie eine Straße, siehe e.tie), sonst flimmern sie
+  const cells = new Map(), ck = (x, z) => Math.floor(x / 30) * 100003 + Math.floor(z / 30);
+  for (const J of junctions) {
+    let m = 0; for (let a = -30; a <= 30; a += 30) for (let b = -30; b <= 30; b += 30) for (const o of cells.get(ck(J.x + a, J.z + b)) || []) if (Math.hypot(o.x - J.x, o.z - J.z) < 30 && Math.abs(o.h - J.h) < 0.6) m |= 1 << o.tie;
+    J.tie = 0; while (J.tie < 4 && m & 1 << J.tie) J.tie++; J.lift += 0.0025 + J.tie * 0.005; const k = ck(J.x, J.z), c = cells.get(k); if (c) c.push(J); else cells.set(k, [J]);
   }
   // Kurze Kanten: Rückversätze zusammen höchstens 90 % der Länge
   for (const e of edges) {

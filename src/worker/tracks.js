@@ -23,11 +23,13 @@ const C = {
 };
 const PAINT = [[0.3, 0.44, 0.38], [0.45, 0.48, 0.5], [0.52, 0.3, 0.24], [0.33, 0.4, 0.5], [0.56, 0.55, 0.5]];
 
-export function frames(xs, zs) {
+// ta/tb: gemeinsame Richtung mit dem Gleis der Nachbarkachel (net.js, stitch)
+export function frames(xs, zs, ta = null, tb = null) {
   const n = xs.length, rx = new Float32Array(n), rz = new Float32Array(n), sc = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1); let dx = xs[b] - xs[a], dz = zs[b] - zs[a]; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l; rx[i] = -dz; rz[i] = dx; sc[i] = 1;
     if (i > 0 && i < n - 1) { const ax = xs[i] - xs[i - 1], az = zs[i] - zs[i - 1], bx = xs[i + 1] - xs[i], bz = zs[i + 1] - zs[i], dot = (ax * bx + az * bz) / ((Math.hypot(ax, az) || 1) * (Math.hypot(bx, bz) || 1)); sc[i] = Math.min(1.35, 1 / Math.max(0.74, Math.sqrt((1 + dot) / 2))); }
+    const t = i === 0 ? ta : i === n - 1 ? tb : null; if (t) { sc[i] = Math.min(1.35, 1 / Math.max(0.74, t[0] * dx + t[1] * dz)); rx[i] = -t[1]; rz[i] = t[0]; }
   }
   return { rx, rz, sc };
 }
@@ -127,7 +129,7 @@ export function buildTracks(c) {
 
   const chains = new Map();   // Brückenketten mit Tragwerk: Kette → [von, bis)-Abschnitte dieser Kachel
   all.forEach((e, idx) => {
-    if (e.tunnel || e.x.length < 2) return; const n = e.x.length, F = frames(e.x, e.z), cum = new Float32Array(n); for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + Math.hypot(e.x[i] - e.x[i - 1], e.z[i] - e.z[i - 1]);
+    if (e.tunnel || e.x.length < 2) return; const n = e.x.length, F = frames(e.x, e.z, e.seamA, e.seamB), cum = new Float32Array(n); for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + Math.hypot(e.x[i] - e.x[i - 1], e.z[i] - e.z[i - 1]);
     e.F = F; e.cum = cum; e.lift3 = (idx % 3) * 0.007;
     // Nachbargleise links und rechts (Abstand der Achsen, 0 = frei)
     const nl = e.nl = new Float32Array(n), nr = e.nr = new Float32Array(n), yl = e.yl = new Float32Array(n), yr = e.yr = new Float32Array(n);   // y: um so viel liegt das Nachbargleis höher

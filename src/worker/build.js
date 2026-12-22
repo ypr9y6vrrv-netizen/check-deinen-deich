@@ -78,9 +78,7 @@ export async function buildTile(req) {
   let nWalk = 0, jets = [];
   if (R) {
     nWalk = R.walks.l.length;
-    buildPaths(R.pave, T, k, { basins, tracks: tprep ? tprep.edges.filter(e => e.zone) : null, hAt, wide: R.wide, tubes: R.tubes, plots, walks: R.walks, front: R.front, size: E * k, R: region });
-    // Laternen nicht unter dem Gelände beginnen lassen
-    for (let i = 0; i < R.lamps.length; i += 4) R.lamps[i + 1] = Math.max(R.lamps[i + 1] - 0.05, hAt(R.lamps[i], R.lamps[i + 2]));
+    buildPaths(R.pave, T, k, { basins, tracks: tprep ? tprep.edges.filter(e => e.zone) : null, hAt, wide: R.wide, tubes: R.tubes, plots, walks: R.walks, front: R.front, skin: R.skin, size: E * k, R: region });
   }
 
   // Straßen der Nachbarkacheln dicht hinter der Grenze
@@ -102,7 +100,9 @@ export async function buildTile(req) {
   const places = placeNames(T, k);
 
   // Einschnitte vor Tunneln und unter Brücken
-  const tro = R ? tolerant('Einschnitte', () => buildTroughs({ roads: edges, rails: tprep ? tprep.edges : null, hAt, struct: R.struct, soil: R.soil, plots, wide: R.wide, tubes: R.tubes, coll: coll2, railLid: tprep ? railLid(tprep.edges) : null, size: E * k, rim, near: net.rim && net.rim.roads, region })) : null;
+  const tro = R ? tolerant('Einschnitte', () => buildTroughs({ roads: edges, rails: tprep ? tprep.edges : null, hAt, struct: R.struct, soil: R.soil, plots, wide: R.wide, tubes: R.tubes, coll: coll2, railLid: tprep ? railLid(tprep.edges) : null, size: E * k, rim, near: net.rim && net.rim.roads, region, plates: R.junctions })) : null;
+  // Laternen nicht unter dem Gelände beginnen lassen; im Einschnitt stehen sie auf dem Gehweg unten, nicht auf dem (dort ausgeschnittenen) Gelände darüber
+  if (R) { const pit = tro && tro.cuts.length ? new RectGrid(24) : null; if (pit) for (const C of tro.cuts) pit.add(C.x0, C.z0, C.x1, C.z1, C); const sunk = (x, z) => { const L = pit && pit.at(x, z); return !!L && L.some(C => inQuad(C.q, x, z)); }; for (let i = 0, L = R.lamps; i < L.length; i += 4) L[i + 1] = sunk(L[i], L[i + 2]) ? L[i + 1] - 0.05 : Math.max(L[i + 1] - 0.05, hAt(L[i], L[i + 2])); }
 
   // Tankstellen, Supermärkte, Kirchen … festlegen, dann alle Häuser bauen
   const plan = far ? null : planPlaces(T, plots, region), roadsNear = far ? null : new RoadNear(edges);
@@ -199,6 +199,9 @@ export async function buildTile(req) {
   intoBlocks(H.glass, 1e9); intoBlocks(bldDetail, 3000); if (transit) intoBlocks(transit.detail, 3000);
   return { result, transfer: transferables(result) };
 }
+
+// Liegt (x, z) in einem konvexen Viereck [[x, z] × 4]?
+function inQuad(q, x, z) { let s = 0; for (let a = 0; a < 4; a++) { const p = q[a], r = q[(a + 1) & 3], v = (r[0] - p[0]) * (z - p[1]) - (r[1] - p[1]) * (x - p[0]); if (Math.abs(v) < 1e-6) continue; if (s && v * s < 0) return false; s = v; } return true; }
 
 // Nichts Festes auf einer Fahrbahn: geparkte Autos, Laternen und Straßenbäume, die auf einer (anderen) Straße stünden, entfallen – ebenso Autos in Häusern
 function clearRoads(R, plots, rails) {

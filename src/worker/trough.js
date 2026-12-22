@@ -94,29 +94,42 @@ export function buildTroughs(c) {
   const behind = (ax, az, x, z, y, e) => { let hit = false; const m = Math.ceil(Math.hypot(x - ax, z - az) / 0.4); for (let q = 2; q <= m && !hit; q++) wide.each(ax + (x - ax) * q / m, az + (z - az) * q / m, (r, i, u, d, h) => { if (r !== e && d < 0.3 && Math.abs(h - y) < 1.1) hit = true; }); return hit; };
   // Wie viel tiefer liegt der Boden eines benachbarten Einschnitts an dieser Stelle?
   const below = (x, z, y, e) => { let d = 0; const c0 = grid.at(x, z); if (c0) for (const C of c0) if (C.e !== e && C.h < y && y - C.h < 2.8 && inside(x, z, C)) d = Math.max(d, y - C.h); return d; };
+  // Kreuzungsfläche oder andere Fahrbahn über dieser Stelle: Böden und Stufen des Einschnitts enden knapp darunter
+  const K = c.plates, KG = K && K.length ? new RectGrid(24) : null; if (KG) for (let o = 0; o < K.length; o += 6 + K[o + 5] * 3) KG.add(K[o] - K[o + 3], K[o + 1] - K[o + 3], K[o] + K[o + 3], K[o + 1] + K[o + 3], o);
+  const crown = (x, z, y, e) => {
+    let t = Infinity; const L = KG && KG.at(x, z);
+    if (L) for (const o of L) {
+      const cx = K[o], cy = K[o + 2], cz = K[o + 1], n = K[o + 5]; if (Math.abs(cy - y) > 2) continue;
+      for (let q = 0; q < n; q++) { const a = o + 6 + q * 3, b = o + 6 + (q + 1) % n * 3, ux = K[a] - cx, uz = K[a + 2] - cz, vx = K[b] - cx, vz = K[b + 2] - cz, D = ux * vz - uz * vx; if (Math.abs(D) < 1e-6) continue; const px = x - cx, pz = z - cz, u = (px * vz - pz * vx) / D, v = (ux * pz - uz * px) / D; if (u > -0.01 && v > -0.01 && u + v < 1.01) t = Math.min(t, cy + (K[a + 1] - cy) * u + (K[b + 1] - cy) * v); }
+    }
+    wide.each(x, z, (r, i, u, d, h) => { if (r !== e && r.brunnel !== 'bridge' && Math.abs(h - y) < 1.1 && d < r.prof.width / 2) t = Math.min(t, h + (r.lift || 0.1)); }); return t;
+  };
+  const under = (p, e, g = 0.03) => { const t = crown(p[0], p[2], p[1], e) - g; if (t < p[1]) p[1] = t; return p; };
   // Unterkante eines Überbaus über diesem Punkt (Mauern enden darunter)
   const lid = (x, z, y) => { let t = Infinity; wide.each(x, z, (r, i, u, d, h) => { if (r.brunnel === 'bridge' && h > y + 3 && d < r.prof.width / 2 + 2.4) t = Math.min(t, h - (r.info && r.info.chain && r.info.chain.style ? r.info.chain.style.deckT : 1.4) - 0.05); }); if (c.railLid) t = Math.min(t, c.railLid(x, z, y)); return t; };
   const quad = (b, A, B, C, D, n, col) => { if (!n) { const ux = B[0] - A[0], uz = B[2] - A[2], q = Math.hypot(ux, uz) || 1; n = [uz / q, 0, -ux / q]; } const v = (p) => b.v(p[0], p[1], p[2], n[0], n[1], n[2], 0, 0, col[0], col[1], col[2]), i = v(A); v(B); v(C); v(D); b.i.push(i, i + 1, i + 2, i, i + 2, i + 3); };
   // Ein geschlossenes Stück der Seite (t0…t1 zwischen den Punkten i und i + 1): Böschung oder Stützmauer mit Geländer
   function side(T, i, s, a0, b0, f0, f1, y0, y1, t0, t1, len) {
     const { V, W, B, at, earth, rail, e } = T, j = i + 1, k = s < 0 ? 0 : 1, nx = V.rx[i] * s, nz = V.rz[i] * s, mix = (p, q, t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t], a = mix(a0, b0, t0), b = mix(a0, b0, t1), i0 = mix(f0, f1, t0), i1 = mix(f0, f1, t1), ya = y0 + (y1 - y0) * t0, yb = y0 + (y1 - y0) * t1, l = len * (t1 - t0);
+    // an der Kachelgrenze ein paar Zentimeter in die Nachbarkachel hinein, sonst blitzt dort eine haarfeine Fuge
+    const past = T.n && [i === 0 && t0 === 0 && e.clipA ? -1 : 0, j === T.n - 1 && t1 === 1 && e.clipB ? 1 : 0], tx = (e.x[j] - e.x[i]) / len * 0.05, tz = (e.z[j] - e.z[i]) / len * 0.05, over = (p, d) => { p[0] += tx * d; p[1] += tz * d; }; if (past) { if (past[0]) { over(a, -1); over(i0, -1); } if (past[1]) { over(b, 1); over(i1, 1); } }
     const ga = hAt(a[0] + nx * 0.3, a[1] + nz * 0.3), gb = hAt(b[0] + nx * 0.3, b[1] + nz * 0.3);
     if (earth) {
-      const Q0 = at(i, s, B[k][i] - 0.2), Q1 = at(j, s, B[k][j] - 0.2), q0 = mix(Q0, Q1, t0), q1 = mix(Q0, Q1, t1); floor.push(q0[0], ya, q0[1], q1[0], yb, q1[1], b[0], Math.max(gb, yb - 0.04), b[1], a[0], Math.max(ga, ya - 0.04), a[1]); const dx = W[k][i] - B[k][i] + 0.2, g = Math.max(0, (ga - ya)) / Math.max(0.3, dx), m = Math.hypot(g, 1), N = [-nx * g / m, 1 / m, -nz * g / m];
+      const Q0 = at(i, s, B[k][i] - 0.2), Q1 = at(j, s, B[k][j] - 0.2), q0 = mix(Q0, Q1, t0), q1 = mix(Q0, Q1, t1); if (past) { if (past[0]) over(q0, -1); if (past[1]) over(q1, 1); } floor.push(q0[0], ya, q0[1], q1[0], yb, q1[1], b[0], Math.max(gb, yb - 0.04), b[1], a[0], Math.max(ga, ya - 0.04), a[1]); const dx = W[k][i] - B[k][i] + 0.2, g = Math.max(0, (ga - ya)) / Math.max(0.3, dx), m = Math.hypot(g, 1), N = [-nx * g / m, 1 / m, -nz * g / m];
       quad(soil, [i0[0], ya, i0[1]], [i1[0], yb, i1[1]], [q1[0], yb - 0.04, q1[1]], [q0[0], ya - 0.04, q0[1]], [0, 1, 0], WALL); quad(soil, [q0[0], ya - 0.04, q0[1]], [q1[0], yb - 0.04, q1[1]], [b[0], Math.max(gb, yb - 0.04), b[1]], [a[0], Math.max(ga, ya - 0.04), a[1]], N, WALL);
       quad(soil, [a[0], Math.max(ga, ya - 0.04), a[1]], [b[0], Math.max(gb, yb - 0.04), b[1]], [b[0] + nx * 1.6, gb - 0.5, b[1] + nz * 1.6], [a[0] + nx * 1.6, ga - 0.5, a[1] + nz * 1.6], [0, 1, 0], WALL); return;
     }
     // up: Überstand der Mauer über dem Gelände; wo der Einschnitt flach wird, läuft sie im Boden aus
-    const La = lid(a[0], a[1], ya), Lb = lid(b[0], b[1], yb), under = La < Infinity || Lb < Infinity, up = (d) => 0.28 * Math.max(0.08, Math.min(1, (d - 0.1) / 0.6)), ta = Math.min(Math.max(ga, ya + 0.1) + up(ga - ya), La), tb = Math.min(Math.max(gb, yb + 0.1) + up(gb - yb), Lb), H = Math.max(ta - ya, tb - yb); st.mat = M.CONCRETE;
+    const La = lid(a[0], a[1], ya), Lb = lid(b[0], b[1], yb), roofed = La < Infinity || Lb < Infinity, up = (d) => 0.28 * Math.max(0.08, Math.min(1, (d - 0.1) / 0.6)), ta = Math.min(Math.max(ga, ya + 0.1) + up(ga - ya), La), tb = Math.min(Math.max(gb, yb + 0.1) + up(gb - yb), Lb), H = Math.max(ta - ya, tb - yb); st.mat = M.CONCRETE;
     quad(st, [a[0], ya - 0.5, a[1]], [b[0], yb - 0.5, b[1]], [b[0], tb, b[1]], [a[0], ta, a[1]], [-nx, 0, -nz], WALL);
     const o = 0.42, A2 = [a[0] + nx * o, a[1] + nz * o], B2 = [b[0] + nx * o, b[1] + nz * o]; quad(st, [a[0], ta, a[1]], [b[0], tb, b[1]], [B2[0], tb, B2[1]], [A2[0], ta, A2[1]], [0, 1, 0], CAP);
     quad(st, [A2[0], Math.min(ga, ta) - 0.6, A2[1]], [B2[0], Math.min(gb, tb) - 0.6, B2[1]], [B2[0], tb, B2[1]], [A2[0], ta, A2[1]], [nx, 0, nz], WALL);
     if (t0 > 0) quad(st, [a[0], Math.min(ga, ya) - 0.5, a[1]], [A2[0], Math.min(ga, ya) - 0.5, A2[1]], [A2[0], ta, A2[1]], [a[0], ta, a[1]], null, WALL); if (t1 < 1) quad(st, [b[0], Math.min(gb, yb) - 0.5, b[1]], [B2[0], Math.min(gb, yb) - 0.5, B2[1]], [B2[0], tb, B2[1]], [b[0], tb, b[1]], null, WALL);
-    if (coll && !under && H > 0.9) { coll.off.push(coll.pts.length / 2); coll.pts.push(a[0], a[1], b[0], b[1], B2[0], B2[1], A2[0], A2[1]); coll.h.push(Math.min(ga, gb) - 0.2, Math.max(ta, tb) + 1); }
-    if (under || H < 1.3) return; st.mat = M.METAL; const R = (p, y) => [p[0] + nx * 0.2, y, p[1] + nz * 0.2], m = Math.max(1, Math.round(l / 2.4)); beam(st, R(a, ta + 1), R(b, tb + 1), 0.06, 0.06, RAIL, null); beam(st, R(a, ta + 0.55), R(b, tb + 0.55), 0.04, 0.05, RAIL, null);
+    if (coll && !roofed && H > 0.9) { coll.off.push(coll.pts.length / 2); coll.pts.push(a[0], a[1], b[0], b[1], B2[0], B2[1], A2[0], A2[1]); coll.h.push(Math.min(ga, gb) - 0.2, Math.max(ta, tb) + 1); }
+    if (roofed || H < 1.3) return; st.mat = M.METAL; const R = (p, y) => [p[0] + nx * 0.2, y, p[1] + nz * 0.2], m = Math.max(1, Math.round(l / 2.4)); beam(st, R(a, ta + 1), R(b, tb + 1), 0.06, 0.06, RAIL, null); beam(st, R(a, ta + 0.55), R(b, tb + 0.55), 0.04, 0.05, RAIL, null);
     for (let q = 0; q < m; q++) { const t = q / m, p = R([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], ta + (tb - ta) * t); beam(st, p, [p[0], p[1] + 1, p[2]], 0.05, 0.05, POST, [nx, nz]); }
   }
-  const strips = [];
+  const strips = [], tips = new Map(), noses = [];   // tips: Mauerenden an einer Kreuzung (Knoten → Liste); noses: Mauerenden, wo ein anderer Einschnitt beginnt
   for (const T of list) {
     const { e, n, V, W, B, at, earth, rail, hw, sw, lift } = T, last = [null, null]; let acc = 0;
     for (let i = 0; i < n - 1; i++) {
@@ -127,6 +140,8 @@ export function buildTroughs(c) {
         // geschlossene Stücke der Mauer (dazwischen schließt eine andere Fahrbahn an: dort nur der Boden)
         const wl = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.max(1, Math.ceil(wl / 1.4)), runs = [], cutAt = new Array(m).fill(1), deepAt = new Array(m).fill(0); let from = -1, low = false;
         const F = (t, u, h) => { const x0 = i0[0] + (i1[0] - i0[0]) * t, z0 = i0[1] + (i1[1] - i0[1]) * t; return [x0 + (a[0] + (b[0] - a[0]) * t - x0) * u, ya + (yb - ya) * t - h, z0 + (a[1] + (b[1] - a[1]) * t - z0) * u]; };
+        // An einem Knoten laufen Boden und Stufen ein Stück weiter, damit zum nächsten Abschnitt kein Schlitz bleibt
+        const more = [i === 0 && !e.clipA ? 0.22 / l : 0, j === n - 1 && !e.clipB ? 0.22 / l : 0], U = (q) => q === 0 ? -more[0] : q === m ? 1 + more[1] : q / m, G = (t, u, h) => under(F(t, u, h), e);
         for (let q = 0; q <= m; q++) { const t = (q + 0.5) / m, x = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t, y = e.h[i] + (e.h[j] - e.h[i]) * t, near = q < m && open(x + nx * 0.15, z + nz * 0.15, y, e), far = q < m && !near && open(x + nx * 0.6, z + nz * 0.6, y, e), shut = q < m && !near && !far && (rail || !behind(e.x[i] + (e.x[j] - e.x[i]) * t, e.z[i] + (e.z[j] - e.z[i]) * t, x, z, y, e)); if (shut && from < 0) from = q; if (!shut && from >= 0) { runs.push([from / m, q / m]); from = -1; }
           // Zum Nachbareinschnitt bliebe nur ein schmaler Erdstreifen stehen: Er fällt weg, der Boden läuft durch
           if (far && pit(x + nx * 0.6, z + nz * 0.6, y, e)) { const d = below(x + nx * 0.6, z + nz * 0.6, y, e), S = [q / m, (q + 1) / m].map(t => [a[0] + (b[0] - a[0]) * t, ya + (yb - ya) * t - d, a[1] + (b[1] - a[1]) * t]); strips.push([S, nx, nz, s, e, rail]); }
@@ -135,24 +150,42 @@ export function buildTroughs(c) {
             const w = Math.max(0.05, Math.hypot(F(t, 1, 0)[0] - F(t, 0, 0)[0], F(t, 1, 0)[2] - F(t, 0, 0)[2])), k2 = Math.ceil(w / 0.35); let u = 1, d = 0, tub = false; for (let r = 0; r <= k2 && !d; r++) { const p = F(t, r / k2, 0); if (tubeAt(p[0] + nx * 0.1, p[2] + nz * 0.1, y, e)) { u = r / k2; tub = true; break; } d = below(p[0] + nx * 0.1, p[2] + nz * 0.1, y, e); if (d > 0.08) u = r / k2; else d = 0; } if (tub) { cutAt[q] = u; deepAt[q] = 0.6; low = true; continue; } if (!d) d = below(x + nx * 0.6, z + nz * 0.6, y, e);
             if (d > 0.08) {
               for (let r = 0; r < 4; r++) for (const g of [0.06, 0.5, 0.94]) { const p = F((q + g) / m, u + (1 - u) * r / 3, 0); d = Math.max(d, below(p[0] + nx * 0.1, p[2] + nz * 0.1, y, e)); }   // tiefste Stelle zählt
-              cutAt[q] = u; deepAt[q] = d; low = true; const h = rail ? 0 : dn; st.mat = M.CONCRETE; quad(st, F(q / m, u, d + 0.6), F((q + 1) / m, u, d + 0.6), F((q + 1) / m, u, h + 0.02), F(q / m, u, h + 0.02), [nx, 0, nz], WALL);
-              if (u < 0.98) quad(st, F(q / m, u, d + 0.46), F((q + 1) / m, u, d + 0.46), F((q + 1) / m, 1, d + 0.46), F(q / m, 1, d + 0.46), [0, 1, 0], FLOOR);   // Rest bis zum Rand des Ausschnitts
+              cutAt[q] = u; deepAt[q] = d; low = true; const h = rail ? 0 : dn; st.mat = M.CONCRETE; quad(st, F(U(q), u, d + 0.6), F(U(q + 1), u, d + 0.6), G(U(q + 1), u, h + 0.02), G(U(q), u, h + 0.02), [nx, 0, nz], WALL);
+              if (u < 0.98) quad(st, F(U(q), u, d + 0.46), F(U(q + 1), u, d + 0.46), F(U(q + 1), 1, d + 0.46), F(U(q), 1, d + 0.46), [0, 1, 0], FLOOR);   // Rest bis zum Rand des Ausschnitts
             }
           }
         }
         // Springt die Bodenkante zwischen zwei Stücken, schließt eine Wand quer dazu die Stufe
         for (let q = 0; q < m; q++) {
           const p = q ? { u: cutAt[q - 1], d: deepAt[q - 1] } : last[k] && last[k].i === i - 1 ? last[k] : null; if (!p || Math.abs(p.u - cutAt[q]) < 0.02) continue;
-          const D = Math.max(p.d, deepAt[q]), u0 = Math.min(p.u, cutAt[q]), u1 = Math.max(p.u, cutAt[q]), dir = p.u > cutAt[q] ? 1 : -1; st.mat = M.CONCRETE; quad(st, F(q / m, u0, D + 0.6), F(q / m, u1, D + 0.6), F(q / m, u1, (rail ? 0 : dn) + 0.02), F(q / m, u0, (rail ? 0 : dn) + 0.02), [(e.x[j] - e.x[i]) / l * dir, 0, (e.z[j] - e.z[i]) / l * dir], WALL);
+          const D = Math.max(p.d, deepAt[q]), u0 = Math.min(p.u, cutAt[q]), u1 = Math.max(p.u, cutAt[q]), dir = p.u > cutAt[q] ? 1 : -1; st.mat = M.CONCRETE; quad(st, F(q / m, u0, D + 0.6), F(q / m, u1, D + 0.6), G(q / m, u1, (rail ? 0 : dn) + 0.02), G(q / m, u0, (rail ? 0 : dn) + 0.02), [(e.x[j] - e.x[i]) / l * dir, 0, (e.z[j] - e.z[i]) / l * dir], WALL);
         }
         last[k] = { i, u: cutAt[m - 1], d: deepAt[m - 1] };
-        if (!earth || !runs.length) { st.mat = rail ? M.GRAVEL : M.CONCRETE; const d = runs.length ? dn : 0.1; if (!low) quad(st, F(0, 0, d), F(1, 0, d), F(1, 1, d), F(0, 1, d), [0, 1, 0], rail ? GRAVEL : FLOOR); else for (let q = 0; q < m;) { let r = q; while (r < m && cutAt[r] === cutAt[q]) r++; if (cutAt[q] > 0) quad(st, F(q / m, 0, d), F(r / m, 0, d), F(r / m, cutAt[q], d), F(q / m, cutAt[q], d), [0, 1, 0], rail ? GRAVEL : FLOOR); q = r; } }
+        if (!earth || !runs.length) { st.mat = rail ? M.GRAVEL : M.CONCRETE; const d = runs.length ? dn : 0.1; if (!low) quad(st, G(U(0), 0, d), G(U(m), 0, d), G(U(m), 1, d), G(U(0), 1, d), [0, 1, 0], rail ? GRAVEL : FLOOR); else for (let q = 0; q < m;) { let r = q; while (r < m && cutAt[r] === cutAt[q]) r++; if (cutAt[q] > 0) quad(st, G(U(q), 0, d), G(U(r), 0, d), G(U(r), cutAt[q], d), G(U(q), cutAt[q], d), [0, 1, 0], rail ? GRAVEL : FLOOR); q = r; } }
         // Unterlage der Fahrbahn: In spitzen Einmündungen reicht die Kreuzungsfläche nicht überall bis an den Rand
-        if (!rail) { let d = 0; for (const t of [0.05, 0.5, 0.95]) for (const u of [0.1, 0.55, 1]) { const x = e.x[i] + (e.x[j] - e.x[i]) * t, z = e.z[i] + (e.z[j] - e.z[i]) * t; const X = x + (i0[0] + (i1[0] - i0[0]) * t - x) * u, Z = z + (i0[1] + (i1[1] - i0[1]) * t - z) * u, Y = e.h[i] + (e.h[j] - e.h[i]) * t; d = Math.max(d, tubeLow(X, Z, Y, e) ? 1 : below(X, Z, Y, e)); } if (d < 0.2) { st.mat = M.ASPHALT; quad(st, [e.x[i], ya - 0.3, e.z[i]], [e.x[j], yb - 0.3, e.z[j]], [i1[0], yb - 0.17, i1[1]], [i0[0], ya - 0.17, i0[1]], [0, 1, 0], BED); } }
+        if (!rail) { let d = 0; for (const t of [0.05, 0.5, 0.95]) for (const u of [0.1, 0.55, 1]) { const x = e.x[i] + (e.x[j] - e.x[i]) * t, z = e.z[i] + (e.z[j] - e.z[i]) * t; const X = x + (i0[0] + (i1[0] - i0[0]) * t - x) * u, Z = z + (i0[1] + (i1[1] - i0[1]) * t - z) * u, Y = e.h[i] + (e.h[j] - e.h[i]) * t; d = Math.max(d, tubeLow(X, Z, Y, e) ? 1 : below(X, Z, Y, e)); } if (d < 0.2) { st.mat = M.ASPHALT; quad(st, ...[[e.x[i], ya - 0.3, e.z[i]], [e.x[j], yb - 0.3, e.z[j]], [i1[0], yb - 0.17, i1[1]], [i0[0], ya - 0.17, i0[1]]].map(p => under(p, e, 0.1)), [0, 1, 0], BED); } }
         for (const [t0, t1] of runs) side(T, i, s, a, b, i0, i1, ya, yb, t0, t1, l);
+        if (!earth) for (const [t0, t1] of runs) for (const t of [t0, t1]) if (t > 0 && t < 1) noses.push({ p: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], y: ya + (yb - ya) * t, nx, nz, e, rail });
+        if (!earth && runs.length) for (const [on, key, p, y, j0] of [[i === 0 && runs[0][0] === 0 && !e.clipA && !e.tanA, e.keyA, a, ya, 0], [j === n - 1 && runs[runs.length - 1][1] === 1 && !e.clipB && !e.tanB, e.keyB, b, yb, n - 1]]) if (on) { let g = tips.get(key); if (!g) tips.set(key, g = []); g.push({ p, y, e, rail, x: e.x[j0], z: e.z[j0] }); }
       }
       acc += l;
     }
+  }
+  // Kreuzung im Einschnitt: Zwischen den Mauern zweier Arme bliebe an der stumpfen Ecke eine Lücke
+  for (const g of tips.values()) for (const A of g) {
+    if (A.done) continue; let B = null, bd = 9; for (const q of g) { if (q.e === A.e || q.done || q.rail !== A.rail) continue; const d = Math.hypot(q.p[0] - A.p[0], q.p[1] - A.p[1]); if (d < bd) { bd = d; B = q; } } if (!B || bd < 0.04) continue;
+    const dx = (B.p[0] - A.p[0]) / bd, dz = (B.p[1] - A.p[1]) / bd; let nx = dz, nz = -dx; if (nx * ((A.p[0] + B.p[0]) / 2 - A.x) + nz * ((A.p[1] + B.p[1]) / 2 - A.z) < 0) { nx = -nx; nz = -nz; }
+    let hit = false; for (const t of [0.15, 0.5, 0.85]) { const x = A.p[0] + dx * bd * t, z = A.p[1] + dz * bd * t, y = A.y + (B.y - A.y) * t; wide.each(x, z, (r, i, u, d, h) => { if (Math.abs(h - y) < 1.2 && d < r.prof.width / 2 - 0.1) hit = true; }); if (pit(x + nx * 0.3, z + nz * 0.3, y, null)) hit = true; } if (hit) continue;
+    A.done = B.done = true; side({ V: { rx: [nx], rz: [nz] }, earth: false, rail: A.rail, e: A.e }, 0, 1, A.p, B.p, A.p, B.p, A.y, B.y, 0, 1, bd);
+    const M0 = [(A.p[0] + B.p[0]) / 2, (A.p[1] + B.p[1]) / 2], q = [[A.x, A.z], A.p, M0, B.p], xs = q.map(p => p[0]), zs = q.map(p => p[1]); cuts.push({ q, x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs), e: A.e, h: Math.min(A.y, B.y) });
+    st.mat = A.rail ? M.GRAVEL : M.CONCRETE; const y = Math.min(A.y, B.y) - 0.12; quad(st, [A.x, y, A.z], [A.p[0], A.y - 0.12, A.p[1]], [M0[0], y, M0[1]], [B.p[0], B.y - 0.12, B.p[1]], [0, 1, 0], A.rail ? GRAVEL : FLOOR);
+  }
+  // Erdzunge zwischen zwei Einschnitten, die spitz aufeinander zulaufen: Ihre schmale Spitze fällt weg, eine Wand schließt sie ab
+  for (const A of noses) {
+    if (A.done) continue; let B = null, bd = 3; for (const q of noses) { if (q.e === A.e || q.done || q.rail !== A.rail || Math.abs(q.y - A.y) > 1.5) continue; const d = Math.hypot(q.p[0] - A.p[0], q.p[1] - A.p[1]); if (d < bd) { bd = d; B = q; } } if (!B || bd < 0.04) continue;
+    let nx = (B.p[1] - A.p[1]) / bd, nz = -(B.p[0] - A.p[0]) / bd; const mx = (A.p[0] + B.p[0]) / 2, mz = (A.p[1] + B.p[1]) / 2, y = (A.y + B.y) / 2, free = [1, -1].filter(k => !pit(mx + nx * k * 0.8, mz + nz * k * 0.8, y, null) && !open(mx + nx * k * 0.8, mz + nz * k * 0.8, y, null)); if (free.length !== 1) continue; nx *= free[0]; nz *= free[0];
+    A.done = B.done = true; side({ V: { rx: [nx], rz: [nz] }, earth: false, rail: A.rail, e: A.e }, 0, 1, A.p, B.p, A.p, B.p, A.y, B.y, 0, 1, bd);
+    const q = [A.p, B.p, [B.p[0] - nx * 0.9, B.p[1] - nz * 0.9], [A.p[0] - nx * 0.9, A.p[1] - nz * 0.9]], xs = q.map(p => p[0]), zs = q.map(p => p[1]); cuts.push({ q, x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs), e: A.e, h: y });
   }
   for (const [[A, B], nx, nz, s, e, rail] of strips) {
     const o = 0.66, A2 = [A[0] + nx * o, A[1], A[2] + nz * o], B2 = [B[0] + nx * o, B[1], B[2] + nz * o], q = s > 0 ? [A, A2, B2, B] : [A2, A, B, B2], xs = q.map(p => p[0]), zs = q.map(p => p[2]);
@@ -188,6 +221,8 @@ export function buildTroughs(c) {
       const t = e.tro[i] && tun.get(key); if (!t) continue; const y = e.h[i] + lift, o0 = rail ? 2.6 : t.prof.width / 2 + 0.95, H = rail ? 5.6 : t.prof.rank <= 4 ? 4.2 : t.prof.rank >= 8 ? 5.3 : 4.8, fx = V.rz[i] * dir, fz = -V.rx[i] * dir, N = [-fx, 0, -fz];
       const top = (o, s) => { const p = at(i, s, o); return Math.max(y + 0.3, hAt(p[0] + fx * 0.6, p[1] + fz * 0.6)) + 0.28; }, P = (o, s, h) => { const p = at(i, s, o); return [p[0] + fx * 0.05, h, p[1] + fz * 0.05]; }; st.mat = M.CONCRETE;
       for (const s of [-1, 1]) { const o1 = W[s < 0 ? 0 : 1][i] + 0.4; for (let o = o0; o < o1 - 0.05; o += 1.25) { const q = Math.min(o1, o + 1.25), v = at(i, s, (o + q) / 2); if (open(v[0] - fx * 0.5, v[1] - fz * 0.5, y, e) || mouth(v[0], v[1], y, fx, fz, t)) continue; quad(st, P(o, s, y - 0.5), P(q, s, y - 0.5), P(q, s, top(q, s)), P(o, s, top(o, s)), N, WALL); } }
+      // Röhre breiter als der Einschnitt davor: Rücksprung schließen
+      for (const s of [-1, 1]) { const w = W[s < 0 ? 0 : 1][i]; if (w < o0 + 0.05 && w > 0.1) { const v = at(i, s, (w + o0) / 2); if (!open(v[0] - fx * 0.5, v[1] - fz * 0.5, y, e)) quad(st, P(w - 0.03, s, y - 0.5), P(o0 + 0.1, s, y - 0.5), P(o0 + 0.1, s, y + H + 0.3), P(w - 0.03, s, y + H + 0.3), N, WALL); } }
       if (top(0, 1) > y + H + 0.05) quad(st, P(o0, -1, y + H), P(o0, 1, y + H), P(o0, 1, top(o0, 1)), P(o0, -1, top(o0, -1)), N, WALL);
     }
   }

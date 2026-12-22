@@ -21,7 +21,7 @@ export class SegGrid {
 }
 
 // Tunnel mit Portalen (keine kurzen Durchfahrten): Höhe der Röhre je Straßenart, darüber mindestens etwas Erde
-export const tubeHeight = (e) => e.prof.rank <= 4 ? 4.2 : e.prof.rank >= 8 ? 5.3 : 4.8;   // Feldwege und Nebenstraßen haben niedrige Unterführungen
+export const tubeHeight = (e) => e.prof.rank <= 2 && e.prof.cls === 'service' ? 3.2 : e.prof.rank <= 4 ? 4.2 : e.prof.rank >= 8 ? 5.3 : 4.8;   // Tiefgaragen, Feldwege und Nebenstraßen sind niedriger
 export const tubeCover = (e) => tubeHeight(e) + 0.8;
 export function tunnelPortals(edges) {
   // Portal = Ende einer Tunnelkante, an dem eine Straße außerhalb des Tunnels anschließt
@@ -63,12 +63,14 @@ export function buildTerrain(tx, ty, s, N, edges, extraSegs) {
         openA: i === 0 && e._openA, openB: i === n - 2 && e._openB }, hw + tFull + tFade);
     }
   }
+  const decks = [];   // Brückenfahrbahnen: Darüber darf kein Gelände ragen
   for (const e of edges) {
     if (e.brunnel === 'tunnel') continue;
     const hw0 = e.prof.width / 2;
     for (let i = 0; i < e.x.length - 1; i++) {
       if (e.tro && e.tro[i] && e.tro[i + 1]) continue;   // Einschnitt: wird ausgeschnitten (trough.js)
       const hw = hw0 + Math.max(e.xl ? Math.max(e.xl[i], e.xl[i + 1]) : 0, e.xr ? Math.max(e.xr[i], e.xr[i + 1]) : 0);
+      if (e.brunnel === 'bridge') decks.push({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i] - 0.2, hb: e.h[i + 1] - 0.2, hw, rank: 9 });
       // Brücken nur an den Enden (dicht über Grund) anpassen
       if ((e.h[i] - e.hT[i] > (e.brunnel === 'bridge' ? 2.0 : 3.5) || e.h[i + 1] - e.hT[i + 1] > (e.brunnel === 'bridge' ? 2.0 : 3.5))) continue; // hochgelegte Rampen: Stützwand statt Erddamm
       grid.add({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i], hb: e.h[i + 1], hw, rank: e.prof.rank }, hw + fade);
@@ -125,7 +127,7 @@ export function buildTerrain(tx, ty, s, N, edges, extraSegs) {
     }
   }
   const t = { heights, N, cs, size };
-  settle(t, grid.segs);
+  settle(t, grid.segs); settle(t, decks);
   return t;
 }
 

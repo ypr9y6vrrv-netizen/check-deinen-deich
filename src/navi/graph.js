@@ -1,7 +1,8 @@
 // Navi: Straßennetz einer Vektorkachel (beliebige Zoomstufe) als Graph-Baustein für die Routensuche.
 // Koordinaten sind globale Web-Mercator-Meter, Längen echte Meter (Mercator × cos Breite).
 import { EARTH_CIRC, TILE_M } from '../shared/geo.js';
-import { parseOneway } from '../shared/roadclasses.js';
+import { parseOneway, roadProfile } from '../shared/roadclasses.js';
+import { joinRoads } from '../shared/joinlines.js';
 
 export const NAV_LAYERS = new Set(['transportation', 'transportation_name']);
 export const CLS = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service', 'track'];
@@ -64,6 +65,8 @@ export function buildFragment(layers, z, x, y) {
   const E = tr.extent || 4096;
   const unit = TS / E;
   const kTile = Math.cos(latOfMercY(frag.y0 + TS / 2));
+  // Beim Glätten der Kacheln verlorene Einmündungen wiederherstellen – genau wie in der Spielwelt
+  if (z >= 12) joinRoads(tr.features.filter(f => f.type === 2 && f.geom).map(f => ({ parts: f.geom, props: f.props, prof: roadProfile(f.props) })).filter(r => r.prof));
   // 1) Zuschneiden
   const pieces = [];
   let minorLen = 0;

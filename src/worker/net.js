@@ -404,15 +404,20 @@ function findCrossings(net, grid) {
 }
 
 // ------------------------------------------------------------------ 3) Glättung entlang des Netzes
-function smoothBase(net, at, H, pins) {
-  const K = 26, H2 = new Float64Array(H.length);
+// only: nur diese Kanten nachglätten (Gleise nach dem Auseinanderziehen der Ebenen). lift: dabei werden niedrige Nachbarn angehoben
+// statt hohe Stellen gekappt; wo die übrigen Kanten anschließen (Tunnel), und an Bahnübergängen bleibt die Höhe
+function smoothBase(net, at, H, pins, K = 26, only = null, lift = true) {
+  const H2 = new Float64Array(H.length), all = only ? net.E.filter(only) : net.E;
+  const hold = new Map(); if (only) for (const q of pins) { let a = hold.get(q.rail); if (!a) hold.set(q.rail, a = []); a.push([q.sr, sampleField(H, q.rail, q.sr)]); }
+  const keep = () => { for (const [e, a] of hold) { const g = e.gmax * 1.4; for (let i = 1; i < e.m; i++) for (const [s, h] of a) { const m = h + Math.max(0, Math.abs(i * e.ds - s) - e.ds) * g; if (H[e.p0 + i] > m) H[e.p0 + i] = m; } } };
   // Endpunkte einer Kante, die nicht gekoppelt sind, gehören ihrem Knoten
   const nodes = [];
   for (const [id, Q] of at) {
-    const J = [];
+    const J = []; let fix = null;
     for (const q of Q) {
       const e = q.e, free = q.s ? e.a1 >= e.L - 1e-9 : e.a0 <= 1e-9;
       if (e.a0 >= e.a1 || !free) continue;
+      if (only && !only(e)) { fix = H[e.p0 + (q.s ? e.m : 0)]; continue; }
       J.push(q);
     }
     if (!J.length) continue;
@@ -421,7 +426,7 @@ function smoothBase(net, at, H, pins) {
     const W = J.map(q => (q.e.kind ? 60 : 1 + q.e.rk * q.e.rk));
     J.forEach((q, i) => { sw += W[i]; sh += W[i] * H[q.e.p0 + (q.s ? q.e.m : 0)]; });
     const cut = J.length === 1 && (J[0].s ? J[0].e.clipB : J[0].e.clipA);
-    nodes.push({ id, J, W, sw, h: sh / sw, cut });
+    nodes.push({ id, J, W, sw, h: fix !== null ? fix : sh / sw, cut, fix: fix !== null });
   }
   const put = () => {
     for (const N of nodes) {
@@ -436,38 +441,50 @@ function smoothBase(net, at, H, pins) {
   // ist (Hochhäuser und Baumkronen in den Höhendaten ragen immer nach oben)
   for (let it = 0; it < 14; it++) {
     let ch = false;
-    for (const e of net.E) {
+    for (const e of all) {
       if (e.a0 >= e.a1) continue;
       const g = e.gmax * e.ds, p = e.p0;
+      if (only && lift) {
+        for (let i = 1; i <= e.m; i++) if (H[p + i] < H[p + i - 1] - g) { H[p + i] = H[p + i - 1] - g; ch = true; }
+        for (let i = e.m - 1; i >= 0; i--) if (H[p + i] < H[p + i + 1] - g) { H[p + i] = H[p + i + 1] - g; ch = true; }
+        continue;
+      }
       for (let i = 1; i <= e.m; i++) if (H[p + i] > H[p + i - 1] + g) { H[p + i] = H[p + i - 1] + g; ch = true; }
       for (let i = e.m - 1; i >= 0; i--) if (H[p + i] > H[p + i + 1] + g) { H[p + i] = H[p + i + 1] + g; ch = true; }
     }
     if (!ch) break;
-    for (const N of nodes) { let m = Infinity; for (const q of N.J) m = Math.min(m, H[q.e.p0 + (q.s ? q.e.m : 0)]); N.h = m; }
+    for (const N of nodes) if (!N.fix) { const top = only && lift; let m = top ? -Infinity : Infinity; for (const q of N.J) { const h = H[q.e.p0 + (q.s ? q.e.m : 0)]; m = top ? Math.max(m, h) : Math.min(m, h); } N.h = m; }
+    if (only) keep();
     put();
     applyCoupling(net, H);
   }
-  for (const e of net.E) e.lam = Math.min(0.5, e.sig * e.sig / (2 * K) / (e.ds * e.ds));
+  for (const e of all) e.lam = Math.min(0.5, e.sig * e.sig / (2 * K) / (e.ds * e.ds));
   for (let it = 0; it < K; it++) {
-    for (const e of net.E) {
+    for (const e of all) {
       if (e.a0 >= e.a1) continue;
       const p = e.p0, l = e.lam;
       for (let i = 1; i < e.m; i++) H2[p + i] = H[p + i] + l * (H[p + i - 1] - 2 * H[p + i] + H[p + i + 1]);
     }
     for (const N of nodes) {
-      if (N.cut) continue;
+      if (N.cut || N.fix) continue;
       let sh = 0, sl = 0;
       N.J.forEach((q, i) => { const e = q.e; sh += N.W[i] * H[e.p0 + (q.s ? e.m - 1 : 1)]; sl += N.W[i] * e.lam; });
       N.h += 2 * (sl / N.sw) * (sh / N.sw - N.h);
     }
-    for (const e of net.E) { if (e.a0 >= e.a1) continue; const p = e.p0; for (let i = 1; i < e.m; i++) H[p + i] = H2[p + i]; }
+    for (const e of all) { if (e.a0 >= e.a1) continue; const p = e.p0; for (let i = 1; i < e.m; i++) H[p + i] = H2[p + i]; }
     put();
     applyCoupling(net, H);
-    applyPins(pins, H);
+    if (only) keep(); else applyPins(pins, H);
   }
 }
+// (über mehrere Weichen hinweg gekoppelt: so oft wiederholen, bis nichts mehr nachrückt)
 function applyCoupling(net, H) {
-  for (let pass = 0; pass < 3; pass++) for (const e of net.E) if (e.al) for (const [i, t] of e.al) H[e.p0 + i] = sampleField(H, t.e, t.s);
+  const L = net.coupled || (net.coupled = net.E.filter(e => e.al));
+  for (let pass = 0; pass < 16; pass++) {
+    let d = 0;
+    for (const e of L) for (const [i, t] of e.al) { const p = e.p0 + i, h = sampleField(H, t.e, t.s); d = Math.max(d, Math.abs(h - H[p])); H[p] = h; }
+    if (d < 0.004) break;
+  }
 }
 // Bahnübergänge: beide Strecken auf gleicher Höhe – Eisenbahn bestimmt, bei der Straßenbahn die Straße
 function applyPins(pins, H) {
@@ -506,6 +523,14 @@ class Spread {
       e.st = st;
       st.forEach((q, i) => { let a = this.inc.get(q.node); if (!a) this.inc.set(q.node, a = []); a.push(e, i); });
     }
+  }
+  // Weg von (e, s) bis zum nächsten Knoten, an dem eine öffentliche Straße hängt (Zufahrten und Garagenrampen ziehen sie nicht mit)
+  toStreet(e0, s0, max) {
+    const pub = (node) => { const a = this.inc.get(node) || []; for (let q = 0; q < a.length; q += 2) if (!a[q].kind && a[q].prof.rank >= 3) return true; return false; }, best = new Map(), todo = []; let free = max, k = 0; while (k < e0.st.length && e0.st[k].s < s0) k++;
+    const put = (node, d) => { if (d >= free || (best.has(node) && best.get(node) <= d)) return; best.set(node, d); if (pub(node)) free = d; else todo.push(node); };
+    if (k > 0) put(e0.st[k - 1].node, s0 - e0.st[k - 1].s); if (k < e0.st.length) put(e0.st[k].node, e0.st[k].s - s0);
+    while (todo.length) { const node = todo.pop(), d = best.get(node), a = this.inc.get(node); for (let q = 0; q < a.length; q += 2) { const e = a[q], i = a[q + 1]; if (i > 0) put(e.st[i - 1].node, d + e.st[i].s - e.st[i - 1].s); if (i < e.st.length - 1) put(e.st[i + 1].node, d + e.st[i + 1].s - e.st[i].s); } }
+    return free;
   }
   // Feld F (Punkte): Kuppe der Höhe A um (e, s) mit halber Breite half, Rampen über alle angeschlossenen Kanten
   // (lenOf(e): eigene Rampenlänge je Kante)
@@ -559,8 +584,8 @@ class Spread {
 function rate(c, near) {
   const { U, V } = c;
   if (V.br === 2) {                      // Tunnel unter einer Strecke am Boden (oder unter einem höheren Tunnel)
-    c.R = (V.rail >= 0 ? 6.2 : 6.6) + (U.br === 1 ? 1.2 : 0);
-    c.share = U.br === 2 ? 1 : U.br === 1 || V.rail === 0 || V.rail === 1 ? 0.55 : 0.85;
+    c.R = (V.rail >= 0 ? 6.2 : tubeCover(V) + 0.4) + (U.br === 1 ? 1.2 : 0);
+    c.share = U.br === 2 || (V.rail < 0 && V.prof.cls === 'service') ? 1 : U.br === 1 || V.rail === 0 || V.rail === 1 ? 0.55 : 0.85;
     return;
   }
   const deck = U.info && U.info.chain.style ? U.info.chain.style.deckT : 1.4;
@@ -573,7 +598,8 @@ function rate(c, near) {
   if (c.share && near(c)) c.share = 0;   // neben Wasser nicht absenken
 }
 
-function solveLevels(net, H, cross, chainKey, S) {
+// again: Nachlauf – Tiefgaragen sind schon begrenzt
+function solveLevels(net, H, cross, chainKey, S, again = false) {
   const n = net.np;
   const up = new Float64Array(n), down = new Float64Array(n), tot = Float64Array.from(H);
   if (!cross.length) return tot;
@@ -589,6 +615,8 @@ function solveLevels(net, H, cross, chainKey, S) {
   for (const a of byChain.values()) a.sort((p, q) => p.cd - q.cd);
   const onChain = new Map();
   for (const e of net.E) if (e.br === 1) { const key = chainKey(e); if (key && byChain.has(key.id)) { let a = onChain.get(key.id); if (!a) onChain.set(key.id, a = []); a.push([e, key.d0, key.sc]); } }
+  // Zufahrten und Tiefgaragen: höchstens so tief, wie es der Weg bis zur Straße mit steiler Rampe (gut 20 %) zulässt
+  if (!again) for (const c of cross) if (!c.V.kind && c.V.prof.cls === 'service' && c.V.br !== 1) { const free = S.toStreet(c.V, c.sV, 90) - c.hV; if (free < 88 - c.hV) { c.capB = Math.max(0, 0.15 * free); c.len = Math.max(1, free); } }
   for (let it = 0; it < 6; it++) {
     let worst = 0;
     for (const c of cross) {
@@ -598,8 +626,9 @@ function solveLevels(net, H, cross, chainKey, S) {
       if (!it && c.U.br === 2 && miss > 9) { c.off = true; continue; }
       worst = Math.max(worst, miss);
       const over = it ? 1.05 : 1;
-      c.B = Math.min(c.V.br === 2 ? 9 : 4, c.B + miss * c.share * over);
-      c.A = Math.min(16, c.A + miss * (1 - c.share) * over);
+      const B1 = c.B + miss * c.share * over, full = c.capB !== undefined && B1 >= c.capB; c.B = Math.min(c.V.br === 2 ? 9 : 4, full ? c.capB : B1);
+      if (full && c.V.br === 2 && c.U.br !== 1) { worst = Math.max(worst, 0.07); c.off = true; continue; }   // Straße über der Garage bleibt, wo sie ist
+      c.A = Math.min(16, c.A + miss * (full ? 1 : 1 - c.share) * over);
     }
     if (worst < 0.06) break;
     up.fill(0); down.fill(0);
@@ -614,7 +643,7 @@ function solveLevels(net, H, cross, chainKey, S) {
     }
     for (const c of cross) {
       if (c.A >= 0.03 && !c.skip) S.run(up, c.U, c.sU, c.hU, c.A);
-      if (c.B >= 0.03) S.run(down, c.V, c.sV, c.hV, c.B);
+      if (c.B >= 0.03) S.run(down, c.V, c.sV, c.hV, c.B, c.len ? (e) => Math.min(c.len, Math.max(c.B / e.g, e.lmin)) : null);
       c.skip = false;
     }
     for (const [id, a] of byChain) {
@@ -648,7 +677,7 @@ function sinkPortals(net, at, H, pins, S) {
     while (todo.length) {
       const [e, s, d] = todo.pop(); if (seen.has(e) || d > max) continue; if (!ok(e)) { free = Math.min(free, d); continue; } seen.add(e);
       for (const q of stop.get(e) || []) free = Math.min(free, d + (s ? e.L - q : q));
-      const next = node(e, s ? 0 : 1).filter(o => o.e !== e && o.e.kind === e.kind), split = next.length > 1 && [e, ...next.map(o => o.e)].every(q => q.prof.oneway || q.prof.ramp);
+      const next = node(e, s ? 0 : 1).filter(o => o.e !== e && o.e.kind === e.kind), split = next.length > 1 && [e, ...next.map(o => o.e)].every(q => (q.prof.oneway || q.prof.ramp) && q.prof.rank >= 5);
       if (next.length > 1 && !split) { free = Math.min(free, d + e.L); continue; } for (const o of next) todo.push([o.e, o.s, d + e.L]);
     }
     return free;
@@ -659,7 +688,7 @@ function sinkPortals(net, at, H, pins, S) {
     for (const s of [0, 1]) {
       const cd = e.cdOf.d0 + e.cdOf.sc * (s ? e.L : 0), A = cd < 1; if ((!A && cd < c.L - 1) || !node(e, s).some(o => out(o.e))) continue;
       const f = Math.min(n >> 1, Math.round(14 / c.step)), need = Math.min(7, tubeCover(e) + 0.4 - (c.ground[A ? f : n - f] - H[e.p0 + (s ? e.m : 0)])); if (need < 0.5) continue;
-      const len = Math.min(walk(e, s, need / 0.05, out), need / 0.054), a = Math.min(need, 0.06 * len); net.at(e, s ? e.L : 0, P); list.push({ e, s, a, len, x: P.x, z: P.z, c });
+      const gr = e.prof.cls === 'service' ? 0.12 : 0.06, len = Math.min(walk(e, s, need / (gr * 0.84), out), need / (gr * 0.9)), a = Math.min(need, gr * len); net.at(e, s ? e.L : 0, P); list.push({ e, s, a, len, x: P.x, z: P.z, c });
     }
   }
   for (const p of list) for (const q of list) if (q.c !== p.c && Math.hypot(p.x - q.x, p.z - q.z) < 28) p.b = Math.min(p.b ?? p.a, q.a);   // Nachbarröhre: gleich tief
@@ -807,7 +836,28 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
     return false;
   };
   for (const c of cross) rate(c, near);
+  // Bahn über Straße: Die Straße bleibt auf der Höhe ihrer Umgebung (nur ein Damm, den das Geländemodell über sie legt, wird
+  // durchstochen); den Rest des Lichtraums gewinnt die Bahn mit ihrem Damm oder Viadukt
+  const along = (e0, s0, dir, far) => {
+    let e = e0, s = s0, left = far, lo = Infinity; const Q = {};
+    for (let hop = 0; hop < 12; hop++) {
+      for (; s >= 0 && s <= e.L && left > 0; s += dir * 8, left -= 8) { if (far - left < 16) continue; net.at(e, s, Q); lo = Math.min(lo, terrainAt(Q.x, Q.z)); }
+      if (left <= 0) break; net.at(e, dir > 0 ? e.L : 0, Q); const id = net.find(dir > 0 ? e.nb : e.na), ux = Q.dx * dir, uz = Q.dz * dir; let nx = null, bs = 0.6;
+      for (const o of at.get(id) || at.get(dir > 0 ? e.nb : e.na) || []) { if (o.e === e || o.e.kind || o.e.br) continue; const W = {}; net.at(o.e, o.s ? o.e.L : 0, W); const f = o.s ? -1 : 1, d = (W.dx * ux + W.dz * uz) * f; if (d > bs) { bs = d; nx = [o.e, f]; } }
+      if (!nx) break; const over = dir > 0 ? s - e.L : -s; [e, dir] = nx; s = dir > 0 ? over : e.L - over;
+    }
+    return lo;
+  };
+  for (const c of cross) if (c.U.rail >= 0 && c.U.br === 1 && !c.V.kind && !c.V.br && c.share > 0) {
+    const Q = {}; net.at(c.V, c.sV, Q); const g = terrainAt(Q.x, Q.z), lo = Math.min(along(c.V, c.sV, 1, 70), along(c.V, c.sV, -1, 70)), dig = Math.max(0, lo < Infinity ? g - lo : 0) + 0.6; c.capB = Math.min(c.capB ?? 9, dig); c.share = 1;
+  }
   const tot = solveLevels(net, H, cross, (e) => e.cdOf || null, spread);
+  // Weichenstraßen: Gleise, die verschieden weit angehoben wurden, wieder zu einem glatten Verlauf verbinden
+  smoothBase(net, at, tot, pins, 12, (e) => e.kind === 1 && e.br !== 2);
+  smoothBase(net, at, tot, pins, 12, (e) => e.kind === 1 && e.br === 2, false);
+  // … und danach noch fehlende Durchfahrtshöhe nachholen (nur das obere Bauwerk steigt)
+  const rest = cross.filter(c => (c.U.kind || c.V.kind) && c.U.br === 1 && c.V.br !== 2 && c.R - (sampleField(tot, c.U, c.sU) - sampleField(tot, c.V, c.sV)) > 0.12);
+  if (rest.length) { for (const c of rest) { c.A = c.B = 0; c.share = 0; c.off = false; c.capB = c.len = undefined; } tot.set(solveLevels(net, tot.slice(), rest, (e) => e.cdOf || null, spread, true)); }
   markTroughs(net, at, cross, tot, terrainAt);
 
   // Ergebnis: Brückenketten mit den endgültigen Höhen (Kopie, die Ketten selbst gelten für alle Kacheln)

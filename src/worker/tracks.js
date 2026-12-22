@@ -6,7 +6,7 @@
 import { M } from '../shared/surf.js';
 import { hash32 } from '../shared/geo.js';
 import { railU, SLOT, RAIL_LEN } from '../shared/railtex.js';
-import { beam, bridgeStructures, chainAt, tunnelPortal } from './bridges.js';
+import { beam, bridgeStructures, chainAt, tunnelPortal, onRoadway } from './bridges.js';
 
 // Gleisarten: 0 Fernbahn/Regionalbahn · 1 S-Bahn/Stadtbahn · 2 U-Bahn · 3 Straßenbahn
 export const HW = [2.1, 2.0, 1.8, 1.45];                 // halbe Breite des Gleiskörpers
@@ -94,7 +94,7 @@ function crossRoads(e, idx) {
 //      R (Region), lht, platAt(x, z), track, st, det (nur in der Nähe), pave, coll, gates }
 export function buildTracks(c) {
   const { edges, yards, rails, size, wx0, wz0, hAt, wide, plots, covered, track, st, det, pave, coll } = c, R = c.R || {}, all = edges.concat(yards);
-  const own = (x, z) => x >= 0 && z >= 0 && x < size && z < size;
+  const own = (x, z) => x >= 0 && z >= 0 && x < size && z < size, blocked = onRoadway(wide);
 
   // Gleise, die die Querlinie durch (x, z) schneiden: [{ s: Abstand (rechts +), e, i, t, y, par }]
   function lateral(x, z, rx, rz, h, r, tol = 1.6) {
@@ -248,10 +248,13 @@ if (d) { const h = half(d), m = Math.min(2.05, h - 0.02); return [[Math.min(1.7,
     for (const q of lines(e, e.cum, step)) { const cd = at(e, q.d).cd; if (cd < 5 || cd > L - 5 || inside(S.under, cd, 0.9) || inMain(S, cd)) continue; D.push(q.d); }
     const c0 = Math.min(e.cd[0], e.cd[n - 1]), c1 = Math.max(e.cd[0], e.cd[n - 1]), extra = []; for (const u of S.under) if (u[1] - u[0] > 11) extra.push(u[0] - 1, u[1] + 1); if (S.main) for (const m of S.ch.style.mains || [S.main]) extra.push(m.d0, m.d1);
     for (const cd of extra) { if (cd < Math.max(5, c0) || cd > Math.min(L - 5, c1) || inside(S.under, cd)) continue; const d = e.cum[n - 1] * (cd - e.cd[0]) / ((e.cd[n - 1] - e.cd[0]) || 1); if (d >= 0 && d <= e.cum[n - 1] && !D.some(v => Math.abs(v - d) < 6)) D.push(d); }
-    for (const d of D) {
+    // Pfeiler auf einer Straße, die schräg oder längs unter der Brücke liegt: ein Stück weiter, sonst weglassen
+    const clash = (d) => { const p = at(e, d), i = p.i, y1 = p.h - S.T, y0 = hAt(p.x, p.z) - 0.7, X = (o) => blocked(p.x + p.rx * o, p.z + p.rz * o, y0, y1, 0.9); if (S.t === 'steel') return (X(-1.5) ? 1 : 0) + (X(1.5) ? 1 : 0); const l = -(e.oL[i] || 0) + 0.75, r = (e.oR[i] || 0) - 0.75; let c = 0; for (let o = l; o < r + 0.4; o += 1) if (X(Math.min(r, o))) c++; return c; };
+    for (const d00 of D) {
+      let d = d00, bad = clash(d); if (bad) { for (const v of [2, -2, 4, -4, 6, -6, 8, -8]) { const dd = d00 + v; if (dd < 0.5 || dd > e.cum[n - 1] - 0.5) continue; const cd = at(e, dd).cd; if (cd < 5 || cd > L - 5 || inside(S.under, cd, 0.9) || inMain(S, cd)) continue; const q = clash(dd); if (q < bad) { bad = q; d = dd; if (!q) break; } } if (bad && S.t !== 'steel') continue; }
       const p = at(e, d), i = p.i, a = e.oL[i] + (e.oL[i + 1] - e.oL[i]) * p.t, b = e.oR[i] + (e.oR[i + 1] - e.oR[i]) * p.t, wr = S.water && S.ch.water.runs.find(r => p.cd >= r.d0 - 2 && p.cd <= r.d1 + 2), yT = p.h - S.T - (S.t === 'steel' || S.t === 'truss' || S.t === 'arch' ? 0.3 : 0), y0 = wr ? wr.level - 2.5 : hAt(p.x, p.z) - 0.7; if (yT - y0 < 1.4) continue;
       const fl = !e.nl[i], fr = !e.nr[i], l = a - (fl ? 0.75 : -0.01), r = b - (fr ? 0.75 : -0.01), m = (r - l) / 2, x = p.x + p.rx * m, z = p.z + p.rz * m;
-      if (S.t === 'steel') { st.mat = M.PLAIN; for (const o of [-1.5, 1.5]) { beam(st, [p.x + p.rx * o, y0, p.z + p.rz * o], [p.x + p.rx * o, yT, p.z + p.rz * o], 0.42, 0.42, S.col, [p.rx, p.rz]); foot(p.x + p.rx * o, p.z + p.rz * o, 0.35, y0, yT); } beam(st, [x - p.rx * (l + r) / 2, yT - 0.2, z - p.rz * (l + r) / 2], [x + p.rx * (l + r) / 2, yT - 0.2, z + p.rz * (l + r) / 2], 0.4, 0.7, S.col, null); continue; }
+      if (S.t === 'steel') { st.mat = M.PLAIN; for (const o of [-1.5, 1.5]) { if (bad && blocked(p.x + p.rx * o, p.z + p.rz * o, y0, yT, 0.9)) continue; beam(st, [p.x + p.rx * o, y0, p.z + p.rz * o], [p.x + p.rx * o, yT, p.z + p.rz * o], 0.42, 0.42, S.col, [p.rx, p.rz]); foot(p.x + p.rx * o, p.z + p.rz * o, 0.35, y0, yT); } beam(st, [x - p.rx * (l + r) / 2, yT - 0.2, z - p.rz * (l + r) / 2], [x + p.rx * (l + r) / 2, yT - 0.2, z + p.rz * (l + r) / 2], 0.4, 0.7, S.col, null); continue; }
       st.mat = M.CONCRETE; const th = wr ? 2.4 : 1.1 + Math.min(0.9, S.H * 0.04); beam(st, [x, y0, z], [x, yT + 0.02, z], l + r, th, C.concrete, [p.rx, p.rz]); const f = coll.pts.length / 2; coll.off.push(f); for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) coll.pts.push(x + p.rx * u * (l + r) / 2 + p.dx * v * th / 2, z + p.rz * u * (l + r) / 2 + p.dz * v * th / 2); coll.h.push(y0, yT);
       if (wr) for (const [on, o] of [[fl, -l], [fr, r]]) if (on) beam(st, [p.x + p.rx * o, y0, p.z + p.rz * o], [p.x + p.rx * o, wr.level + 2, p.z + p.rz * o], 1.7, 1.7, C.concrete, [p.rx + p.dx, p.rz + p.dz]);
     }

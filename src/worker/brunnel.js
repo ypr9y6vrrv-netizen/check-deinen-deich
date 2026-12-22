@@ -489,7 +489,7 @@ async function buildChain(NL, tx, ty, T, ri, pi, s, onMembers, stack) {
     for (let i = 0; i < ns; i++) {
       const t = i / (ns - 1);
       const dEnd = Math.min(i * step, L - i * step);
-      const clear = !rail && r.prof.rank <= 4 ? 6 * smoothstep(0, 46, dEnd) : 7.5 * smoothstep(0, 70, dEnd);
+      const clear = !rail && r.prof.cls === 'service' ? 4.5 * smoothstep(0, 34, dEnd) : !rail && r.prof.rank <= 4 ? 6 * smoothstep(0, 46, dEnd) : 7.5 * smoothstep(0, 70, dEnd);
       prof[i] = Math.min(hA + (hB - hA) * t - dip * Math.sin(Math.PI * t), ground[i] - clear);
     }
     for (const q of water.runs) {

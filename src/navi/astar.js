@@ -121,11 +121,14 @@ export function buildGraph(frags, opts = {}) {
   for (let i = 0; i < N; i++) deg[i + 1] += deg[i];
   const adj = new Int32Array(2 * M), fill = deg.slice(0, N);
   for (let i = 0; i < M; i++) { adj[fill[ea[i]]++] = i * 2; adj[fill[eb[i]]++] = i * 2 + 1; }
+  // Kreuzungen: Hofeinfahrten, Parkplatzwege und Feldwege halten den Verkehr auf der Straße nicht auf
+  const cross = new Uint8Array(N);
+  for (let i = 0; i < M; i++) if (edges[i].e.ci <= MINOR) { if (cross[ea[i]] < 9) cross[ea[i]]++; if (cross[eb[i]] < 9) cross[eb[i]]++; }
   // Kosinus der Breite je Knoten (Mercator → echte Meter für die Schätzfunktion)
   const kLat = new Float32Array(N);
   for (let i = 0; i < N; i++) kLat[i] = Math.cos(latOfMercY(Y[i]));
   return {
-    frags, edges, N, M, X: Float64Array.from(X), Y: Float64Array.from(Y), ea, eb, costF, costB, adjStart: deg, adj, kLat,
+    frags, edges, N, M, X: Float64Array.from(X), Y: Float64Array.from(Y), ea, eb, costF, costB, adjStart: deg, adj, kLat, cross,
     lht: !!opts.lht, opts,
   };
 }
@@ -153,7 +156,7 @@ export function turnCost(G, x, y) {
   else if (a < 165) c = d > 0 ? 9 : 15;
   else c = 40;
   // Kreuzungen auf normalen Straßen kosten etwas Zeit (Ampeln, Vorfahrt)
-  if (ey.ci >= PRIMARY && !ey.ramp && degree(G, arcTo(G, x)) >= 3) c += 1.5;
+  if (ey.ci >= PRIMARY && !ey.ramp && G.cross[arcTo(G, x)] >= 3) c += 1.5;
   return c;
 }
 

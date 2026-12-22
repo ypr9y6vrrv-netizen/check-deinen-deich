@@ -225,7 +225,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
   }
   // Pfeiler, Widerlager und Tragwerke der Brücken (je Kette einmal, nur Bauteile mit Anker in dieser Kachel)
   if (bridgeRanges.size && ctx) pairTwins([...bridgeRanges.keys()], ctx.k);   // Kettenkoordinaten (Kacheleinheiten) → Meter
-  for (const [c, r] of bridgeRanges) bridgeStructures(struct, c, r.ranges, ctx, r.lift);
+  for (const [c, r] of bridgeRanges) bridgeStructures(struct, c, r.ranges, { ...ctx, wide }, r.lift);
   // Kreuzungsflächen, Linien an den Zufahrten, Gehwegecken
   const jout = [];
   for (const J of junctions) {

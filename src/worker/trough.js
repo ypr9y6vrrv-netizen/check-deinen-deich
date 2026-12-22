@@ -36,6 +36,10 @@ export function buildTroughs(c) {
     for (let i = 0; i < n; i++) for (const s of [-1, 1]) { const k = s < 0 ? 0 : 1; B[k][i] = rail ? 2.75 : hw + (e.xl || e.xr ? extraAt(e, s, e.cum0[i]) : 0) + (sw ? sw + 0.15 : 0.7); }
     // Böschung nur, wo neben dem Weg genug freies Land ist
     for (let i = 0; i < n && earth; i++) if (e.tro[i]) { if (plots.urbanAt(e.x[i], e.z[i]) > 0.3) earth = false; for (const s of [-1, 1]) { const k = s < 0 ? 0 : 1, p = at(i, s, B[k][i]), d = Math.max(0, hAt(p[0], p[1]) - e.h[i]), w = B[k][i] + Math.min(9, d * 1.35); for (let o = B[k][i] + 1.5; o <= w + 2 && earth; o += 2) { const q = at(i, s, o); if (plots.at(q[0], q[1])) earth = false; wide.each(q[0], q[1], (r, a, u, dd, h) => { if (r !== e && dd < r.prof.width / 2 + 1 && !r.brunnel) earth = false; }); } W[k][i] = w; } }
+    // Liegt daneben eine Straße auf Geländehöhe, rückt die Mauer näher an die eigene Fahrbahn
+    if (!earth) for (let i = 0; i < n; i++) if (e.tro[i]) for (const s of [-1, 1]) {
+      const k = s < 0 ? 0 : 1, lo = rail ? 2.2 : B[k][i] - (sw ? sw + 0.15 : 0.7) + 0.4; for (let o = lo; o < B[k][i] + 0.7; o += 0.5) { const q = at(i, s, o); let hit = false; wide.each(q[0], q[1], (r, a, u, dd, h) => { if (r !== e && !r.brunnel && Math.abs(h - e.h[i]) >= 1.1 && dd < r.prof.width / 2 + 0.15) hit = true; }); if (hit) { B[k][i] = Math.max(lo, o - 0.6); break; } }
+    }
     if (!earth) { W[0].set(B[0]); W[1].set(B[1]); } else for (let i = 0; i < n; i++) if (e.tro[i]) e.tro[i] = 2;   // 2: Böschung statt Mauer
     const T = { e, n, V, W, B, at, earth, rail, hw, sw, lift }; list.push(T);
     for (let i = 0; i < n - 1; i++) if (e.tro[i] && e.tro[i + 1]) {
@@ -47,31 +51,37 @@ export function buildTroughs(c) {
   const open = (x, z, y, e) => { const c0 = grid.at(x, z); if (c0) for (const C of c0) if (C.e !== e && Math.abs(C.h - y) < 2.6 && inside(x, z, C)) return true; let hit = false; wide.each(x, z, (r, i, u, d, h) => { if (!hit && r !== e && Math.abs(h - y) < 1.1 && d < r.prof.width / 2 + 0.3) hit = true; }); return hit; };
   // Unterkante eines Überbaus über diesem Punkt (Mauern enden darunter)
   const lid = (x, z, y) => { let t = Infinity; wide.each(x, z, (r, i, u, d, h) => { if (r.brunnel === 'bridge' && h > y + 3 && d < r.prof.width / 2 + 2.4) t = Math.min(t, h - (r.info && r.info.chain && r.info.chain.style ? r.info.chain.style.deckT : 1.4) - 0.05); }); if (c.railLid) t = Math.min(t, c.railLid(x, z, y)); return t; };
-  const quad = (b, A, B, C, D, n, col) => { const v = (p) => b.v(p[0], p[1], p[2], n[0], n[1], n[2], 0, 0, col[0], col[1], col[2]), i = v(A); v(B); v(C); v(D); b.i.push(i, i + 1, i + 2, i, i + 2, i + 3); };
+  const quad = (b, A, B, C, D, n, col) => { if (!n) { const ux = B[0] - A[0], uz = B[2] - A[2], q = Math.hypot(ux, uz) || 1; n = [uz / q, 0, -ux / q]; } const v = (p) => b.v(p[0], p[1], p[2], n[0], n[1], n[2], 0, 0, col[0], col[1], col[2]), i = v(A); v(B); v(C); v(D); b.i.push(i, i + 1, i + 2, i, i + 2, i + 3); };
+  // Ein geschlossenes Stück der Seite (t0…t1 zwischen den Punkten i und i + 1): Böschung oder Stützmauer mit Geländer
+  function side(T, i, s, a0, b0, f0, f1, y0, y1, t0, t1, len) {
+    const { V, W, B, at, earth, rail, e } = T, j = i + 1, k = s < 0 ? 0 : 1, nx = V.rx[i] * s, nz = V.rz[i] * s, mix = (p, q, t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t], a = mix(a0, b0, t0), b = mix(a0, b0, t1), i0 = mix(f0, f1, t0), i1 = mix(f0, f1, t1), ya = y0 + (y1 - y0) * t0, yb = y0 + (y1 - y0) * t1, l = len * (t1 - t0);
+    const ga = hAt(a[0] + nx * 0.3, a[1] + nz * 0.3), gb = hAt(b[0] + nx * 0.3, b[1] + nz * 0.3);
+    if (earth) {
+      const Q0 = at(i, s, B[k][i] - 0.2), Q1 = at(j, s, B[k][j] - 0.2), q0 = mix(Q0, Q1, t0), q1 = mix(Q0, Q1, t1); floor.push(q0[0], ya, q0[1], q1[0], yb, q1[1], b[0], Math.max(gb, yb - 0.04), b[1], a[0], Math.max(ga, ya - 0.04), a[1]); const dx = W[k][i] - B[k][i] + 0.2, g = Math.max(0, (ga - ya)) / Math.max(0.3, dx), m = Math.hypot(g, 1), N = [-nx * g / m, 1 / m, -nz * g / m];
+      quad(soil, [i0[0], ya, i0[1]], [i1[0], yb, i1[1]], [q1[0], yb - 0.04, q1[1]], [q0[0], ya - 0.04, q0[1]], [0, 1, 0], WALL); quad(soil, [q0[0], ya - 0.04, q0[1]], [q1[0], yb - 0.04, q1[1]], [b[0], Math.max(gb, yb - 0.04), b[1]], [a[0], Math.max(ga, ya - 0.04), a[1]], N, WALL);
+      quad(soil, [a[0], Math.max(ga, ya - 0.04), a[1]], [b[0], Math.max(gb, yb - 0.04), b[1]], [b[0] + nx * 1.6, gb - 0.5, b[1] + nz * 1.6], [a[0] + nx * 1.6, ga - 0.5, a[1] + nz * 1.6], [0, 1, 0], WALL); return;
+    }
+    const La = lid(a[0], a[1], ya), Lb = lid(b[0], b[1], yb), under = La < Infinity || Lb < Infinity, ta = Math.min(Math.max(ga, ya + 0.1) + 0.28, La), tb = Math.min(Math.max(gb, yb + 0.1) + 0.28, Lb), H = Math.max(ta - ya, tb - yb); st.mat = M.CONCRETE;
+    quad(st, [a[0], ya - 0.5, a[1]], [b[0], yb - 0.5, b[1]], [b[0], tb, b[1]], [a[0], ta, a[1]], [-nx, 0, -nz], WALL);
+    const o = 0.42, A2 = [a[0] + nx * o, a[1] + nz * o], B2 = [b[0] + nx * o, b[1] + nz * o]; quad(st, [a[0], ta, a[1]], [b[0], tb, b[1]], [B2[0], tb, B2[1]], [A2[0], ta, A2[1]], [0, 1, 0], CAP);
+    quad(st, [A2[0], Math.min(ga, ta) - 0.6, A2[1]], [B2[0], Math.min(gb, tb) - 0.6, B2[1]], [B2[0], tb, B2[1]], [A2[0], ta, A2[1]], [nx, 0, nz], WALL);
+    if (t0 > 0) quad(st, [a[0], Math.min(ga, ya) - 0.5, a[1]], [A2[0], Math.min(ga, ya) - 0.5, A2[1]], [A2[0], ta, A2[1]], [a[0], ta, a[1]], null, WALL); if (t1 < 1) quad(st, [b[0], Math.min(gb, yb) - 0.5, b[1]], [B2[0], Math.min(gb, yb) - 0.5, B2[1]], [B2[0], tb, B2[1]], [b[0], tb, b[1]], null, WALL);
+    if (coll && !under && H > 0.9) { coll.off.push(coll.pts.length / 2); coll.pts.push(a[0], a[1], b[0], b[1], B2[0], B2[1], A2[0], A2[1]); coll.h.push(Math.min(ga, gb) - 0.2, Math.max(ta, tb) + 1); }
+    if (under || H < 1.3) return; st.mat = M.METAL; const R = (p, y) => [p[0] + nx * 0.2, y, p[1] + nz * 0.2], m = Math.max(1, Math.round(l / 2.4)); beam(st, R(a, ta + 1), R(b, tb + 1), 0.06, 0.06, RAIL, null); beam(st, R(a, ta + 0.55), R(b, tb + 0.55), 0.04, 0.05, RAIL, null);
+    for (let q = 0; q < m; q++) { const t = q / m, p = R([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], ta + (tb - ta) * t); beam(st, p, [p[0], p[1] + 1, p[2]], 0.05, 0.05, POST, [nx, nz]); }
+  }
   for (const T of list) {
     const { e, n, V, W, B, at, earth, rail, hw, sw, lift } = T; let acc = 0;
     for (let i = 0; i < n - 1; i++) {
       if (!e.tro[i] || !e.tro[i + 1]) continue; const j = i + 1, l = Math.hypot(e.x[j] - e.x[i], e.z[j] - e.z[i]); if (l < 0.05) continue;
       const fl = (s, q, o, y) => { const p = at(q, s, o); floor.push(p[0], y, p[1]); }, y0 = e.h[i] + lift, y1 = e.h[j] + lift; fl(-1, i, B[0][i] + 0.05, y0); fl(1, i, B[1][i] + 0.05, y0); fl(1, j, B[1][j] + 0.05, y1); fl(-1, j, B[0][j] + 0.05, y1);
       for (const s of [-1, 1]) {
-        const k = s < 0 ? 0 : 1, a = at(i, s, W[k][i]), b = at(j, s, W[k][j]), mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2, nx = V.rx[i] * s, nz = V.rz[i] * s, ym = (e.h[i] + e.h[j]) / 2;
-        if (open(mx + nx * 0.15, mz + nz * 0.15, ym, e)) {   // dort schließt eine andere Fahrbahn an: nur den Boden schließen
-          const f0 = hw - 0.05, i0 = at(i, s, f0), i1 = at(j, s, f0), y0 = e.h[i] + lift - 0.1, y1 = e.h[j] + lift - 0.1; st.mat = rail ? M.GRAVEL : M.CONCRETE; quad(st, [i0[0], y0, i0[1]], [i1[0], y1, i1[1]], [b[0], y1, b[1]], [a[0], y0, a[1]], [0, 1, 0], rail ? GRAVEL : FLOOR); continue;
-        }
-        const dn = sw ? 0.06 : 0, ya = e.h[i] + lift, yb = e.h[j] + lift, f0 = rail ? hw : hw + (e.xl || e.xr ? extraAt(e, s, e.cum0[i]) : 0) - 0.05, i0 = at(i, s, f0), i1 = at(j, s, f0), ga = hAt(a[0] + nx * 0.3, a[1] + nz * 0.3), gb = hAt(b[0] + nx * 0.3, b[1] + nz * 0.3);
-        if (earth) {
-          const q0 = at(i, s, B[k][i] - 0.2), q1 = at(j, s, B[k][j] - 0.2); floor.push(q0[0], ya, q0[1], q1[0], yb, q1[1], b[0], Math.max(gb, yb - 0.04), b[1], a[0], Math.max(ga, ya - 0.04), a[1]); const dx = W[k][i] - B[k][i] + 0.2, g = Math.max(0, (ga - ya)) / Math.max(0.3, dx), m = Math.hypot(g, 1), N = [-nx * g / m, 1 / m, -nz * g / m];
-          quad(soil, [i0[0], ya, i0[1]], [i1[0], yb, i1[1]], [q1[0], yb - 0.04, q1[1]], [q0[0], ya - 0.04, q0[1]], [0, 1, 0], WALL); quad(soil, [q0[0], ya - 0.04, q0[1]], [q1[0], yb - 0.04, q1[1]], [b[0], Math.max(gb, yb - 0.04), b[1]], [a[0], Math.max(ga, ya - 0.04), a[1]], N, WALL);
-          quad(soil, [a[0], Math.max(ga, ya - 0.04), a[1]], [b[0], Math.max(gb, yb - 0.04), b[1]], [b[0] + nx * 1.6, gb - 0.5, b[1] + nz * 1.6], [a[0] + nx * 1.6, ga - 0.5, a[1] + nz * 1.6], [0, 1, 0], WALL); continue;
-        }
-        const La = lid(a[0], a[1], e.h[i]), Lb = lid(b[0], b[1], e.h[j]), under = La < Infinity || Lb < Infinity, ta = Math.min(Math.max(ga, ya + 0.1) + 0.28, La), tb = Math.min(Math.max(gb, yb + 0.1) + 0.28, Lb), H = Math.max(ta - ya, tb - yb);
-        st.mat = rail ? M.GRAVEL : M.CONCRETE; quad(st, [i0[0], ya - dn, i0[1]], [i1[0], yb - dn, i1[1]], [b[0], yb - dn, b[1]], [a[0], ya - dn, a[1]], [0, 1, 0], rail ? GRAVEL : FLOOR); st.mat = M.CONCRETE;
-        quad(st, [a[0], ya - 0.5, a[1]], [b[0], yb - 0.5, b[1]], [b[0], tb, b[1]], [a[0], ta, a[1]], [-nx, 0, -nz], WALL);
-        const o = 0.42, A2 = [a[0] + nx * o, a[1] + nz * o], B2 = [b[0] + nx * o, b[1] + nz * o]; quad(st, [a[0], ta, a[1]], [b[0], tb, b[1]], [B2[0], tb, B2[1]], [A2[0], ta, A2[1]], [0, 1, 0], CAP);
-        quad(st, [A2[0], Math.min(ga, ta) - 0.6, A2[1]], [B2[0], Math.min(gb, tb) - 0.6, B2[1]], [B2[0], tb, B2[1]], [A2[0], ta, A2[1]], [nx, 0, nz], WALL);
-        if (coll && !under && H > 0.9) { coll.off.push(coll.pts.length / 2); coll.pts.push(a[0], a[1], b[0], b[1], B2[0], B2[1], A2[0], A2[1]); coll.h.push(Math.min(ga, gb) - 0.2, Math.max(ta, tb) + 1); }
-        if (under || H < 1.3) continue; st.mat = M.METAL; const R = (p, y) => [p[0] + nx * 0.2, y, p[1] + nz * 0.2], m = Math.max(1, Math.round(l / 2.4)); beam(st, R(a, ta + 1), R(b, tb + 1), 0.06, 0.06, RAIL, null); beam(st, R(a, ta + 0.55), R(b, tb + 0.55), 0.04, 0.05, RAIL, null);
-        for (let q = 0; q < m; q++) { const t = q / m, p = R([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], ta + (tb - ta) * t); beam(st, p, [p[0], p[1] + 1, p[2]], 0.05, 0.05, POST, [nx, nz]); }
+        const k = s < 0 ? 0 : 1, a = at(i, s, W[k][i]), b = at(j, s, W[k][j]), nx = V.rx[i] * s, nz = V.rz[i] * s, f0 = rail ? hw : hw + (e.xl || e.xr ? extraAt(e, s, e.cum0[i]) : 0) - 0.05, i0 = at(i, s, f0), i1 = at(j, s, f0), dn = sw ? 0.06 : 0, ya = e.h[i] + lift, yb = e.h[j] + lift;
+        // geschlossene Stücke der Mauer (dazwischen schließt eine andere Fahrbahn an: dort nur der Boden)
+        const wl = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.max(1, Math.ceil(wl / 1.4)), runs = []; let from = -1;
+        for (let q = 0; q <= m; q++) { const t = (q + 0.5) / m, x = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t, y = e.h[i] + (e.h[j] - e.h[i]) * t, shut = q < m && !open(x + nx * 0.15, z + nz * 0.15, y, e) && !open(x + nx * 0.6, z + nz * 0.6, y, e); if (shut && from < 0) from = q; if (!shut && from >= 0) { runs.push([from / m, q / m]); from = -1; } }
+        if (!earth || !runs.length) { st.mat = rail ? M.GRAVEL : M.CONCRETE; const d = runs.length ? dn : 0.1; quad(st, [i0[0], ya - d, i0[1]], [i1[0], yb - d, i1[1]], [b[0], yb - d, b[1]], [a[0], ya - d, a[1]], [0, 1, 0], rail ? GRAVEL : FLOOR); }
+        for (const [t0, t1] of runs) side(T, i, s, a, b, i0, i1, ya, yb, t0, t1, l);
       }
       acc += l;
     }

@@ -146,6 +146,12 @@ function quad(buf, a, b, c, d, col, nrm) {
 
 // ------------------------------------------------------------------ Pfeiler, Widerlager, Tragwerke einer Kette
 // ranges: Kettendistanzen [von, bis), die diese Kachel baut; lift: Höhe der Fahrbahn über dem Profil
+// Steht ein Pfeiler (Radius r, von y0 bis y1) auf einer Fahrbahn, die unter der Brücke liegt?
+export function onRoadway(wide) {
+  if (!wide) return () => false;
+  return (x, z, y0, y1, r) => { let hit = false; wide.each(x, z, (e, i, u, d, h) => { if (!hit && h > y0 - 2.5 && h < y1 - 1.2 && d < e.prof.width / 2 + r) hit = true; }); return hit; };
+}
+
 export function bridgeStructures(buf, c, ranges, ctx, lift) {
   const st = c.style;
   if (!st) return;
@@ -164,28 +170,37 @@ export function bridgeStructures(buf, c, ranges, ctx, lift) {
     archUnder = (d) => { const u = (d - st.main.d0) / (st.main.d1 - st.main.d0); const base = ya + (yb - ya) * u; return base + (top - (ya + yb) / 2) * 4 * u * (1 - u); };
   }
   // Pfeiler
-  for (const d of st.piers) {
-    if (!mine(d)) continue;
-    const p = chainAt(c, d, ctx);
+  const blocked = onRoadway(ctx.wide), full = 2 * W;
+  // Standorte der Säulen quer zur Brücke: möglichst unter dem Überbau, sonst neben die Straße gerückt (Rahmen), sonst keine
+  const stand = (p, y0, y1) => {
+    const one = full <= 14, r = one ? Math.max(0.6, Math.min(1.5, 0.45 + (y1 - y0) * 0.02)) : Math.max(0.7, Math.min(1.6, 0.5 + (y1 - y0) * 0.02)), at = (o) => blocked(p.x + p.rx * o, p.z + p.rz * o, y0, y1, r + 0.5);
+    if (one && !at(0)) return { r, o: [0], frame: false, moved: 0 };
+    const o = []; let moved = one ? 2 : 0;
+    for (const s of [-1, 1]) { const b = one ? Math.max(2.2, hw * 0.6) : full * 0.28; let f = null; for (let e = 0; e <= 9 && f === null; e += 0.75) { if (!at(s * (b + e))) f = b + e; else if (!one && b - e > 1.5 && !at(s * (b - e))) f = b - e; } if (f === null) moved += 20; else { moved += Math.abs(f - b); o.push(s * f); } }
+    return { r, o, frame: true, moved };
+  };
+  for (const d0 of st.piers) {
+    if (!mine(d0)) continue;
+    let d = d0, p = chainAt(c, d, ctx), T0 = null;
+    if (ctx.wide && !inWater(c, d0)) {   // Straßen, die schräg oder längs darunter liegen: Pfeiler etwas verschieben
+      let best = Infinity; for (const v of [0, 2.5, -2.5, 5, -5, 7.5, -7.5]) { const dd = d0 + v; if (dd < 2 || dd > c.L - 2) continue; const q = chainAt(c, dd, ctx), y1 = deckY(dd) - st.deckT, t = stand(q, terrain(q.x, q.z) - 0.5, y1), m = t.moved + Math.abs(v) * 0.25; if (m < best) { best = m; d = dd; p = q; T0 = t; } if (m < 0.01) break; }
+      if (T0 && !T0.o.length) continue;
+    }
     const yTop = deckY(d) - st.deckT;
     const wr = inWater(c, d);
     let base = wr ? wr.level - 2.5 : terrain(p.x, p.z) - 0.5;
     if (archUnder && d > st.main.d0 + 1 && d < st.main.d1 - 1) base = archUnder(d);
     const H = yTop - base;
     if (H < 1.2) continue;
-    const span = 2 * W;
-    if (wr && span > 9) {
+    if (wr && full > 9) {
       // Strompfeiler: Wandscheibe mit spitzen Vorköpfen
-      beam(buf, [p.x, base, p.z], [p.x, yTop, p.z], span * 0.72, 2.6, C.concrete, [p.rx, p.rz]);
-      for (const s of [-1, 1]) beam(buf, [p.x + p.rx * s * span * 0.4, base, p.z + p.rz * s * span * 0.4], [p.x + p.rx * s * span * 0.4, wr.level + 1.5, p.z + p.rz * s * span * 0.4], 1.8, 1.8, C.concrete, [p.dx, p.dz]);
-    } else if (span <= 14) {
-      const r = Math.max(0.6, Math.min(1.5, 0.45 + H * 0.02));
-      column(buf, p.x, p.z, base, yTop - 1.1, r, C.concrete);
-      beam(buf, [p.x, yTop - 1.1, p.z], [p.x, yTop, p.z], span * 0.8, 2.0, C.concrete, [p.rx, p.rz]);
+      beam(buf, [p.x, base, p.z], [p.x, yTop, p.z], full * 0.72, 2.6, C.concrete, [p.rx, p.rz]);
+      for (const s of [-1, 1]) beam(buf, [p.x + p.rx * s * full * 0.4, base, p.z + p.rz * s * full * 0.4], [p.x + p.rx * s * full * 0.4, wr.level + 1.5, p.z + p.rz * s * full * 0.4], 1.8, 1.8, C.concrete, [p.dx, p.dz]);
     } else {
-      const r = Math.max(0.7, Math.min(1.6, 0.5 + H * 0.02));
-      for (const s of [-1, 1]) column(buf, p.x + p.rx * s * span * 0.28, p.z + p.rz * s * span * 0.28, base, yTop - 1.3, r, C.concrete);
-      beam(buf, [p.x, yTop - 1.3, p.z], [p.x, yTop, p.z], span * 0.86, 2.2, C.concrete, [p.rx, p.rz]);
+      const t = T0 || stand(p, base, yTop), top = t.frame ? 1.3 : 1.1; for (const o of t.o) column(buf, p.x + p.rx * o, p.z + p.rz * o, base, yTop - top, t.r, C.concrete);
+      // Riegel über den Säulen, bei weit außen stehenden Säulen bis zu ihnen verlängert
+      const half = t.frame ? full * 0.43 : full * 0.4, l = Math.min(-half, ...t.o.map((o) => o - t.r)), r = Math.max(half, ...t.o.map((o) => o + t.r)), m = (l + r) / 2, X = p.x + p.rx * m, Z = p.z + p.rz * m;
+      beam(buf, [X, yTop - top, Z], [X, yTop, Z], r - l, t.frame ? 2.2 : 2.0, C.concrete, [p.rx, p.rz]);
     }
   }
   // Widerlager an den Brückenenden (wo die Brücke ins Gelände übergeht)

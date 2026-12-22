@@ -467,7 +467,8 @@ export class Vehicle {
       } else {
         const vyG = clamp((h - this.y) / dt, -15, 15);
         this.vy += (vyG - this.vy) * Math.min(1, dt * 8);
-        this.y = h;
+        // kleine Höhenversätze (Kreuzung am Hang, Bordstein) federt das Fahrwerk in ein paar Hundertstelsekunden ab
+        const lim = Math.max(4, Math.abs(this.u) * 0.35) * dt, dh = h - this.y; this.y = Math.abs(dh) > 1.5 ? h : this.y + clamp(dh, -lim, lim);
       }
     }
     // Dynamisches Nicken/Wanken (Optik)
@@ -520,7 +521,7 @@ export class Vehicle {
       }
     }
     // Gebäude
-    if (world && opts.collide && !(this.onRoad && this.onRoad.brunnel === 'bridge')) {   // auf Brücken: Gebäude darunter/daneben stören nicht
+    if (world && opts.collide && !(this.onRoad && this.onRoad.brunnel)) {   // auf Brücken und in Tunneln: Gebäude darunter, darüber und daneben stören nicht
       const rad = Math.min(s.dims.W * 0.55, 1.3);
       const fx = this.fx, fz = this.fz;
       const off = Math.max(0, s.dims.L / 2 - rad);

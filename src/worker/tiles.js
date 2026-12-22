@@ -1,4 +1,5 @@
 // Laden + Dekodieren der Vektorkacheln im Worker (mit Cache)
+import { joinLines, joinRoads } from '../shared/joinlines.js';
 import { decodeTile, classifyRings } from './mvt.js';
 import { roadProfile } from '../shared/roadclasses.js';
 import { TILE_Z } from '../shared/geo.js';
@@ -83,6 +84,10 @@ function prepare(buf, wanted = WANTED) {
       roads.push({ parts: f.geom, props: p, prof, brunnel: (p.brunnel === 'bridge' || p.brunnel === 'tunnel') ? p.brunnel : '' });
     }
   }
+  // Beim Glätten verlorene Knoten der Straßen und Weichen wiederherstellen
+  const code = (r) => r.brunnel + '|' + (r.props.layer || 0);
+  joinRoads(roads.filter(r => r.prof));
+  joinLines(railNet.map(r => ({ parts: r.parts, code: code(r) + (r.props.subclass === 'tram' ? 'T' : r.props.subclass === 'subway' ? 'U' : 'B') })));
   // Haltestellen (Bus, Bahnhof, Haltepunkt, Straßenbahn, U-Bahn) als Punkte in Kacheleinheiten
   const stops = [], pois = [];
   if (layers.poi) {

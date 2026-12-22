@@ -13,6 +13,9 @@ import { TILE_M } from '../shared/geo.js';
 import { getNetTile, railKind } from './tiles.js';
 import { ensureDem, demHeight } from './dem.js';
 import { chainOf, profileAt, chainDistance, waterOf, waterKind, maxSlope } from './brunnel.js';
+import { auxLanes } from './auxlanes.js';
+import { markTroughs } from './trough.js';
+import { tubeCover } from './terrain.js';
 
 const MAX_SEG = 8;       // m, Stützpunktabstand der gebauten Straßen
 const RAIL_SEG = 10;     // m, Stützpunktabstand der gebauten Gleise
@@ -505,9 +508,10 @@ class Spread {
     }
   }
   // Feld F (Punkte): Kuppe der Höhe A um (e, s) mit halber Breite half, Rampen über alle angeschlossenen Kanten
-  run(F, e0, s0, half, A) {
+  // (lenOf(e): eigene Rampenlänge je Kante)
+  run(F, e0, s0, half, A, lenOf = null) {
     if (e0.a0 >= e0.a1 || s0 < e0.a0 || s0 > e0.a1) return;
-    const len = (e) => Math.max(A / e.g, e.lmin);
+    const len = lenOf || ((e) => Math.max(A / e.g, e.lmin));
     const u0 = -half / len(e0), best = new Map(), heap = [];
     const push = (node, u) => { if (u >= 1 || (best.has(node) && best.get(node) <= u)) return; best.set(node, u); heap.push([u, node]); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; const t = heap[p]; heap[p] = heap[i]; heap[i] = t; i = p; } };
     const pop = () => { const top = heap[0], q = heap.pop(); if (heap.length) { heap[0] = q; let i = 0; for (;;) { const l = i * 2 + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; const t = heap[m]; heap[m] = heap[i]; heap[i] = t; i = m; } } return top; };
@@ -569,8 +573,8 @@ function rate(c, near) {
   if (c.share && near(c)) c.share = 0;   // neben Wasser nicht absenken
 }
 
-function solveLevels(net, H, cross, chainKey) {
-  const S = new Spread(net), n = net.np;
+function solveLevels(net, H, cross, chainKey, S) {
+  const n = net.np;
   const up = new Float64Array(n), down = new Float64Array(n), tot = Float64Array.from(H);
   if (!cross.length) return tot;
   // Kreuzungen je Brückenkette in Reihenfolge (zwischen zwei Kreuzungen hängt die Fahrbahn nicht durch)
@@ -631,6 +635,37 @@ function solveLevels(net, H, cross, chainKey) {
     applyCoupling(net, tot);
   }
   return tot;
+}
+
+// Tunnelmünder im flachen Land: Die Zufahrt senkt sich schon vor dem Portal auf die nötige Tiefe ab, nicht erst in der Röhre.
+// Wie tief, hängt vom Weg bis zur ersten Kreuzung ab (höchstens 9 % Gefälle); am Hang ist die Überdeckung von selbst da.
+function sinkPortals(net, at, H, pins, S) {
+  const stop = new Map(), list = [], D = new Float64Array(net.np), P = {}, node = (e, s) => at.get(s ? e.nb : e.na) || [];
+  for (const q of pins) { let a = stop.get(q.road); if (!a) stop.set(q.road, a = []); a.push(q.so); }
+  // Strecke ab dem Portal bis zur ersten Kreuzung, Brücke oder zum ersten Bahnübergang; ok: Kante gehört zur Zufahrt
+  const walk = (e0, s0, max, ok) => {
+    const seen = new Set([e0]), todo = node(e0, s0).filter(o => o.e !== e0 && o.e.br !== 2).map(o => [o.e, o.s, 0]); let free = Infinity;
+    while (todo.length) {
+      const [e, s, d] = todo.pop(); if (seen.has(e) || d > max) continue; if (!ok(e)) { free = Math.min(free, d); continue; } seen.add(e);
+      for (const q of stop.get(e) || []) free = Math.min(free, d + (s ? e.L - q : q));
+      const next = node(e, s ? 0 : 1).filter(o => o.e !== e && o.e.kind === e.kind), split = next.length > 1 && [e, ...next.map(o => o.e)].every(q => q.prof.oneway || q.prof.ramp);
+      if (next.length > 1 && !split) { free = Math.min(free, d + e.L); continue; } for (const o of next) todo.push([o.e, o.s, d + e.L]);
+    }
+    return free;
+  };
+  const out = (e) => !e.kind && !e.br;
+  for (const e of net.E) {
+    if (e.kind || e.br !== 2 || !e.cdOf) continue; const c = e.cdOf.id, n = c.ground.length - 1; if (c.L < 40) continue;
+    for (const s of [0, 1]) {
+      const cd = e.cdOf.d0 + e.cdOf.sc * (s ? e.L : 0), A = cd < 1; if ((!A && cd < c.L - 1) || !node(e, s).some(o => out(o.e))) continue;
+      const f = Math.min(n >> 1, Math.round(14 / c.step)), need = Math.min(7, tubeCover(e) + 0.4 - (c.ground[A ? f : n - f] - H[e.p0 + (s ? e.m : 0)])); if (need < 0.5) continue;
+      const len = Math.min(walk(e, s, need / 0.05, out), need / 0.054), a = Math.min(need, 0.06 * len); net.at(e, s ? e.L : 0, P); list.push({ e, s, a, len, x: P.x, z: P.z, c });
+    }
+  }
+  for (const p of list) for (const q of list) if (q.c !== p.c && Math.hypot(p.x - q.x, p.z - q.z) < 28) p.b = Math.min(p.b ?? p.a, q.a);   // Nachbarröhre: gleich tief
+  for (const p of list) { const a = p.b ?? p.a, inn = Math.max(70, a / 0.05); if (a >= 0.4) S.run(D, p.e, p.s ? p.e.L : 0, 0, a, (e) => e.br === 2 ? inn : p.len); }
+  let any = false; for (let i = 0; i < net.np; i++) if (D[i] > 0) { H[i] -= D[i]; any = true; }
+  if (any) applyCoupling(net, H);
 }
 
 // Bahntunnel: Tiefe wächst mit dem Abstand vom nächsten Portal (Anschluss an ein oberirdisches Gleis)
@@ -735,6 +770,7 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
   const at = incidence(net);
   const grid = segGrid(net);
   coupleOverlaps(net, at);
+  auxLanes(net, at, opts.lht);
   embedTrams(net, grid, at);
   const depth = railDepth(net, at);
 
@@ -754,6 +790,8 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
   const pins = level.filter(q => q.rail.a0 < q.rail.a1 && q.road.a0 < q.road.a1 && q.so >= q.road.a0 && q.so <= q.road.a1);
   for (const q of pins) { const nd = net.newNode(); link(net, q.rail, q.sr, nd); link(net, q.road, q.so, nd); }
   smoothBase(net, at, H, pins);
+  const spread = new Spread(net);
+  sinkPortals(net, at, H, pins, spread);
 
   // Kreuzungen auf verschiedenen Ebenen auseinanderziehen
   const near = (c) => {
@@ -769,7 +807,8 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
     return false;
   };
   for (const c of cross) rate(c, near);
-  const tot = solveLevels(net, H, cross, (e) => e.cdOf || null);
+  const tot = solveLevels(net, H, cross, (e) => e.cdOf || null, spread);
+  markTroughs(net, at, cross, tot, terrainAt);
 
   // Ergebnis: Brückenketten mit den endgültigen Höhen (Kopie, die Ketten selbst gelten für alle Kacheln)
   const chains = new Map();
@@ -794,13 +833,14 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
     const q = e.src, n = q.x.length, p = q.p;
     if (e.kind && e.L < 1) continue;
     const o = { ri: p.ri, pi: p.pi, props: p.r.props, lvl: p.lvl, keyA: q.keyA, keyB: q.keyB, clipA: q.clipA, clipB: q.clipB, x: q.x, z: q.z, d: q.d, info: null, cd: null, h: new Float32Array(n), hT: new Float32Array(n) };
+    if (e.tro) { o.tro = new Uint8Array(n); for (let i = 0; i < n; i++) o.tro[i] = e.tro[Math.min(e.m, Math.round(q.c[i] / e.ds))] > 0 ? 1 : 0; }
     if (e.info) { o.info = { chain: chains.get(e.info.chain), off: e.info.off, scale: e.info.scale }; o.cd = new Float32Array(n); }
     for (let i = 0; i < n; i++) { o.h[i] = sampleField(tot, e, q.c[i]); o.hT[i] = terrainAt(q.x[i], q.z[i]); if (o.cd) o.cd[i] = e.info.off + e.info.scale * q.d[i]; }
     if (e.kind) {
       Object.assign(o, { kind: p.kind, tunnel: p.br === 2, bridge: p.br === 1, service: p.r.props.service || '', emb: !!e.emb, len: e.L, cross: [], depth: new Float32Array(n) });
       if (o.tunnel) for (let i = 0; i < n; i++) o.depth[i] = Math.max(0, o.hT[i] - o.h[i]);
       rails.push(o);
-    } else { o.prof = p.r.prof; o.brunnel = p.r.brunnel; roads.push(o); }
+    } else { o.prof = p.r.prof; o.brunnel = p.r.brunnel; o.xl = e.xl || null; o.xr = e.xr || null; roads.push(o); }
     e.out = o;
   }
   for (const q of level) if (q.rail.out && q.road.out) { net.at(q.road, q.so, P); q.rail.out.cross.push({ x: P.x, z: P.z, h: sampleField(tot, q.road, q.so), w: q.road.prof.width / 2, r: q.road.out }); }

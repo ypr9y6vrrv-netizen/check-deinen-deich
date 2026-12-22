@@ -73,13 +73,15 @@ function deckWidth(st, hw) { return hw + (st.walk ? 2.2 : st.barrier ? 1.3 : 0.8
 // ------------------------------------------------------------------ Überbau einer Brückenkante
 // G: Achse (gekürzt) mit Höhen der Fahrbahnoberfläche; V: Rechts-Vektoren (rx, rz, sc)
 // open(i, side): schließt dort eine andere Fahrbahn an (Auffahrt, Abzweig)? Dann an dieser Seite keine Kappe, kein Geländer
-export function bridgeDeck(buf, G, V, pr, st, steelCol, open = null) {
+// extra(i, side): Zusatzbreite (Beschleunigungsstreifen)
+export function bridgeDeck(buf, G, V, pr, st, steelCol, open = null, extra = null) {
   const n = G.x.length, hw = pr.width / 2;
   const W = deckWidth(st, hw), cap = W - hw;
   const T = st.deckT, box = st.type === 'slab' || st.type === 'arch' || st.type === 'truss' ? 0.96 : 0.66;
   const { rx, rz, sc } = V;
   buf.mat = M.CONCRETE;
-  const P = (i, off, dy) => [G.x[i] + rx[i] * off * sc[i], G.h[i] + dy, G.z[i] + rz[i] * off * sc[i]];
+  const wd = (i, off) => extra ? off + Math.sign(off) * extra(i, off < 0 ? -1 : 1) : off;
+  const P = (i, o, dy) => { const off = wd(i, o); return [G.x[i] + rx[i] * off * sc[i], G.h[i] + dy, G.z[i] + rz[i] * off * sc[i]]; };
   const op = open ? Array.from({ length: n }, (_, i) => [open(i, -1), open(i, 1)]) : null;
   const shut = (i, j, s) => op && (op[i][s > 0 ? 1 : 0] || op[j][s > 0 ? 1 : 0]);
   for (let i = 0; i < n - 1; i++) {
@@ -117,7 +119,7 @@ export function bridgeDeck(buf, G, V, pr, st, steelCol, open = null) {
       const t = seg > 0 ? d / seg : 0;
       for (const s of [-1, 1]) {
         if (shut(i, j, s)) continue;
-        const off = s * (W - 0.12);
+        const off = wd(i, s * (W - 0.12));
         const x = G.x[i] + (G.x[j] - G.x[i]) * t + (rx[i] + (rx[j] - rx[i]) * t) * off;
         const z = G.z[i] + (G.z[j] - G.z[i]) * t + (rz[i] + (rz[j] - rz[i]) * t) * off;
         const y = G.h[i] + (G.h[j] - G.h[i]) * t;
@@ -187,7 +189,7 @@ export function bridgeStructures(buf, c, ranges, ctx, lift) {
     }
   }
   // Widerlager an den Brückenenden (wo die Brücke ins Gelände übergeht)
-  for (const [d, dir] of [[0, 1], [c.L, -1]]) {
+  if (!ctx.noAbut) for (const [d, dir] of [[0, 1], [c.L, -1]]) {
     if (!mine(Math.min(Math.max(d, 0), c.L - 0.001))) continue;
     const p = chainAt(c, Math.min(Math.max(d, 0.01), c.L - 0.01), ctx);
     const y = deckY(d);
@@ -206,12 +208,12 @@ export function bridgeStructures(buf, c, ranges, ctx, lift) {
   const m = st.main, span = m.d1 - m.d0;
   // Zwillingsbrücken (je Richtung ein Überbau): gemeinsames Tragwerk über beide Fahrbahnen
   const offs = c.twinOffs || [];
-  const sMin = Math.min(0, ...offs) - W, sMax = Math.max(0, ...offs) + W;
+  const sMin = ctx.side ? ctx.side[0] : Math.min(0, ...offs) - W, sMax = ctx.side ? ctx.side[1] : Math.max(0, ...offs) + W;   // side: Ebenen des Tragwerks bei Eisenbahnbrücken
   const sC = (sMin + sMax) / 2;
   const Wt = (sMax - sMin) / 2;
   const chainAt0 = chainAt;
   const chainAtS = (cc, d, cx) => { const p = chainAt0(cc, d, cx); p.x += p.rx * sC; p.z += p.rz * sC; return p; };
-  const sideOff = Wt + 0.6;
+  const sideOff = ctx.side ? Wt : Wt + 0.6;
   // ---------------------------------------------------------------- Schrägseilbrücke
   if (st.type === 'cable') {
     const Hp = Math.max(40, Math.min(150, span * 0.26));
@@ -288,7 +290,7 @@ export function bridgeStructures(buf, c, ranges, ctx, lift) {
   }
   // ---------------------------------------------------------------- Stabbogen über der Fahrbahn
   if (st.type === 'arch') {
-    const Ha = Math.max(8, Math.min(60, span * 0.19));
+    const Ha = Math.max(ctx.side ? 11 : 8, Math.min(60, span * 0.19));
     const ay = (d) => { const u = (d - m.d0) / span; return deckY(d) + Ha * 4 * u * (1 - u); };
     const step = Math.max(4, span / 24);
     buf.mat = M.PLAIN;
@@ -302,13 +304,13 @@ export function bridgeStructures(buf, c, ranges, ctx, lift) {
       }
       // Windverband oben zwischen den Bögen
       const u = (d - m.d0) / span;
-      if (4 * u * (1 - u) > 0.8) beam(buf, [pa.x + pa.rx * sideOff, ay(d), pa.z + pa.rz * sideOff], [pa.x - pa.rx * sideOff, ay(d), pa.z - pa.rz * sideOff], 0.7, 0.9, steel, null);
+      if (4 * u * (1 - u) * Ha > (ctx.side ? 8 : Ha * 0.8)) beam(buf, [pa.x + pa.rx * sideOff, ay(d), pa.z + pa.rz * sideOff], [pa.x - pa.rx * sideOff, ay(d), pa.z - pa.rz * sideOff], 0.7, 0.9, steel, null);
     }
     return;
   }
   // ---------------------------------------------------------------- Fachwerk
   if (st.type === 'truss') {
-    const Ht = Math.max(6, Math.min(12, span * 0.12));
+    const Ht = Math.max(ctx.side ? 8.2 : 6, Math.min(12, span * 0.12));
     const N = Math.max(3, Math.round(span / 8)), P = span / N;
     buf.mat = M.PLAIN;
     for (let q = 0; q < N; q++) {
@@ -370,8 +372,9 @@ export function pairTwins(chains, unitM) {
 
 // ------------------------------------------------------------------ Tunnelportal
 // Rahmen mit Stirnwand am Tunnelende: p = Achspunkt, (dx, dz) zeigt in den Tunnel hinein
-export function tunnelPortal(buf, p, dx, dz, y, hw, H) {
-  const rx = -dz, rz = dx, W = hw + 1.0, wall = 2.6, top = H + 2.4;
+// cover: Gelände über dem Portal (Höhe über der Fahrbahn); die Brüstung steht knapp darüber
+export function tunnelPortal(buf, p, dx, dz, y, hw, H, cover = H + 1.5) {
+  const rx = -dz, rz = dx, W = hw + 1.0, wall = 2.6, top = Math.max(H + 0.9, Math.min(H + 2.4, cover + 0.75));
   const at = (s, back) => [p.x + rx * s - dx * back, p.z + rz * s - dz * back];
   buf.mat = M.CONCRETE;
   // Seitenpfeiler und Sturz (Stirnfläche nach außen)

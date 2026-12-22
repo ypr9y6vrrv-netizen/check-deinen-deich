@@ -328,7 +328,17 @@ function clearanceOf(run) {
 }
 
 // Bauart und Aufteilung einer Brücke (für alle Kacheln gleich, da nur aus der Kette abgeleitet)
+// Eisenbahnbrücken: über breites Wasser Stabbögen oder Fachwerke hintereinander (je gut 100 m), sonst Träger; Stützen, Gewölbe
+// und Überbau baut tracks.js. Bauart und Farbe hängen vom Ort ab, damit nebeneinanderliegende Gleise gleich aussehen
+function railStyle(c, maxH) {
+  const A = c.chain[0], B = c.chain[c.chain.length - 1], h = hash32(Math.round((A[0] + B[0]) / 6400), Math.round((A[1] + B[1]) / 6400), 23), L = c.L, mains = [];
+  for (const r of (c.water ? c.water.runs : [])) { const W = r.d1 - r.d0; if (W < 42) continue; const n = Math.max(1, Math.round(W / 112)), a = Math.max(4, r.d0 - 3), b = Math.min(L - 4, r.d1 + 3); for (let q = 0; q < n; q++) mains.push({ d0: a + (b - a) * q / n, d1: a + (b - a) * (q + 1) / n }); }
+  mains.sort((a, b) => a.d0 - b.d0);
+  return { type: mains.length ? (h < 0.55 ? 'arch' : 'truss') : L < 30 && maxH < 9 ? 'slab' : 'beam', seed: h, piers: [], pylons: [], main: mains[0] || null, mains, deckT: 1.2, anchors: null, walk: false, barrier: false };
+}
+
 function bridgeStyle(c, maxH) {
+  if (c.rail) return railStyle(c, maxH);
   const L = c.L, m = c.water && c.water.main, pr = c.prof;
   const A = c.chain[0], B = c.chain[c.chain.length - 1];
   const rnd = hash32(Math.round(A[0] * 7 + B[0] * 3), Math.round(A[1] * 5 + B[1] * 11), Math.round(L));
@@ -479,7 +489,7 @@ async function buildChain(NL, tx, ty, T, ri, pi, s, onMembers, stack) {
     for (let i = 0; i < ns; i++) {
       const t = i / (ns - 1);
       const dEnd = Math.min(i * step, L - i * step);
-      const clear = 7.5 * smoothstep(0, 70, dEnd);
+      const clear = !rail && r.prof.rank <= 4 ? 6 * smoothstep(0, 46, dEnd) : 7.5 * smoothstep(0, 70, dEnd);
       prof[i] = Math.min(hA + (hB - hA) * t - dip * Math.sin(Math.PI * t), ground[i] - clear);
     }
     for (const q of water.runs) {
@@ -488,7 +498,7 @@ async function buildChain(NL, tx, ty, T, ri, pi, s, onMembers, stack) {
     }
     anchorProfile(prof, hA, hB, step, G, false);
   }
-  const c = { chain, cum, L, step, prof, terr, pos, brunnel: r.brunnel, portalA: endA.portal, portalB: endB.portal, prof0: r.prof, water, under, rail, members: visited };
+  const c = { chain, cum, L, step, prof, terr, ground, pos, brunnel: r.brunnel, portalA: endA.portal, portalB: endB.portal, prof0: r.prof, water, under, rail, members: visited };
   c.profRoad = r.prof;
   if (r.brunnel === 'bridge') {
     let maxH = 0;

@@ -20,7 +20,7 @@ export class Edge {
     Object.assign(this, {
       keyA: d.keyA, keyB: d.keyB, clipA: d.clipA, clipB: d.clipB, cls: d.cls, rank: d.rank, oneway: d.oneway, ramp: d.ramp,
       lanes: d.lanes, laneW: d.laneW, groupOff: d.groupOff, width: d.width, speed: d.speed, traffic: d.traffic, brunnel: d.brunnel, bt: d.bt || '',
-      urban: d.urban || 0, sw: d.sw || null, bays: d.bays || null,
+      urban: d.urban || 0, sw: d.sw || null, bays: d.bays || null, xl: d.xl || null, xr: d.xr || null, tro: d.tro || null,
       kind: d.kind, tunnel: d.tunnel, bridge: d.bridge, service: d.service, emb: d.emb, dirRule: d.dirRule || 0, crossD: d.cross,
       stopA: d.stopA || 0, stopB: d.stopB || 0, ctlA: d.ctlA || 0, ctlB: d.ctlB || 0,
     });
@@ -45,6 +45,10 @@ export class Edge {
     }
     this.vmax = v2;
   }
+  // Zusatzbreite des Belags (Beschleunigungs- und Verzögerungsstreifen) auf der Seite s (−1 links, +1 rechts) im Abschnitt i bei t
+  extra(s, i, t) { const X = s < 0 ? this.xl : this.xr; return X && i >= 0 && i < this.n - 1 ? X[i] + (X[i + 1] - X[i]) * t : 0; }
+  // Liegt der Abschnitt i zwischen Stützmauern (Einschnitt)?
+  walled(i) { const T = this.tro; return !!T && i >= 0 && i < this.n - 1 && T[i] === 1 && T[i + 1] === 1; }
   // Rechte Normale je Punkt, an Knicken auf Gehrung (Spurlinien bleiben dadurch durchgehend): Paare rx, rz
   _miter() {
     const n = this.n, p = this.pts, m = new Float32Array(n * 2), dir = (i) => { const dx = p[i * 3 + 3] - p[i * 3], dz = p[i * 3 + 5] - p[i * 3 + 2], l = Math.hypot(dx, dz) || 1; return [-dz / l, dx / l]; };

@@ -103,10 +103,13 @@ export function buildVegetation(T, E, k, c) {
     g.strokeStyle = NONE; g.lineWidth = (w + 0.9) * mU; g.stroke();
   }
   // Gehwege, Radwege und Parkstreifen neben der Fahrbahn; Plätze
-  for (const e of c.edges || []) if (e.sw) {
+  for (const e of c.edges || []) if (e.sw || ((e.xl || e.xr) && e.brunnel !== 'tunnel')) {
     g.beginPath(); g.moveTo(e.x[0] * mU, e.z[0] * mU); for (let i = 1; i < e.x.length; i++) g.lineTo(e.x[i] * mU, e.z[i] * mU);
-    g.strokeStyle = NONE; g.lineWidth = (e.prof.width + 2 * Math.max(e.sw[0], e.sw[1]) + 0.4) * mU; g.stroke();
+    if (e.sw) { g.strokeStyle = NONE; g.lineWidth = (e.prof.width + 2 * Math.max(e.sw[0], e.sw[1]) + 0.4) * mU; g.stroke(); }
+    else { g.strokeStyle = GRASS_ONLY; g.lineWidth = (e.prof.width + 13) * mU; g.stroke(); g.strokeStyle = NONE; g.lineWidth = (e.prof.width + 6.2) * mU; g.stroke(); }   // Beschleunigungsstreifen
   }
+  // Einschnitte vor Tunneln und unter Brücken
+  g.strokeStyle = NONE; for (const C of c.cuts || []) { g.beginPath(); C.q.forEach((p, i) => i ? g.lineTo(p[0] * mU, p[1] * mU) : g.moveTo(p[0] * mU, p[1] * mU)); g.closePath(); g.fillStyle = NONE; g.fill(); g.lineWidth = 2.4 * mU; g.stroke(); }
   if (T.plazas.length) { pathPolys(g, T.plazas); g.fillStyle = 'rgb(20,0,0)'; g.fill('evenodd'); }
   if (c.paved && c.paved.length) {
     g.beginPath(); for (const q of c.paved) { g.moveTo(q[0] * mU, q[1] * mU); g.lineTo(q[2] * mU, q[3] * mU); g.lineTo(q[4] * mU, q[5] * mU); g.lineTo(q[6] * mU, q[7] * mU); g.closePath(); }

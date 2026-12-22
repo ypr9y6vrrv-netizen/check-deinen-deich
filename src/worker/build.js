@@ -6,16 +6,20 @@ import { buildNetwork } from './net.js';
 import { buildRoadMeshes, packEdges } from './roads.js';
 import { buildPaths } from './walks.js';
 import { markRegion } from './roadlayout.js';
-import { buildTerrain, terrainMesh, gridHeight, TUBE_COVER } from './terrain.js';
+import { buildTerrain, terrainMesh, gridHeight, tubeCover } from './terrain.js';
 import { paintGround } from './ground.js';
 import { buildVegetation } from './vegetation.js';
 import { buildBuildings } from './buildings.js';
-import { preparePlots, RoadNear } from './plots.js';
+import { preparePlots, RoadNear, RectGrid } from './plots.js';
 import { driveways, buildYards } from './yards.js';
 import { planPlaces, buildPlaces } from './places.js';
 import { SHOP_POI } from './tiles.js';
 import { prepareTransit, buildTransitMeshes, packTransit } from './transit.js';
-import { transferables } from './meshbuf.js';
+import { findStations, buildStations } from './station.js';
+import { buildEntrances, platformSegs } from './platforms.js';
+import { MeshBuf, transferables } from './meshbuf.js';
+import { railAt } from './verge.js';
+import { buildTroughs } from './trough.js';
 import { cellIndex } from '../shared/grid.js';
 
 export async function buildTile(req) {
@@ -37,7 +41,7 @@ export async function buildTile(req) {
   // Brücken/Tunnel, Laternen, Bäume, Straßengraph. Spart Rechenzeit, Speicher und Zeichenaufrufe.
   const far = !!opts.far;
   // Straßen- und Gleisnetz mit Höhen (rechnet ein Stück in die Nachbarkacheln hinein, damit nichts an der Grenze springt)
-  const net = far ? { roads: [], rails: [] } : await buildNetwork(T, x, y, s);
+  const net = far ? { roads: [], rails: [] } : await buildNetwork(T, x, y, s, { lht });
   if (req.cancelled && req.cancelled()) return null;
 
   // Grundstücke: Gebäude, Bebauungsdichte (Gehwege, Laternen, Verkehr), Landnutzung
@@ -47,11 +51,17 @@ export async function buildTile(req) {
   const edges = net.roads;
   // Öffentlicher Nahverkehr: Gleisnetz mit Höhen (das Gelände folgt den Gleisen), danach Meshes
   const withTransit = !far && opts.transit !== false;
-  const tprep = withTransit ? prepareTransit(net.rails, edges) : null;
+  const dem = (lx, lz) => demHeight(mx0 + lx / s, my0 + lz / s);
+  const tprep = withTransit ? prepareTransit(net.rails, edges, { T, k, size: E * k, dem }) : null;
+  // Bahnhofshallen und andere Häuser über Gleisen (auch in der Ferne und ohne Züge: sonst stünden dort Wohnblocks)
+  const stations = await findStations({ T, k, tx: x, ty: y, plots, edges: tprep ? net.rails : null, yards: tprep ? tprep.yards : null, dem, getTile: far ? null : getTileData, ensure: (x0, z0, x1, z1) => ensureDem(mx0 + x0 / s, my0 + z0 / s, mx0 + x1 / s, my0 + z1 / s) });
+  if (req.cancelled && req.cancelled()) return null;
+  const halls = { struct: new MeshBuf(), glass: new MeshBuf() }, signs = [], coll2 = { pts: [], off: [], h: [] }, nameAt = stationNames(T, k);
+  if (tprep) tprep.segs.push(...platformSegs(stations, dem));
   const terr = buildTerrain(x, y, s, opts.terrainN || 96, edges, tprep ? tprep.segs : null);
   const hAt = (lx, lz) => gridHeight(terr, lx, lz);
   const R = far ? null : buildRoadMeshes(edges, {
-    lht, terrainFn: (lx, lz) => demHeight(mx0 + lx / s, my0 + lz / s), rnd, hAt, marks: markRegion(center.lon, center.lat), tile: { tx: x, ty: y, E, k }, plots, R: region, wx0: mx0 * s, wz0: my0 * s,
+    lht, terrainFn: dem, rnd, hAt, marks: markRegion(center.lon, center.lat), tile: { tx: x, ty: y, E, k }, plots, R: region, wx0: mx0 * s, wz0: my0 * s, rail: tprep ? railAt([...tprep.edges, ...tprep.yards]) : null,
   });
   let nWalk = 0;
   if (R) {
@@ -63,20 +73,28 @@ export async function buildTile(req) {
 
   let transit = null;
   if (tprep) {
-    const built = buildTransitMeshes(tprep, { hAt, roadEdges: edges, T, tx: x, ty: y, E, k, urban, lht, rnd });
+    const built = buildTransitMeshes(tprep, {
+      hAt, roadEdges: edges, T, tx: x, ty: y, E, k, lht, rnd, stations, plots, R: region, wx0: mx0 * s, wz0: my0 * s, terrainFn: dem, wide: R.wide, pave: R.pave, soil: R.soil, coll: coll2,
+      urbanAt: plots.urbanAt, walks: R.walks, signs, lights: R.lights, glass: halls.glass, nameAt,
+    });
     const packed = packTransit(tprep, built, (re) => edges.indexOf(re));
-    transit = { track: built.track.out(true, true), struct: built.struct.out(true, false), rails: packed.rails, stops: packed.stops, bus: packed.bus };
+    transit = { track: built.track.faced().out(true, true), struct: built.struct.faced().out(true, false), detail: opts.detail !== false ? built.detail.faced().out(true, false) : null, rails: packed.rails, stops: packed.stops, bus: packed.bus, stab: packed.stab, gates: packed.gates };
   }
+
+  // Einschnitte vor Tunneln und unter Brücken
+  const tro = R ? buildTroughs({ roads: edges, rails: tprep ? tprep.edges : null, hAt, struct: R.struct, soil: R.soil, plots, wide: R.wide, coll: coll2, railLid: tprep ? railLid(tprep.edges) : null }) : null;
 
   // Tankstellen, Supermärkte, Kirchen … festlegen, dann alle Häuser bauen
   const plan = far ? null : planPlaces(T, plots), roadsNear = far ? null : new RoadNear(edges);
   const bld = buildBuildings(plots, { hAt, region, far, detail: opts.detail !== false, roads: roadsNear, shops: far ? null : shopIndex(T, plots), marks: plan && plan.marks });
+  buildStations({ st: stations, size: E * k, hAt, roads: far ? null : edges, mb: bld.mb, hs: halls.struct, gl: halls.glass, lights: R ? R.lights : new MeshBuf(), signs, coll: bld.coll, walks: R ? R.walks : { add() {}, stand() {} }, nameAt, far, plots });
 
   // Tankstellen, Parkplätze, Busbahnhöfe; Vorgärten: Zufahrten, Hecken, Zäune
   let places3d = null;
   if (R) {
     driveways(plots);
-    places3d = buildPlaces({ T, k, size: E * k, edges, plots, plan, near: roadsNear, wide: R.wide, hAt, dem: (lx, lz) => demHeight(mx0 + lx / s, my0 + lz / s), R: region, lht, pave: R.pave, marks: R.marks, lights: R.lights, dt: bld.dt, mb: bld.mb, coll: bld.coll, parked: R.parked, lamps: R.lamps, trees: R.streetTrees, walks: R.walks, paved: R.paved });
+    places3d = buildPlaces({ T, k, size: E * k, edges, plots, plan, near: roadsNear, wide: R.wide, hAt, dem, R: region, lht, pave: R.pave, marks: R.marks, lights: R.lights, dt: bld.dt, mb: bld.mb, coll: bld.coll, parked: R.parked, lamps: R.lamps, trees: R.streetTrees, walks: R.walks, paved: R.paved });
+    if (withTransit) buildEntrances({ T, k, size: E * k, hs: halls.struct, gl: halls.glass, signs, coll: bld.coll, plots, near: roadsNear, blocked: blockedBy(R.wide, stations.rails), hAt, land: region.de ? 'de' : region.fr ? 'fr' : region.eu ? 'eu' : '' });
     buildYards(bld.dt, R.pave, { plots, borders: R.borders, edges, occ: R.occ, paths: R.walks.l.slice(nWalk), hAt, R: region, size: E * k, detail: opts.detail !== false });
   }
 
@@ -94,12 +112,12 @@ export async function buildTile(req) {
     for (const e of edges) {
       if (e.brunnel !== 'tunnel') continue;
       for (let i = 0; i < e.x.length - 1; i++) {
-        if (Math.min(e.hT[i] - e.h[i], e.hT[i + 1] - e.h[i + 1]) < TUBE_COVER + 3) shallowTunnels.push({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], w: e.prof.width + 5 });
+        if (Math.min(e.hT[i] - e.h[i], e.hT[i + 1] - e.h[i + 1]) < tubeCover(e) + 3) shallowTunnels.push({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], w: e.prof.width + 5 });
       }
     }
     const v = buildVegetation(T, E, k, {
       tileM: TILE_M * s, biome, lat: center.lat, wx0: mx0 * s, wz0: my0 * s, hAt, rnd,
-      maxTrees: opts.maxTrees || 16000, streetTrees: R.streetTrees, shallowTunnels, edges, plots, paved: R.paved,
+      maxTrees: opts.maxTrees || 16000, streetTrees: R.streetTrees, shallowTunnels, edges, plots, paved: R.paved, cuts: tro && tro.cuts,
     });
     veg = v.veg; grass = v.grass;
   }
@@ -130,20 +148,24 @@ export async function buildTile(req) {
   // Befahrbare Plätze und geparkte Fahrzeuge mit Suchraster (Fahrphysik, Zeichnen in der Nähe)
   const lots = places3d && places3d.lots.length ? new Float32Array(places3d.lots) : null, parked = R && R.parked.length ? new Float32Array(R.parked) : null, SZ = E * k;
   const lotIdx = lots && cellIndex(SZ, 10, lots.length / 12, (i, b) => { const o = i * 12; b[0] = Math.min(lots[o], lots[o + 3], lots[o + 6], lots[o + 9]); b[2] = Math.max(lots[o], lots[o + 3], lots[o + 6], lots[o + 9]); b[1] = Math.min(lots[o + 2], lots[o + 5], lots[o + 8], lots[o + 11]); b[3] = Math.max(lots[o + 2], lots[o + 5], lots[o + 8], lots[o + 11]); });
+  const banks = R && R.banks.length ? new Float32Array(R.banks) : null, bankIdx = banks && cellIndex(SZ, 10, banks.length / 12, (i, b) => { const o = i * 12; b[0] = Math.min(banks[o], banks[o + 3], banks[o + 6], banks[o + 9]); b[2] = Math.max(banks[o], banks[o + 3], banks[o + 6], banks[o + 9]); b[1] = Math.min(banks[o + 2], banks[o + 5], banks[o + 8], banks[o + 11]); b[3] = Math.max(banks[o + 2], banks[o + 5], banks[o + 8], banks[o + 11]); });
+  const cuts = tro && tro.floor.length ? new Float32Array(tro.floor) : null, cutIdx = cuts && cellIndex(SZ, 10, cuts.length / 12, (i, b) => { const o = i * 12; b[0] = Math.min(cuts[o], cuts[o + 3], cuts[o + 6], cuts[o + 9]); b[2] = Math.max(cuts[o], cuts[o + 3], cuts[o + 6], cuts[o + 9]); b[1] = Math.min(cuts[o + 2], cuts[o + 5], cuts[o + 8], cuts[o + 11]); b[3] = Math.max(cuts[o + 2], cuts[o + 5], cuts[o + 8], cuts[o + 11]); });
   const parkIdx = parked && cellIndex(SZ, 24, parked.length / 5, (i, b) => { b[0] = b[2] = parked[i * 5]; b[1] = b[3] = parked[i * 5 + 2]; });
+
+  { const o = bld.coll.pts.length / 2; for (const v of coll2.off) bld.coll.off.push(v + o); bld.coll.pts.push(...coll2.pts); bld.coll.h.push(...coll2.h); }
 
   const result = {
     x, y, s, lht, biome, urban, buildingCount: plots.count,
-    terrain: terrainMesh(terr, edges), heights: terr.heights, N: terr.N, cs: terr.cs, size: terr.size,
+    terrain: terrainMesh(terr, edges, R && R.soil, tro && tro.cuts), heights: terr.heights, N: terr.N, cs: terr.cs, size: terr.size,
     ground,
-    road: R && R.road.out(true, true), marks: R && R.marks.out(true, false), struct: R && R.struct.out(true, false), lights: R && R.lights.out(true, false), pave: R && R.pave.out(true, true),
+    road: R && R.road.faced().out(true, true), marks: R && R.marks.faced().out(true, false), struct: R && R.struct.faced().out(true, false), lights: R && R.lights.out(true, false), pave: R && R.pave.out(true, true),
     lamps: R ? new Float32Array(R.lamps) : null, junctions: R && R.junctions, walks: R && R.walks.pack(R.wide), parked,
     buildings: bld.mb.out(true, true), bldDetail: far ? null : bld.dt.out(true, true),
     coll: far || !bld.coll.off.length ? null : { pts: new Float32Array(bld.coll.pts), off: new Uint32Array(bld.coll.off), h: new Float32Array(bld.coll.h) },
-    lots, lotIdx, parkIdx, signs: places3d ? [...bld.signs, ...places3d.signs] : null, land: region.de ? 'de' : region.na ? 'us' : region.uk ? 'uk' : region.jp ? 'jp' : region.eu ? 'eu' : '',
+    lots, lotIdx, banks, bankIdx, cuts, cutIdx, parkIdx, signs: places3d ? [...bld.signs, ...places3d.signs, ...signs] : null, land: region.de ? 'de' : region.na ? 'us' : region.uk ? 'uk' : region.jp ? 'jp' : region.eu ? 'eu' : '',
     veg, grass, places: far ? [] : places, names: far ? [] : names,
     edges: far ? null : packEdges(edges),
-    transit,
+    transit, halls: { struct: halls.struct.faced().out(true, false), glass: halls.glass.faced().out(true, false) },
     far,
   };
   return { result, transfer: transferables(result) };
@@ -160,6 +182,21 @@ export function regionOf(lon, lat, biome) {
     old: eu && !med, timber: inb(6, 14.5, 47.5, 53.6), solar: inb(5.5, 17.5, 45.8, 55.2), north, eu,
     de: inb(5.8, 15.1, 47.2, 55.1) && !inb(5.8, 10.5, 47.2, 47.55), bike: inb(3.3, 15.1, 47.3, 57.8),   // rote Radwege: Deutschland, Niederlande, Dänemark
   };
+}
+
+// Name des nächsten Bahnhofs (S-, U- und Fernbahn; Straßenbahnhaltestellen nur, wenn nichts anderes in der Nähe ist)
+function stationNames(T, k) {
+  const l = (T.stops || []).filter(p => p.cls === 'railway' && p.name);
+  return (x, z, r = 260) => { let b = '', bd = r; for (const p of l) { const d = Math.hypot(p.u * k - x, p.v * k - z) * (p.sub === 'tram_stop' ? 2.2 : 1); if (d < bd) { bd = d; b = p.name; } } return b.replace(/^(Bahnhof|S-Bahnhof|U-Bahnhof|S\+U|S-Bahn|U-Bahn) /, ''); };
+}
+// Unterkante von Gleisbrücken über einem Punkt (Mauern von Einschnitten enden darunter)
+function railLid(edges) {
+  const g = new RectGrid(30); for (const e of edges) if (e.bridge) for (let i = 0; i < e.x.length - 1; i++) g.add(Math.min(e.x[i], e.x[i + 1]) - 3, Math.min(e.z[i], e.z[i + 1]) - 3, Math.max(e.x[i], e.x[i + 1]) + 3, Math.max(e.z[i], e.z[i + 1]) + 3, [e, i]);
+  return (x, z, y) => { let t = Infinity; for (const [e, i] of g.at(x, z) || []) { const dx = e.x[i + 1] - e.x[i], dz = e.z[i + 1] - e.z[i], l2 = dx * dx + dz * dz, u = l2 > 0 ? Math.max(0, Math.min(1, ((x - e.x[i]) * dx + (z - e.z[i]) * dz) / l2)) : 0, h = e.h[i] + (e.h[i + 1] - e.h[i]) * u; if (h > y + 3 && Math.hypot(e.x[i] + dx * u - x, e.z[i] + dz * u - z) < 2.6) t = Math.min(t, h - 0.6 - (e.info && e.info.chain && e.info.chain.style ? e.info.chain.style.deckT : 1.2)); } return t; };
+}
+// Liegt der Punkt auf einer Fahrbahn oder auf Gleisen?
+function blockedBy(wide, rails) {
+  return (x, z) => { let hit = false; wide.each(x, z, (e, i, u, d) => { if (!e.brunnel && d < e.prof.width / 2 + 0.2) hit = true; }); return hit || !!(rails && rails.near(x, z, 2.2)); };
 }
 
 // Läden, Lokale, Hotels: Zahl der Einträge in einem Haus (Schaufenster im Erdgeschoss)

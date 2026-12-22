@@ -2,12 +2,12 @@
 // „liegt dieser Punkt auf einer anderen Fahrbahn derselben Ebene?“ (Geländer, Leitplanken und Böschungen dort weglassen).
 
 export class RoadIndex {
-  // pad: so weit neben der Fahrbahn wird ein Abschnitt noch gefunden
-  constructor(edges, cell = 24, pad = 1) {
+  // pad: so weit neben der Fahrbahn wird ein Abschnitt noch gefunden; tubes: nur Tunnel (sonst alles außer Tunneln)
+  constructor(edges, cell = 24, pad = 1, tubes = false) {
     this.cell = cell;
     this.map = new Map();
     for (const e of edges) {
-      if (e.brunnel === 'tunnel') continue;
+      if ((e.brunnel === 'tunnel') !== tubes) continue;
       const hw = e.prof.width / 2 + pad;
       for (let i = 0; i < e.x.length - 1; i++) {
         const x0 = Math.floor((Math.min(e.x[i], e.x[i + 1]) - hw) / cell), x1 = Math.floor((Math.max(e.x[i], e.x[i + 1]) + hw) / cell);

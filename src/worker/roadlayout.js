@@ -38,9 +38,9 @@ export function markLines(pr, lht, urban, region) {
     const sf = (pr.oneway === -1 ? -1 : 1) * (lht ? -1 : 1);
     const g0 = pr.groupOff - n * w / 2, g1 = pr.groupOff + n * w / 2;   // innere (Mittelstreifen) und äußere Kante der Spuren
     const inner = region.yellowCenter && pr.cls === 'motorway' && !pr.ramp ? YELLOW : WHITE;
-    L.push({ off: sf * (g0 + 0.12), w: 0.15, col: inner });
+    L.push({ off: sf * (g0 + 0.12), w: 0.15, col: inner, edge: -sf });
     for (let j = 1; j < n; j++) L.push({ off: sf * (g0 + j * w), w: 0.15, dash: pr.cls === 'motorway' || pr.cls === 'trunk' ? [6, 12] : [3, 6], col: WHITE, solidNear: pr.rank >= 7 ? 0 : 20 });
-    L.push({ off: sf * (g1 - 0.12), w: pr.cls === 'motorway' && !pr.ramp ? 0.3 : 0.15, col: WHITE });
+    L.push({ off: sf * (g1 - 0.12), w: pr.cls === 'motorway' && !pr.ramp ? 0.3 : 0.15, col: WHITE, edge: sf });
     return L;
   }
   // Gegenverkehr
@@ -118,13 +118,32 @@ function vecAt(V, i, c, d) {
   return [rx / rl, rz / rl, V.sc[i] + (V.sc[j] - V.sc[i]) * t];
 }
 
-// Alle Linien einer Fahrbahnachse zeichnen. ends: { a, b } = Kreuzung am Anfang/Ende (für durchgezogene Abschnitte)
+// Randlinie neben einem Zusatzstreifen (Ein- und Ausfahrt): innen unterbrochener Breitstrich, außen eine neue Randlinie mit Verziehung.
+// x(d): Zusatzbreite, hw: halbe Fahrbahnbreite, hide: dort liegt der Belag einer Rampe
+function auxEdge(buf, G, V, ln, A0, B0, dy, x, hw, hide, phase) {
+  const s = Math.sign(ln.off), STEP = 4, q = {}, wide = (d) => x(d) > 0.9;
+  for (let d = A0; d < B0 - 0.05;) {
+    const w = wide(d + 0.01); let e = d; while (e < B0 && wide(e + 0.01) === w) e += STEP; e = Math.min(B0, e);
+    if (!w) stripAlong(buf, G, V, d, e, ln.off, ln.w, dy, ln.col); else for (let k = d - (((phase + d) % 12) + 12) % 12; k < e; k += 12) if (Math.min(e, k + 6) - Math.max(d, k) > 0.4) stripAlong(buf, G, V, Math.max(d, k), Math.min(e, k + 6), ln.off, 0.3, dy, ln.col);
+    d = e;
+  }
+  const at = (d) => { const X = x(d), f = Math.min(1, X / 1.2), o = s * (f * (hw + X - 0.35) + (1 - f) * Math.abs(ln.off)); sampleAt(G, d, q); const [rx, rz, sc] = vecAt(V, q.hint, G.cum, d); return { X, x: q.x, z: q.z, h: q.h, rx, rz, sc, o, no: X < 0.04 || (hide && hide(q.x + rx * o * sc, q.z + rz * o * sc, q.h)) }; };
+  let p = null; for (let d = A0; ; d = Math.min(B0, d + STEP)) {
+    const c = at(d);
+    if (p && !(p.no && c.no) && (p.X >= 0.04 || c.X >= 0.04) && !(hide && p.no && p.X >= 0.04) && !(hide && c.no && c.X >= 0.04)) { const v = (r, w) => buf.v(r.x + r.rx * (r.o + w) * r.sc, r.h + dy, r.z + r.rz * (r.o + w) * r.sc, 0, 1, 0, 0, 0, ln.col[0], ln.col[1], ln.col[2]), a = v(p, -ln.w / 2), b = v(p, ln.w / 2), e = v(c, -ln.w / 2), f = v(c, ln.w / 2); buf.i.push(a, b, e, b, f, e); }
+    p = c; if (d >= B0) break;
+  }
+}
+
+// Alle Linien einer Fahrbahnachse zeichnen. ends: { a, b } = Kreuzung am Anfang/Ende (für durchgezogene Abschnitte);
+// hide(x, z, h): Punkt liegt auf einer übergeordneten Fahrbahn (dort endet die Linie); extra(s, d): Zusatzstreifen, hideX: Rampe darüber
 export function drawMarkings(buf, G, V, lines, dy, ends, phase) {
-  const Lfull = G.cum[G.cum.length - 1];
-  // ends.skipA/skipB: Bereiche ohne Markierung (einfädelnde Fahrbahn liegt dort auf der Hauptfahrbahn)
-  const A0 = ends.skipA || 0, B0 = Lfull - (ends.skipB || 0);
-  if (B0 - A0 < 1) return;
+  const Lfull = G.cum[G.cum.length - 1], q = {};
+  const lap = (off, fromA) => { for (let d = 0; d < Lfull; d += 3) { const p = fromA ? d : Lfull - d; sampleAt(G, p, q); if (!ends.hide(q.x + q.rx * off, q.z + q.rz * off, q.h)) return d; } return Lfull; };
   for (const ln of lines) {
+    const A0 = ends.hide ? lap(ln.off, true) : 0, B0 = Lfull - (ends.hide ? lap(ln.off, false) : 0);
+    if (B0 - A0 < 1) continue;
+    if (ln.edge && ends.extra && ends.extra.on(ln.edge)) { auxEdge(buf, G, V, ln, A0, B0, dy, (d) => ends.extra.at(ln.edge, d), ends.extra.hw, ends.hideX, phase); continue; }
     if (ln.kerb) {
       // rot-weiße Randsteine im 2-m-Takt
       for (let d = A0, k = 0; d < B0; d += 2, k++) stripAlong(buf, G, V, d, Math.min(B0, d + 2), ln.off, ln.w, dy, k % 2 ? RED : WHITE);

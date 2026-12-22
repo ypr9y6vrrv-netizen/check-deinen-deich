@@ -89,8 +89,10 @@ export class World {
     this.mats = {
       road: patchWet(patchRoadDetail(std({ map: this.roadTex, vertexColors: true, roughness: 0.92, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), this.surfTex), 'road'),
       marks: patchWet(patchVertexSrgb(std({ vertexColors: true, roughness: 0.55, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 })), 'marks'),
-      rail: patchWet(patchVertexSrgb(std({ map: this.railTex, vertexColors: true, roughness: 0.95, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })), 'struct'),
+      rail: patchWet(patchVertexSrgb(std({ map: this.railTex, vertexColors: true, roughness: 0.95, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 })), 'struct'),
       struct: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.88, metalness: 0, side: THREE.DoubleSide }), this.surfTex, 'struct'), 'struct'),
+      // Scheiben von Hallen, Bahnsteigdächern und Wartehäuschen (Deckkraft im Alphawert der Farbe)
+      glass: patchVertexSrgb(std({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, roughness: 0.2, metalness: 0, envMapIntensity: 0.7 })),
       lights: hdrGlow(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false })),
       building: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.86, metalness: 0 }), this.surfTex, 'building'), 'facade'),
       pave: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.9, metalness: 0 }), this.surfTex, 'building'), 'struct'),
@@ -342,6 +344,7 @@ export class World {
     g.add(terrain);
     tile.groundTex = tex; tile.groundMat = tmat;
     if (d.buildings) { const m = new THREE.Mesh(bufGeo(d.buildings), this.mats.building); m.name = 'far-bld'; g.add(m); }
+    this._addHalls(g, d.halls, false);
     this.root.add(g);
     tile.group = g;
     tile.heights = d.heights; tile.N = d.N; tile.cs = d.cs; tile.size = d.size;
@@ -350,6 +353,13 @@ export class World {
     tile.edges = null; tile.segGrid = new CellGrid(24); tile.bGrid = new CellGrid(20);
     tile.far = true; tile.stale = false;
     tile.state = 'ready';
+  }
+
+  // Bahnhofshallen, Glasdächer
+  _addHalls(g, h, shadows) {
+    if (!h) return;
+    if (h.struct) { const m = new THREE.Mesh(bufGeo(h.struct), this.mats.struct); m.castShadow = shadows; m.receiveShadow = shadows; m.name = 'halls'; g.add(m); }
+    if (h.glass) { const m = new THREE.Mesh(bufGeo(h.glass), this.mats.glass); m.renderOrder = 4; m.name = 'glass'; g.add(m); }
   }
 
   _integrate(tile, d) {
@@ -381,6 +391,8 @@ export class World {
     if (d.lights) { g.add(new THREE.Mesh(bufGeo(d.lights), this.mats.lights)); }
     if (d.pave) { const m = new THREE.Mesh(bufGeo(d.pave), this.mats.pave); m.receiveShadow = true; m.name = 'pave'; g.add(m); }
     tile.walks = d.walks; tile.parked = d.parked; tile.parkIdx = d.parkIdx; tile.signs = d.signs; tile.land = d.land;   // Wegenetz der Fußgänger, geparkte Autos, Schilder
+    tile.banks = d.banks; tile.bankIdx = d.bankIdx;   // hohe Straßendämme
+    tile.cuts = d.cuts; tile.cutIdx = d.cutIdx;   // Einschnitte vor Tunneln und unter Brücken (Boden und Böschungen)
     tile.lots = d.lots; tile.lotIdx = d.lotIdx;   // befahrbare Plätze (Parkplätze, Tankstellen, Busbahnhöfe)
     // Gleise, Bahnsteige, Haltestellen
     const tr = d.transit;
@@ -388,9 +400,12 @@ export class World {
       if (tr.track) { const m = new THREE.Mesh(bufGeo(tr.track), this.mats.rail); m.receiveShadow = true; m.renderOrder = 1; m.name = 'track'; g.add(m); }
       if (tr.struct) { const m = new THREE.Mesh(bufGeo(tr.struct), this.mats.struct); m.castShadow = q.shadows; m.receiveShadow = true; m.name = 'transit'; g.add(m); }
     }
+    this._addHalls(g, d.halls, q.shadows);
     if (d.buildings) { const m = new THREE.Mesh(bufGeo(d.buildings), this.mats.building); m.castShadow = q.shadows; m.receiveShadow = true; g.add(m); }
     // Kleinteile der Häuser (Kamine, Gauben, Dachrinnen …): nur in der Nähe zeichnen
     if (d.bldDetail) { const m = new THREE.Mesh(bufGeo(d.bldDetail), this.mats.building); m.castShadow = q.shadows; m.receiveShadow = true; m.name = 'bld-detail'; g.add(m); tile.detail = [m]; } else tile.detail = null;
+    // Fahrdraht, Geländer, Ausleger: ebenfalls nur in der Nähe
+    if (tr && tr.detail) { const m = new THREE.Mesh(bufGeo(tr.detail), this.mats.struct); m.receiveShadow = false; m.name = 'rail-detail'; g.add(m); (tile.detail || (tile.detail = [])).push(m); }
     // Laternen
     if (d.lamps && d.lamps.length) {
       const n = d.lamps.length / 4;
@@ -425,7 +440,7 @@ export class World {
     tile.transit = tr || null;   // Gleise/Haltestellen für Züge und Busse (siehe transit/transit.js)
     tile.segGrid = new CellGrid(24);
     for (const e of tile.edges) {
-      const hw = e.width / 2 + Math.max(2, e.sw ? Math.max(e.sw[0], e.sw[1]) + 0.5 : 0);
+      const hw = e.width / 2 + Math.max(2, e.sw ? Math.max(e.sw[0], e.sw[1]) + 0.5 : 0, e.xl || e.xr ? 6.5 : 0);
       for (let i = 0; i < e.n - 1; i++) {
         const ax = e.pts[i * 3] - tile.ox, az = e.pts[i * 3 + 2] - tile.oz, bx = e.pts[i * 3 + 3] - tile.ox, bz = e.pts[i * 3 + 5] - tile.oz;
         tile.segGrid.add(Math.min(ax, bx) - hw, Math.min(az, bz) - hw, Math.max(ax, bx) + hw, Math.max(az, bz) + hw, { e, i });
@@ -561,13 +576,12 @@ export class World {
       let t = l2 > 0 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0; const over = (t < 0 ? -t : t > 1 ? t - 1 : 0) * Math.sqrt(l2); t = t < 0 ? 0 : t > 1 ? 1 : t;
       const qx = ax + dx * t - x, qz = az + dz * t - z;
       const dist = Math.hypot(qx, qz);
-      const hw = e.width / 2;
+      const side = (dx * (z - az) - dz * (x - ax)) > 0 ? 1 : -1;   // rechts positiv
+      const hw = e.width / 2 + (e.xl || e.xr ? e.extra(side, i, t) : 0);
       // Hinter dem Ende einer Kante übernimmt die Anschlusskante: keine breite runde „Kappe“ über das Ende hinaus
       // (sonst hält sie das Auto am Tunnelmund oder Brückenende auf der alten Höhe fest)
       if (over > 1.5 || (dist > hw + 2.2 && !e.sw)) continue;
       const h = p[i * 3 + 1] + (p[i * 3 + 4] - p[i * 3 + 1]) * t;
-      // Seite bestimmen (rechts positiv)
-      const side = (dx * (z - az) - dz * (x - ax)) > 0 ? 1 : -1;
       if (e.sw && dist > hw) {
         const up = kerbUp(e, side, dist - hw, e.cum[i] + (e.cum[i + 1] - e.cum[i]) * t);
         if (up >= 0) { walk(h + up, e, dist * side, i, t); continue; }
@@ -590,8 +604,11 @@ export class World {
     const tl = this.tileAt(x, z), lx = x - tl.ox, lz = z - tl.oz; let lot = tl.lots ? quadHeight(tl.lotIdx, tl.lots, lx, lz, yRef) : null;
     if (lot === null && (lx < 15 || lz < 15 || lx > tl.size - 15 || lz > tl.size - 15)) for (const [a, b] of [[lx < 15 ? -16 : lx > tl.size - 15 ? 16 : 0, 0], [0, lz < 15 ? -16 : lz > tl.size - 15 ? 16 : 0]]) { const t = a || b ? this.tileAt(x + a, z + b) : null; if (t && t !== tl && t.lots && lot === null) lot = quadHeight(t.lotIdx, t.lots, x - t.ox, z - t.oz, yRef); }
     if (lot !== null && lot > th - 0.6 && (Math.abs(lot - yRef) < 1.3 || yRef > lot) && (bestH === null || bestH < lot || bestH > yRef + 1.3)) { out.h = lot; out.paved = true; return out; }
-    // Gelände als Kandidat (in Tunneln liegt es über dem Fahrzeug)
-    consider(th, null, 0, -1, 0);
+    // Im Einschnitt ist das Gelände ausgeschnitten: dort zählen Boden und Böschung
+    const cut = tl.cuts ? quadHeight(tl.cutIdx, tl.cuts, lx, lz, yRef) : null;
+    if (cut !== null) { consider(cut, null, 0, -1, 0); out.h = bestH; out.edge = bestE; out.lateral = bestLat; out.seg = bestSeg; out.t = bestT; return out; }
+    // Gelände als Kandidat (in Tunneln liegt es über dem Fahrzeug); an hohen Straßendämmen zählt die Böschung
+    const bank = tl.banks ? quadHeight(tl.bankIdx, tl.banks, lx, lz, yRef) : null; consider(bank !== null && bank > th && yRef > bank - 1.6 ? bank : th, null, 0, -1, 0);
     if (bestE && bestE.brunnel !== 'tunnel' && bestE.brunnel !== 'bridge' && bestH < th - 0.5 && yRef > th - 1) { bestH = th; bestE = null; }
     // Unter dem Gelände ohne Fahrbahn (Lücke im Tunnel): nicht nach oben teleportieren
     if (!bestE && th > yRef + 2) { out.h = yRef; out.edge = null; out.known = true; return out; }

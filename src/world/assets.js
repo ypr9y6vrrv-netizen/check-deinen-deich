@@ -1,5 +1,6 @@
 // Prozedurale Texturen und Materialien (Fahrbahn-Atlas, Fassaden, Bäume, Laternen)
 import * as THREE from 'three';
+import { RAIL_SLOTS, RAIL_W, RAIL_LEN } from '../shared/railtex.js';
 import { SURF_COUNT, SURF_PERIOD } from '../worker/roadlayout.js';
 
 function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
@@ -115,39 +116,47 @@ export function makeRoadAtlas(renderer) {
   return tex;
 }
 
-// Gleisbett von oben: Schotter mit Betonschwellen (alle 0,6 m) und zwei Schienen (Spur 1,435 m), 4,2 m breit, 6 m lang je
-// Wiederholung. Ganz links ein schmaler einfarbiger Streifen (Straßenbahn in der Fahrbahn, Farbe kommt aus den Vertexfarben).
+// Gleisbett von oben (Spur 1,435 m, Schwellen alle 0,6 m), sechs Bauarten
 export function makeRailTexture(renderer) {
-  const W = 256, H = 256, widthM = 4.2, periodM = 6;
-  const c = canvas(W, H), ctx = c.getContext('2d');
-  const pxX = W / widthM, pxY = H / periodM;
-  let seed = 4711;
-  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  // Schotter
-  ctx.fillStyle = '#6f6a63'; ctx.fillRect(0, 0, W, H);
-  grain(ctx, 0, 0, W, H, 46, 91);
-  for (let q = 0; q < 3200; q++) {
-    const x = rnd() * W, y = rnd() * H, r = 0.8 + rnd() * 2;
-    ctx.fillStyle = rnd() < 0.5 ? 'rgba(210,205,195,0.55)' : 'rgba(40,36,32,0.55)';
-    ctx.fillRect(x, y, r, r);
-  }
-  // Schwellen: 2,6 m lang, 0,26 m breit, alle 0,6 m
-  for (let y = 0; y < H; y += 0.6 * pxY) {
-    const x0 = (widthM - 2.6) / 2 * pxX, w = 2.6 * pxX, h = 0.26 * pxY;
-    ctx.fillStyle = '#8c8a86'; ctx.fillRect(x0, y, w, h);
-    ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.fillRect(x0, y + h * 0.7, w, h * 0.3);
-    ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(x0, y, w, h * 0.2);
-  }
-  // Schienen (Kopf hell, Fuß dunkel) bei ±0,7175 m
-  for (const sd of [-1, 1]) {
-    const cx = (widthM / 2 + sd * 0.7175) * pxX;
-    ctx.fillStyle = '#2d2b29'; ctx.fillRect(cx - 0.09 * pxX, 0, 0.18 * pxX, H);
-    ctx.fillStyle = '#a3a6a9'; ctx.fillRect(cx - 0.04 * pxX, 0, 0.08 * pxX, H);
-  }
-  // Mittelstreifen (verschmutzt, dunkler)
-  ctx.fillStyle = 'rgba(30,25,20,0.16)'; ctx.fillRect(W * 0.38, 0, W * 0.24, H);
-  // einfarbiger Streifen für Straßenbahn-Pflaster
-  ctx.fillStyle = '#8f8f8f'; ctx.fillRect(0, 0, 6, H);
+  // sechs Streifen nebeneinander (shared/railtex.js): Betonschwellen, Holzschwellen, feste Fahrbahn, Straßenpflaster, Rasengleis, Schotter
+  const W = 256, H = 512, c = canvas(W * RAIL_SLOTS, H), ctx = c.getContext('2d'), pxX = W / RAIL_W, pxY = H / RAIL_LEN;
+  let seed = 4711; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const X = (slot, o) => slot * W + (RAIL_W / 2 + o) * pxX, clipTo = (slot) => { ctx.save(); ctx.beginPath(); ctx.rect(slot * W, 0, W, H); ctx.clip(); };
+  // Schotter: einzelne Steine mit Licht- und Schattenseite, am Rand und über die Periode hinweg fortgesetzt
+  const gravel = (slot, base, light, dark, n, weeds = 0) => {
+    clipTo(slot); ctx.fillStyle = base; ctx.fillRect(slot * W, 0, W, H);
+    for (let q = 0; q < n; q++) {
+      const x = slot * W + rnd() * W, y = rnd() * H, r = 1.3 + rnd() * 1.9, a = rnd() * 6.3, t = rnd();
+      for (const oy of [0, y < 5 ? H : y > H - 5 ? -H : 0]) { ctx.save(); ctx.translate(x, y + oy); ctx.rotate(a); ctx.fillStyle = 'rgba(24,21,19,0.5)'; ctx.fillRect(-r * 0.8, -r * 0.5, r * 2, r * 1.6); ctx.fillStyle = t < 0.45 ? light : t < 0.8 ? base : dark; ctx.fillRect(-r, -r * 0.7, r * 1.9, r * 1.4); ctx.restore(); if (!oy) break; }
+    }
+    for (let q = 0; q < weeds; q++) { ctx.fillStyle = `rgba(${70 + rnd() * 40},${88 + rnd() * 34},${40 + rnd() * 20},0.5)`; const x = slot * W + rnd() * W, y = rnd() * H, s = 2 + rnd() * 5; ctx.fillRect(x, y, s, s * 0.8); }
+    ctx.restore();
+  };
+  const sleepers = (slot, col, len, wid, jitter, fix) => {
+    for (let q = 0; q < 10; q++) {
+      const y = (q + 0.5) * 0.6 * pxY, h = wid * pxY, x0 = X(slot, -len / 2), w = len * pxX, v = (rnd() - 0.5) * jitter;
+      ctx.fillStyle = 'rgba(15,13,11,0.45)'; ctx.fillRect(x0 - 2, y - h / 2 - 2, w + 4, h + 6);
+      ctx.fillStyle = `rgb(${col.map(k => Math.round(k + v)).join(',')})`; ctx.fillRect(x0, y - h / 2, w, h);
+      ctx.fillStyle = 'rgba(255,255,255,0.13)'; ctx.fillRect(x0, y - h / 2, w, 2.5); ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.fillRect(x0, y + h / 2 - 3, w, 3);
+      if (fix) { ctx.fillStyle = 'rgba(0,0,0,0.1)'; ctx.fillRect(X(slot, -0.35), y - h / 2, 0.7 * pxX, h); }
+      for (let g = 0; g < 26; g++) { ctx.fillStyle = rnd() < 0.5 ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.1)'; ctx.fillRect(x0 + rnd() * w, y - h / 2 + rnd() * h, 2 + rnd() * 8, 1); }
+      for (const s of [-1, 1]) for (const d of [-0.11, 0.11]) { ctx.fillStyle = '#2e2a27'; ctx.fillRect(X(slot, s * 0.7535 + d) - 3, y - 4, 6, 8); }
+    }
+    // Rost und Bremsstaub entlang der Schienen
+    for (const s of [-1, 1]) { const g = ctx.createLinearGradient(X(slot, s * 0.7535 - 0.34), 0, X(slot, s * 0.7535 + 0.34), 0); g.addColorStop(0, 'rgba(74,46,30,0)'); g.addColorStop(0.5, 'rgba(74,46,30,0.55)'); g.addColorStop(1, 'rgba(74,46,30,0)'); ctx.fillStyle = g; ctx.fillRect(X(slot, s * 0.7535 - 0.34), 0, 0.68 * pxX, H); }
+    ctx.fillStyle = 'rgba(28,24,20,0.13)'; ctx.fillRect(X(slot, -0.3), 0, 0.6 * pxX, H);
+  };
+  gravel(0, '#837d75', '#a7a199', '#5f5a54', 5200); sleepers(0, [158, 154, 147], 2.6, 0.27, 12, true);
+  gravel(1, '#6d655b', '#8b8277', '#4c463f', 5200, 420); sleepers(1, [84, 67, 54], 2.6, 0.25, 26, false);
+  // feste Fahrbahn: Betonplatte mit Querfugen und Schienenstützpunkten
+  clipTo(2); ctx.fillStyle = '#9a9893'; ctx.fillRect(2 * W, 0, W, H); for (let q = 0; q < 1600; q++) { ctx.fillStyle = rnd() < 0.5 ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.06)'; ctx.fillRect(2 * W + rnd() * W, rnd() * H, 2 + rnd() * 9, 2 + rnd() * 5); }
+  for (let q = 0; q < 10; q++) { const y = (q + 0.5) * 0.6 * pxY; for (const s of [-1, 1]) { ctx.fillStyle = '#807e79'; ctx.fillRect(X(2, s * 0.7535 - 0.22), y - 0.12 * pxY, 0.44 * pxX, 0.24 * pxY); ctx.fillStyle = '#35312e'; for (const d of [-0.12, 0.12]) ctx.fillRect(X(2, s * 0.7535 + d) - 3, y - 4, 6, 8); } } ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(2 * W, H * 0.5 - 1, W, 2.5); ctx.restore();
+  // Rillenschienen: Kopf blank, daneben die Rille
+  const grooved = (slot) => { for (const s of [-1, 1]) { ctx.fillStyle = '#2b2927'; ctx.fillRect(X(slot, s * 0.7535 - 0.075), 0, 0.15 * pxX, H); ctx.fillStyle = '#b4b7ba'; ctx.fillRect(X(slot, s * 0.7535 + s * 0.012 - 0.032), 0, 0.064 * pxX, H); ctx.fillStyle = '#141312'; ctx.fillRect(X(slot, s * 0.7535 - s * 0.045 - 0.018), 0, 0.036 * pxX, H); } };
+  clipTo(3); ctx.fillStyle = '#6a6967'; ctx.fillRect(3 * W, 0, W, H); for (let q = 0; q < 5200; q++) { const v = 70 + rnd() * 74; ctx.fillStyle = `rgba(${v},${v},${v},0.4)`; ctx.fillRect(3 * W + rnd() * W, rnd() * H, 1.5 + rnd() * 1.5, 1.5); }
+  ctx.fillStyle = 'rgba(20,20,20,0.35)'; for (let q = 0; q < 2; q++) ctx.fillRect(3 * W, q * H / 2, W, 2); for (const o of [-1.16, 1.16]) ctx.fillRect(X(3, o) - 1, 0, 2, H); ctx.restore(); grooved(3);
+  clipTo(4); ctx.fillStyle = '#66803f'; ctx.fillRect(4 * W, 0, W, H); for (let q = 0; q < 9000; q++) { const g = rnd(); ctx.fillStyle = `rgba(${72 + g * 66},${100 + g * 56},${46 + g * 26},0.55)`; ctx.fillRect(4 * W + rnd() * W, rnd() * H, 1.3, 2 + rnd() * 4); } ctx.fillStyle = '#8d8b85'; for (const s of [-1, 1]) { ctx.fillRect(X(4, s * 0.7535 - 0.13), 0, 0.26 * pxX, H); ctx.fillRect(X(4, s * 1.5) - 0.12 * pxX, 0, 0.24 * pxX, H); } ctx.restore(); grooved(4);
+  gravel(5, '#7f7971', '#a09a92', '#5c5751', 5200);
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.ClampToEdgeWrapping; tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;

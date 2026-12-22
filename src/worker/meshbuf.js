@@ -21,6 +21,16 @@ export class MeshBuf {
     if (flip) this.i.push(a, b, c, a, c, d); else this.i.push(a, c, b, a, d, c);
   }
   get empty() { return this.count === 0; }
+  // Umlaufsinn jedes Dreiecks an seine Normalen angleichen: Beidseitige Materialien drehen die Normale sonst um, und die Fläche
+  // wird dunkel (schwarze Streifen an Böschungen, Trägern, Masten)
+  faced() {
+    const p = this.p, N = this.n, I = this.i;
+    for (let k = 0; k < I.length; k += 3) {
+      const a = I[k] * 3, b = I[k + 1] * 3, c = I[k + 2] * 3, ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+      if ((uy * vz - uz * vy) * (N[a] + N[b] + N[c]) + (uz * vx - ux * vz) * (N[a + 1] + N[b + 1] + N[c + 1]) + (ux * vy - uy * vx) * (N[a + 2] + N[b + 2] + N[c + 2]) < 0) { const t = I[k + 1]; I[k + 1] = I[k + 2]; I[k + 2] = t; }
+    }
+    return this;
+  }
   out(withColor = true, withUV = true) {
     if (this.count === 0) return null;
     // Normalen und Farben je vier Bytes (ausgerichtet; manche Grafiktreiber wandeln 3-Byte-Daten langsam um)

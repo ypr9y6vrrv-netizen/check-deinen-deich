@@ -17,7 +17,7 @@ const LANDCOVER = { wood: '#474d2c', forest: '#474d2c', scrub: '#667341', heath:
 const LAWN = '#6d8147';
 const LANDUSE = {
   residential: LAWN, suburb: LAWN, neighbourhood: LAWN, quarter: LAWN, commercial: '#6b6965', retail: '#696763', industrial: '#6c6a65',
-  railway: '#6f675c', cemetery: '#6d8450', military: '#838668', quarry: '#8f8877', stadium: '#6f8c4c', pitch: '#5f8a46',
+  railway: '#76716a', cemetery: '#6d8450', military: '#838668', quarry: '#8f8877', stadium: '#6f8c4c', pitch: '#5f8a46',
   school: '#7b8559', university: '#7a8658', college: '#7a8658', hospital: '#76855a', playground: '#a39a72', theme_park: '#8a8f68',
   zoo: '#768856', garages: '#6e6c67', dam: '#8f8f8f', track: '#a4664e', bus_station: '#6b6965', library: '#838570', kindergarten: '#7b8a55', community_centre: '#848470',
 };
@@ -220,10 +220,13 @@ export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false,
     ctx.beginPath(); for (const b of plots.list) if (!b.minH) ringPath(b.outer); ctx.fill(); ctx.stroke();
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   }
-  // Bahnstrecken
+  // Bahnstrecken: grauer Schotterstreifen; was als 3D-Gleis gebaut wird (tracks.js), liegt darüber
   ctx.lineCap = 'butt';
+  const track3d = (rl) => rails3d && /^(rail|light_rail|subway|tram|narrow_gauge|preserved)$/.test(rl.props.subclass);
+  for (const [w, al] of [[10, 0.45], [6.6, 0.95]]) { ctx.globalAlpha = al; ctx.strokeStyle = '#7b766f'; ctx.lineWidth = w * mU; ctx.beginPath(); for (const rl of T.rails) if (track3d(rl) && rl.props.subclass !== 'tram' && rl.brunnel !== 'bridge') for (const p of rl.parts) { ctx.moveTo(p[0], p[1]); for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]); } ctx.stroke(); }
+  ctx.globalAlpha = 1;
   for (const rl of T.rails) {
-    if (rails3d && rl.net) continue;   // als 3D-Gleis gebaut (transit.js)
+    if (track3d(rl)) continue;
     pathLines(ctx, rl.parts);
     ctx.strokeStyle = '#6a625a'; ctx.lineWidth = 3.2 * mU; ctx.stroke();
     ctx.strokeStyle = '#8e8a86'; ctx.lineWidth = 0.6 * mU; ctx.setLineDash([0.4 * mU, 0.6 * mU]); ctx.stroke(); ctx.setLineDash([]);

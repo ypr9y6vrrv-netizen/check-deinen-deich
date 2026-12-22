@@ -124,6 +124,8 @@ export function analyzeJunctions(edges) {
     if (e.jA) e.jA.trim[e.jA.ends.findIndex(q => q.e === e && q.atStart)] = e.trimA;
     if (e.jB) e.jB.trim[e.jB.ends.findIndex(q => q.e === e && !q.atStart)] = e.trimB;
   }
+  // Kurze Verbindungsstücke innerhalb einer großen Kreuzung (zwischen getrennten Richtungsfahrbahnen): ohne Markierung
+  for (const e of edges) e.inner = !!(e.jA && e.jB && e.len < 30);
   return junctions;
 }
 
@@ -253,7 +255,7 @@ export function buildJunctionMeshes(J, road, marks, pave, opts) {
       lo = sgn > 0 ? 0.1 : -(hw - 0.3); hi = sgn > 0 ? hw - 0.3 : -0.1;
     }
     let zebra = false;
-    if (J.urban > 0.4 && signal && pr.rank >= 5 && pr.rank <= 7 && L > 16 && !pr.oneway) {
+    if (!q.e.inner && J.urban > 0.4 && signal && pr.rank >= 5 && pr.rank <= 7 && L > 16 && !pr.oneway) {
       zebra = true;
       // Zebrastreifen: Balken längs der Fahrbahn, 0,5 m breit, 4 m lang
       for (let w = -hw + 0.4; w < hw - 0.5; w += 1.0) bar(marks, G, dAt(1.2), dAt(5.2), w, w + 0.5, q.e.lift + 0.02, MARK_COLORS.WHITE);
@@ -262,6 +264,7 @@ export function buildJunctionMeshes(J, road, marks, pave, opts) {
     const at = zebra ? 6.0 : 0.6;
     // Für den Verkehr: Regelung der Zufahrt (1 Ampel, 2 Vorfahrt gewähren) und Abstand der Linie vom Knoten
     const ctl = signal && pr.rank >= 5 ? 1 : q.rank < J.maxRank && pr.rank >= 4 ? 2 : 0; q.e[q.atStart ? 'ctlA' : 'ctlB'] = ctl; if (ctl) q.e[q.atStart ? 'stopA' : 'stopB'] = (q.trim || 0) + at + 0.5;
+    if (q.e.inner) continue;
     if (signal && pr.rank >= 5) bar(marks, G, dAt(at), dAt(at + 0.4), lo, hi, q.e.lift + 0.02, MARK_COLORS.WHITE);
     else if (q.rank < J.maxRank && pr.rank >= 4) {
       // Wartelinie: Haifischzähne (Dreiecke mit der Spitze zum Fahrer)
@@ -269,7 +272,7 @@ export function buildJunctionMeshes(J, road, marks, pave, opts) {
     }
   }
   // Für die Fahrphysik: genau die gezeichnete Fläche (Fächer vom Knoten zum Rand, Rand auf Höhe der Fahrbahnen)
-  return { x: J.x, z: J.z, h: cy, r: rMax + 0.05, e: top.e, ring };
+  return { x: J.x, z: J.z, h: cy, r: rMax + 0.05, e: top.e, ring, curbs };
 }
 
 // Rechteck auf der Fahrbahn zwischen zwei Kantendistanzen, quer von w0 bis w1 (Kantenkoordinaten)

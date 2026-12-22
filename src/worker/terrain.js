@@ -20,8 +20,9 @@ export class SegGrid {
   query(x, z) { return this.cells.get(Math.floor(x / this.cell) * 4096 + Math.floor(z / this.cell)); }
 }
 
-// Tunnel mit Portalen (keine kurzen Durchfahrten): Röhre 5,6 m hoch, darüber mindestens etwas Erde
-export const TUBE_COVER = 5.6 + 0.8;
+// Tunnel mit Portalen (keine kurzen Durchfahrten): Höhe der Röhre je Straßenart, darüber mindestens etwas Erde
+export const tubeHeight = (e) => e.prof.rank <= 4 ? 4.2 : e.prof.rank >= 8 ? 5.3 : 4.8;   // Feldwege und Nebenstraßen haben niedrige Unterführungen
+export const tubeCover = (e) => tubeHeight(e) + 0.8;
 export function tunnelPortals(edges) {
   // Portal = Ende einer Tunnelkante, an dem eine Straße außerhalb des Tunnels anschließt
   const open = new Set();
@@ -57,15 +58,17 @@ export function buildTerrain(tx, ty, s, N, edges, extraSegs) {
     if (e.brunnel !== 'tunnel' || !e.info || !e.info.chain || e.info.chain.L < 60) continue;
     const hw = e.prof.width / 2, n = e.x.length;
     for (let i = 0; i < n - 1; i++) {
-      if (e.hT[i] - e.h[i] > TUBE_COVER + 3 && e.hT[i + 1] - e.h[i + 1] > TUBE_COVER + 3) continue;   // tief genug
-      tgrid.add({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i] + TUBE_COVER, hb: e.h[i + 1] + TUBE_COVER, hw,
+      if (e.hT[i] - e.h[i] > tubeCover(e) + 3 && e.hT[i + 1] - e.h[i + 1] > tubeCover(e) + 3) continue;   // tief genug
+      tgrid.add({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i] + tubeCover(e), hb: e.h[i + 1] + tubeCover(e), hw,
         openA: i === 0 && e._openA, openB: i === n - 2 && e._openB }, hw + tFull + tFade);
     }
   }
   for (const e of edges) {
     if (e.brunnel === 'tunnel') continue;
-    const hw = e.prof.width / 2;
+    const hw0 = e.prof.width / 2;
     for (let i = 0; i < e.x.length - 1; i++) {
+      if (e.tro && e.tro[i] && e.tro[i + 1]) continue;   // Einschnitt: wird ausgeschnitten (trough.js)
+      const hw = hw0 + Math.max(e.xl ? Math.max(e.xl[i], e.xl[i + 1]) : 0, e.xr ? Math.max(e.xr[i], e.xr[i + 1]) : 0);
       // Brücken nur an den Enden (dicht über Grund) anpassen
       if ((e.h[i] - e.hT[i] > (e.brunnel === 'bridge' ? 2.0 : 3.5) || e.h[i + 1] - e.hT[i + 1] > (e.brunnel === 'bridge' ? 2.0 : 3.5))) continue; // hochgelegte Rampen: Stützwand statt Erddamm
       grid.add({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i], hb: e.h[i + 1], hw, rank: e.prof.rank }, hw + fade);
@@ -121,7 +124,30 @@ export function buildTerrain(tx, ty, s, N, edges, extraSegs) {
       heights[j * V + i] = h;
     }
   }
-  return { heights, N, cs, size };
+  const t = { heights, N, cs, size };
+  settle(t, grid.segs);
+  return t;
+}
+
+// Das Raster ist grob: Zwischen zwei Stützpunkten kann das Gelände über eine Fahrbahn oder ein Gleis hinausragen. Solche Stellen werden
+// abgesenkt, bis sie knapp unter dem Weg liegen (Randpunkte bleiben, sie gehören auch der Nachbarkachel).
+function settle(t, segs) {
+  const { heights, N, cs, size } = t, V = N + 1, W = [0, 0, 0], K = [0, 0, 0];
+  for (let pass = 0; pass < 3; pass++) {
+    let hit = 0;
+    for (const s of segs) {
+      const dx = s.bx - s.ax, dz = s.bz - s.az, l = Math.hypot(dx, dz); if (l < 0.01) continue; const m = Math.max(1, Math.ceil(l / (cs * 0.3))), nx = -dz / l, nz = dx / l, gap = s.rank <= 4 && s.ground ? 0.34 : 0.1;
+      for (let q = 0; q <= m; q++) for (let o = -1; o <= 1; o++) {
+        const f = q / m, x = s.ax + dx * f + nx * s.hw * o, z = s.az + dz * f + nz * s.hw * o; if (x < 0 || z < 0 || x >= size || z >= size) continue;
+        const fx = x / cs, fz = z / cs, i = Math.min(N - 1, Math.floor(fx)), j = Math.min(N - 1, Math.floor(fz)), u = fx - i, w = fz - j; let h = 0, sum = 0;
+        if (u + w <= 1) { K[0] = j * V + i; K[1] = K[0] + 1; K[2] = K[0] + V; W[0] = 1 - u - w; W[1] = u; W[2] = w; } else { K[0] = (j + 1) * V + i + 1; K[1] = K[0] - 1; K[2] = j * V + i + 1; W[0] = u + w - 1; W[1] = 1 - u; W[2] = 1 - w; }
+        for (let a = 0; a < 3; a++) h += heights[K[a]] * W[a]; const over = h - (s.ha + (s.hb - s.ha) * f - gap); if (over < 0.01) continue;
+        for (let a = 0; a < 3; a++) { const c = K[a] % V, r = (K[a] - c) / V; if (c === 0 || r === 0 || c === N || r === N) continue; sum += W[a] * W[a]; } if (sum < 1e-3) continue; hit++;
+        for (let a = 0; a < 3; a++) { const c = K[a] % V, r = (K[a] - c) / V; if (c === 0 || r === 0 || c === N || r === N) continue; heights[K[a]] -= Math.min(over * 1.5, over * W[a] / sum); }
+      }
+    }
+    if (!hit) break;
+  }
 }
 
 // Höhe aus dem Raster (gleiche Dreiecksteilung wie das Mesh)
@@ -137,7 +163,9 @@ export function gridHeight(t, x, z) {
   return d + (c - d) * (1 - u) + (b - d) * (1 - w);
 }
 
-export function terrainMesh(t, edges) {
+// soil: zusätzliche Böschungsflächen (MeshBuf) mit demselben Boden
+// cuts: Vierecke, in denen das Gelände ausgeschnitten wird (Einschnitte)
+export function terrainMesh(t, edges, soil = null, cuts = null) {
   const { heights, N, cs, size } = t;
   const V = N + 1;
   const skirtCount = 4 * V;
@@ -158,7 +186,8 @@ export function terrainMesh(t, edges) {
   }
   // Gelände, das in einer Tunnelröhre läge (unter der Decke), wird herausgeschnitten. Vor den Portalen langer Tunnel
   // zusätzlich der Streifen über der Zufahrt: dort steigt die grobe Geländezelle vom Vorplatz auf die Überdeckung an.
-  const boxes = edges ? tunnelBoxes(edges, cs) : [];
+  const boxes = edges ? tunnelBoxes(edges, cs) : []; if (cuts) boxes.push(...cuts);
+  const bgrid = boxes.length > 24 ? new SegGrid(size, 40) : null; if (bgrid) for (const B of boxes) bgrid.add({ ax: B.x0, az: B.z0, bx: B.x1, bz: B.z1, B }, 0);
   const idx = [], ex = [], exIdx = [];
   const vert = k => [pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2], nor[k * 3] / 127, nor[k * 3 + 1] / 127, nor[k * 3 + 2] / 127, uv[k * 2], uv[k * 2 + 1]];
   const tri = (a, b, c) => {
@@ -166,7 +195,7 @@ export function terrainMesh(t, edges) {
       const x0 = Math.min(pos[a * 3], pos[b * 3], pos[c * 3]), x1 = Math.max(pos[a * 3], pos[b * 3], pos[c * 3]);
       const z0 = Math.min(pos[a * 3 + 2], pos[b * 3 + 2], pos[c * 3 + 2]), z1 = Math.max(pos[a * 3 + 2], pos[b * 3 + 2], pos[c * 3 + 2]);
       const y0 = Math.min(pos[a * 3 + 1], pos[b * 3 + 1], pos[c * 3 + 1]);
-      const near = boxes.filter(B => B.x1 > x0 && B.x0 < x1 && B.z1 > z0 && B.z0 < z1 && (B.top === undefined || y0 < B.top));
+      const pool = bgrid ? nearBoxes(bgrid, x0, z0, x1, z1) : boxes, near = pool.filter(B => B.x1 > x0 && B.x0 < x1 && B.z1 > z0 && B.z0 < z1 && (B.top === undefined || y0 < B.top));
       if (near.length) {
         const pieces = cutTriangle([vert(a), vert(b), vert(c)], near);
         if (pieces) {
@@ -222,6 +251,10 @@ export function terrainMesh(t, edges) {
       idx.push(a, b, d, a, d, c, a, d, b, a, c, d);
     }
   }
+  if (soil && soil.count) {
+    const b = ex.length, S = soil.faced(), sp = S.p, sn = S.n; for (let q = 0; q < soil.count; q++) ex.push([sp[q * 3], sp[q * 3 + 1], sp[q * 3 + 2], sn[q * 3], sn[q * 3 + 1], sn[q * 3 + 2], sp[q * 3] / size, sp[q * 3 + 2] / size]);
+    for (const q of S.i) exIdx.push(b + q);
+  }
   if (!ex.length) return { position: pos, normal: nor, uv, index: total > 65535 ? new Uint32Array(idx) : new Uint16Array(idx) };
   // zugeschnittene Dreiecke anhängen
   const T2 = total + ex.length;
@@ -251,21 +284,33 @@ function box(x, z, dx, dz, w, a0, a1, c0, c1) {
 
 export function tunnelBoxes(edges, cs) {
   tunnelPortals(edges);
-  const out = [];
+  const out = [], ends = new Map();
+  for (const e of edges) if (e.brunnel !== 'tunnel') for (const [k, s] of [[e.keyA, 0], [e.keyB, 1]]) { let a = ends.get(k); if (!a) ends.set(k, a = []); a.push([e, s]); }
+  // Zufahrt vor einem Portal: Streifen über der Fahrbahn, der ihrem Verlauf folgt
+  const approach = (key) => {
+    for (const [e, s] of ends.get(key) || []) {
+      const n = e.x.length; let left = cs * 1.5;
+      for (let q = 0; q < n - 1 && left > 0; q++) {
+        const i = s ? n - 1 - q : q, j = s ? i - 1 : i + 1, L = Math.hypot(e.x[j] - e.x[i], e.z[j] - e.z[i]); if (L < 0.05) continue;
+        if (!(e.tro && e.tro[i] && e.tro[j])) out.push(box(e.x[i], e.z[i], (e.x[j] - e.x[i]) / L, (e.z[j] - e.z[i]) / L, e.prof.width / 2 + 0.3, 0, Math.min(L, left)));
+        left -= L;
+      }
+    }
+  };
   for (const e of edges) {
     if (e.brunnel !== 'tunnel') continue;
     const hw = e.prof.width / 2, n = e.x.length, long = e.info && e.info.chain && e.info.chain.L >= 60;
     for (let i = 0; i < n - 1; i++) {
-      if (e.hT[i] - e.h[i] > TUBE_COVER + 3 && e.hT[i + 1] - e.h[i + 1] > TUBE_COVER + 3) continue;
+      if (e.hT[i] - e.h[i] > tubeCover(e) + 3 && e.hT[i + 1] - e.h[i + 1] > tubeCover(e) + 3) continue;
       let dx = e.x[i + 1] - e.x[i], dz = e.z[i + 1] - e.z[i];
       const L = Math.hypot(dx, dz);
       if (L < 0.05) continue;
       dx /= L; dz /= L;
       const pa = i === 0 && e._openA, pb = i === n - 2 && e._openB;
-      out.push(box(e.x[i], e.z[i], dx, dz, hw + 1.0, pa ? 0 : -0.5, pb ? L : L + 0.5, e.h[i] + 5.85, e.h[i + 1] + 5.85));
-      // vor dem Portal (nur lange Tunnel mit Überdeckung): Streifen über der Fahrbahn ganz frei
-      if (long && pa) out.push(box(e.x[i], e.z[i], dx, dz, hw + 0.3, -cs * 1.5, 0));
-      if (long && pb) out.push(box(e.x[i + 1], e.z[i + 1], -dx, -dz, hw + 0.3, -cs * 1.5, 0));
+      out.push(box(e.x[i], e.z[i], dx, dz, hw + 1.0, pa ? 0 : -0.5, pb ? L : L + 0.5, e.h[i] + tubeHeight(e) + 0.25, e.h[i + 1] + tubeHeight(e) + 0.25));
+      // vor dem Portal (nur lange Tunnel mit Überdeckung) ist die Fahrbahn ganz frei
+      if (long && pa) approach(e.keyA);
+      if (long && pb) approach(e.keyB);
     }
   }
   return out;
@@ -276,8 +321,9 @@ export function tunnelBoxes(edges, cs) {
 function cutTriangle(tri, boxes) {
   let polys = null;
   for (const B of boxes) {
+    if (B.q && !B.fs) { const Q = B.q; let A = 0; for (let a = 0; a < 4; a++) { const p = Q[a], r = Q[(a + 1) & 3]; A += p[0] * r[1] - r[0] * p[1]; } const sg = A > 0 ? 1 : -1; B.fs = Q.map((p, a) => { const r = Q[(a + 1) & 3], ex = r[0] - p[0], ez = r[1] - p[1]; return Math.hypot(ex, ez) < 1e-4 ? null : (v) => sg * (ex * (v[2] - p[1]) - ez * (v[0] - p[0])); }).filter(Boolean); }
     const lat = q => (q[0] - B.x) * -B.dz + (q[2] - B.z) * B.dx, al = q => (q[0] - B.x) * B.dx + (q[2] - B.z) * B.dz;
-    const fs = [q => lat(q) + B.w, q => B.w - lat(q), q => al(q) - B.a0, q => B.a1 - al(q)];
+    const fs = B.fs || [q => lat(q) + B.w, q => B.w - lat(q), q => al(q) - B.a0, q => B.a1 - al(q)];
     if (B.c0 !== undefined) fs.push(q => B.c0 + (B.c1 - B.c0) * (al(q) - B.a0) / (B.a1 - B.a0) - q[1]);
     const src = polys || [tri];
     // schneller Test: liegt ein Teil ganz außerhalb einer der Halbebenen, bleibt er unberührt
@@ -296,6 +342,11 @@ function cutTriangle(tri, boxes) {
     polys = out;
   }
   return polys;
+}
+
+function nearBoxes(g, x0, z0, x1, z1) {
+  const out = new Set(), c = g.cell; for (let z = Math.floor(z0 / c); z <= Math.floor(z1 / c); z++) for (let x = Math.floor(x0 / c); x <= Math.floor(x1 / c); x++) { const a = g.cells.get(x * 4096 + z); if (a) for (const i of a) out.add(g.segs[i].B); }
+  return [...out];
 }
 
 function clipPoly(poly, f) {

@@ -477,12 +477,13 @@ export class Vehicle {
     // --- Begrenzungen: Tunnelwände, Brückengeländer, Leitplanken. Sie halten das Auto nur auf der Fahrbahn und bremsen
     // nicht: die Bewegung in die Wand wird entlang der Wand umgelenkt (das Tempo bleibt), die Nase dreht parallel zur Wand
     if (onRoad && world && !this.airborne) {
-      const hw = onRoad.width / 2;
+      const hw = onRoad.width / 2 + (onRoad.xl || onRoad.xr ? onRoad.extra(Math.sign(gnd.lateral), gnd.seg, gnd.t) : 0);
       // hoch über dem Gelände (Rampe, Damm ohne Böschung): Begrenzung wie auf einer Brücke, sonst rutscht man hinunter
       const raised = gnd.terrain !== null && gnd.terrain !== undefined && gnd.h - gnd.terrain > 1.2;
-      const wall = onRoad.brunnel === 'tunnel' || onRoad.brunnel === 'bridge' || raised || (opts.rails && (onRoad.cls === 'motorway' || (onRoad.cls === 'trunk' && onRoad.oneway)) && !onRoad.ramp);
+      const cut = onRoad.tro && onRoad.walled(gnd.seg);   // Einschnitt mit Stützmauern
+      const wall = cut || onRoad.brunnel === 'tunnel' || onRoad.brunnel === 'bridge' || raised || (opts.rails && (onRoad.cls === 'motorway' || (onRoad.cls === 'trunk' && onRoad.oneway)) && !onRoad.ramp);
       // Grenze dort, wo man sie sieht: Tunnelwand (1 m neben der Fahrbahn), Leitplanke (0,45 m), Brückenkappe bzw. Rand
-      const edge = onRoad.brunnel === 'tunnel' ? 0.9 : onRoad.brunnel === 'bridge' || raised ? 0.05 : 0.4;
+      const edge = cut ? (onRoad.sw ? Math.max(onRoad.sw[0], onRoad.sw[1]) : 0.6) : onRoad.brunnel === 'tunnel' ? 0.9 : onRoad.brunnel === 'bridge' || raised ? 0.05 : 0.4;
       const lim = hw + edge - s.dims.W * 0.5;
       if (wall && Math.abs(gnd.lateral) > lim && !this._insideOther(world, gnd, !onRoad.brunnel)) {
         const p = onRoad.pts, i = Math.max(0, Math.min(onRoad.n - 2, gnd.seg));

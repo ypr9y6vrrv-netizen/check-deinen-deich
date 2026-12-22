@@ -1,452 +1,69 @@
-// Schienenverkehr einer Kachel (Worker): 3D-Gleise, Brücken und Bahnsteige mit Dächern, Bushaltestellen, dazu die Daten für
-// Züge und Busse im Hauptthread. Die Gleiskanten mit ihren Höhen (Rampen, Brücken, Tunnel) kommen aus net.js.
+// Schienenverkehr einer Kachel (Worker): fügt Gleisbau (tracks.js), Bahnsteige (platforms.js), Bushaltestellen und die Daten für
+// Züge und Busse im Hauptthread zusammen. Die Gleiskanten mit ihren Höhen (Rampen, Brücken, Tunnel) kommen aus net.js.
 //
 // Zwei Stufen, weil das Gelände den Gleisen folgt (Einschnitte/Dämme), die Meshes aber auf das fertige Gelände wollen:
-//   prepareTransit  → Feinabgleich mit den Straßen, Gleis-Segmente fürs Gelände
+//   prepareTransit  → Feinabgleich mit den Straßen, Abstellgleise, Gleis-Segmente fürs Gelände
 //   buildTransitMeshes (nach buildTerrain) → Meshes + gepackte Daten
-import earcut from 'earcut';
 import { MeshBuf } from './meshbuf.js';
-import { classifyRings } from './mvt.js';
-import { beam, tunnelPortal } from './bridges.js';
+import { beam } from './bridges.js';
 import { M } from '../shared/surf.js';
 import { KERB } from '../shared/roadclasses.js';
+import { RoadIndex } from './overlap.js';
+import { HW, railTop, roadLift, yardTracks, buildTracks } from './tracks.js';
+import { buildPlatforms, shelter } from './platforms.js';
 
-// Gleisarten: 0 Fernbahn/Regionalbahn · 1 S-Bahn/Stadtbahn · 2 U-Bahn · 3 Straßenbahn
-const HW = [2.1, 2.0, 1.8, 1.45];                 // halbe Breite des Gleiskörpers
 const SPEED = [38, 27, 21, 12];                   // m/s Streckenhöchstgeschwindigkeit
 const LATACC = [1.7, 1.4, 1.3, 1.0];             // m/s² Querbeschleunigung in Kurven
-const PLAT_H = [0.76, 0.96, 1.0, 0.3];            // m Bahnsteighöhe über Schienenoberkante
-const BALLAST_Y = 0.03;                           // Schotteroberfläche über Planum
-const RAIL_Y = 0.2;                               // Schienenoberkante über Planum
 
-const C = {
-  concrete: [0.74, 0.73, 0.7], under: [0.54, 0.54, 0.53], dark: [0.4, 0.4, 0.41], steel: [0.62, 0.65, 0.68], rail: [0.74, 0.75, 0.77],
-  platform: [0.72, 0.71, 0.68], platEdge: [0.93, 0.92, 0.88], roof: [0.68, 0.7, 0.73], post: [0.45, 0.47, 0.5], slope: [0.5, 0.52, 0.36],
-  mast: [0.6, 0.62, 0.64], wire: [0.2, 0.2, 0.2], glass: [0.46, 0.58, 0.63], bench: [0.56, 0.42, 0.31], signY: [0.98, 0.84, 0.1], signG: [0.08, 0.5, 0.26],
-  tram: [0.36, 0.36, 0.37], white: [0.92, 0.92, 0.9],
-};
+const C = { post: [0.45, 0.47, 0.5], signY: [0.98, 0.84, 0.1], signG: [0.08, 0.5, 0.26], bin: [0.3, 0.33, 0.34] };
 
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-const roadLift = (e) => 0.06 + (e.prof.rank - (e.prof.ramp ? 3 : 0)) * 0.012;
 
 // ------------------------------------------------------------------ Vorbereitung
-// edges: Gleiskanten mit Höhen aus net.js; roads: Straßenkanten derselben Kachel
-export function prepareTransit(edges, roads) {
-  for (const r of roads) {
-    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
-    for (let i = 0; i < r.x.length; i++) { x0 = Math.min(x0, r.x[i]); x1 = Math.max(x1, r.x[i]); z0 = Math.min(z0, r.z[i]); z1 = Math.max(z1, r.z[i]); }
-    r.bb = [x0 - 8, z0 - 8, x1 + 8, z1 + 8];
-  }
+// edges: Gleiskanten mit Höhen aus net.js; roads: Straßenkanten derselben Kachel; c: { T, k, size, dem }
+export function prepareTransit(edges, roads, c) {
+  const idx = new RoadIndex(roads, 24, 2);
   // Straßenbahn in der Fahrbahn: das Netz hat sie schon auf Straßenhöhe gelegt, hier nur noch die Belagdicke
   for (const e of edges) {
     if (!e.emb) continue;
-    for (let i = 0; i < e.x.length; i++) {
-      let best = 9, lift = 0.1;
-      for (const r of roads) {
-        if (r.brunnel === 'tunnel' || e.x[i] < r.bb[0] || e.x[i] > r.bb[2] || e.z[i] < r.bb[1] || e.z[i] > r.bb[3]) continue;
-        for (let j = 0; j < r.x.length - 1; j++) {
-          const dx = r.x[j + 1] - r.x[j], dz = r.z[j + 1] - r.z[j], l2 = dx * dx + dz * dz;
-          const t = l2 > 0 ? Math.max(0, Math.min(1, ((e.x[i] - r.x[j]) * dx + (e.z[i] - r.z[j]) * dz) / l2)) : 0;
-          const dd = Math.hypot(r.x[j] + dx * t - e.x[i], r.z[j] + dz * t - e.z[i]);
-          if (dd < best && Math.abs(r.h[j] + (r.h[j + 1] - r.h[j]) * t - e.h[i]) < 1) { best = dd; lift = roadLift(r); }
-        }
-      }
-      e.h[i] += lift - 0.02;
-    }
+    for (let i = 0; i < e.x.length; i++) { let best = 9, lift = 0.1; idx.each(e.x[i], e.z[i], (r, j, u, d, h) => { if (d < best && Math.abs(h - e.h[i]) < 1) { best = d; lift = roadLift(r); } }); e.h[i] += lift - 0.02; }
   }
-  // Bahnübergang: Gleis auf die Höhe der Straße ziehen (±10 m)
+  // Bahnübergang: Schienenoberkante auf Höhe der Straße (±10 m auslaufend)
   for (const e of edges) {
-    if (e.emb) continue;
-    for (const c of e.cross) {
-      for (let i = 0; i < e.x.length; i++) {
-        const dd = Math.hypot(e.x[i] - c.x, e.z[i] - c.z), w = 1 - smooth(c.w + 1, c.w + 11, dd);
-        if (w > 0) e.h[i] += (c.h + roadLift(c.r) - 0.05 - e.h[i]) * w;
-      }
-    }
+    if (e.emb) continue; const drop = railTop(e) - 0.01;
+    for (const x of e.cross) for (let i = 0; i < e.x.length; i++) { const w = 1 - smooth(x.w + 1, x.w + 11, Math.hypot(e.x[i] - x.x, e.z[i] - x.z)); if (w > 0) e.h[i] += (x.h + roadLift(x.r) - drop - e.h[i]) * w; }
   }
+  const yards = yardTracks(c.T, c.k, c.size, c.dem, edges, idx);
   // Segmente fürs Gelände (Einschnitt/Damm): oberirdisch bodennah; Tunnelrampen bis ~5 m Tiefe als Einschnitt
   const segs = [];
   for (const e of edges) {
     if (e.emb) continue;
-    const hw = HW[e.kind] + (e.tunnel ? 1.6 : 0);
+    const hw = HW[e.kind] + (e.tunnel ? 1.6 : 0.3);
     for (let i = 0; i < e.x.length - 1; i++) {
       const lim = e.bridge ? 2.0 : 3.5;
       if (e.tunnel) { if (e.depth[i] > 5.2 || e.depth[i + 1] > 5.2) continue; }
       else if (e.h[i] - e.hT[i] > lim || e.h[i + 1] - e.hT[i + 1] > lim) continue;
-      segs.push({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i], hb: e.h[i + 1], hw, rank: 4 });
+      if (e.tro && e.tro[i] && e.tro[i + 1]) continue;
+      segs.push({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i], hb: e.h[i + 1], hw, rank: 4, ground: !e.tunnel && e.kind !== 3 });
     }
   }
-  return { edges, segs };
+  for (const e of yards) if (!e.bridge) for (let i = 0; i < e.x.length - 1; i++) segs.push({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i], hb: e.h[i + 1], hw: HW[e.kind] + 0.3, rank: 3, ground: true });
+  return { edges, segs, yards };
 }
 
 // ------------------------------------------------------------------ Meshes
-function frames(xs, zs) {
-  const n = xs.length, rx = new Float32Array(n), rz = new Float32Array(n), sc = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
-    let dx = xs[b] - xs[a], dz = zs[b] - zs[a];
-    const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
-    rx[i] = -dz; rz[i] = dx; sc[i] = 1;
-    if (i > 0 && i < n - 1) {
-      let ax = xs[i] - xs[i - 1], az = zs[i] - zs[i - 1];
-      let bx = xs[i + 1] - xs[i], bz = zs[i + 1] - zs[i];
-      const la = Math.hypot(ax, az) || 1, lb = Math.hypot(bx, bz) || 1;
-      const dot = (ax * bx + az * bz) / (la * lb);
-      sc[i] = Math.min(1.35, 1 / Math.max(0.74, Math.sqrt((1 + dot) / 2)));
-    }
-  }
-  return { rx, rz, sc };
-}
-
 // quaderförmiger Pfosten (senkrecht)
 function post(buf, x, z, y0, y1, w, col) { beam(buf, [x, y0, z], [x, y1, z], w, w, col, [1, 0]); }
 
-// Fläche aus Ring (xz-Paare in Metern) bei fester Höhe; up = true: nach oben
-function polyFill(buf, ring, y, col, up = true) {
-  const flat = ring;
-  const tris = earcut(flat, null, 2);
-  const base = buf.count;
-  for (let i = 0; i < flat.length; i += 2) buf.v(flat[i], y, flat[i + 1], 0, up ? 1 : -1, 0, 0, 0, col[0], col[1], col[2]);
-  for (let i = 0; i < tris.length; i += 3) {
-    // earcut liefert im xz-Raster (Blick von oben, z nach unten) eine feste Windung: nach oben zeigend umdrehen
-    if (up) buf.i.push(base + tris[i], base + tris[i + 2], base + tris[i + 1]); else buf.i.push(base + tris[i], base + tris[i + 1], base + tris[i + 2]);
-  }
-}
-
 export function buildTransitMeshes(prep, ctx) {
-  const { hAt, roadEdges, T, tx, ty, E, k, urban, lht, rnd } = ctx;
+  const { hAt, roadEdges, T, E, k, lht, rnd, stations, walks, signs, lights, glass, urbanAt, nameAt } = ctx;
   const track = new MeshBuf();   // Gleisbett (Textur)
   const st = new MeshBuf();      // Bauteile mit Vertexfarben
-  const { edges } = prep;
-
-  // ---- Gleise
-  for (const e of edges) {
-    if (e.tunnel) continue;
-    const n = e.x.length;
-    const F = frames(e.x, e.z);
-    const hw = HW[e.kind];
-    const cum = new Float32Array(n);
-    for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + Math.hypot(e.x[i] - e.x[i - 1], e.z[i] - e.z[i - 1]);
-    const yb = (i) => e.h[i] + (e.emb ? 0.1 : BALLAST_Y);
-    const emb = e.emb;
-    // Gleisbett als Streifen (u quer 0..1, v längs je 6 m)
-    let pl = -1, pr = -1;
-    for (let i = 0; i < n; i++) {
-      const w = hw * F.sc[i];
-      const xl = e.x[i] - F.rx[i] * w, zl = e.z[i] - F.rz[i] * w, xr = e.x[i] + F.rx[i] * w, zr = e.z[i] + F.rz[i] * w;
-      const y = yb(i);
-      const v = cum[i] / 6;
-      const col = emb ? C.tram : [1, 1, 1];
-      const L = track.v(xl, y, zl, 0, 1, 0, emb ? 0.01 : 0, v, col[0], col[1], col[2]);
-      const R = track.v(xr, y, zr, 0, 1, 0, emb ? 0.01 : 1, v, col[0], col[1], col[2]);
-      if (i > 0) track.i.push(pl, pr, L, pr, R, L);
-      pl = L; pr = R;
-    }
-    // Schienen als erhabene Bänder (Spurweite 1,435 m, Kopfbreite ~9 cm); je Schnitt vier Punkte mit gemeinsamen Normalen
-    st.mat = M.PLAIN;
-    for (const side of [-1, 1]) {
-      let p0 = null;
-      for (let i = 0; i < n; i++) {
-        const o = 0.7175 * side * F.sc[i], hwR = 0.045;
-        const rx = F.rx[i], rz = F.rz[i];
-        const cx = e.x[i] + rx * o, cz = e.z[i] + rz * o;
-        const yt = e.h[i] + RAIL_Y, yf = yb(i) + 0.04;
-        const q = [
-          st.v(cx - rx * hwR, yt, cz - rz * hwR, -rx * 0.55, 0.83, -rz * 0.55, 0, 0, ...C.rail),
-          st.v(cx + rx * hwR, yt, cz + rz * hwR, rx * 0.55, 0.83, rz * 0.55, 0, 0, ...C.rail),
-          st.v(cx - rx * hwR, yf, cz - rz * hwR, -rx * 0.95, -0.3, -rz * 0.95, 0, 0, ...C.dark),
-          st.v(cx + rx * hwR, yf, cz + rz * hwR, rx * 0.95, -0.3, rz * 0.95, 0, 0, ...C.dark),
-        ];
-        if (p0) st.i.push(p0[0], p0[1], q[1], p0[0], q[1], q[0], p0[2], p0[0], q[0], p0[2], q[0], q[2], p0[1], p0[3], q[3], p0[1], q[3], q[1]);
-        p0 = q;
-      }
-    }
-    // Böschung, wo das Gleis über dem Gelände liegt (Damm); Brücke: Überbau
-    if (e.bridge) {
-      st.mat = M.CONCRETE;
-      const hd = hw + 0.35;
-      for (let i = 0; i < n - 1; i++) {
-        const j = i + 1;
-        const lv = (m, sd) => [e.x[m] + F.rx[m] * hd * F.sc[m] * sd, e.z[m] + F.rz[m] * hd * F.sc[m] * sd];
-        for (const sd of [-1, 1]) {
-          const [x0, z0] = lv(i, sd), [x1, z1] = lv(j, sd);
-          const y0 = yb(i), y1 = yb(j);
-          st.wall(x0, z0, x1, z1, y0 - 1.15, y0 + 0.35, y1 - 1.15, y1 + 0.35, C.concrete, 0, 0, 0, sd > 0);
-        }
-        // Unterseite
-        const [l0x, l0z] = lv(i, -1), [r0x, r0z] = lv(i, 1), [l1x, l1z] = lv(j, -1), [r1x, r1z] = lv(j, 1);
-        const a = st.v(l0x, yb(i) - 1.15, l0z, 0, -1, 0, 0, 0, ...C.under), b = st.v(r0x, yb(i) - 1.15, r0z, 0, -1, 0, 0, 0, ...C.under);
-        const c = st.v(r1x, yb(j) - 1.15, r1z, 0, -1, 0, 0, 0, ...C.under), d = st.v(l1x, yb(j) - 1.15, l1z, 0, -1, 0, 0, 0, ...C.under);
-        st.i.push(a, c, b, a, d, c);
-      }
-      // Pfeiler (Quader mit Querträger) alle ~28 m, wo die Brücke hoch genug über dem Gelände steht
-      const L = cum[n - 1];
-      for (let d = Math.min(14, L / 2); d < L - 4; d += 28) {
-        let i = 0; while (i < n - 2 && cum[i + 1] < d) i++;
-        const t = (d - cum[i]) / Math.max(0.01, cum[i + 1] - cum[i]);
-        const px = e.x[i] + (e.x[i + 1] - e.x[i]) * t, pz = e.z[i] + (e.z[i + 1] - e.z[i]) * t;
-        const py = e.h[i] + (e.h[i + 1] - e.h[i]) * t - 1.15;
-        const ground = hAt(px, pz);
-        if (py - ground < 2.2) continue;
-        const dx = e.x[i + 1] - e.x[i], dz = e.z[i + 1] - e.z[i], l = Math.hypot(dx, dz) || 1;
-        beam(st, [px, ground - 0.6, pz], [px, py - 0.5, pz], 1.3, 1.3, C.concrete, [-dz / l, dx / l]);
-        beam(st, [px, py - 0.5, pz], [px, py, pz], hd * 2 - 0.3, 1.6, C.concrete, [-dz / l, dx / l]);
-      }
-    } else {
-      // Dammböschung 1:1,5 an beiden Seiten, wo das Gleis über dem Gelände liegt
-      st.mat = M.GRASS;
-      for (let i = 0; i < n - 1; i++) {
-        const j = i + 1;
-        for (const sd of [-1, 1]) {
-          const xo = (m, off) => [e.x[m] + F.rx[m] * (hw + off) * F.sc[m] * sd, e.z[m] + F.rz[m] * (hw + off) * F.sc[m] * sd];
-          const [ax, az] = xo(i, 0), [bx, bz] = xo(j, 0);
-          const ya = yb(i), yb2 = yb(j);
-          const ta = hAt(ax, az), tb = hAt(bx, bz);
-          const da = ya - ta, db = yb2 - tb;
-          if (da < 0.3 && db < 0.3) continue;
-          const [cx, cz] = xo(i, Math.max(0.2, da * 1.5)), [dx2, dz2] = xo(j, Math.max(0.2, db * 1.5));
-          const A = st.v(ax, ya, az, 0, 1, 0, 0, 0, ...C.slope), B = st.v(bx, yb2, bz, 0, 1, 0, 0, 0, ...C.slope);
-          const Cc = st.v(dx2, Math.min(yb2, tb) - 0.1, dz2, 0, 1, 0, 0, 0, ...C.slope), D = st.v(cx, Math.min(ya, ta) - 0.1, cz, 0, 1, 0, 0, 0, ...C.slope);
-          st.i.push(A, B, Cc, A, Cc, D, A, Cc, B, A, D, Cc);
-        }
-      }
-    }
-    // Fahrleitung: Masten alle ~55 m und Fahrdraht (Fernbahn, wo weder Tunnel noch Nebengleis)
-    if ((e.kind === 0 && !e.service) || e.kind === 3) {
-      st.mat = M.PLAIN;
-      const L = cum[n - 1];
-      const wireY = e.kind === 3 ? 5.6 : 5.5;
-      if (e.kind === 0) {
-        // Fahrdraht: je Schnitt ein waagerechtes und ein senkrechtes Band
-        let w0 = null;
-        for (let i = 0; i < n; i++) {
-          const y0 = e.h[i] + wireY, rx = F.rx[i] * 0.03, rz = F.rz[i] * 0.03;
-          const q = [
-            st.v(e.x[i] - rx, y0, e.z[i] - rz, 0, 1, 0, 0, 0, ...C.wire), st.v(e.x[i] + rx, y0, e.z[i] + rz, 0, 1, 0, 0, 0, ...C.wire),
-            st.v(e.x[i], y0 - 0.03, e.z[i], F.rx[i], 0, F.rz[i], 0, 0, ...C.wire), st.v(e.x[i], y0 + 0.03, e.z[i], F.rx[i], 0, F.rz[i], 0, 0, ...C.wire),
-          ];
-          if (w0) st.i.push(w0[0], w0[1], q[1], w0[0], q[1], q[0], w0[2], w0[3], q[3], w0[2], q[3], q[2]);
-          w0 = q;
-        }
-      }
-      if (e.kind === 0) {
-        for (let d = 8 + rnd() * 20; d < L - 4; d += 55) {
-          let i = 0; while (i < n - 2 && cum[i + 1] < d) i++;
-          const t = (d - cum[i]) / Math.max(0.01, cum[i + 1] - cum[i]);
-          const px = e.x[i] + (e.x[i + 1] - e.x[i]) * t, pz = e.z[i] + (e.z[i + 1] - e.z[i]) * t;
-          const py = e.h[i] + (e.h[i + 1] - e.h[i]) * t;
-          const dx = e.x[i + 1] - e.x[i], dz = e.z[i + 1] - e.z[i], l = Math.hypot(dx, dz) || 1;
-          const rx = -dz / l, rz = dx / l;
-          // Seite wählen, auf der kein Nachbargleis in der Nähe liegt
-          const free = (sd) => {
-            const qx = px + rx * 3.6 * sd, qz = pz + rz * 3.6 * sd;
-            for (const o of edges) {
-              if (o === e || o.tunnel) continue;
-              for (let m = 0; m < o.x.length; m++) if (Math.abs(o.x[m] - qx) < 3 && Math.abs(o.z[m] - qz) < 3) return false;
-            }
-            return true;
-          };
-          const sd = free(1) ? 1 : free(-1) ? -1 : 0;
-          if (!sd) continue;
-          const mx = px + rx * 3.6 * sd, mz = pz + rz * 3.6 * sd;
-          const gy = Math.min(py, hAt(mx, mz)) - 0.1;
-          beam(st, [mx, gy, mz], [mx, py + 7.0, mz], 0.24, 0.3, C.mast, [rx, rz]);
-          beam(st, [mx, py + 6.3, mz], [px, py + wireY + 0.55, pz], 0.1, 0.12, C.mast, [rx, rz]);
-        }
-      }
-    }
-    // Portal an Tunnelanschlüssen wird unten gesetzt
-  }
-  // ---- Tunnelportale (Ende einer Tunnelkante mit oberirdischem Anschluss)
-  {
-    const open = new Map();
-    for (const e of edges) if (!e.tunnel) { open.set(e.keyA, true); open.set(e.keyB, true); }
-    for (const e of edges) {
-      if (!e.tunnel) continue;
-      const n = e.x.length;
-      for (const [i, j, key] of [[0, 1, e.keyA], [n - 1, n - 2, e.keyB]]) {
-        if (!open.get(key)) continue;
-        // Portal dort setzen, wo die Tiefe etwa 4,5 m erreicht (Gleis verschwindet in der Böschung)
-        let m = i; const step = i === 0 ? 1 : -1;
-        while (m + step >= 0 && m + step < n && e.depth[m] < 4.5) m += step;
-        const m2 = Math.max(0, Math.min(n - 1, m - step));
-        let dx = e.x[m] - e.x[m2], dz = e.z[m] - e.z[m2];
-        const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
-        tunnelPortal(st, { x: e.x[m], z: e.z[m] }, dx, dz, e.h[m] - 0.1, HW[e.kind] + 0.6, 5.4);
-        if (j < 0) break;
-      }
-    }
-  }
-
-  // ---- Bahnsteige
-  const stops = [];
+  const det = new MeshBuf();     // Kleinteile, die nur in der Nähe gezeichnet werden (Fahrdraht, Geländer, Ausleger)
+  const { edges, yards } = prep, size = E * k, gates = [];
+  buildTracks({ ...ctx, edges, yards, rails: stations.rails, size, roads: roadEdges, covered: stations.covered, platAt: stations.platAt, track, st, det, gates });
   const net = edges.filter(e => !e.tunnel);
-  const polys = [];
-  for (const pl of T.platforms || []) {
-    if (pl.type === 3) { for (const poly of classifyRings(pl.parts)) polys.push(poly.outer); }
-    else if (pl.type === 2) {
-      // Linie (Kante eines Bahnsteigs): als schmaler Streifen behandeln
-      for (const part of pl.parts) {
-        if (part.length < 4) continue;
-        const ring = [];
-        const N = part.length / 2;
-        for (let i = 0; i < N; i++) {
-          const a = Math.max(0, i - 1), b = Math.min(N - 1, i + 1);
-          let dx = part[b * 2] - part[a * 2], dy = part[b * 2 + 1] - part[a * 2 + 1];
-          const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
-          ring.push(part[i * 2] - dy * 1.4 / k, part[i * 2 + 1] + dx * 1.4 / k);
-        }
-        for (let i = N - 1; i >= 0; i--) {
-          const a = Math.max(0, i - 1), b = Math.min(N - 1, i + 1);
-          let dx = part[b * 2] - part[a * 2], dy = part[b * 2 + 1] - part[a * 2 + 1];
-          const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
-          ring.push(part[i * 2] + dy * 1.4 / k, part[i * 2 + 1] - dx * 1.4 / k);
-        }
-        polys.push(Float64Array.from(ring));
-      }
-    }
-  }
-  const stationPois = (T.stops || []).filter(p => p.cls === 'railway' && p.sub !== 'tram_stop');
-  const nameNear = (x, z, maxD = 260) => {
-    let best = null, bd = maxD;
-    for (const p of stationPois) { const d = Math.hypot(p.u * k - x, p.v * k - z); if (d < bd) { bd = d; best = p; } }
-    return best ? best.name : '';
-  };
-  const placed = [];   // schon behandelte Bahnsteige (Mittelpunkte) – gegen Doppelungen der Daten
-  for (const outer of polys) {
-    const ring = new Float64Array(outer.length);
-    for (let i = 0; i < outer.length; i += 2) { ring[i] = outer[i] * k; ring[i + 1] = outer[i + 1] * k; }
-    const nv = ring.length / 2;
-    if (nv < 3) continue;
-    // Mittelpunkt, Hauptachse (längste Kante), Ausdehnung
-    let cx = 0, cz = 0;
-    for (let i = 0; i < nv; i++) { cx += ring[i * 2]; cz += ring[i * 2 + 1]; }
-    cx /= nv; cz /= nv;
-    if (cx < -30 || cx > E * k + 30 || cz < -30 || cz > E * k + 30) continue;
-    let ax = 1, az = 0, bestL = 0;
-    for (let i = 0; i < nv; i++) {
-      const j = (i + 1) % nv;
-      const dx = ring[j * 2] - ring[i * 2], dz = ring[j * 2 + 1] - ring[i * 2 + 1], l = Math.hypot(dx, dz);
-      if (l > bestL) { bestL = l; ax = dx / l; az = dz / l; }
-    }
-    let a0 = Infinity, a1 = -Infinity, c0 = Infinity, c1 = -Infinity;
-    for (let i = 0; i < nv; i++) {
-      const pa = (ring[i * 2] - cx) * ax + (ring[i * 2 + 1] - cz) * az, pc = -(ring[i * 2] - cx) * az + (ring[i * 2 + 1] - cz) * ax;
-      a0 = Math.min(a0, pa); a1 = Math.max(a1, pa); c0 = Math.min(c0, pc); c1 = Math.max(c1, pc);
-    }
-    const plen = a1 - a0, pwid = c1 - c0;
-    if (plen < 12 || pwid < 1.2 || plen > 420) continue;
-    // Anliegende Gleise: Randpunkte des Bahnsteigs, die höchstens 5 m von einer Gleisachse liegen
-    let kindBest = -1, hRail = null, touching = 0;
-    const adj = new Map();
-    for (const e of net) {
-      let minD = Infinity, mi = 0;
-      for (let i = 0; i < e.x.length - 1; i++) {
-        const px = e.x[i], pz = e.z[i], dx = e.x[i + 1] - px, dz = e.z[i + 1] - pz, l2 = dx * dx + dz * dz;
-        for (let q = 0; q < nv; q += 1) {
-          const rx = ring[q * 2], rz = ring[q * 2 + 1];
-          let t = l2 > 0 ? ((rx - px) * dx + (rz - pz) * dz) / l2 : 0;
-          t = Math.max(0, Math.min(1, t));
-          const d = Math.hypot(px + dx * t - rx, pz + dz * t - rz);
-          if (d < minD) { minD = d; mi = i; }
-        }
-      }
-      if (minD < 5) { adj.set(e, mi); touching++; if (kindBest < 0 || e.kind < kindBest) kindBest = e.kind; }
-    }
-    if (!touching) continue;
-    // Höhe: Schienenoberkante des nächsten Gleises + Bahnsteighöhe
-    let hp = 0, cnt = 0;
-    for (const [e, mi] of adj) { hp += e.h[mi] + RAIL_Y; cnt++; }
-    hRail = hp / cnt;
-    const top = hRail + PLAT_H[kindBest] - RAIL_Y + RAIL_Y * 0;   // Oberkante Bahnsteig
-    const ground = Math.min(...[...adj].map(([e, mi]) => e.h[mi])) - 0.4;
-    // Doppelte Flächen (gleiche Mitte) nur einmal bauen
-    if (placed.some(p => Math.hypot(p[0] - cx, p[1] - cz) < 3 && Math.abs(p[2] - plen) < 3)) continue;
-    placed.push([cx, cz, plen]);
-    // Oberfläche und Wände
-    const flat = Array.from(ring);
-    st.mat = M.SLABS;
-    polyFill(st, flat, top, C.platform, true);
-    st.mat = M.CONCRETE;
-    for (let i = 0; i < nv; i++) {
-      const j = (i + 1) % nv;
-      const x0 = ring[i * 2], z0 = ring[i * 2 + 1], x1 = ring[j * 2], z1 = ring[j * 2 + 1];
-      const l = Math.hypot(x1 - x0, z1 - z0);
-      if (l < 0.05) continue;
-      st.wall(x0, z0, x1, z1, Math.min(ground, hAt(x0, z0) - 0.2), top, Math.min(ground, hAt(x1, z1) - 0.2), top, C.concrete, 0, 0, 0, false);
-      st.wall(x0, z0, x1, z1, Math.min(ground, hAt(x0, z0) - 0.2), top, Math.min(ground, hAt(x1, z1) - 0.2), top, C.concrete, 0, 0, 0, true);
-      // Warnstreifen an der Gleiskante: Kanten, die dicht an einer Gleisachse liegen
-      const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
-      let dmin = Infinity;
-      for (const e of net) {
-        for (let m = 0; m < e.x.length - 1; m++) {
-          const px = e.x[m], pz = e.z[m], dx = e.x[m + 1] - px, dz = e.z[m + 1] - pz, l2 = dx * dx + dz * dz;
-          let t = l2 > 0 ? ((mx - px) * dx + (mz - pz) * dz) / l2 : 0;
-          t = Math.max(0, Math.min(1, t));
-          dmin = Math.min(dmin, Math.hypot(px + dx * t - mx, pz + dz * t - mz));
-        }
-      }
-      if (dmin < 3.4 && l > 1) {
-        // nach innen zum Schwerpunkt versetzen
-        const nx = -(z1 - z0) / l, nz = (x1 - x0) / l;
-        const sgn = ((cx - mx) * nx + (cz - mz) * nz) >= 0 ? 1 : -1;
-        const wd = 0.45, ox = nx * sgn * wd, oz = nz * sgn * wd;
-        const q = st.count;
-        st.v(x0, top + 0.012, z0, 0, 1, 0, 0, 0, ...C.platEdge); st.v(x1, top + 0.012, z1, 0, 1, 0, 0, 0, ...C.platEdge);
-        st.v(x1 + ox, top + 0.012, z1 + oz, 0, 1, 0, 0, 0, ...C.platEdge); st.v(x0 + ox, top + 0.012, z0 + oz, 0, 1, 0, 0, 0, ...C.platEdge);
-        st.i.push(q, q + 1, q + 2, q, q + 2, q + 3, q, q + 2, q + 1, q, q + 3, q + 2);
-      }
-    }
-    const bx = ax, bz = az, nxv = -az, nzv = ax;
-    const at = (a, c, y) => [cx + bx * a + nxv * c, y, cz + bz * a + nzv * c];
-    const mid = (c0 + c1) / 2;
-    // Dach, Stützen, Bänke (S-Bahn/Regionalbahn: lange breite Bahnsteige)
-    if (kindBest <= 1 && plen > 38 && pwid > 2.4) {
-      const rw = Math.min(pwid - 0.4, 6.4), roofY = top + 3.7;
-      const ra0 = a0 + 6, ra1 = a1 - 6;
-      if (ra1 - ra0 > 14) {
-        // Dachplatte als Balken in Achsrichtung
-        const p0 = at(ra0, mid, roofY), p1 = at(ra1, mid, roofY);
-        beam(st, p0, p1, rw, 0.28, C.roof, [nxv, nzv]);
-        beam(st, [p0[0], roofY + 0.14, p0[2]], [p1[0], roofY + 0.14, p1[2]], rw + 0.3, 0.1, C.white, [nxv, nzv]);
-        for (let a = ra0 + 2; a <= ra1 - 1; a += 14) {
-          const q = at(a, mid, 0);
-          post(st, q[0], q[2], top, roofY, 0.22, C.post);
-        }
-        // Bänke und Informationssäulen
-        for (let a = ra0 + 8; a < ra1 - 6; a += Math.max(18, (ra1 - ra0) / 3)) {
-          const q = at(a, mid - rw * 0.2, 0);
-          beam(st, [q[0], top + 0.45, q[2]], [q[0] + bx * 1.6, top + 0.45, q[2] + bz * 1.6], 0.45, 0.07, C.bench, [nxv, nzv]);
-          beam(st, [q[0], top + 0.85, q[2]], [q[0] + bx * 1.6, top + 0.85, q[2] + bz * 1.6], 0.06, 0.4, C.bench, [nxv, nzv]);
-        }
-        for (let a = ra0 + 4; a < ra1 - 2; a += 28) {
-          const q = at(a, mid + rw * 0.35, 0);
-          beam(st, [q[0], top, q[2]], [q[0], top + 2.2, q[2]], 0.5, 0.18, C.dark, [nxv, nzv]);
-          beam(st, [q[0], top + 1.2, q[2]], [q[0], top + 2.1, q[2]], 0.46, 0.2, C.white, [nxv, nzv]);
-        }
-      }
-    }
-    // Haltestelle für Züge: je anliegendem Gleis eine Halteposition (Mitte des Bahnsteigs, auf die Kante projiziert)
-    const nm = nameNear(cx, cz);
-    for (const [e, mi] of adj) {
-      if (e.service || e.tunnel) continue;
-      // nur Gleise, die ungefähr parallel zur Bahnsteigachse laufen
-      const ex = e.x[Math.min(mi + 1, e.x.length - 1)] - e.x[mi], ez = e.z[Math.min(mi + 1, e.z.length - 1)] - e.z[mi];
-      const el = Math.hypot(ex, ez) || 1;
-      if (Math.abs((ex * ax + ez * az) / el) < 0.8) continue;
-      // Projektion der Bahnsteigmitte auf die Kante
-      let best = Infinity, bs = 0, acc = 0;
-      for (let i = 0; i < e.x.length - 1; i++) {
-        const px = e.x[i], pz = e.z[i], dx = e.x[i + 1] - px, dz = e.z[i + 1] - pz, l2 = dx * dx + dz * dz, ll = Math.sqrt(l2);
-        let t = l2 > 0 ? ((cx - px) * dx + (cz - pz) * dz) / l2 : 0;
-        t = Math.max(0, Math.min(1, t));
-        const d = Math.hypot(px + dx * t - cx, pz + dz * t - cz);
-        if (d < best) { best = d; bs = acc + ll * t; }
-        acc += ll;
-      }
-      stops.push({ edge: e, s: bs, kind: e.kind, name: nm, len: plen, x: cx, z: cz });
-    }
-  }
+  const stops = buildPlatforms({ T, k, size, edges, st: stations, hs: st, gl: glass, lights, signs, walks, hAt, urbanAt, nameAt });
   // Haltepunkte/Straßenbahnhaltestellen ohne Bahnsteigfläche: Halteposition am nächsten Gleis passender Art
   for (const p of T.stops || []) {
     if (p.cls !== 'railway') continue;
@@ -555,23 +172,15 @@ export function buildTransitMeshes(prep, ctx) {
       };
       hOff(-0.1, 0, 0.05, 0.28); hOff(0.1, 0, 0.05, 0.28); hOff(0, 0, 0.2, 0.05);
     }
-    if (isBus && best.r.urb > 0.36 && rnd() < 0.7 && off < hwRoad + 5) {
-      // Wartehäuschen hinter dem Mast, Rückwand zur Straße abgewandt
-      const sh = -sgn;   // Richtung zur Straße = sh * r
-      const cxs = px + rxv * sgn * 0.9 + dx * 2.2, czs = pz + rzv * sgn * 0.9 + dz * 2.2;
-      const wallX = cxs + rxv * sgn * 0.8, wallZ = czs + rzv * sgn * 0.8;
-      void sh;
-      beam(st, [wallX - dx * 1.6, py + 1.1, wallZ - dz * 1.6], [wallX + dx * 1.6, py + 1.1, wallZ + dz * 1.6], 0.04, 2.0, C.glass, [rxv, rzv]);
-      beam(st, [cxs - dx * 1.8, py + 2.4, czs - dz * 1.8], [cxs + dx * 1.8, py + 2.4, czs + dz * 1.8], 1.9, 0.1, C.roof, [rxv, rzv]);
-      for (const f of [-1, 1]) {
-        post(st, cxs + dx * 1.7 * f - rxv * sgn * 0.7, czs + dz * 1.7 * f - rzv * sgn * 0.7, py, py + 2.4, 0.07, C.post);
-        post(st, wallX + dx * 1.7 * f, wallZ + dz * 1.7 * f, py, py + 2.4, 0.07, C.post);
-      }
-      beam(st, [wallX - dx * 0.7, py + 0.47, wallZ - dz * 0.7], [wallX + dx * 0.7, py + 0.47, wallZ + dz * 0.7], 0.4, 0.06, C.bench, [rxv, rzv]);
+    if (isBus && off < hwRoad + 5) {
+      // Wartehäuschen aus Glas hinter dem Mast, Papierkorb, Wartende mit Blick zur Straße
+      const u = best.r.urb, ox = rxv * sgn, oz = rzv * sgn, sx2 = px + ox * 1.15 + dx * 2.9 * dir, sz2 = pz + oz * 1.15 + dz * 2.9 * dir, open = (x, z) => !ctx.plots.at(x, z) && !stations.rails?.near(x, z, 2.4), sheltered = u > 0.2 && rnd() < 0.3 + u * 0.7 && [-2.2, 0, 2.2].every(a => [0.2, 1].every(q => open(sx2 + dx * a + ox * q, sz2 + dz * a + oz * q)));
+      if (sheltered) { shelter(st, glass, sx2, sz2, dx, dz, ox, oz, py, 3.9); st.mat = M.METAL; post(st, px - dx * dir * 0.8 + ox * 0.3, pz - dz * dir * 0.8 + oz * 0.3, py + 0.35, py + 0.95, 0.34, C.bin); post(st, px - dx * dir * 0.8 + ox * 0.3, pz - dz * dir * 0.8 + oz * 0.3, py, py + 0.4, 0.08, C.post); }
+      const n = Math.round((0.3 + u) * 3 * rnd()); for (let q = 0; q < n; q++) { const a = (rnd() * 5 - 0.6) * dir, d = 0.35 + rnd() * 0.7, x2 = px + dx * a + ox * d, z2 = pz + dz * a + oz * d; if (open(x2, z2)) walks.stand(x2, py, z2, -ox + dx * (rnd() - 0.5) * 1.6, -oz + dz * (rnd() - 0.5) * 1.6, q ? 0.6 : 1); }
     }
   }
 
-  return { track, struct: st, stops, busStops };
+  return { track, struct: st, detail: det, stops, busStops, gates };
 }
 
 // ------------------------------------------------------------------ Pakete für den Hauptthread
@@ -633,13 +242,19 @@ export function packTransit(prep, built, roadIndexOf) {
     e.idx = idx;
     const n = e.x.length;
     const pts = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) { pts[i * 3] = e.x[i]; pts[i * 3 + 1] = e.h[i] + RAIL_Y; pts[i * 3 + 2] = e.z[i]; }
+    for (let i = 0; i < n; i++) { pts[i * 3] = e.x[i]; pts[i * 3 + 1] = e.h[i] + railTop(e); pts[i * 3 + 2] = e.z[i]; }
     // Bahnübergänge (Gleis kreuzt Straße auf gleicher Höhe): x, z, halbe Straßenbreite
     const cr = [];
     if (e.kind <= 1 && !e.emb) for (const c of e.cross || []) cr.push(c.x, c.z, c.w);
-    return { pts, keyA: e.keyA, keyB: e.keyB, clipA: e.clipA, clipB: e.clipB, kind: e.kind, tunnel: e.tunnel ? 1 : 0, bridge: e.bridge ? 1 : 0, service: e.service ? 1 : 0, emb: e.emb ? 1 : 0, speed: SPEED[e.kind], latAcc: LATACC[e.kind], dirRule: rules[idx], cross: Float32Array.from(cr) };
+    return { pts, keyA: e.keyA, keyB: e.keyB, clipA: e.clipA, clipB: e.clipB, kind: e.kind, tunnel: e.tunnel ? 1 : 0, bridge: e.bridge ? 1 : 0, service: e.service ? 1 : 0, diesel: e.dsl ? 1 : 0, emb: e.emb ? 1 : 0, speed: SPEED[e.kind], latAcc: LATACC[e.kind], dirRule: rules[idx], cross: Float32Array.from(cr) };
   });
   const stops = built.stops.filter(s => s.edge.idx !== undefined).map(s => ({ edge: s.edge.idx, s: s.s, kind: s.kind, name: s.name, len: s.len }));
   const bus = built.busStops.map(b => ({ edge: roadIndexOf(b.edge), s: b.s, dir: b.dir, name: b.name })).filter(b => b.edge >= 0);
-  return { rails, stops, bus };
+  // Abstellgleise mit Platz für einen Zug
+  const stab = [];
+  for (const e of prep.yards) {
+    if (e.kind === 2 || e.len < 48 || e.bridge || stab.length > 70) continue; const n = e.x.length, pts = new Float32Array(n * 3); for (let i = 0; i < n; i++) { pts[i * 3] = e.x[i]; pts[i * 3 + 1] = e.h[i] + railTop(e); pts[i * 3 + 2] = e.z[i]; }
+    stab.push({ pts, len: e.len, kind: e.kind, free: Float32Array.from(e.cross.flatMap(c => [c.x, c.z, c.w])) });
+  }
+  return { rails, stops, bus, stab, gates: new Float32Array(built.gates) };
 }

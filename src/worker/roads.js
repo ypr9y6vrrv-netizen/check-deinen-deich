@@ -10,8 +10,10 @@ import { RoadIndex } from './overlap.js';
 import { M } from '../shared/surf.js';
 import { cellIndex, quadHeight } from '../shared/grid.js';
 import { hash32 } from '../shared/geo.js';
-import { walkSpec, buildSides, Walks, Front } from './walks.js';
+import { buildSides, Walks, Front } from './walks.js';
 import { Verge } from './verge.js';
+import { Drape } from './drape.js';
+import { buildGores } from './gore.js';
 
 const COL_CONCRETE = [0.72, 0.71, 0.68];
 const COL_RAIL = [0.76, 0.78, 0.8];
@@ -56,7 +58,7 @@ function forkHall(J, st, terrainFn, inTube) {
   }
 }
 
-export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region = { yellowCenter: false }, tile = null, plots, R, wx0 = 0, wz0 = 0, rail = null, portals = [], ends = null }) {
+export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region = { yellowCenter: false }, tile = null, plots, R, wx0 = 0, wz0 = 0, rail = null, portals = [], ends = null, cs = 0 }) {
   const ctx = tile ? { ...tile, terrainFn } : null;
   const bridgeRanges = new Map();
   const road = new MeshBuf();
@@ -69,12 +71,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
   const parked = [];              // geparkte Autos: x, y, z, Drehung, Zufallszahl
   const walks = new Walks();      // Wegenetz der Fußgänger
   const half = 0.5 / 256 / SURF_COUNT;
-  // Bebauungsdichte und Gehweg je Kante
-  for (const e of edges) {
-    const n = e.x.length, m = Math.max(1, Math.min(6, n)); let u = 0;
-    for (let q = 0; q < m; q++) { const i = Math.round(q * (n - 1) / Math.max(1, m - 1)); u += plots.urbanAt(e.x[i], e.z[i]); }
-    e.urb = u / m; e.walk = e.xl || e.xr ? null : walkSpec(e.prof, e.urb, e.brunnel || (e.prof.passage ? 'haus' : ''), R, Math.round((wx0 + e.x[0]) / 90) * 7 + Math.round((wz0 + e.z[0]) / 90)); e.wEnd = null; e.sw = null; e.swk = null; e.bays = null; e.stub = null;
-  }
+  for (const e of edges) { e.wEnd = null; e.sw = null; e.swk = null; e.bays = null; e.stub = null; }
   const junctions = analyzeJunctions(edges);
   // Wo eine andere Fahrbahn derselben Ebene anschließt oder sich überdeckt (Auffahrt, Abzweig, Kreuzung), keine Geländer,
   // Schutzwände, Leitplanken, Böschungen oder Gehwege – sonst stehen sie quer über der Fahrbahn
@@ -87,7 +84,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
   };
   const inTube = (x, z, y, e) => !!tubeAt(x, z, y, e), bores = new Bores(edges);
   const verge = new Verge({ struct, hAt: hAt || terrainFn, wide, plots, rail });
-  const sunk = edges.filter(e => e.tro && !e.brunnel && e.tro.some(v => v)), sides = { occ, wide, sunk: sunk.length ? new RoadIndex(sunk, 24, 14) : null, rail, plots, lht, walks, trees: streetTrees, lamps, parked, hAt: hAt || terrainFn, paved: [], borders: [], front: new Front(), rim: (P) => verge.rim(P), quads: verge.quads };
+  const sunk = edges.filter(e => e.tro && !e.brunnel && e.tro.some(v => v)), aisles = edges.filter(e => !e.brunnel && e.props && e.props.service === 'parking_aisle'), sides = { occ, wide, sunk: sunk.length ? new RoadIndex(sunk, 24, 14) : null, aisles: aisles.length ? new RoadIndex(aisles, 24, 8) : null, rail, plots, lht, walks, trees: streetTrees, lamps, parked, hAt: hAt || terrainFn, drape: new Drape(hAt || terrainFn, cs), paved: [], borders: [], front: new Front(), rim: (P) => verge.rim(P), quads: verge.quads };
   const sideOpen = (e, G, V, i, side, off) => {
     const o = off * V.sc[i] * side;
     const j = Math.min(i + 1, G.x.length - 1), i0 = j - 1, ow = e.prof.oneway || 0;
@@ -286,6 +283,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
   }
   // Gehwege: zuerst an den Einschnitten, denn die oberen Gehwege enden vor deren Stützmauern
   const low = new Set(sunk); for (const pass of [true, false]) for (const [e, Gl, V] of later) if (low.has(e) === pass) buildSides(pave, e, Gl, V, sides);
+  buildGores(edges, { pave, marks, wide, plots, rail, hAt: hAt || terrainFn, add: (Q) => { sides.front.add(Q); verge.quads.push(...Q); }, end: (a, b, nx, nz) => verge.tip(a, b, nx, nz) });
   // Pfeiler, Widerlager und Tragwerke der Brücken (je Kette einmal, nur Bauteile mit Anker in dieser Kachel)
   if (bridgeRanges.size && ctx) pairTwins([...bridgeRanges.keys()], ctx.k);   // Kettenkoordinaten (Kacheleinheiten) → Meter
   if (bridgeRanges.size) {
@@ -326,7 +324,7 @@ export function packEdges(edges) {
       pts, keyA: e.keyA, keyB: e.keyB, clipA: e.clipA, clipB: e.clipB,
       cls: p.cls, rank: p.rank, oneway: p.oneway, ramp: p.ramp, lanes: p.lanes, laneW: p.laneW, groupOff: p.groupOff,
       width: p.width, speed: p.speed, traffic: p.traffic, slot: p.slot, brunnel: e.brunnel, urban: e.urb || 0, sw: e.sw || null, swk: e.swk || null, bays: e.bays || null, xl: e.xl || null, xr: e.xr || null, tro: e.tro || null,
-      stopA: e.stopA || e.trimA || 0, stopB: e.stopB || e.trimB || 0, ctlA: e.ctlA || 0, ctlB: e.ctlB || 0,   // Haltelinie vor dem Knoten (m), Regelung
+      stopA: e.stopA || e.trimA || 0, stopB: e.stopB || e.trimB || 0, ctlA: e.ctlA || 0, ctlB: e.ctlB || 0, postA: e.postA, postB: e.postB,   // Haltelinie vor dem Knoten (m), Regelung, Ampelmast [x, y, z, Fahrtrichtung, zur Seite, Abstand von der Achse, ±1 übliche/andere Seite]; 0: kein Platz
       bt: e.info && e.info.chain && e.info.chain.style ? e.info.chain.style.type : '',
     });
   }

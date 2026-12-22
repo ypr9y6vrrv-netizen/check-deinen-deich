@@ -24,7 +24,7 @@ export function driveways(plots) {
 }
 
 // dt: Kleinteile (werfen Schatten, nur in der Nähe sichtbar), pave: Beläge
-// c: { plots, borders (Außenkanten der Gehwege), edges, occ (RoadIndex), walks, hAt, R (regionOf), size, detail }
+// c: { plots, borders (Außenkanten der Gehwege), edges, occ (RoadIndex), walks, hAt, drape, R (regionOf), size, detail }
 export function buildYards(dt, pave, c) {
   const { plots, hAt, R, occ, size } = c, laid = new RectGrid(16);
   for (const b of plots.list) if (b.own && b.drive) drive(b);
@@ -57,13 +57,18 @@ export function buildYards(dt, pave, c) {
     const box = { x0: Math.min(x, x + tx * end) - w / 2, x1: Math.max(x, x + tx * end) + w / 2, z0: Math.min(z, z + tz * end) - w / 2, z1: Math.max(z, z + tz * end) + w / 2, up: 0 }, used = new Set();
     for (let a = box.x0; ; a = Math.min(box.x1, a + 15)) { for (let b2 = box.z0; ; b2 = Math.min(box.z1, b2 + 15)) { for (const o of laid.at(a, b2) || []) if (o.x0 < box.x1 && o.x1 > box.x0 && o.z0 < box.z1 && o.z1 > box.z0) used.add(o.up); if (b2 >= box.z1) break; } if (a >= box.x1) break; }
     while (used.has(box.up) && box.up < 3) box.up++; laid.add(box.x0, box.z0, box.x1, box.z1, box); const lift = 0.084 + box.up * 0.009;
-    pave.mat = h < 0.8 ? M.PAVERS : M.CONCRETE; const col = PAVES[Math.floor(h * 97) % 4]; let pr = null, py = null;
-    for (let i = 0; i <= n; i++) {
-      const d = end * i / n, cx = x + tx * d, cz = z + tz * d, k = Math.max(0, 1 - (end - d) / soft), a = [], y = [];
-      for (const o of [-w / 2, w / 2]) { const vx = cx - tz * o, vz = cz + tx * o, g = hAt(vx, vz) + lift, yv = g + (yE + box.up * 0.009 - g) * k * k * (3 - 2 * k); y.push(vx, yv, vz, g - lift - 0.1); a.push(pave.v(vx, yv, vz, 0, 1, 0, o + w / 2, d, col[0], col[1], col[2])); }
-      if (pr) { pave.i.push(pr[0], pr[1], a[0], pr[1], a[1], a[0]);
-        if (up) for (const q of [0, 4]) if (Math.max(y[q + 1] - y[q + 3], py[q + 1] - py[q + 3]) > 0.22) { const s = q ? 1 : -1, v = (P, yy) => pave.v(P[q], yy, P[q + 2], -tz * s, 0, tx * s, 0, yy, col[0] * 0.9, col[1] * 0.9, col[2] * 0.9), i0 = v(py, py[q + 3]), i1 = v(y, y[q + 3]), i2 = v(y, y[q + 1]), i3 = v(py, py[q + 1]); pave.i.push(i0, i1, i2, i0, i2, i3); } }   // Seiten, wo sie über dem Gelände ansteigt
-      pr = a; py = y;
+    const mat = h < 0.8 ? M.PAVERS : M.CONCRETE, col = PAVES[Math.floor(h * 97) % 4], dark = col.map(v => v * 0.9);
+    // Höhe über dem Boden g, d Meter vom Haus: am Ende gleitet sie auf die Höhe des Gehwegs, taucht aber nie ins Gelände
+    const yAt = (g, d) => { const k = Math.max(0, 1 - (end - d) / soft), y = g + lift + (yE + box.up * 0.009 - g - lift) * k * k * (3 - 2 * k); return Math.max(y, g + 0.02 + box.up * 0.009); };
+    for (let i = 0; i < n; i++) {
+      const d0 = end * i / n, d1 = end * (i + 1) / n, at = (d, o) => [x + tx * d - tz * o, z + tz * d + tx * o, o + w / 2, d], Q = [at(d0, -w / 2), at(d0, w / 2), at(d1, w / 2), at(d1, -w / 2)];
+      const L = c.drape.pieces(Q) || [Q.map(v => [v[0], v[1], hAt(v[0], v[1]), v[2], v[3]])]; pave.mat = mat;
+      for (const p of L) { const V = p.map(v => pave.v(v[0], yAt(v[2], v[4]), v[1], 0, 1, 0, v[3], v[4], col[0], col[1], col[2])); for (let j = 1; j + 1 < V.length; j++) pave.i.push(V[0], V[j], V[j + 1]); }
+      if (!up) continue; pave.mat = M.CONCRETE;   // Seiten, wo sie über dem Gelände ansteigt
+      for (const p of L) for (let j = 0; j < p.length; j++) {
+        const a = p[j], b = p[(j + 1) % p.length], s = a[3] < 1e-3 && b[3] < 1e-3 ? -1 : a[3] > w - 1e-3 && b[3] > w - 1e-3 ? 1 : 0; if (!s) continue; const ya = yAt(a[2], a[4]), yb = yAt(b[2], b[4]); if (Math.max(ya - a[2], yb - b[2]) < lift + 0.03) continue;
+        const v = (P, yy) => pave.v(P[0], yy, P[1], -tz * s, 0, tx * s, P[4], yy, ...dark), i0 = v(a, a[2] - 0.12), i1 = v(b, b[2] - 0.12), i2 = v(b, yb), i3 = v(a, ya); pave.i.push(i0, i1, i2, i0, i2, i3);
+      }
     }
     b.driveW = w;
   }

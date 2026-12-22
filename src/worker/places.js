@@ -5,6 +5,7 @@ import { hash32 } from '../shared/geo.js';
 import { KERB } from '../shared/roadclasses.js';
 import { classifyRings } from './mvt.js';
 import { RectGrid, inPoly } from './plots.js';
+import { within } from './drape.js';
 import { box, wall, obb } from './buildings.js';
 import { trimmedAxis } from './junctions.js';
 import { MARK_COLORS } from './roadlayout.js';
@@ -82,9 +83,9 @@ export function planPlaces(T, plots, R = {}) {
 }
 
 // c: { T, k, size, edges, rails (Gleiskanten), plots, plan, near (RoadNear), wide (RoadIndex, weiter Umkreis), hAt, R (regionOf), lht,
-//      pave, marks, lights, dt, mb (Häuser), coll ({pts, off, h}), parked, lamps, trees, walks, paved }  →  { lots, signs }
+//      pave, marks, lights, dt, mb (Häuser), coll ({pts, off, h}), parked, lamps, trees, walks, paved, front (Vorplätze der Häuser), drape }  →  { lots, signs }
 export function buildPlaces(c) {
-  const { T, k, size, edges, plots, plan, near, wide, hAt, dem, R, lht, pave, marks, lights, dt, coll, parked, lamps, trees, walks, paved } = c;
+  const { T, k, size, edges, plots, plan, near, wide, hAt, drape, dem, R, lht, pave, marks, lights, dt, coll, parked, lamps, trees, walks, paved, front } = c;
   const lots = [], signs = [], WHITE = MARK_COLORS.WHITE;
   const house = (x, z) => { const b = plots.at(x, z); return !!b && b.minH < 2.6 && (!b.skip || b.hall); };
   const own = (x, z, m = 1) => x > m && z > m && x < size - m && z < size - m;
@@ -95,8 +96,8 @@ export function buildPlaces(c) {
   if (T.layers.water) for (const f of T.layers.water.features) if (f.type === 3 && f.geom && f.props.brunnel !== 'tunnel') for (const p of classifyRings(f.geom)) { const q = { outer: Float64Array.from(p.outer, v => v * k), holes: p.holes.map(h => Float64Array.from(h, v => v * k)), x0: 1e9, z0: 1e9, x1: -1e9, z1: -1e9 }; for (let i = 0; i < q.outer.length; i += 2) { q.x0 = Math.min(q.x0, q.outer[i]); q.x1 = Math.max(q.x1, q.outer[i]); q.z0 = Math.min(q.z0, q.outer[i + 1]); q.z1 = Math.max(q.z1, q.outer[i + 1]); } wg.push(q); }
   const water = (x, z) => { for (const q of wg) if (inPoly(q, x, z)) return true; return false; };
   // Straße an diesem Punkt? minR: ab diesem Rang; Gehwege zählen mit, Einschnitte (Rampe zu Tunnel oder Tiefgarage) sperren immer
-  const road = (x, z, minR = 2, grow = 0.3, not = null) => { let hit = false; const g = hAt(x, z); wide.each(x, z, (e, i, u, d, h) => { if (hit || h - g > 3.6) return; if (h < g - 1 && e.tro && (e.tro[i] || e.tro[i + 1]) && d < e.prof.width / 2 + 0.9) hit = true; if (e === not || e.prof.rank < minR) return; const w = e.sw && e.sw.length ? Math.max(e.sw[0], e.sw[1]) : 0; if (d < e.prof.width / 2 + Math.max(grow, w ? w + 0.2 : 0)) hit = true; }); return hit; };
-  const free = (x, z, minR = 2, grow = 0.3, not = null) => own(x, z) && !house(x, z) && !rail(x, z) && !road(x, z, minR, grow, not) && !water(x, z);
+  const road = (x, z, minR = 2, grow = 0.3, not = null) => { let hit = false; const g = hAt(x, z); wide.each(x, z, (e, i, u, d, h) => { if (hit || h - g > 3.6) return; if (h < g - 1 && e.tro && (e.tro[i] || e.tro[i + 1]) && d < e.prof.width / 2 + 0.9) hit = true; if (e === not || e.prof.rank < minR) return; const w = e.sw && e.sw.length ? Math.max(e.sw[0], e.sw[1]) : e.brunnel ? 2.2 : 0; if (d < e.prof.width / 2 + Math.max(grow, w ? w + 0.2 : 0)) hit = true; }); return hit; };   // Brücken: samt Gehweg der Platte
+  const free = (x, z, minR = 2, grow = 0.3, not = null) => own(x, z) && !house(x, z) && !rail(x, z) && !road(x, z, minR, grow, not) && !water(x, z) && front.at(x, z) === null;
   // belegte Fläche (Raster 1,2 m): Stellplätze und Anlagen überlappen nie
   const CN = Math.ceil(size / 1.2), used = new Uint16Array(CN * CN), ci = (x, z) => Math.max(0, Math.min(CN - 1, Math.floor(z / 1.2))) * CN + Math.max(0, Math.min(CN - 1, Math.floor(x / 1.2)));
   const mark = (F, a0, a1, b0, b1, id = 1) => { for (let a = a0 + 0.3; a < a1; a += 0.9) for (let b = b0 + 0.3; b < b1; b += 0.9) { const p = P(F, a, b); used[ci(p[0], p[1])] = id; } };
@@ -106,11 +107,19 @@ export function buildPlaces(c) {
   const lotY = (x, z) => { if (own(x, z, 0)) return hAt(x, z) + 0.07; const a = Math.max(0, Math.min(size, x)), b = Math.max(0, Math.min(size, z)); return hAt(a, b) + dem(x, z) - dem(a, b) + 0.09; };
   const rect = (F, a0, a1, b0, b1, y0, y1) => { const r = [P(F, a0, b0), P(F, a1, b0), P(F, a1, b1), P(F, a0, b1)]; coll.off.push(coll.pts.length / 2); for (const p of r) coll.pts.push(p[0], p[1]); coll.h.push(y0, y1); };
 
-  // Belag: Viereck (Ecken im Uhrzeigersinn von oben) mit Höhen; gilt auch für die Fahrphysik
-  function quad(p, y, mat, col, uv) {
-    pave.mat = mat; const n = pave.count; for (let i = 0; i < 4; i++) pave.v(p[i][0], y[i], p[i][1], 0, 1, 0, uv ? uv[i][0] : p[i][0], uv ? uv[i][1] : p[i][1], col[0], col[1], col[2]);
-    pave.i.push(n, n + 2, n + 1, n, n + 3, n + 2);
-    const q = p.map(v => [v[0], v[1]]).flat(); paved.push(q); lots.push(p[0][0], y[0], p[0][1], p[1][0], y[1], p[1][1], p[2][0], y[2], p[2][1], p[3][0], y[3], p[3][1]);
+  // Belag: Viereck (Ecken im Uhrzeigersinn von oben) mit Höhen; gilt auch für die Fahrphysik. Wo das Gelände darunter Knicke hat, wird es
+  // geteilt: on > 0 legt es genau so viele Meter über den Boden, sonst hebt es sich nur, wo der Boden hindurchragte
+  function quad(p, y, mat, col, on = 0) {
+    pave.mat = mat; paved.push(p.map(v => [v[0], v[1]]).flat()); const v3 = (x, h, z) => pave.v(x, h, z, 0, 1, 0, x, z, col[0], col[1], col[2]);
+    const L = drape.pieces(p.map((v, i) => [v[0], v[1], y[i]]));
+    if (L && L.some(q => q.some(v => on ? Math.abs(v[2] + on - v[3]) > 0.008 : v[2] + 0.03 > v[3]))) {
+      for (const q of L) {
+        const Y = q.map(v => on ? v[2] + on : Math.max(v[3], v[2] + 0.05)), V = q.map((v, i) => v3(v[0], Y[i], v[1]));
+        for (let j = 1; j + 1 < q.length; j++) { pave.i.push(V[0], V[j + 1], V[j]); lots.push(q[0][0], Y[0], q[0][1], q[j][0], Y[j], q[j][1], q[j + 1][0], Y[j + 1], q[j + 1][1], q[j + 1][0], Y[j + 1], q[j + 1][1]); }
+      }
+      return;
+    }
+    const n = pave.count; p.forEach((v, i) => { v3(v[0], y[i], v[1]); lots.push(v[0], y[i], v[1]); }); pave.i.push(n, n + 2, n + 1, n, n + 3, n + 2);
   }
   // Fläche im Rahmen F, in Felder geteilt; ok(x, z): nur freie Felder
   function area(F, a0, a1, b0, b1, mat, col, ok = null, yAt = lotY, cell = 5) {
@@ -119,14 +128,26 @@ export function buildPlaces(c) {
     for (let j = 0; j < nb; j++) for (let i = 0; i < na; i++) {
       const q = [G[j * (na + 1) + i], G[j * (na + 1) + i + 1], G[(j + 1) * (na + 1) + i + 1], G[(j + 1) * (na + 1) + i]];
       if (ok && !(ok((q[0][0] + q[2][0]) / 2, (q[0][1] + q[2][1]) / 2) && q.every(p => ok(p[0], p[1])))) continue;
-      quad(q, q.map(p => p[2]), mat, col); cnt++;
+      quad(q, q.map(p => p[2]), mat, col, yAt === lotY && q.every(p => own(p[0], p[1], 0)) ? 0.07 : 0); cnt++;
     }
     return cnt;
   }
-  // Linie auf dem Belag
-  function line(x0, z0, x1, z1, w, yAt, col = WHITE) {
-    const l = Math.hypot(x1 - x0, z1 - z0) || 1, nx = -(z1 - z0) / l * w / 2, nz = (x1 - x0) / l * w / 2, n = Math.max(1, Math.round(l / 6)); let pr = null;
-    for (let i = 0; i <= n; i++) { const t = i / n, x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t, y = yAt(x, z) + 0.018, a = marks.v(x - nx, y, z - nz, 0, 1, 0, 0, 0, ...col), b = marks.v(x + nx, y, z + nz, 0, 1, 0, 0, 0, ...col); if (pr) marks.i.push(pr[0], pr[1], a, pr[1], b, a); pr = [a, b]; }
+  // Verlegte Beläge ab Eintrag n0, die das Rechteck berühren, als Dreiecke: f(a, b, c), Ecken [x, z, Höhe]
+  const laid = (n0, x0, z0, x1, z1, f) => {
+    for (let o = n0; o < lots.length; o += 12) {
+      if (Math.min(lots[o], lots[o + 3], lots[o + 6], lots[o + 9]) > x1 || Math.max(lots[o], lots[o + 3], lots[o + 6], lots[o + 9]) < x0 || Math.min(lots[o + 2], lots[o + 5], lots[o + 8], lots[o + 11]) > z1 || Math.max(lots[o + 2], lots[o + 5], lots[o + 8], lots[o + 11]) < z0) continue;
+      const [a, b, c, d] = [0, 3, 6, 9].map(k => [lots[o + k], lots[o + k + 2], lots[o + k + 1]]); f(a, b, c); f(a, c, d);
+    }
+  };
+  const level = (a, b, c, x, z) => { const ux = b[0] - a[0], uz = b[1] - a[1], vx = c[0] - a[0], vz = c[1] - a[1], px = x - a[0], pz = z - a[1]; return a[2] + ((px * vz - vx * pz) * (b[2] - a[2]) + (ux * pz - px * uz) * (c[2] - a[2])) / (ux * vz - vx * uz); };
+  // Höhe des Belags an einem Punkt; y: wenn dort keiner liegt
+  const topY = (n0, x, z, y) => { let h = -1e9; laid(n0, x, z, x, z, (a, b, c) => { if (within([[x - 0.01, z - 0.01], [x + 0.01, z - 0.01], [x, z + 0.01]], a, b, c)) h = Math.max(h, level(a, b, c, x, z)); }); return h > -1e8 ? h : y; };
+  // Farbstrich genau auf dem Belag: an dessen Dreiecken geteilt, sonst verschwände er stellenweise darunter
+  function line(n0, x0, z0, x1, z1, w, col = WHITE) {
+    const l = Math.hypot(x1 - x0, z1 - z0) || 1, nx = -(z1 - z0) / l * w / 2, nz = (x1 - x0) / l * w / 2, S = [[x0 - nx, z0 - nz], [x0 + nx, z0 + nz], [x1 + nx, z1 + nz], [x1 - nx, z1 - nz]], ax = Math.abs(nx), az = Math.abs(nz);
+    laid(n0, Math.min(x0, x1) - ax, Math.min(z0, z1) - az, Math.max(x0, x1) + ax, Math.max(z0, z1) + az, (a, b, c) => {
+      const p = within(S, a, b, c); if (!p) return; const V = p.map(v => marks.v(v[0], level(a, b, c, v[0], v[1]) + 0.018, v[1], 0, 1, 0, 0, 0, ...col)); for (let j = 1; j + 1 < V.length; j++) marks.i.push(V[0], V[j], V[j + 1]);
+    });
   }
   const panel = (mb, cx, cz, nx, nz, w, h, y, col, mat = M.PLAIN) => { mb.mat = mat; const tx = nz, tz = -nx; wall(mb, cx - tx * w / 2, cz - tz * w / 2, cx + tx * w / 2, cz + tz * w / 2, nx, nz, y, y + h, 0, w, 0, h, col); };
   const sign = (o) => { if (signs.length < 900) signs.push(o); };
@@ -224,27 +245,35 @@ export function buildPlaces(c) {
   const BAY = 2.5, DEP = 4.9, IN = 2.95;
   const mw = edges.filter(e => e.prof.cls === 'motorway' && !e.prof.ramp && e.brunnel !== 'tunnel');
   const nearMw = (x, z) => { let d = 1e9; for (const e of mw) for (let i = 0; i < e.x.length; i++) d = Math.min(d, Math.hypot(e.x[i] - x, e.z[i] - z)); return d; };
+  // Vergebene Stellplätze als Vierecke: Keiner überschneidet einen anderen, auch nicht im Knick einer Gasse oder zwischen zwei Gassen
+  const bays = new RectGrid(12), box4 = (Q) => [Math.min(Q[0][0], Q[1][0], Q[2][0], Q[3][0]), Math.min(Q[0][1], Q[1][1], Q[2][1], Q[3][1]), Math.max(Q[0][0], Q[1][0], Q[2][0], Q[3][0]), Math.max(Q[0][1], Q[1][1], Q[2][1], Q[3][1])];
+  const range = (Q, nx, nz) => { let lo = 1e9, hi = -1e9; for (const v of Q) { const d = v[0] * nx + v[1] * nz; lo = Math.min(lo, d); hi = Math.max(hi, d); } return [lo, hi]; };
+  const beside = (A, B) => { for (const S of [A, B]) for (let i = 0; i < 4; i++) { const p = S[i], q = S[(i + 1) % 4], l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, nx = (q[1] - p[1]) / l, nz = -(q[0] - p[0]) / l, a = range(A, nx, nz), b = range(B, nx, nz); if (a[1] < b[0] + 0.12 || b[1] < a[0] + 0.12) return true; } return false; };
+  const taken = (Q) => { const b = box4(Q); for (const x of [b[0], b[2]]) for (const z of [b[1], b[3]]) for (const R of bays.at(x, z) || []) if (!beside(Q, R)) return true; return false; };
   const aisles = edges.filter(e => !e.brunnel && e.props && e.props.service === 'parking_aisle').sort((a, b) => (b.len || 0) - (a.len || 0)), aisleAt = [];
   const sampler = (e) => { const G = trimmedAxis(e), L = G.cum[G.cum.length - 1]; let i = 0; return { L, at: (d) => { d = Math.max(0, Math.min(L, d)); while (i > 0 && G.cum[i] > d) i--; while (i < G.x.length - 2 && G.cum[i + 1] < d) i++; const l = G.cum[i + 1] - G.cum[i] || 1, t = (d - G.cum[i]) / l, tx = (G.x[i + 1] - G.x[i]) / l, tz = (G.z[i + 1] - G.z[i]) / l; return { x: G.x[i] + (G.x[i + 1] - G.x[i]) * t, z: G.z[i] + (G.z[i + 1] - G.z[i]) * t, h: G.h[i] + (G.h[i + 1] - G.h[i]) * t + (e.lift || 0.08), tx, tz }; } }; };
   for (const e of aisles) {
     const S = sampler(e), L = S.L; if (L < 6) continue;
     const sd = Math.round(e.x[0] * 2) * 13 + Math.round(e.z[0] * 2), fill = 0.3 + hash32(sd, 1, 86) * 0.55, m = S.at(L / 2); aisleAt.push([m.x, m.z, L]);
     for (const s of [-1, 1]) {
-      const id = 2 + aisleAt.length * 2 + (s > 0 ? 1 : 0), n = Math.floor((L - 1.6) / BAY), d0 = (L - n * BAY) / 2, kind = new Uint8Array(n);   // 1 quer, 2 längs
+      const id = 2 + aisleAt.length * 2 + (s > 0 ? 1 : 0), n = Math.floor((L - 1.6) / BAY), d0 = (L - n * BAY) / 2, kind = new Uint8Array(n), laid0 = lots.length;   // 1 quer, 2 längs
       const F0 = (d) => { const a = S.at(d); return { x: a.x, z: a.z, ux: a.tx * s, uz: a.tz * s, h: a.h, tx: a.tx, tz: a.tz }; };   // quer nach außen: b > 0
+      const place = (d, len, w) => { const A = F0(d), B = F0(d + w); return [P(A, 0, IN), P(B, 0, IN), P(B, 0, IN + len), P(A, 0, IN + len)]; };
+      const across = (x, z) => { let hit = false; wide.each(x, z, (g, i, u, r) => { if (g === e && r < Math.min(3.1, e.prof.width / 2 + 0.25)) hit = true; }); return hit; };   // ein anderes Stück derselben Gasse
       const test = (d, len, w) => {
         const F = F0(d + w / 2), A = S.at(d), B = S.at(d + w); if (A.tx * B.tx + A.tz * B.tz < 0.985) return false;
-        for (const a of [-w / 2 + 0.25, 0, w / 2 - 0.25]) for (const b of [IN + 0.3, IN + len * 0.5, IN + len - 0.25]) { const p = P(F, a, b), u = used[ci(p[0], p[1])]; if ((u && u !== id) || !free(p[0], p[1], 2, 0.25, e)) return false; }
+        const Q = place(d, len, w); if (Math.hypot(Q[2][0] - Q[3][0], Q[2][1] - Q[3][1]) < w * 0.9 || taken(Q)) return false;   // im Knick innen zu schmal oder schon vergeben
+        for (const a of [-w / 2 + 0.25, 0, w / 2 - 0.25]) for (const b of [IN + 0.3, IN + len * 0.5, IN + len - 0.25]) { const p = P(F, a, b); if (used[ci(p[0], p[1])] === 1 || across(p[0], p[1]) || !free(p[0], p[1], 2, 0.25, e)) return false; }
         const o = P(F, 0, IN + len); return Math.abs(hAt(o[0], o[1]) - F.h) < 0.9;
       };
-      const claim = (d, len, w) => { const F = F0(d + w / 2); mark(F, -w / 2, w / 2, IN, IN + len, id); };
+      const claim = (d, len, w) => { const F = F0(d + w / 2), Q = place(d, len, w); mark(F, -w / 2, w / 2, IN, IN + len, id); bays.add(...box4(Q), Q); };
       for (let i = 0; i < n; i++) if (test(d0 + i * BAY, DEP, BAY)) { kind[i] = 1; claim(d0 + i * BAY, DEP, BAY); }
       // wo quer kein Platz ist: Längsparker (je 5,8 m ≈ zwei Felder)
       for (let i = 0; i + 1 < n; i++) if (!kind[i] && !kind[i + 1] && test(d0 + i * BAY, 2.1, BAY * 2)) { kind[i] = kind[i + 1] = 2; claim(d0 + i * BAY, 2.1, BAY * 2); i++; }
       for (let i = 0; i < n;) {
         if (!kind[i]) { i++; continue; }
         let j = i; while (j + 1 < n && kind[j + 1] === kind[i]) j++;
-        row(F0, d0 + i * BAY, j - i + 1, kind[i] === 1 ? DEP : 2.1, kind[i], e, fill, sd + s * 31 + i, L);
+        row(F0, d0 + i * BAY, j - i + 1, kind[i] === 1 ? DEP : 2.1, kind[i], e, fill, sd + s * 31 + i, L, laid0, [!i || !kind[i - 1], j === n - 1 || !kind[j + 1]]);
         i = j + 1;
       }
     }
@@ -252,17 +281,22 @@ export function buildPlaces(c) {
     if (L > 38) for (let d = 14; d < L - 8; d += 34) { const F = S.at(d), p = P({ x: F.x, z: F.z, ux: F.tx, uz: F.tz }, 0, IN + DEP - 0.1); if (used[ci(p[0], p[1])] && lamps.length < 9600) lamps.push(p[0], hAt(p[0], p[1]), p[1], Math.atan2(F.tz, -F.tx)); }
   }
   // Eine Reihe gleicher Stellplätze: Belag, Linien, Autos, Bäume
-  function row(F0, d, n, len, kind, e, fill, sd, L) {
-    const w = BAY, hwE = e ? e.prof.width / 2 - 0.1 : 0, yo = (F, p) => Math.max(hAt(p[0], p[1]) + 0.05, Math.min(F.h + 0.35, F.h - 0.02)); let pr = null;
+  function row(F0, d, n, len, kind, e, fill, sd, L, n0, open) {
+    const w = BAY, hwE = e ? e.prof.width / 2 - 0.1 : 0, yo = (F, p) => Math.max(hAt(p[0], p[1]) + 0.05, F.h - 0.02);
     const pt = (q) => { const F = F0(d + q * w), a = P(F, 0, hwE), b = P(F, 0, IN), c1 = P(F, 0, IN + len); return { F, a, b, c: c1, ya: F.h - 0.02, yb: F.h - 0.025, yc: yo(F, c1) }; };
-    const s = F0(d).ux * F0(d).tx + F0(d).uz * F0(d).tz > 0 ? 1 : -1, step = 4;
-    for (let q = 0; q <= n; q = q === n ? n + 1 : Math.min(n, q + step)) {
-      const r = pt(q);
-      if (pr) { const A = s > 0 ? [pr, r] : [r, pr]; quad([A[0].a, A[1].a, A[1].b, A[0].b], [A[0].ya, A[1].ya, A[1].yb, A[0].yb], M.ASPHALT, [0.46, 0.46, 0.46]); quad([A[0].b, A[1].b, A[1].c, A[0].c], [A[0].yb, A[1].yb, A[1].yc, A[0].yc], kind === 1 && fill > 0.6 ? M.PAVERS : M.ASPHALT, [0.53, 0.53, 0.52]); }
-      pr = r;
+    const s = F0(d).ux * F0(d).tx + F0(d).uz * F0(d).tz > 0 ? 1 : -1, R = []; for (let q = 0; q <= n; q++) R.push(pt(q));
+    // Bis zu vier Plätze je Viereck, solange die Gasse dort gerade und gleichmäßig geneigt ist
+    const flat = (i, j) => {
+      for (let k = i + 1; k < j; k++) { const t = (k - i) / (j - i), A = R[i], B = R[j], C = R[k]; for (const [v, y] of [['a', 'ya'], ['c', 'yc']]) if (Math.hypot(A[v][0] + (B[v][0] - A[v][0]) * t - C[v][0], A[v][1] + (B[v][1] - A[v][1]) * t - C[v][1]) > 0.04 || Math.abs(A[y] + (B[y] - A[y]) * t - C[y]) > 0.015) return false; }
+      return true;
+    };
+    for (let q = 0; q < n;) {
+      let m = Math.min(n, q + 4); while (m > q + 1 && !flat(q, m)) m--; const A = s > 0 ? [R[q], R[m]] : [R[m], R[q]]; q = m;
+      quad([A[0].a, A[1].a, A[1].b, A[0].b], [A[0].ya, A[1].ya, A[1].yb, A[0].yb], M.ASPHALT, [0.46, 0.46, 0.46]); quad([A[0].b, A[1].b, A[1].c, A[0].c], [A[0].yb, A[1].yb, A[1].yc, A[0].yc], kind === 1 && fill > 0.6 ? M.PAVERS : M.ASPHALT, [0.53, 0.53, 0.52]);
     }
-    const yL = (F, b) => { const t = Math.max(0, Math.min(1, (b - IN) / len)); return F.h - 0.025 + (yo(F, P(F, 0, IN + len)) - F.h + 0.025) * t; };
-    for (let q = 0; q <= n; q += kind === 2 ? 2 : 1) { const F = F0(d + q * w), a = P(F, 0, IN), b = P(F, 0, IN + len), n0 = [F.ux * 0.055, F.uz * 0.055], c0 = marks.count; marks.v(a[0] - n0[0], yL(F, IN) + 0.018, a[1] - n0[1], 0, 1, 0, 0, 0, ...WHITE); marks.v(a[0] + n0[0], yL(F, IN) + 0.018, a[1] + n0[1], 0, 1, 0, 0, 0, ...WHITE); marks.v(b[0] + n0[0], yL(F, IN + len) + 0.018, b[1] + n0[1], 0, 1, 0, 0, 0, ...WHITE); marks.v(b[0] - n0[0], yL(F, IN + len) + 0.018, b[1] - n0[1], 0, 1, 0, 0, 0, ...WHITE); marks.i.push(c0, c0 + 2, c0 + 1, c0, c0 + 3, c0 + 2); }
+    // Höhe des Belags an einer Stelle quer zur Gasse
+    const yL = (F, b) => { const t = Math.max(0, Math.min(1, (b - IN) / len)), p = P(F, 0, b); return topY(n0, p[0], p[1], F.h - 0.025 + (yo(F, P(F, 0, IN + len)) - F.h + 0.025) * t); };
+    for (let q = 0; q <= n; q += kind === 2 ? 2 : 1) { const F = F0(d + q * w), o = (!q && open[0] ? 0.055 : q === n && open[1] ? -0.055 : 0) * s, a = P(F, o, IN), b = P(F, o, IN + len); line(n0, a[0], a[1], b[0], b[1], 0.11); }
     for (let q = 0; q < n; q += kind === 2 ? 2 : 1) {
       const h = hash32(sd, q, 87), F = F0(d + (q + (kind === 2 ? 1 : 0.5)) * w);
       if (kind === 1 && L > 34 && q % 9 === 7 && h < 0.75) {   // Bauminsel
@@ -297,14 +331,14 @@ export function buildPlaces(c) {
     const rows = []; let b = b0;
     if (lb < D + 4.6) { if (truck) return false; rows.push([b0, 1]); b = b0 + D; b1 = Math.min(b1, b0 + D + (lb > 8 ? lb - D : 0)); }
     else { while (true) { if (b + D + G * 0.8 > b1 + 0.01) break; rows.push([b, 1]); b += D + G; if (b + D <= b1 + 0.01) { rows.push([b, -1]); b += D; } else { break; } } b1 = Math.min(b1, Math.max(b, b0 + D + 4.6)); }
-    area(F, a0, a1, b0, b1, M.ASPHALT, [0.47, 0.47, 0.465]); mark(F, a0, a1, b0, b1);
+    const n0 = lots.length; area(F, a0, a1, b0, b1, M.ASPHALT, [0.47, 0.47, 0.465]); mark(F, a0, a1, b0, b1);
     const n = Math.floor((la - 0.6) / B), s0 = a0 + (la - n * B) / 2;
     for (const [bb, dir] of rows) {
-      for (let i = 0; i <= n; i++) { const q = P(F, s0 + i * B, bb + 0.05), w = P(F, s0 + i * B, bb + D); line(q[0], q[1], w[0], w[1], 0.11, lotY); }
+      for (let i = 0; i <= n; i++) { const q = P(F, s0 + i * B, bb + 0.05), w = P(F, s0 + i * B, bb + D); line(n0, q[0], q[1], w[0], w[1], 0.11); }
       for (let i = 0; i < n; i++) {
-        const h = hash32(sd + i, Math.round(bb * 3), 94); if (!truck && la > 30 && i % 8 === 5 && h < 0.6) { const q = P(F, s0 + (i + 0.5) * B, bb + D / 2), y = lotY(q[0], q[1]); box(pave, q[0], q[1], F.ux, F.uz, 1.05, 2.1, y - 0.2, y + 0.12, M.CONCRETE, [0.71, 0.7, 0.67], M.GRASS, [0.64, 0.75, 0.41]); trees.push(q[0], y, q[1], 0.4 + h * 0.5, 0); continue; }
+        const h = hash32(sd + i, Math.round(bb * 3), 94); if (!truck && la > 30 && i % 8 === 5 && h < 0.6) { const q = P(F, s0 + (i + 0.5) * B, bb + D / 2), y = topY(n0, q[0], q[1], lotY(q[0], q[1])); box(pave, q[0], q[1], F.ux, F.uz, 1.05, 2.1, y - 0.2, y + 0.12, M.CONCRETE, [0.71, 0.7, 0.67], M.GRASS, [0.64, 0.75, 0.41]); trees.push(q[0], y, q[1], 0.4 + h * 0.5, 0); continue; }
         if (h > (truck ? 0.62 : fill)) continue;
-        const q = P(F, s0 + (i + 0.5) * B + (h - 0.3) * 0.2, bb + D / 2), f = truck ? dir : hash32(sd + i, Math.round(bb * 3), 95) < 0.65 ? -dir : dir, hx = -F.uz * f, hz = F.ux * f, y = lotY(q[0], q[1]);
+        const q = P(F, s0 + (i + 0.5) * B + (h - 0.3) * 0.2, bb + D / 2), f = truck ? dir : hash32(sd + i, Math.round(bb * 3), 95) < 0.65 ? -dir : dir, hx = -F.uz * f, hz = F.ux * f, y = topY(n0, q[0], q[1], lotY(q[0], q[1]));
         parked.push(q[0], y, q[1], rot(hx, hz), (truck ? 2 : 0) + hash32(sd + i, Math.round(bb), 96));
       }
     }
@@ -341,12 +375,14 @@ export function buildPlaces(c) {
       }
       flush();
       function trucks(run, sd2) {
+        const n0 = lots.length, lines = [];
         run.forEach(([a, b, dx, dz], i) => {
           const c0 = [a[0] + dx * D, a[1] + dz * D], c1 = [b[0] + dx * D, b[1] + dz * D], h = [a[0] + dx * 9, a[1] + dz * 9], g = [b[0] + dx * 9, b[1] + dz * 9], Q = (p) => p.map(v => lotY(v[0], v[1])), o = s > 0 ? [[a, b, g, h], [h, g, c1, c0]] : [[b, a, h, g], [g, h, c0, c1]];
           for (const p of o) quad(p, Q(p), M.CONCRETE, [0.56, 0.56, 0.55]);
-          line(a[0], a[1], c0[0], c0[1], 0.13, lotY); if (i === run.length - 1) line(b[0], b[1], c1[0], c1[1], 0.13, lotY);
-          if (hash32(sd2, i, 98) < 0.6) { const x = (a[0] + b[0]) / 2 + dx * 8.9, z = (a[1] + b[1]) / 2 + dz * 8.9; parked.push(x, lotY(x, z), z, rot(-dx, -dz), 2 + hash32(sd2, i, 99)); }
+          lines.push([a, c0]); if (i === run.length - 1) lines.push([b, c1]);
+          if (hash32(sd2, i, 98) < 0.6) { const x = (a[0] + b[0]) / 2 + dx * 8.9, z = (a[1] + b[1]) / 2 + dz * 8.9; parked.push(x, topY(n0, x, z, lotY(x, z)), z, rot(-dx, -dz), 2 + hash32(sd2, i, 99)); }
         });
+        for (const [a, c] of lines) line(n0, a[0], a[1], c[0], c[1], 0.13);
       }
     }
   }

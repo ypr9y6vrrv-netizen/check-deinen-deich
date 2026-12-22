@@ -2,6 +2,7 @@
 import { TILE_M } from '../shared/geo.js';
 import { demHeight } from './dem.js';
 import { axisVectors } from './junctions.js';
+import { PARK_W } from '../shared/roadclasses.js';
 
 // Räumlicher Index für Straßensegmente (lokale Meter)
 export class SegGrid {
@@ -76,7 +77,7 @@ export function buildTerrain(tx, ty, s, N, own, extraSegs, rim = null) {
       if (e.brunnel === 'bridge') decks.push({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i] - 0.2, hb: e.h[i + 1] - 0.2, hw, rank: 9 });
       // Brücken nur an den Enden (dicht über Grund) anpassen
       if ((e.h[i] - e.hT[i] > (e.brunnel === 'bridge' ? 2.0 : 3.5) || e.h[i + 1] - e.hT[i + 1] > (e.brunnel === 'bridge' ? 2.0 : 3.5))) continue; // hochgelegte Rampen: Stützwand statt Erddamm
-      grid.add({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i], hb: e.h[i + 1], hw, rank: e.prof.rank }, hw + fade);
+      grid.add({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i], hb: e.h[i + 1], hw, rank: e.prof.rank, wk: e.walk ? e.walk.tw + (e.walk.park ? PARK_W : 0) : 0 }, hw + fade);
     }
   }
   // Gleise (Einschnitte und Dämme, Tunnelrampen) wie Straßen
@@ -162,18 +163,18 @@ function settleRim(t, lists) {
 }
 
 // Das Raster ist grob: Zwischen zwei Stützpunkten kann das Gelände über eine Fahrbahn oder ein Gleis hinausragen. Solche Stellen werden
-// abgesenkt, bis sie knapp unter dem Weg liegen (Randpunkte bleiben hier, sie gehören auch der Nachbarkachel; siehe settleRim).
+// abgesenkt, bis sie knapp unter dem Weg liegen, auch unter seinen Gehwegen (s.wk: deren Breite; Randpunkte bleiben hier, sie gehören auch der Nachbarkachel; siehe settleRim).
 function settle(t, segs) {
   const { heights, N, cs, size } = t, V = N + 1, W = [0, 0, 0], K = [0, 0, 0];
   for (let pass = 0; pass < 3; pass++) {
     let hit = 0;
     for (const s of segs) {
-      const dx = s.bx - s.ax, dz = s.bz - s.az, l = Math.hypot(dx, dz); if (l < 0.01) continue; const m = Math.max(1, Math.ceil(l / (cs * 0.3))), nx = -dz / l, nz = dx / l, hs = s.hs ?? s.hw, gap = gapOf(s);
-      for (let q = 0; q <= m; q++) for (let o = -1; o <= 1; o++) {
-        const f = q / m, x = s.ax + dx * f + nx * hs * o, z = s.az + dz * f + nz * hs * o; if (x < 0 || z < 0 || x >= size || z >= size) continue;
+      const dx = s.bx - s.ax, dz = s.bz - s.az, l = Math.hypot(dx, dz); if (l < 0.01) continue; const m = Math.max(1, Math.ceil(l / (cs * 0.3))), nx = -dz / l, nz = dx / l, hs = s.hs ?? s.hw, gap = gapOf(s), side = s.wk ? 1 + s.wk / hs : 1, no = s.wk ? 5 : 3;
+      for (let q = 0; q <= m; q++) for (let k = 0; k < no; k++) {
+        const o = k < 3 ? k - 1 : k === 3 ? -side : side, f = q / m, x = s.ax + dx * f + nx * hs * o, z = s.az + dz * f + nz * hs * o; if (x < 0 || z < 0 || x >= size || z >= size) continue;
         const fx = x / cs, fz = z / cs, i = Math.min(N - 1, Math.floor(fx)), j = Math.min(N - 1, Math.floor(fz)), u = fx - i, w = fz - j; let h = 0, sum = 0;
         if (u + w <= 1) { K[0] = j * V + i; K[1] = K[0] + 1; K[2] = K[0] + V; W[0] = 1 - u - w; W[1] = u; W[2] = w; } else { K[0] = (j + 1) * V + i + 1; K[1] = K[0] - 1; K[2] = j * V + i + 1; W[0] = u + w - 1; W[1] = 1 - u; W[2] = 1 - w; }
-        for (let a = 0; a < 3; a++) h += heights[K[a]] * W[a]; const over = h - (s.ha + (s.hb - s.ha) * f - gap); if (over < 0.01) continue;
+        for (let a = 0; a < 3; a++) h += heights[K[a]] * W[a]; const over = h - (s.ha + (s.hb - s.ha) * f - (k < 3 ? gap : -0.16)); if (over < 0.01) continue;
         for (let a = 0; a < 3; a++) { const c = K[a] % V, r = (K[a] - c) / V; if (c === 0 || r === 0 || c === N || r === N) continue; sum += W[a] * W[a]; } if (sum < 1e-3) continue; hit++;
         for (let a = 0; a < 3; a++) { const c = K[a] % V, r = (K[a] - c) / V; if (c === 0 || r === 0 || c === N || r === N) continue; heights[K[a]] -= Math.min(over * 1.5, over * W[a] / sum); }
       }

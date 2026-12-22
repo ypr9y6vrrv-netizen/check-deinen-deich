@@ -108,6 +108,9 @@ export class Verge {
     if (on && fa.d > 0.15) this._cheek(pa, fa, false);   // Enden schließen
   }
 
+  // Ende eines Belags zwischen zwei Fahrbahnen (gore.js): Böschung von der Kante a–b in Richtung (nx, nz) ins Gelände
+  tip(a, b, nx, nz) { const P = [a, b].map(p => ({ x: p[0], y: p[1], z: p[2], nx, nz })), F = P.map(p => { const h = this.hAt(p.x + nx * 1.6, p.z + nz * 1.6); return { o: 1.6, y: Math.min(p.y - 0.05, h - 0.12), d: p.y - h }; }); if (F[0].d > 0.02 || F[1].d > 0.02) this._slope(P[0], P[1], F[0], F[1]); }
+
   // d: So hoch liegt der Rand über dem Gelände. flat: fast eben, dort läuft die Böschung des Nachbarpunkts aus
   _lip(p, d) {
     if (d > 1.6) return null; const flat = d < 0.08, o = Math.max(0.45, Math.min(2.6, d * 1.9)); for (const q of [0.4, 1]) if (!this._free(p.x + p.nx * o * q, p.z + p.nz * o * q, p.y, 0.15)) return null;   // auch keine eigene Fahrbahn (spitze Ecken)

@@ -55,7 +55,7 @@ export function buildRoadSigns(c) {
     if (s < 0.5 || s > e.len - 0.5 || e.brunnel) return null; const p = along(e, s, o1), tx = p.tx * dir, tz = p.tz * dir, rx = -tz * sd, rz = tx * sd, eg = sd * dir; let w = e.prof.width / 2 + auxAt(e, p, eg);
     if (e.bays) for (let q = 0; q < e.bays.length; q += 3) if (e.bays[q] === eg && s > e.bays[q + 1] - 1 && s < e.bays[q + 2] + 1) { w += PARK_W; break; }
     const lift = p.h + (e.lift || 0.1), walk = e.sw && e.sw[eg > 0 ? 1 : 0] > 0.4;
-    for (const o of tries) { const x = p.x + rx * (w + o), z = p.z + rz * (w + o); if (free(x, z, p.h)) return { x, z, y: walk ? lift + KERB : Math.max(p.h - 1.4, Math.min(p.h + 0.5, hAt(x, z))), road: lift, tx, tz, rx, rz }; }
+    for (const o of tries) { const x = p.x + rx * (w + o), z = p.z + rz * (w + o); if (free(x, z, p.h)) return { x, z, y: walk ? lift + KERB : Math.max(p.h - 1.4, Math.min(p.h + 0.5, hAt(x, z))), road: lift, tx, tz, rx, rz, off: w + o }; }
     return null;
   };
   const stand = (x, z, tx, tz, y, top, w = 0.03) => box(dt, x, z, tx, tz, w, w, y - 0.25, y + top, M.METAL, POST);
@@ -69,7 +69,14 @@ export function buildRoadSigns(c) {
   for (const J of nodes) {
     const seed = Math.round(J.x) * 31 + Math.round(J.z) * 17 + (plots.tx || 0) * 7, rn = (a) => hash32(seed, a, 77), wait = J.ends.some(q => (q.atStart ? q.e.ctlA : q.e.ctlB) === 2), sig = J.ends.some(q => (q.atStart ? q.e.ctlA : q.e.ctlB) === 1);
     J.ends.forEach((q, qi) => {
-      const e = q.e, pr = e.prof; if (e.brunnel || e.inner || e.len < 9) return; const ctl = q.atStart ? e.ctlA : e.ctlB, stop = (q.atStart ? e.stopA : e.stopB) || q.trim || 2, h = rn(qi + 1);
+      const e = q.e, pr = e.prof; if (sig && inbound(q) && !e.brunnel) e[q.atStart ? 'postA' : 'postB'] = 0; if (e.brunnel || e.inner || e.len < 9) return; const ctl = q.atStart ? e.ctlA : e.ctlB, stop = (q.atStart ? e.stopA : e.stopB) || q.trim || 2, h = rn(qi + 1);
+      // Ampelmast an der Haltelinie, notfalls ein Stück davor oder links: nie auf einer anderen Fahrbahn
+      if (sig && inbound(q)) {
+        let p = null, sd = side; const O = [0.6, 0.95, 1.5, 2.2, 3];
+        for (const d of [stop + 0.2, stop + 1.4, stop + 2.6, stop + 4, stop + 6, stop - 1.2, stop - 2.4, stop - 4]) if (!p && d > 0.8 && d < e.len - 1) p = spot(...arm(q, d), side, O);
+        if (!p) { sd = -side; for (const d of [stop + 0.2, stop + 1.4, stop + 2.6, stop + 4, stop - 1.2]) if (!p && d > 0.8 && d < e.len - 1) p = spot(...arm(q, d), sd, O); }
+        e[q.atStart ? 'postA' : 'postB'] = p ? [p.x, p.y, p.z, p.tx, p.tz, p.rx, p.rz, p.off, sd === side ? 1 : -1] : 0; if (p) things.add(p.x - 0.9, p.z - 0.9, p.x + 0.9, p.z + 0.9, [p.x, p.z]);
+      }
       // Vorfahrt gewähren / Halt, Amerika: Stoppschild auch an Nebenstraßen
       if (inbound(q) && (ctl === 2 || (R.na && !ctl && pr.rank >= 4 && J.ends.length > 2 && !sig && h < 0.8))) put(...arm(q, stop + 0.5), side, 1, R.na || h < 0.1 ? '206' : '205', R.na || h < 0.1 ? 0.72 : 0.82, R.na || h < 0.1 ? 0.72 : 0.72);
       // Vorfahrtstraße, darunter die Nummer der Bundesstraße

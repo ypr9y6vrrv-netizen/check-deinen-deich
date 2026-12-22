@@ -95,15 +95,18 @@ export class Signals {
       for (const l of n.links) {
         if (l.e.oneway === 1 && l.atStart) continue; // Einbahnstraße weg vom Knoten: keine Zufahrt
         if (l.e.oneway === -1 && !l.atStart) continue;
-        const d = linkDir(l);
         if (l.e.len < 24 && innerEdge(l.e)) continue;   // Verbindungsstück innerhalb einer großen Kreuzung
+        const big = l.e.rank >= 6 || l.e.lanes >= 2, ped = !l.e.oneway && l.e.rank >= 5, m = l.atStart ? l.e.postA : l.e.postB;
+        if (m === 0) continue;   // kein freier Platz neben der Fahrbahn
+        if (m) { this.items.push({ x: m[0], y: m[1], z: m[2], dx: m[3], dz: m[4], rx: m[5], rz: m[6], reach: big ? m[7] - (l.e.oneway ? 0 : m[8] * l.e.width / 4) : 0, ped, sig }); if (this.items.length >= this.cap) return; continue; }
+        const d = linkDir(l);
         const back = Math.min(l.e.len * 0.45, (l.atStart ? l.e.stopA : l.e.stopB) || (l.e.width || 7) / 2 + 5);
         const side = lht ? -1 : 1, w = l.e.width || 7;
         const rx = -d.z * side, rz = d.x * side, off = w / 2 + 0.75;
         const x = n.x - d.x * back + rx * off, z = n.z - d.z * back + rz * off;
         // breite oder wichtige Straßen: Mast mit Ausleger, zweiter Signalgeber über der Fahrbahn
-        const reach = l.e.rank >= 6 || l.e.lanes >= 2 ? off - (l.e.oneway ? 0 : w / 4) : 0;
-        this.items.push({ x, y: n.y + 0.12, z, dx: d.x, dz: d.z, rx, rz, reach, ped: !l.e.oneway && l.e.rank >= 5, sig });
+        const reach = big ? off - (l.e.oneway ? 0 : w / 4) : 0;
+        this.items.push({ x, y: n.y + 0.12, z, dx: d.x, dz: d.z, rx, rz, reach, ped, sig });
         if (this.items.length >= this.cap) return;
       }
     }

@@ -679,11 +679,12 @@ ${near ? `  float dK = 1.0 - smoothstep(14.0, 70.0, length(vViewPosition));
     vec3 dt = mix(mix(${lay(M.SOIL, 4)}, ${lay(M.GRASS, 3.2)}, dVeg), mix(mix(${lay(M.ASPHALT, 2.56)}, ${lay(M.PAVERS, 1.6)}, smoothstep(0.125, 0.15, hLum)), ${lay(M.SLABS, 2.4)}, smoothstep(0.2, 0.225, hLum)), hard);
     diffuseColor.rgb *= mix(vec3(1.0), dt, dK * mix(0.85, 0.8, hard));
   }
-` : ''}  // Hangneigung aus der Geländefläche: steile Hänge erdig, sehr steile felsig
+` : ''}  // Hangneigung: steile Hänge erdig, sehr steile felsig. Weich aus den Normalen der Eckpunkte, sonst zeichnen sich die Dreiecke des Netzes ab
   vec3 gN = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
-  float up = max(abs(gN.y), dot(normalize(vNormal), (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz) - 0.2);   // Schürzen am Kachelrand: Erde statt Fels
+  float up = dot(normalize(vNormal), (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+  if (abs(gN.y) < 0.15) up = max(abs(gN.y), up - 0.2);   // Schürzen am Kachelrand: Erde statt Fels
   float rockN = texture2D(uDetail, vDet * 0.05 + 0.71).r;
-  float soil = (1.0 - smoothstep(0.78, 0.9, up)) * dVeg * (1.0 - wM);
+  float soil = (1.0 - smoothstep(0.78, 0.9, up + (rockN - 0.5) * 0.08)) * dVeg * (1.0 - wM);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.25, 0.18) * (0.85 + 0.3 * dMid), soil * 0.55);
   float rock = (1.0 - smoothstep(0.55, 0.72, up + (rockN - 0.5) * 0.12)) * (1.0 - wM);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.33, 0.32, 0.30) * (0.75 + 0.5 * rockN), rock * 0.85);
@@ -716,7 +717,7 @@ if (wM > 0.01) {
   normal = normalize(mix(normal, normalize((viewMatrix * vec4(nW, 0.0)).xyz), wM));
 }`);
     };
-    mat.customProgramCacheKey = () => 'terrain-detail-water-wet-slope-snow-2' + near;
+    mat.customProgramCacheKey = () => 'terrain-detail-water-wet-slope-snow-3' + near;
   }
 
   // Kachel eingebaut: Billboards für alle Bäume/Büsche, Index für den Nahbereich

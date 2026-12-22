@@ -1,6 +1,7 @@
 // Globaler Straßengraph (über alle geladenen Kacheln) für Verkehr, Minikarte und Spawn
 
 let EDGE_ID = 1;
+const post = (p, ox, oz) => p ? [p[0] + ox, p[1], p[2] + oz, ...p.slice(3)] : p;   // Ampelmast: Kachel- zu Weltkoordinaten
 
 export class Edge {
   constructor(d, tile, ox, oz) {
@@ -22,7 +23,7 @@ export class Edge {
       lanes: d.lanes, laneW: d.laneW, groupOff: d.groupOff, width: d.width, speed: d.speed, traffic: d.traffic, brunnel: d.brunnel, bt: d.bt || '',
       urban: d.urban || 0, sw: d.sw || null, swk: d.swk || null, bays: d.bays || null, xl: d.xl || null, xr: d.xr || null, tro: d.tro || null,
       kind: d.kind, tunnel: d.tunnel, bridge: d.bridge, service: d.service, emb: d.emb, diesel: d.diesel, dirRule: d.dirRule || 0, crossD: d.cross,
-      stopA: d.stopA || 0, stopB: d.stopB || 0, ctlA: d.ctlA || 0, ctlB: d.ctlB || 0,
+      stopA: d.stopA || 0, stopB: d.stopB || 0, ctlA: d.ctlA || 0, ctlB: d.ctlB || 0, postA: post(d.postA, ox, oz), postB: post(d.postB, ox, oz),
     });
     this.nodeA = null; this.nodeB = null;
     // Kurvigkeit: Geschwindigkeitslimit pro Punkt (aus Richtungsänderung)

@@ -3,9 +3,9 @@
 import { SLOT } from '../shared/roadclasses.js';
 
 // Beläge im Fahrbahn-Atlas (assets.js zeichnet sie in dieser Reihenfolge)
-export const SURF = { HIGHWAY: 0, ROAD: 1, URBAN: 2, CONCRETE: 3, DIRT: 4, RACE: 5 };
-export const SURF_COUNT = 6;
-export const SURF_PERIOD = 24;   // Meter Fahrbahnlänge je Texturwiederholung
+export const SURF = { HIGHWAY: 0, ROAD: 1, URBAN: 2, CONCRETE: 3, DIRT: 4, RACE: 5, GRAVEL: 6 };   // GRAVEL: Schotter ohne Fahrspuren (Wegkreuzungen)
+export const SURF_COUNT = 7;
+export const SURF_PERIOD = 48;   // Meter Fahrbahnlänge je Texturwiederholung
 
 const WHITE = [0.93, 0.93, 0.9], YELLOW = [0.95, 0.74, 0.16], RED = [0.78, 0.12, 0.1];
 

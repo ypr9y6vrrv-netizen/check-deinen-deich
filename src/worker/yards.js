@@ -2,6 +2,7 @@
 import { M } from '../shared/surf.js';
 import { hash32 } from '../shared/geo.js';
 import { KERB } from '../shared/roadclasses.js';
+import { RectGrid } from './plots.js';
 import { trimmedAxis, axisVectors } from './junctions.js';
 import { box } from './buildings.js';
 
@@ -25,7 +26,7 @@ export function driveways(plots) {
 // dt: Kleinteile (werfen Schatten, nur in der Nähe sichtbar), pave: Beläge
 // c: { plots, borders (Außenkanten der Gehwege), edges, occ (RoadIndex), walks, hAt, R (regionOf), size, detail }
 export function buildYards(dt, pave, c) {
-  const { plots, hAt, R, occ, size } = c;
+  const { plots, hAt, R, occ, size } = c, laid = new RectGrid(16);
   for (const b of plots.list) if (b.own && b.drive) drive(b);
   if (!c.detail) return;
   // Fußwege queren Grundstücksgrenzen: dort bleibt der Zaun offen
@@ -51,10 +52,14 @@ export function buildYards(dt, pave, c) {
     if (end < 1.2 || (tw && e.urb > 0.58 && end < 8.9)) return;   // dort liegt schon das Pflaster vor den Häusern
     const tx = (px - x) / L, tz = (pz - z) / L, n = Math.max(2, Math.ceil(end / 3.2)), h = hash32(b.S.a, b.S.b, 53), yE = e.h[r.i] + (e.h[r.i + 1] - e.h[r.i]) * r.t + (e.lift || 0.1) + (tw ? KERB - 0.03 : -0.03);
     if (occ.occupied(x + tx * end * 0.5, z + tz * end * 0.5, yE, e, null, 3, 0.4)) return;
+    // Kreuzt sie eine andere Zufahrt, liegt sie ein wenig höher (gleich hohe Flächen flimmern)
+    const box = { x0: Math.min(x, x + tx * end) - w / 2, x1: Math.max(x, x + tx * end) + w / 2, z0: Math.min(z, z + tz * end) - w / 2, z1: Math.max(z, z + tz * end) + w / 2, up: 0 }, used = new Set();
+    for (let a = box.x0; ; a = Math.min(box.x1, a + 15)) { for (let b2 = box.z0; ; b2 = Math.min(box.z1, b2 + 15)) { for (const o of laid.at(a, b2) || []) if (o.x0 < box.x1 && o.x1 > box.x0 && o.z0 < box.z1 && o.z1 > box.z0) used.add(o.up); if (b2 >= box.z1) break; } if (a >= box.x1) break; }
+    while (used.has(box.up) && box.up < 3) box.up++; laid.add(box.x0, box.z0, box.x1, box.z1, box); const lift = 0.084 + box.up * 0.009;
     pave.mat = h < 0.8 ? M.PAVERS : M.CONCRETE; const col = PAVES[Math.floor(h * 97) % 4]; let pr = null;
     for (let i = 0; i <= n; i++) {
       const d = end * i / n, cx = x + tx * d, cz = z + tz * d, k = Math.max(0, 1 - (end - d) / 2.6), a = [];
-      for (const o of [-w / 2, w / 2]) { const vx = cx - tz * o, vz = cz + tx * o, g = hAt(vx, vz) + 0.05; a.push(pave.v(vx, g + (yE - g) * k * k * (3 - 2 * k), vz, 0, 1, 0, o + w / 2, d, col[0], col[1], col[2])); }
+      for (const o of [-w / 2, w / 2]) { const vx = cx - tz * o, vz = cz + tx * o, g = hAt(vx, vz) + lift; a.push(pave.v(vx, g + (yE + box.up * 0.009 - g) * k * k * (3 - 2 * k), vz, 0, 1, 0, o + w / 2, d, col[0], col[1], col[2])); }
       if (pr) pave.i.push(pr[0], pr[1], a[0], pr[1], a[1], a[0]); pr = a;
     }
     b.driveW = w;
@@ -119,7 +124,7 @@ export function buildYards(dt, pave, c) {
 
   // Hecke (Quader aus Laub) oder Bretterzaun entlang eines Linienzugs [x, y, z]
   function fence(P, [kind, h], b) {
-    const n = P.length, hedge = kind === 'hedge', w = hedge ? 0.3 : 0.03, g = hash32(b.S.g, 9, 57), col = hedge ? GREEN[Math.floor(g * 97) % 4] : WOODS[Math.floor(g * 97) % 4]; let L = 0, pr = null;
+    const n = P.length, hedge = kind === 'hedge', w = (hedge ? 0.3 : 0.03) + hash32(b.S.a, b.S.b, 58) * (hedge ? 0.06 : 0.02), g = hash32(b.S.g, 9, 57), col = hedge ? GREEN[Math.floor(g * 97) % 4] : WOODS[Math.floor(g * 97) % 4]; let L = 0, pr = null;
     dt.mat = hedge ? M.LEAVES : M.WOOD;
     const dark = col.map(v => v * 0.62), sec = [];
     for (let i = 0; i < n; i++) {
@@ -127,7 +132,7 @@ export function buildYards(dt, pave, c) {
       if (i) L += Math.hypot(x - P[i - 1][0], z - P[i - 1][2]);
       const gr = hAt(x, z), y0 = Math.min(gr, y) - 0.15 + (hedge ? 0 : 0.2), y1 = Math.max(gr, y - 0.5) + h, V = (o, yy, ax, ay, az, v, q) => dt.v(x + nx * o, yy, z + nz * o, ax, ay, az, L, v, q[0], q[1], q[2]);
       const S = [V(w, y0, nx, 0.1, nz, 0, dark), V(w, y1, nx, 0.4, nz, h, col), V(-w, y0, -nx, 0.1, -nz, 0, dark), V(-w, y1, -nx, 0.4, -nz, h, col), V(w, y1, 0, 1, 0, h, col), V(-w, y1, 0, 1, 0, h + w * 2, col)];
-      if (pr) dt.i.push(pr[0], pr[1], S[0], S[0], pr[1], S[1], pr[2], S[2], pr[3], pr[3], S[2], S[3], pr[4], pr[5], S[4], S[4], pr[5], S[5]);
+      if (pr) dt.i.push(pr[0], S[0], pr[1], S[0], S[1], pr[1], pr[2], pr[3], S[2], pr[3], S[3], S[2], pr[4], S[4], pr[5], S[4], S[5], pr[5]);
       pr = S; sec.push([x, z, y0, y1, tx, tz, nx, nz]);
     }
     for (const [q, d] of [[sec[0], -1], [sec[n - 1], 1]]) {   // Stirnseiten

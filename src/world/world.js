@@ -6,7 +6,7 @@ import { quadHeight } from '../shared/grid.js';
 import { RoadGraph } from './roadgraph.js';
 import { KERB, PARK_W } from '../shared/roadclasses.js';
 import { makeRoadAtlas, makeRailTexture, makeLampGeometry, makeGlowTexture } from './assets.js';
-import { makeSurfaceArray, patchSurface, patchVertexSrgb, patchRoadDetail, setSurfaceBump, SURF_NIGHT, SURF_LIT } from './surfaces.js';
+import { makeSurfaceArray, patchSurface, patchVertexSrgb, patchRoadDetail, patchNearer, setSurfaceBump, SURF_NIGHT, SURF_LIT } from './surfaces.js';
 import { Vegetation, SNOW_LINE } from './vegetation.js';
 import { OFFLINE, absPath, loadEmbeddedPack, getPack } from '../offline.js';
 import { hdrGlow } from '../env/glow.js';
@@ -98,16 +98,18 @@ export class World {
     this.surfTex = makeSurfaceArray(r, this.settings.lite ? 256 : 512);
     const std = (o) => new THREE.MeshStandardMaterial(o);
     this.mats = {
-      road: patchWet(patchRoadDetail(std({ map: this.roadTex, vertexColors: true, roughness: 0.92, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), this.surfTex), 'road'),
-      marks: patchWet(patchVertexSrgb(std({ vertexColors: true, roughness: 0.55, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 })), 'marks'),
-      rail: patchWet(patchVertexSrgb(std({ map: this.railTex, vertexColors: true, roughness: 0.95, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 })), 'struct'),
+      // Fahrbahn, Gleise und Markierungen liegen dicht übereinander: jede Lage etwas näher am Auge
+      road: patchNearer(patchWet(patchRoadDetail(std({ map: this.roadTex, vertexColors: true, roughness: 0.92, metalness: 0 }), this.surfTex), 'road'), 0.001),
+      marks: patchNearer(patchWet(patchVertexSrgb(std({ vertexColors: true, roughness: 0.55, metalness: 0 })), 'marks'), 0.002),
+      rail: patchNearer(patchWet(patchVertexSrgb(std({ map: this.railTex, vertexColors: true, roughness: 0.95, metalness: 0, side: THREE.DoubleSide })), 'struct'), 0.0015),
       struct: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.88, metalness: 0, side: THREE.DoubleSide }), this.surfTex, 'struct'), 'struct'),
       // Scheiben von Hallen, Bahnsteigdächern und Wartehäuschen (Deckkraft im Alphawert der Farbe)
       glass: patchVertexSrgb(std({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, roughness: 0.2, metalness: 0, envMapIntensity: 0.7 })),
       lights: hdrGlow(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false })),
       building: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.86, metalness: 0 }), this.surfTex, 'building'), 'facade'),
-      pave: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.9, metalness: 0 }), this.surfTex, 'building'), 'struct'),
+      pave: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }), this.surfTex, 'building'), 'struct'),
       lamp: std({ vertexColors: true, roughness: 0.6, metalness: 0.4 }),
+      under: new THREE.MeshLambertMaterial({ color: 0x3a2f25 }),
       jets: jetsMaterial(),
       glow: hdrGlow(new THREE.PointsMaterial({ size: 9, map: makeGlowTexture(), color: new THREE.Color(1.0, 0.78, 0.48), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true, toneMapped: false }), 0.45),
     };
@@ -346,7 +348,7 @@ export class World {
     tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.needsUpdate = true;
-    const tmat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0 });
+    const tmat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0, side: THREE.DoubleSide });
     this.veg.patchTerrain(tmat);
     addNet(g, d.terrain, tmat, { name: 'terrain' });
     tile.groundTex = tex; tile.groundMat = tmat;
@@ -385,9 +387,10 @@ export class World {
     tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.needsUpdate = true;
-    const tmat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0 });
+    const tmat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0, side: THREE.DoubleSide });
     this.veg.patchTerrain(tmat);
     addNet(g, d.terrain, tmat, { name: 'terrain', receiveShadow: true });
+    if (d.under) addNet(g, d.under, this.mats.under, { name: 'under', renderOrder: 3 });   // Erdreich hinter Lücken im Boden
     tile.groundTex = tex; tile.groundMat = tmat;
     if (d.road) addNet(g, d.road, this.mats.road, { receiveShadow: true, renderOrder: 1 });
     if (d.marks) addNet(g, d.marks, this.mats.marks, { name: 'marks', receiveShadow: true, renderOrder: 2 });

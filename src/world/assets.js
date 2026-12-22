@@ -16,10 +16,11 @@ function grain(ctx, x, y, w, h, amount, seed = 1) {
   ctx.putImageData(img, x, y);
 }
 
-// Fahrbahn-Atlas: Beläge ohne Markierungen (die sind eigene Geometrie), je Belag 256 px breit, 512 px = 24 m lang
+// Fahrbahn-Atlas: Beläge ohne Markierungen (die sind eigene Geometrie), je Belag 256 px breit, 1024 px = 48 m lang
 // 0 Autobahn-Asphalt · 1 Landstraßen-Asphalt · 2 Stadtasphalt (Flicken, Risse, Schächte) · 3 Betonplatten · 4 Schotter · 5 Rennasphalt
+// 6 Schotter ohne Fahrspuren (Kreuzungen von Feldwegen)
 export function makeRoadAtlas(renderer) {
-  const SW = 256, H = 512, N = SURF_COUNT, period = SURF_PERIOD;
+  const SW = 256, H = 1024, N = SURF_COUNT, period = SURF_PERIOD;
   const c = canvas(SW * N, H);
   const ctx = c.getContext('2d');
   const pxM = H / period;
@@ -35,7 +36,7 @@ export function makeRoadAtlas(renderer) {
   };
   // Leichte Längsstruktur (Walzspuren) und großflächige Farbschwankung
   const mottle = (x0, alpha) => {
-    for (let q = 0; q < 26; q++) {
+    for (let q = 0; q < 52; q++) {
       const y = rnd() * H, h = 30 + rnd() * 120, x = x0 + rnd() * SW * 0.8, w = 30 + rnd() * 120;
       ctx.fillStyle = `rgba(${rnd() < 0.5 ? '0,0,0' : '255,255,255'},${alpha * (0.4 + rnd() * 0.6)})`;
       ctx.fillRect(x, y, Math.min(w, x0 + SW - x), h);
@@ -44,12 +45,13 @@ export function makeRoadAtlas(renderer) {
   const wrapRect = (x, y, w, h, fill) => { ctx.fillStyle = fill; ctx.fillRect(x, y, w, h); if (y + h > H) ctx.fillRect(x, y - H, w, h); };
   for (let s = 0; s < N; s++) {
     const x0 = s * SW;
-    const base = ['#66676a', '#5d5e61', '#626366', '#a19f99', '#a18d6a', '#48494c'][s];
+    const base = ['#66676a', '#5d5e61', '#626366', '#a19f99', '#a18d6a', '#48494c', '#a18d6a'][s];
     ctx.fillStyle = base; ctx.fillRect(x0, 0, SW, H);
-    if (s === 4) {
+    if (s === 4 || s === 6) {
       // Schotter: Steinchen, dunklere Fahrspuren, Grasnarbe in der Mitte
       grain(ctx, x0, 0, SW, H, 70, 41);
-      speckle(x0, 2600, 'rgba(210,195,165,0.55)', 'rgba(60,48,32,0.5)', 2.4);
+      speckle(x0, 5200, 'rgba(210,195,165,0.55)', 'rgba(60,48,32,0.5)', 2.4);
+      if (s === 6) { ctx.fillStyle = 'rgba(46,38,24,0.09)'; ctx.fillRect(x0, 0, SW, H); continue; }
       ctx.fillStyle = 'rgba(40,30,20,0.18)'; ctx.fillRect(x0 + SW * 0.18, 0, SW * 0.14, H); ctx.fillRect(x0 + SW * 0.68, 0, SW * 0.14, H);
       ctx.fillStyle = 'rgba(70,95,40,0.22)'; ctx.fillRect(x0 + SW * 0.42, 0, SW * 0.16, H);
       continue;
@@ -62,13 +64,13 @@ export function makeRoadAtlas(renderer) {
         ctx.fillStyle = 'rgba(35,35,35,0.55)'; ctx.fillRect(x0, y, SW, 1.5);
       }
       ctx.fillStyle = 'rgba(35,35,35,0.4)'; ctx.fillRect(x0 + SW / 2 - 0.75, 0, 1.5, H);
-      speckle(x0, 900, 'rgba(255,255,255,0.12)', 'rgba(0,0,0,0.12)');
+      speckle(x0, 1800, 'rgba(255,255,255,0.12)', 'rgba(0,0,0,0.12)');
       ctx.fillStyle = 'rgba(0,0,0,0.07)'; ctx.fillRect(x0 + SW * 0.22, 0, SW * 0.1, H); ctx.fillRect(x0 + SW * 0.68, 0, SW * 0.1, H);
       continue;
     }
     grain(ctx, x0, 0, SW, H, s === 5 ? 14 : 22, 7 + s);
     mottle(x0, s === 2 ? 0.05 : 0.03);
-    speckle(x0, s === 0 ? 1800 : 1300, 'rgba(255,255,255,0.10)', 'rgba(0,0,0,0.16)');
+    speckle(x0, s === 0 ? 3600 : 2600, 'rgba(255,255,255,0.10)', 'rgba(0,0,0,0.16)');
     // dunklere Rollspuren (bei Asphalt mit Spurrillen leicht sichtbar)
     ctx.fillStyle = 'rgba(0,0,0,0.06)';
     for (const f of [0.15, 0.33, 0.62, 0.8]) ctx.fillRect(x0 + SW * f, 0, SW * 0.07, H);
@@ -78,14 +80,15 @@ export function makeRoadAtlas(renderer) {
       continue;
     }
     if (s >= 1) {
-      // Flickstellen und Risse
-      const patches = s === 2 ? 9 : 3;
+      // Flickstellen (Aufgrabungen am Rand, mit vergossener Naht) und Risse
+      const patches = s === 2 ? 5 : 2;
       for (let q = 0; q < patches; q++) {
-        const w = 20 + rnd() * 90, h = 25 + rnd() * 140, x = x0 + rnd() * (SW - w), y = rnd() * H;
-        wrapRect(x, y, w, h, rnd() < 0.6 ? 'rgba(20,20,22,0.35)' : 'rgba(255,255,255,0.05)');
+        const w = 26 + rnd() * 60, h = 30 + rnd() * 110, x = rnd() < 0.5 ? x0 : x0 + SW - w, y = rnd() * H, dark = rnd() < 0.65;
+        wrapRect(x, y, w, h, dark ? 'rgba(20,20,22,0.17)' : 'rgba(255,255,255,0.045)');
+        const seam = 'rgba(14,14,15,0.4)', ix = x === x0 ? x + w - 1.5 : x; wrapRect(ix, y, 1.5, h, seam); wrapRect(x, y, w, 1.5, seam); wrapRect(x, (y + h) % H, w, 1.5, seam);
       }
       ctx.strokeStyle = 'rgba(15,15,15,0.55)'; ctx.lineWidth = 1.1;
-      const cracks = s === 2 ? 14 : 6;
+      const cracks = s === 2 ? 14 : 8;
       for (let q = 0; q < cracks; q++) {
         let x = x0 + rnd() * SW, y = rnd() * H;
         ctx.beginPath(); ctx.moveTo(x, y);
@@ -95,12 +98,12 @@ export function makeRoadAtlas(renderer) {
     }
     if (s === 2) {
       // Schachtdeckel und Straßenablauf am Rand
-      for (let q = 0; q < 2; q++) {
+      for (let q = 0; q < 3; q++) {
         const x = x0 + SW * (0.3 + rnd() * 0.4), y = rnd() * H, r = 0.32 * pxM;
         ctx.fillStyle = '#2b2c2e'; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = 'rgba(120,120,120,0.5)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x, y, r * 0.7, 0, Math.PI * 2); ctx.stroke();
       }
-      for (const x of [x0 + 2, x0 + SW - 10]) {
+      for (const x of [x0 + 2, x0 + SW - 10, x0 + 2, x0 + SW - 10]) {
         const y = rnd() * H;
         ctx.fillStyle = '#26272a'; ctx.fillRect(x, y, 8, 0.5 * pxM);
         ctx.fillStyle = 'rgba(140,140,140,0.35)'; for (let k = 1; k < 5; k++) ctx.fillRect(x, y + k * 0.1 * pxM, 8, 1);

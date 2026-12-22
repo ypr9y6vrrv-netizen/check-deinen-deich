@@ -195,6 +195,20 @@ export function gridHeight(t, x, z) {
   return d + (c - d) * (1 - u) + (b - d) * (1 - w);
 }
 
+// Erdreich: grobe Fläche, die überall unter Gelände, Fahrbahnen, Gleisen und Röhren bleibt. Durch eine Lücke im Boden sieht man dann Erde
+// und nicht den Himmel
+export function underground(t, ways, n = 24) {
+  const { heights, N, cs, size } = t, V = n + 1, q = size / n, y = new Float32Array(V * V).fill(Infinity), cell = (v) => Math.max(0, Math.min(n - 1, Math.floor(v / q)));
+  const put = (x, z, h) => { const k = cell(z) * V + cell(x); if (h < y[k]) y[k] = h; if (h < y[k + 1]) y[k + 1] = h; if (h < y[k + V]) y[k + V] = h; if (h < y[k + V + 1]) y[k + V + 1] = h; };
+  for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) put(i * cs, j * cs, heights[j * (N + 1) + i] - 3);
+  for (const e of ways) if (e.h) for (let i = 0; i + 1 < e.x.length; i++) {
+    const dx = e.x[i + 1] - e.x[i], dz = e.z[i + 1] - e.z[i], m = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 15)); for (let k = 0; k <= m; k++) { const f = k / m, x = e.x[i] + dx * f, z = e.z[i] + dz * f, h = e.h[i] + (e.h[i + 1] - e.h[i]) * f - 4; put(x - 14, z, h); put(x + 14, z, h); put(x, z - 14, h); put(x, z + 14, h); }
+  }
+  const pos = new Float32Array(V * V * 3), nor = new Int8Array(V * V * 3), idx = new Uint16Array(n * n * 6); let o = 0;
+  for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) { const k = j * V + i; pos[k * 3] = i * q; pos[k * 3 + 1] = y[k]; pos[k * 3 + 2] = j * q; nor[k * 3 + 1] = 127; if (i < n && j < n) { idx.set([k, k + V, k + 1, k + 1, k + V, k + V + 1], o); o += 6; } }
+  return { position: pos, normal: nor, index: idx };
+}
+
 // soil: zusätzliche Böschungsflächen (MeshBuf) mit demselben Boden
 // cuts: Vierecke, in denen das Gelände ausgeschnitten wird (Einschnitte)
 export function terrainMesh(t, edges, soil = null, cuts = null) {
@@ -284,10 +298,10 @@ export function terrainMesh(t, edges, soil = null, cuts = null) {
       const gaps = cuts ? gapsIn(cuts, pos[a * 3], pos[a * 3 + 2], pos[b * 3], pos[b * 3 + 2]) : null;
       if (gaps && gaps.length) {
         const A = vert(a), B = vert(b), at = (f, y) => { const p = A.map((v, i) => v + (B[i] - v) * f); p[1] -= y; return p; }; let from = 0;
-        for (const [g0, g1] of [...gaps, [1, 1]]) { if (g0 > from + 1e-3) { const o = ex.length; ex.push(at(from, 0), at(g0, 0), at(g0, 6), at(from, 6)); exIdx.push(o, o + 1, o + 2, o, o + 2, o + 3, o, o + 2, o + 1, o, o + 3, o + 2); } from = Math.max(from, g1); }
+        for (const [g0, g1] of [...gaps, [1, 1]]) { if (g0 > from + 1e-3) { const o = ex.length; ex.push(at(from, 0), at(g0, 0), at(g0, 6), at(from, 6)); exIdx.push(o, o + 1, o + 2, o, o + 2, o + 3); } from = Math.max(from, g1); }
         continue;
       }
-      idx.push(a, b, d, a, d, c, a, d, b, a, c, d);
+      idx.push(a, b, d, a, d, c);   // das Bodenmaterial zeichnet beide Seiten
     }
   }
   if (soil && soil.count) {

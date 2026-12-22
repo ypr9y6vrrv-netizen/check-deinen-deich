@@ -5,7 +5,7 @@ import { beam } from './bridges.js';
 import { M } from '../shared/surf.js';
 import { RectGrid } from './plots.js';
 
-const WALL = [0.7, 0.69, 0.66], CAP = [0.8, 0.79, 0.76], RAIL = [0.62, 0.66, 0.69], POST = [0.5, 0.53, 0.56], NEAR = 2.5, MAX = 13, SLOPE = 0.62;   // Böschung 1 : 1,6
+const WALL = [0.7, 0.69, 0.66], CONC = WALL, CAP = [0.8, 0.79, 0.76], RAIL = [0.62, 0.66, 0.69], POST = [0.5, 0.53, 0.56], NEAR = 2.5, MAX = 13, SLOPE = 0.62;   // Böschung 1 : 1,6
 
 // Liegen die Punkte zwischen a und b (höchstens 13 m) auf einer Geraden?
 function straight(P, a, b) {
@@ -16,15 +16,15 @@ function straight(P, a, b) {
 
 export class Verge {
   // hAt: gezeichnetes Gelände, wide: Fahrbahnen (großer Suchradius), plots: Grundstücke, rail(x, z): liegt dort ein Gleis?
-  constructor({ struct, hAt, wide, plots, rail }) { this.struct = struct; this.hAt = hAt; this.wide = wide; this.plots = plots; this.rail = rail; this.soil = new MeshBuf(); this.quads = []; }
+  constructor({ struct, hAt, wide, plots, rail }) { this.struct = struct; this.hAt = hAt; this.wide = wide; this.plots = plots; this.rail = rail; this.soil = new MeshBuf(); this.quads = []; this.tails = []; }
 
   // Darf an dieser Stelle eine Böschung liegen (keine Fahrbahn auf gleicher oder tieferer Ebene, kein Haus, kein Gleis)?
   _free(x, z, y) {
     if (this.plots.at(x, z) || (this.rail && this.rail(x, z, y))) return false; let ok = true;
     this.wide.each(x, z, (e, i, u, d, h) => { if (ok && h < y + 2 && d < e.prof.width / 2 + 0.5) ok = false; }); return ok;
   }
-  // deep: auch Fahrbahnen im Einschnitt daneben, samt ihrer Stützmauer
-  _road(x, z, y, deep = false) { let hit = false; this.wide.each(x, z, (e, i, u, d, h) => { if (h < y + 0.4 && (h > y - 3 ? d < e.prof.width / 2 + 0.05 : deep) && d < e.prof.width / 2 + (deep && h < y - 1.2 ? 0.75 : 0.05)) hit = true; }); return hit; }
+  // deep: auch Fahrbahnen im Einschnitt daneben, samt ihrer Stützmauer; span: so viel tiefer darf sie liegen
+  _road(x, z, y, deep = false, span = 3) { let hit = false; this.wide.each(x, z, (e, i, u, d, h) => { if (h < y + 0.4 && (h > y - span ? d < e.prof.width / 2 + 0.05 : deep) && d < e.prof.width / 2 + (deep && h < y - 1.2 ? 0.75 : 0.05)) hit = true; }); return hit; }
 
   // Böschungsfuß für einen Randpunkt p { x, y, z, nx, nz (nach außen) }: { o, y, d } oder null (Mauer)
   _foot(p) {
@@ -37,14 +37,49 @@ export class Verge {
     return null;
   }
 
-  // Reihe von Randpunkten; open(i): dort schließt eine andere Fahrbahn an (nichts bauen); rails: Geländer auf Mauern
-  run(P, open = null, rails = true) {
-    const n = P.length; if (n < 2) return; const F = P.map((p, i) => (open && open(i) ? false : this._foot(p)));
+  // Reihe von Randpunkten { x, y, z, nx, nz (nach außen) }; open(x, z, y, i): Schließt dort (bei Stück i) eine andere Fahrbahn an? Dann bleibt
+  // der Rand offen, die Grenze wird genau eingekreist. rails: Geländer auf Mauern; cut: Die Reihe geht an ihren Enden nirgends weiter
+  run(P, open = null, rails = true, cut = false) {
+    const n = P.length; if (n < 2) return; const D = P.map(p => p.y - this.hAt(p.x + p.nx * NEAR, p.z + p.nz * NEAR)), F = new Array(n), L = [];   // L: Stücke { a, b, fa, fb, k: 1 Böschung, 2 Mauer }
+    const shut = (p, i) => !open || !open(p.x + p.nx * 0.5, p.z + p.nz * 0.5, p.y, i), foot = (i) => F[i] === undefined ? (F[i] = this._foot(P[i])) : F[i];
+    const mix = (a, b, t) => { const nx = a.nx + (b.nx - a.nx) * t, nz = a.nz + (b.nz - a.nz) * t, l = Math.hypot(nx, nz) || 1; return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t, nx: nx / l, nz: nz / l }; };
     for (let i = 0; i < n - 1; i++) {
-      const a = P[i], b = P[i + 1], fa = F[i], fb = F[i + 1], l = Math.hypot(b.x - a.x, b.z - a.z); if (fa === false || fb === false || l < 0.02) continue;
-      if (l > 4 && this._road((a.x + b.x) / 2 + (a.nx + b.nx) * 0.4, (a.z + b.z) / 2 + (a.nz + b.nz) * 0.4, Math.max(a.y, b.y))) continue;   // Einmündung oder Kehre dazwischen
-      if (fa && fb) { if (fa.d < 0.2 && fb.d < 0.2) continue; this._slope(a, b, fa, fb); } else { this._wall(a, b, rails); if (fa && fa.d > 0.4) this._cheek(a, fa); if (fb && fb.d > 0.4) this._cheek(b, fb); }
+      const a = P[i], b = P[i + 1], l = Math.hypot(b.x - a.x, b.z - a.z); if (l < 0.02 || (D[i] < 0.2 && D[i + 1] < 0.2)) continue;
+      const m = Math.max(1, Math.ceil(l / 2)), on = (t) => shut(t <= 0 ? a : t >= 1 ? b : mix(a, b, t), i), edge = (u, v) => { for (let q = 0; q < 5; q++) { const h = (u + v) / 2; if (on(h)) u = h; else v = h; } return u; };   // u: Rand, v: offen
+      const put = (t0, t1) => {
+        if (t0 * l < 0.2) t0 = 0; if ((1 - t1) * l < 0.2) t1 = 1; if ((t1 - t0) * l < 0.12) return; const A = t0 > 0 ? mix(a, b, t0) : a, B = t1 < 1 ? mix(a, b, t1) : b, len = (t1 - t0) * l;
+        // Kehre dazwischen; liegt dort aber eine deutlich tiefere Fahrbahn, steht am Rand eine Mauer
+        const M = len > 4 && [(A.x + B.x) / 2 + (A.nx + B.nx) * 0.4, (A.z + B.z) / 2 + (A.nz + B.nz) * 0.4, Math.max(A.y, B.y)]; if (M && this._road(...M, false, 1.2)) return;
+        const fa = t0 > 0 ? this._foot(A) : foot(i), fb = t1 < 1 ? this._foot(B) : foot(i + 1), k = fa && fb && !(M && this._road(...M)) ? 1 : 2; if (k === 1 && fa.d < 0.2 && fb.d < 0.2) return;
+        if (k === 1) this._slope(A, B, fa, fb); else if (!this._wall(A, B, rails)) return; L.push({ a: A, b: B, fa, fb, k });
+      };
+      let u = null, was = on(0); if (was) u = 0; for (let q = 1; q <= m; q++) { const now = on(q / m); if (now && !was) u = edge(q / m, (q - 1) / m); else if (!now && was) { put(u, edge((q - 1) / m, q / m)); u = null; } was = now; } if (u !== null) put(u, 1);
     }
+    // Wo eine Böschung oder Mauer endet, schließt eine Wange sie quer zur Straße ab; am Ende der Reihe nur, wenn sie nicht nebenan weitergeht (close)
+    for (let q = 0; q <= L.length; q++) {
+      const u = q ? L[q - 1] : null, v = q < L.length ? L[q] : null; if (u && v && u.b === v.a) { if (u.k !== v.k) { const f = u.k === 1 ? u.fb : v.fa; if (f.d > 0.4) this._cheek(u.b, f, true); } continue; }
+      if (u) { if (u.b === P[n - 1] && !cut) this.tails.push([u.b, u.k === 1 ? u.fb : null]); else this._stop(u.b, u.k === 1 ? u.fb : null, false); }
+      if (v) { if (v.a === P[0] && !cut) this.tails.push([v.a, v.k === 1 ? v.fa : null]); else this._stop(v.a, v.k === 1 ? v.fa : null, false); }
+    }
+  }
+
+  // Freies Ende schließen: f: Fuß der Böschung, null: Mauer
+  _stop(p, f, hard) { if (f) { if (f.d > 0.4) this._cheek(p, f, hard); return; } const g = this.hAt(p.x + p.nx * 0.3, p.z + p.nz * 0.3); if (p.y - g > 0.25) this._face(p, { x: p.x + p.nx * 0.34, y: p.y, z: p.z + p.nz * 0.34 }, g - 0.8, 0.12, [-p.nz, 0, p.nx], this.struct); }
+  // Senkrechte Fläche zwischen zwei Punkten, von y0 bis zu deren Höhe + up
+  _face(p, q, y0, up, N, s) { const c = s === this.struct ? CONC : [1, 1, 1]; if (s === this.struct) s.mat = M.CONCRETE; const v = (a, y) => s.v(a.x, y, a.z, ...N, 0, 0, ...c), i0 = v(p, y0), i1 = v(q, y0), i2 = v(q, q.y + up), i3 = v(p, p.y + up); s.i.push(i0, i1, i2, i0, i2, i3); }
+
+  // Enden der Reihen verbinden, nachdem alle gebaut sind (D: Kachelbreite, dahinter geht es in der Nachbarkachel weiter)
+  close(D = 0) {
+    const T = this.tails, g = new Map(), key = (x, z) => Math.floor(x / 3) * 100003 + Math.floor(z / 3); T.forEach((t, i) => { const k = key(t[0].x, t[0].z), a = g.get(k); if (a) a.push(i); else g.set(k, [i]); });
+    T.forEach(([p, f], i) => {
+      if (D && (p.x < 0.6 || p.z < 0.6 || p.x > D - 0.6 || p.z > D - 0.6)) return; let hit = -1, step = -1;
+      for (let q = 0; q < 9; q++) for (const j of g.get(key(p.x + (q % 3 - 1) * 3, p.z + (Math.floor(q / 3) - 1) * 3)) || []) {
+        const o = T[j][0], dx = o.x - p.x, dz = o.z - p.z; if (j === i || Math.abs(o.y - p.y) > 0.4 || o.nx * p.nx + o.nz * p.nz < 0.6) continue;
+        if (Math.hypot(dx, dz) < 0.7) { hit = j; break; } if (Math.abs(dx * p.nz - dz * p.nx) < 0.5 && Math.abs(dx * p.nx + dz * p.nz) < 2.8) step = j;   // derselbe Knoten, aber breiter oder schmaler: Absatz
+      }
+      if (hit >= 0) { if (f && f.d > 0.4 && !T[hit][1]) this._cheek(p, f, true); return; }
+      this._stop(p, f, true); if (step > i) { const o = T[step][0]; this._face(p, o, Math.min(this.hAt(p.x, p.z), this.hAt(o.x, o.z)) - 0.6, -0.03, [-p.nz, 0, p.nx], this.struct); }
+    });
   }
 
   // Außenkante eines Gehwegs: kurze Böschung bis auf das Gelände, damit dort keine Stufe steht
@@ -71,22 +106,22 @@ export class Verge {
     if (fa.d > drive || fb.d > drive) this.quads.push(...A, ...B, ...C, ...D);   // auch für die Fahrphysik
   }
 
-  // Abschluss einer Böschung, die in eine Mauer übergeht
-  _cheek(p, f) {
-    const s = this.struct, g = Math.min(this.hAt(p.x, p.z), f.y) - 0.6, tx = -p.nz, tz = p.nx; s.mat = M.CONCRETE;
+  // Abschluss einer Böschung quer zur Straße: Beton neben einer Mauer oder Brücke, sonst Erde
+  _cheek(p, f, hard) {
+    const s = hard ? this.struct : this.soil, WALL = hard ? CONC : [1, 1, 1], g = Math.min(this.hAt(p.x, p.z), f.y) - 0.6, tx = -p.nz, tz = p.nx; if (hard) s.mat = M.CONCRETE;
     const i0 = s.v(p.x, p.y - 0.05, p.z, tx, 0, tz, 0, 0, ...WALL), i1 = s.v(p.x + p.nx * f.o, f.y, p.z + p.nz * f.o, tx, 0, tz, 0, 0, ...WALL), i2 = s.v(p.x, g, p.z, tx, 0, tz, 0, 0, ...WALL); s.i.push(i0, i1, i2);
   }
 
   _wall(a, b, rails) {
-    const s = this.struct, ga = this.hAt(a.x + a.nx * 0.3, a.z + a.nz * 0.3), gb = this.hAt(b.x + b.nx * 0.3, b.z + b.nz * 0.3), H = Math.max(a.y - ga, b.y - gb); if (H < 0.25) return; s.mat = M.CONCRETE;
+    const s = this.struct, ga = this.hAt(a.x + a.nx * 0.3, a.z + a.nz * 0.3), gb = this.hAt(b.x + b.nx * 0.3, b.z + b.nz * 0.3), H = Math.max(a.y - ga, b.y - gb); if (H < 0.25) return false; s.mat = M.CONCRETE;
     const l = Math.hypot(b.x - a.x, b.z - a.z), nx = (a.nx + b.nx) / 2, nz = (a.nz + b.nz) / 2, q = [[a, Math.min(ga, a.y) - 0.8], [b, Math.min(gb, b.y) - 0.8]];
     const v = (p, y) => s.v(p.x + p.nx * 0.25, y, p.z + p.nz * 0.25, nx, 0, nz, 0, 0, ...WALL), i0 = v(a, q[0][1]), i1 = v(b, q[1][1]), i2 = v(b, b.y + 0.12), i3 = v(a, a.y + 0.12); s.i.push(i0, i1, i2, i0, i2, i3);
     // Kappe
     const c = (p, o, y, n) => s.v(p.x + p.nx * o, y, p.z + p.nz * o, ...n, 0, 0, ...CAP), U = [0, 1, 0], I = [-nx, 0, -nz]; let j0 = c(a, 0.02, a.y + 0.12, U), j1 = c(b, 0.02, b.y + 0.12, U), j2 = c(b, 0.34, b.y + 0.12, U), j3 = c(a, 0.34, a.y + 0.12, U); s.i.push(j0, j1, j2, j0, j2, j3);
     j0 = c(a, 0.02, a.y - 0.06, I); j1 = c(b, 0.02, b.y - 0.06, I); j2 = c(b, 0.02, b.y + 0.12, I); j3 = c(a, 0.02, a.y + 0.12, I); s.i.push(j0, j1, j2, j0, j2, j3);
-    if (!rails || H < 1.2 || l < 0.4) return; s.mat = M.METAL; const R = (p, y) => [p.x + p.nx * 0.18, p.y + y, p.z + p.nz * 0.18], m = Math.max(1, Math.round(l / 2.4)), A = R(a, 0), B = R(b, 0);
+    if (!rails || H < 1.2 || l < 0.4) return true; s.mat = M.METAL; const R = (p, y) => [p.x + p.nx * 0.18, p.y + y, p.z + p.nz * 0.18], m = Math.max(1, Math.round(l / 2.4)), A = R(a, 0), B = R(b, 0);
     beam(s, R(a, 1.1), R(b, 1.1), 0.06, 0.06, RAIL, null); beam(s, R(a, 0.62), R(b, 0.62), 0.04, 0.05, RAIL, null);
-    for (let k = 0; k < m; k++) { const f = k / m, x = A[0] + (B[0] - A[0]) * f, y = A[1] + (B[1] - A[1]) * f, z = A[2] + (B[2] - A[2]) * f; beam(s, [x, y + 0.1, z], [x, y + 1.1, z], 0.05, 0.05, POST, [nx, nz]); }
+    for (let k = 0; k < m; k++) { const f = k / m, x = A[0] + (B[0] - A[0]) * f, y = A[1] + (B[1] - A[1]) * f, z = A[2] + (B[2] - A[2]) * f; beam(s, [x, y + 0.1, z], [x, y + 1.1, z], 0.05, 0.05, POST, [nx, nz]); } return true;
   }
 }
 

@@ -161,6 +161,25 @@ export function tubeTops(tubes) {
   return (x, z) => { let t = -Infinity; if (tubes) tubes.each(x, z, (e, i, u, d, h) => { if (d < e.prof.width / 2 + 1.1) t = Math.max(t, h + tubeHeight(e) + 0.05); }); return t; };
 }
 
+// Flügelmauer schräg hinter dem Widerlager: Sie hält die Böschung der Rampe, ihre Oberkante fällt mit dieser (oder dem Gelände) ab.
+// So steht nirgends eine Mauer frei auf der Wiese
+function wing(buf, ctx, p, dir, s, off, y, shut) {
+  const ground = ctx.hAt || ctx.terrainFn, fill = (x, z) => Math.max(ground(x, z), ctx.bank ? ctx.bank(x, z, y) : -Infinity), T = 0.35;
+  let ux = -p.dx * dir * 2 + p.rx * s, uz = -p.dz * dir * 2 + p.rz * s; const l = Math.hypot(ux, uz); ux /= l; uz /= l;
+  let nx = -uz, nz = ux; if (nx * p.rx * s + nz * p.rz * s < 0) { nx = -nx; nz = -nz; }   // Vorderseite: vom Weg fort
+  const x0 = p.x + p.rx * s * off, z0 = p.z + p.rz * s * off, P = [];
+  for (let i = 0; i <= 8; i++) {
+    const x = x0 + ux * i, z = z0 + uz * i; if (shut(x, z) || shut(x + nx * 0.4, z + nz * 0.4)) break;
+    const low = Math.min(ground(x, z), ground(x + nx * 0.3, z + nz * 0.3)), top = i ? Math.min(P[i - 1].top, fill(x - nx * 0.7, z - nz * 0.7) + 0.25) : y - 0.2; P.push({ x, z, low: low - 0.7, top }); if (i && top - low < 0.35) break;
+  }
+  buf.mat = M.CONCRETE; const q = (A, B, D, E, N, c) => { const v = (a) => buf.v(a[0], a[1], a[2], N[0], N[1], N[2], 0, 0, c[0], c[1], c[2]), k = v(A); v(B); v(D); v(E); buf.i.push(k, k + 1, k + 2, k, k + 2, k + 3); };
+  for (let i = 0; i + 1 < P.length; i++) {
+    const a = P[i], b = P[i + 1], F = (o, h) => [o.x, h, o.z], K = (o, h) => [o.x - nx * T, h, o.z - nz * T];
+    q(F(a, a.low), F(b, b.low), F(b, b.top), F(a, a.top), [nx, 0, nz], C.abut); q(K(a, a.low), K(b, b.low), K(b, b.top), K(a, a.top), [-nx, 0, -nz], C.abut); q(F(a, a.top), F(b, b.top), K(b, b.top), K(a, a.top), [0, 1, 0], C.concrete);
+    if (i + 2 === P.length) q(F(b, b.low), K(b, b.low), K(b, b.top), F(b, b.top), [ux, 0, uz], C.abut);
+  }
+}
+
 export function bridgeStructures(buf, c, ranges, ctx, lift) {
   const st = c.style;
   if (!st) return;
@@ -223,13 +242,7 @@ export function bridgeStructures(buf, c, ranges, ctx, lift) {
     // in Stücken quer zur Brücke: nie auf einer Fahrbahn darunter, über einem Tunnel nur bis zu dessen Decke
     const full = 2 * W + 1.2, m = Math.max(3, Math.ceil(full / 1.2)), low = []; for (let q = 0; q < m; q++) { const o = -full / 2 + full * (q + 0.5) / m, x = back[0] + p.rx * o, z = back[2] + p.rz * o; low.push(under(x, z, g - 1, y, 0.2) ? null : Math.max(g - 1, tops(x, z))); }
     for (let q = 0; q < m;) { let r = q; while (r < m && low[r] === low[q]) r++; if (low[q] !== null && y - 0.2 - low[q] > 0.2) { const o = -full / 2 + full * (q + r) / 2 / m; beam(buf, [back[0] + p.rx * o, low[q], back[2] + p.rz * o], [back[0] + p.rx * o, y - 0.2, back[2] + p.rz * o], full * (r - q) / m, 3, C.abut, [p.rx, p.rz]); } q = r; }
-    // Flügelmauern schräg nach hinten
-    for (const s of [-1, 1]) {
-      const ax = p.x + p.rx * s * (W + 0.4), az = p.z + p.rz * s * (W + 0.4);
-      const bx = ax - p.dx * dir * 5 + p.rx * s * 2.5, bz = az - p.dz * dir * 5 + p.rz * s * 2.5;
-      if ([0, 0.5, 1].some(t => { const x = ax + (bx - ax) * t, z = az + (bz - az) * t; return under(x, z, g - 1, y, 0.2) || tops(x, z) > g; })) continue;
-      beam(buf, [ax, g + (y - g) / 2 - 0.5, az], [bx, g + (y - g) / 4, bz], 0.6, y - g + 1, C.abut, null);
-    }
+    if (y - g > 1.1) for (const s of [-1, 1]) wing(buf, ctx, p, dir, s, W + 0.4, y, (x, z) => under(x, z, g - 1, y, 0.2) || tops(x, z) > g);
   }
   if (!st.main || c.skipMain) return;
   const m = st.main, span = m.d1 - m.d0;
@@ -405,7 +418,8 @@ export function tunnelPortal(buf, p, dx, dz, y, hw, H, cover = H + 1.5, over = n
   const at = (s, back) => [p.x + rx * s - dx * back, p.z + rz * s - dz * back], face = (s0, s1, y0, y1, back, depth, col) => { const [x, z] = at((s0 + s1) / 2, back); beam(buf, [x, y0, z], [x, y1, z], s1 - s0, depth, col, [rx, rz]); };
   buf.mat = M.CONCRETE;
   // Seitenpfeiler und Sturz (Stirnfläche nach außen), oben das Gesims
-  for (const [s0, s1, low] of [[-W - wall, -W, -1], [-W, W, H], [W, W + wall, -1]]) for (const [u, v, t] of skyline((s) => at(s, 0.6), s0, s1, y, top, over, low < 0 && tube && ((x, z) => tube(x, z, y, p.e)))) {
+  const I = W - 0.04;   // etwas vor der Wand der Röhre, sonst flimmern beide
+  for (const [s0, s1, low] of [[-W - wall, -I, -1], [-I, I, H], [I, W + wall, -1]]) for (const [u, v, t] of skyline((s) => at(s, 0.6), s0, s1, y, top, over, low < 0 && tube && ((x, z) => tube(x, z, y, p.e)))) {
     if (t < low + 0.15) continue; face(u, v, y + low - (low < 0 ? 0 : 0.02), y + t, 0.6, 1.6, C.portal); if (t === top) face(u - (u === -W - wall ? 0.3 : 0), v + (v === W + wall ? 0.3 : 0), y + top - 0.2, y + top + 0.35, 1.0, 2.2, C.fascia);
   }
 }

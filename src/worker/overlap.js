@@ -38,13 +38,14 @@ export class RoadIndex {
 
   // Liegt (x, z) auf einer anderen Fahrbahn (nicht self) etwa auf Höhe y? Gegenrichtung (zwei Richtungsfahrbahnen
   // nebeneinander) zählt nicht – dort gehört die Schutzplanke in die Mitte. dir: Fahrtrichtung von self an dieser Stelle.
-  occupied(x, z, y, self, dir, tolH = 1.2, grow = 0.15) {
+  // blunt: Eine Fahrbahn endet gerade an ihrem letzten Punkt (sonst mit einem Halbkreis dahinter)
+  occupied(x, z, y, self, dir, tolH = 1.2, grow = 0.15, blunt = false) {
     const a = this.map.get(Math.floor(x / this.cell) * 65536 + Math.floor(z / this.cell));
     if (!a) return false; const S = a.s, R = a.r;
     for (let o = 0, q = 0; o < S.length; o += 6, q += 2) {
       const e = R[q]; if (e === self) continue;
       const dx = S[o + 2], dz = S[o + 3], l2 = S[o + 4], px = S[o] - x, pz = S[o + 1] - z;
-      let u = l2 > 0 ? -(px * dx + pz * dz) / l2 : 0; u = u < 0 ? 0 : u > 1 ? 1 : u;
+      let u = l2 > 0 ? -(px * dx + pz * dz) / l2 : 0; if (blunt && ((u < 0 && R[q + 1] === 0) || (u > 1 && R[q + 1] === e.x.length - 2)) && Math.abs(u < 0 ? u : u - 1) * Math.sqrt(l2) > 0.05) continue; u = u < 0 ? 0 : u > 1 ? 1 : u;
       const ex = px + dx * u, ez = pz + dz * u, d2 = ex * ex + ez * ez; if (d2 > S[o + 5] || Math.sqrt(d2) > e.prof.width / 2 + grow) continue;
       const i = R[q + 1]; if (Math.abs(e.h[i] + (e.h[i + 1] - e.h[i]) * u - y) > tolH) continue;
       if (dir && e.prof.oneway && self && self.prof.oneway) {

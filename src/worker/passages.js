@@ -129,11 +129,12 @@ export function findGates(plots, edges) {
       const dx = e.x[i + 1] - e.x[i], dz = e.z[i + 1] - e.z[i], l = Math.hypot(dx, dz), m = Math.max(1, Math.ceil(l / 0.8)); if (l < 1e-6) continue; const nx = -dz / l, nz = dx / l;
       for (let q = 0; q < m; q++) {
         const t = (q + 0.5) / m, x = e.x[i] + dx * t, z = e.z[i] + dz * t; step++;
-        for (let side = 0; side < 3; side++) { const o = side ? (side === 1 ? -0.85 : 0.85) * hw : 0;   // auch eine Hausecke über dem Rand der Fahrbahn zählt
+        // auch eine Hausecke über dem Rand der Fahrbahn zählt; 3, 4: Rand der Durchfahrt – sie reicht so weit, bis auch er im Freien liegt
+        for (let side = 0; side < 5; side++) { const o = [0, -0.85 * hw, 0.85 * hw, -hw - 0.65, hw + 0.65][side];
           for (const b of plots.all(x + nx * o, z + nz * o)) {
-            if (b.skip || b.roof) continue; if (b.minH > 2.5) { if (!tube) b.over = Math.max(b.over === undefined ? -Infinity : b.over, e.h[i] + (e.h[i + 1] - e.h[i]) * t); continue; } if (bridge) { b.deck = Math.min(b.deck === undefined ? Infinity : b.deck, e.h[i] + (e.h[i + 1] - e.h[i]) * t); if (o === 0) { b.deckLen = (b.deckLen || 0) + l / m; b.deckCover = (b.deckCover || 0) + l / m * 2 * hw; } } let c = cur.get(b); if (!c) cur.set(b, c = { pts: [], len: 0, step: 0, in: new Map() });
+            if (b.skip || b.roof || (side > 2 && (b.minH > 2.5 || bridge))) continue; if (b.minH > 2.5) { if (!tube) b.over = Math.max(b.over === undefined ? -Infinity : b.over, e.h[i] + (e.h[i + 1] - e.h[i]) * t); continue; } if (bridge) { b.deck = Math.min(b.deck === undefined ? Infinity : b.deck, e.h[i] + (e.h[i + 1] - e.h[i]) * t); if (o === 0) { b.deckLen = (b.deckLen || 0) + l / m; b.deckCover = (b.deckCover || 0) + l / m * 2 * hw; } } let c = cur.get(b); if (!c) cur.set(b, c = { pts: [], len: 0, step: 0, in: new Map() });
             if (o === 0) c.in.set(i, (c.in.get(i) || 0) + l / m);
-            if (c.step !== step) { c.step = step; c.len += l / m; c.pts.push([x, z, e.h[i] + (e.h[i + 1] - e.h[i]) * t + (e.lift || 0.1)]); }
+            if (c.step !== step) { c.step = step; if (side < 3) c.len += l / m; c.pts.push([x, z, e.h[i] + (e.h[i + 1] - e.h[i]) * t + (e.lift || 0.1)]); }
           }
         }
         if (cur.size) for (const [b, c] of cur) if (c.step !== step) flush(b, c);
@@ -142,6 +143,11 @@ export function findGates(plots, edges) {
     for (const [b, c] of cur) flush(b, c);
   }
   for (const b of out.keys()) if (b.deckCover > 0.5 * b.area) b.skip = true;
+  // Garagen und Schuppen, die zum großen Teil auf der Fahrbahn stünden (ungenaue Karte): weglassen statt mitten hindurchzufahren
+  for (const [b, G] of out) if (!b.skip && b.area < 90 && b.H < 6.5) {
+    let n = 0, hit = 0; for (let i = 0; i < 9; i++) for (let j = 0; j < 9; j++) { const x = b.x0 + (b.x1 - b.x0) * (i + 0.5) / 9, z = b.z0 + (b.z1 - b.z0) * (j + 0.5) / 9; if (!inPoly(b, x, z)) continue; n++; if (G.some(g => !g.tube && !g.deck && dist(g, x, z)[0] < g.w)) hit++; }
+    if (hit > n * 0.4) b.skip = true;
+  }
   return out;
 }
 // Gleise auf Straßenhöhe wie Straßen behandeln (Straßenbahn durchs Stadttor, Gleis in die Halle)
@@ -151,11 +157,21 @@ const dist = (g, x, z) => {   // Abstand zur Achse und Höhe der Fahrbahn dort
   let d = Infinity, h = 0; const p = g.p; for (let i = 0; i + 1 < p.length; i++) { const dx = p[i + 1][0] - p[i][0], dz = p[i + 1][1] - p[i][1], l2 = dx * dx + dz * dz; let t = l2 ? ((x - p[i][0]) * dx + (z - p[i][1]) * dz) / l2 : 0; if ((t < 0 && i === 0) || (t > 1 && i === p.length - 2)) continue; t = Math.max(0, Math.min(1, t)); const q = Math.hypot(p[i][0] + dx * t - x, p[i][1] + dz * t - z); if (q < d) { d = q; h = p[i][2] + (p[i + 1][2] - p[i][2]) * t; } }
   return [d, h];
 };
+// Liegt der Punkt in einer Durchfahrt (oder dicht an ihrer Wand)?
+export const inGate = (gates, x, z, r = 0.45) => gates.some(g => dist(g, x, z)[0] < g.w + r);
+// Höhe der Decke über der Fahrbahn y: unter dem Dach des Hauses (Oberkante top)
+const ceil = (g, y, top) => Math.min(y + g.H, Math.max(top - 0.7, y + 2.4));
 // Öffnungen einer Wand: [von, bis, Oberkante, Unterkante] in Metern entlang der Wand (Unterkante nur bei Brücken, sonst bis zum Boden)
-export function openings(gates, x0, z0, x1, z1) {
+export function openings(gates, x0, z0, x1, z1, top = Infinity) {
   const l = Math.hypot(x1 - x0, z1 - z0), out = []; if (l < 0.3) return out; const n = Math.max(2, Math.ceil(l / 0.25));
   for (const g of gates) {
-    let a = null, y = 0, yu = 0; for (let i = 0; i <= n + 1; i++) { const t = Math.min(1, i / n), [d, h] = i > n ? [Infinity, 0] : dist(g, x0 + (x1 - x0) * t, z0 + (z1 - z0) * t); if (d < g.w) { if (a === null) { a = t * l; y = -Infinity; yu = Infinity; } y = Math.max(y, h + g.H); yu = Math.min(yu, h - 0.7); } else if (a !== null) { const b = Math.min(l, t * l); if (b - a > 0.6) out.push([a < 0.3 ? 0 : a, l - b < 0.3 ? l : b, y - 0.02, g.deck ? yu : -Infinity]); a = null; } }
+    // Ränder genau einkreisen, sonst klafft neben der Wand der Durchfahrt ein Spalt (u: in der Durchfahrt, v: daneben)
+    const at = (t) => dist(g, x0 + (x1 - x0) * t, z0 + (z1 - z0) * t), edge = (u, v) => { for (let q = 0; q < 7; q++) { const h = (u + v) / 2; if (at(h)[0] < g.w) u = h; else v = h; } return u * l; };
+    let a = null, y = 0, yu = 0; for (let i = 0; i <= n + 1; i++) {
+      const t = Math.min(1, i / n), [d, h] = i > n ? [Infinity, 0] : at(t);
+      if (d < g.w) { if (a === null) { a = i ? edge(t, (i - 1) / n) : 0; y = -Infinity; yu = Infinity; } y = Math.max(y, ceil(g, h, top)); yu = Math.min(yu, h - 0.7); }
+      else if (a !== null) { const b = i > n ? l : edge((i - 1) / n, t); if (b - a > 0.6) out.push([a < 0.05 ? 0 : a, l - b < 0.05 ? l : b, y - 0.02, g.deck ? yu : -Infinity]); a = null; }
+    }
   }
   out.sort((p, q) => p[0] - q[0]); const m = []; for (const o of out) { const p = m[m.length - 1]; if (p && o[0] < p[1] + 0.25) { p[1] = Math.max(p[1], o[1]); p[2] = Math.max(p[2], o[2]); p[3] = Math.min(p[3], o[3]); } else m.push(o); }
   return m;
@@ -167,21 +183,44 @@ function quad(mb, A, B, D, F, n, c) {
   const ux = D[0] - A[0], uy = D[1] - A[1], uz = D[2] - A[2], vx = F[0] - B[0], vy = F[1] - B[1], vz = F[2] - B[2], f = (uy * vz - uz * vy) * n[0] + (uz * vx - ux * vz) * n[1] + (ux * vy - uy * vx) * n[2];
   if (f >= 0) mb.i.push(s, s + 1, s + 2, s, s + 2, s + 3); else mb.i.push(s, s + 2, s + 1, s, s + 3, s + 2);
 }
+// Decke über einem Viereck der Durchfahrt: Umriss des Hauses darauf zugeschnitten (Sutherland-Hodgman), Höfe ausgespart
+function ceiling(mb, b, Q, Y) {
+  const clip = (r) => {
+    let p = []; for (let i = 0; i < r.length; i += 2) p.push([r[i], r[i + 1]]); let A = 0; for (let i = 0; i < 4; i++) { const u = Q[i], v = Q[(i + 1) & 3]; A += u[0] * v[2] - v[0] * u[2]; }
+    for (let i = 0; i < 4 && p.length; i++) { const u = Q[i], v = Q[(i + 1) & 3], S = (q) => ((v[0] - u[0]) * (q[1] - u[2]) - (v[2] - u[2]) * (q[0] - u[0])) * Math.sign(A), o = []; p.forEach((q, k) => { const w = p[(k + 1) % p.length], f = S(q), h = S(w); if (f >= 0) o.push(q); if ((f > 0 && h < 0) || (f < 0 && h > 0)) o.push([q[0] + (w[0] - q[0]) * f / (f - h), q[1] + (w[1] - q[1]) * f / (f - h)]); }); p = o; }
+    return p.length > 2 ? p : null;
+  };
+  const o = clip(b.outer); if (!o) return; const flat = o.flat(), hs = []; for (const h of b.holes) { const q = clip(h); if (q) { hs.push(flat.length / 2); flat.push(...q.flat()); } }
+  const s = mb.count; for (let i = 0; i < flat.length; i += 2) mb.v(flat[i], Y(flat[i], flat[i + 1]), flat[i + 1], 0, -1, 0, flat[i], flat[i + 1], ...CEIL);
+  const tr = earcut(flat, hs.length ? hs : null, 2); for (let i = 0; i < tr.length; i += 3) { const [p, q, r] = [tr[i], tr[i + 1], tr[i + 2]], cy = (flat[r * 2] - flat[p * 2]) * (flat[q * 2 + 1] - flat[p * 2 + 1]) - (flat[q * 2] - flat[p * 2]) * (flat[r * 2 + 1] - flat[p * 2 + 1]); if (cy < 0) mb.i.push(s + p, s + q, s + r); else mb.i.push(s + p, s + r, s + q); }
+}
 // Seitenwände und Decke einer Durchfahrt (bei Tunneln steht die Röhre schon); all: alle Durchfahrten des Hauses – wo sie sich
-// treffen, steht keine Wand
-export function gateway(mb, b, g, top, all) {
-  if (g.tube || (g.deck && g.p.every(v => v[2] > top - 2.4))) return; const p = g.p, H = (y) => Math.min(y + g.H, Math.max(top - 0.3, y + 2.4)), up = (v, y) => [v[0], y, v[2]], clear = (x, z) => !all.some(o => dist(o, x, z)[0] < o.w - 0.05); mb.mat = M.PLAIN;
+// treffen, steht keine Wand; ring, inside(x, z): gezeichneter Grundriss (nicht immer der Umriss aus der Karte)
+export function gateway(mb, b, g, top, all, ring, inside) {
+  if (g.tube || (g.deck && g.p.every(v => v[2] > top - 2.4))) return; const p = g.p, H = (y) => ceil(g, y, top), up = (v, y) => [v[0], y, v[2]], clear = (x, z) => !all.some(o => dist(o, x, z)[0] < o.w - 0.05); mb.mat = M.PLAIN;
   for (let i = 0; i + 1 < p.length; i++) {
-    const a = p[i], c = p[i + 1], dx = c[0] - a[0], dz = c[1] - a[1], l = Math.hypot(dx, dz); if (l < 0.02) continue; const m = Math.max(1, Math.round(l / 0.8)), nx = -dz / l, nz = dx / l, P = (t, o) => [a[0] + dx * t + nx * o, a[2] + (c[2] - a[2]) * t, a[1] + dz * t + nz * o];
-    const runs = (on, out) => { let s = -1; for (let q = 0; q <= m; q++) { const y = q < m && on((q + 0.5) / m); if (y && s < 0) s = q; else if (!y && s >= 0) { out(s / m, q / m); s = -1; } } };
-    for (const s of [-1, 1]) { const w = s * g.w; runs(t => { const v = P(t, w); return inPoly(b, v[0], v[2]) && clear(v[0], v[2]); },
+    const a = p[i], c = p[i + 1], dx = c[0] - a[0], dz = c[1] - a[1], l = Math.hypot(dx, dz); if (l < 0.02 || (!g.deck && Math.max(a[2], c[2]) > top - 0.7)) continue; const m = Math.max(1, Math.round(l / 0.8)), nx = -dz / l, nz = dx / l, P = (t, o) => [a[0] + dx * t + nx * o, a[2] + (c[2] - a[2]) * t, a[1] + dz * t + nz * o];
+    // Abschnitte, in denen on(t) gilt (Grenzen genau eingekreist)
+    const runs = (on, out) => {
+      const edge = (a, c) => { if (on(c)) return c; for (let n = 0; n < 7; n++) { const h = (a + c) / 2; if (on(h)) a = h; else c = h; } return a; };
+      let s = -1; for (let q = 0; q <= m; q++) { const y = q < m && on((q + 0.5) / m); if (y && s < 0) s = edge((q + 0.5) / m, q ? (q - 0.5) / m : 0); else if (!y && s >= 0) { const e = edge((q - 0.5) / m, q < m ? (q + 0.5) / m : 1); if (e - s > 1e-3) out(s, e); s = -1; } }
+    };
+    for (const s of [-1, 1]) { const w = s * g.w; runs(t => { const v = P(t, w); return inside(v[0], v[2]) && clear(v[0], v[2]); },
       (t0, t1) => { const A = P(t0, w), B = P(t1, w); quad(mb, up(A, A[1] - 0.5), up(B, B[1] - 0.5), up(B, H(B[1])), up(A, H(A[1])), [-nx * s, 0, -nz * s], SIDE); }); }
-    runs(t => { const v = P(t, 0); return inPoly(b, v[0], v[2]); }, (t0, t1) => { const A = P(t0, -g.w), B = P(t1, -g.w), D = P(t1, g.w), F = P(t0, g.w); quad(mb, up(A, H(A[1])), up(B, H(B[1])), up(D, H(D[1])), up(F, H(F[1])), [0, -1, 0], CEIL); });
+    // Decke: der Teil des Grundrisses über diesem Stück der Durchfahrt (auch wenn die Straße nur eine Ecke anschneidet)
+    ceiling(mb, { outer: ring, holes: b.holes }, [P(0, -g.w), P(1, -g.w), P(1, g.w), P(0, g.w)], (x, z) => H(a[2] + (c[2] - a[2]) * Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / l / l))));
     // Knick: außen die Ecke schließen (Wände bis zum Schnittpunkt, Decke dazu)
     const e = p[i + 2]; if (!e) continue; const fx = e[0] - c[0], fz = e[1] - c[1], fl = Math.hypot(fx, fz); if (fl < 0.02) continue; const qx = -fz / fl, qz = fx / fl, s = nx * qz - nz * qx > 0 ? -1 : 1, cs = nx * qx + nz * qz;
-    if (cs > 0.9995 || !inPoly(b, c[0], c[1])) continue; const w = s * g.w, y = c[2], A = [c[0] + nx * w, y, c[1] + nz * w], D = [c[0] + qx * w, y, c[1] + qz * w], f = cs > -0.5 ? w / (1 + cs) : 0, K = f ? [c[0] + (nx + qx) * f, y, c[1] + (nz + qz) * f] : [(A[0] + D[0]) / 2, y, (A[2] + D[2]) / 2];
-    if (inPoly(b, K[0], K[2]) && clear(K[0], K[2])) { quad(mb, up(A, y - 0.5), up(K, y - 0.5), up(K, H(y)), up(A, H(y)), [-nx * s, 0, -nz * s], SIDE); quad(mb, up(K, y - 0.5), up(D, y - 0.5), up(D, H(y)), up(K, H(y)), [-qx * s, 0, -qz * s], SIDE); }
+    if (cs > 0.9995 || !inside(c[0], c[1])) continue; const w = s * g.w, y = c[2], A = [c[0] + nx * w, y, c[1] + nz * w], D = [c[0] + qx * w, y, c[1] + qz * w], f = cs > -0.5 ? w / (1 + cs) : 0, K = f ? [c[0] + (nx + qx) * f, y, c[1] + (nz + qz) * f] : [(A[0] + D[0]) / 2, y, (A[2] + D[2]) / 2];
+    if (inside(K[0], K[2]) && clear(K[0], K[2])) { quad(mb, up(A, y - 0.5), up(K, y - 0.5), up(K, H(y)), up(A, H(y)), [-nx * s, 0, -nz * s], SIDE); quad(mb, up(K, y - 0.5), up(D, y - 0.5), up(D, H(y)), up(K, H(y)), [-qx * s, 0, -qz * s], SIDE); }
     const Z = [c[0], y, c[1]]; quad(mb, up(Z, H(y)), up(A, H(y)), up(K, H(y)), up(D, H(y)), [0, -1, 0], CEIL);
+  }
+  // Endet die Straße im Haus, schließt eine Wand die Durchfahrt ab
+  for (const [i, j] of [[0, 1], [p.length - 1, p.length - 2]]) {
+    const a = p[i], c = p[j], l = Math.hypot(a[0] - c[0], a[1] - c[1]); if (l < 0.02) continue; const dx = (a[0] - c[0]) / l, dz = (a[1] - c[1]) / l;
+    const N = Math.max(4, Math.round(g.w * 2 / 0.4)), at = (t) => [a[0] - dz * (t * 2 - 1) * g.w, a[1] + dx * (t * 2 - 1) * g.w], on = (t) => { const [x, z] = at(t); return inside(x, z) && !all.some(o => o !== g && dist(o, x, z)[0] < o.w + 0.1); };
+    const edge = (u, v) => { for (let n = 0; n < 6; n++) { const h = (u + v) / 2; if (on(h)) u = h; else v = h; } return u; }; let s = -1;   // u: im Haus, v: draußen
+    for (let q = 0; q <= N; q++) { const t = (q + 0.5) / N, y = q < N && on(t); if (y && s < 0) s = q ? edge(t, t - 1 / N) : 0; else if (!y && s >= 0) { const f = q < N ? edge(t - 1 / N, t) : 1, [ax, az] = at(s), [bx, bz] = at(f); if (f - s > 0.02) quad(mb, [ax, a[2] - 0.5, az], [bx, a[2] - 0.5, bz], [bx, H(a[2]), bz], [ax, H(a[2]), az], [-dx, 0, -dz], SIDE); s = -1; } }
   }
 }
 

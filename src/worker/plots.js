@@ -19,6 +19,23 @@ export function inPoly(p, x, z) {
 }
 
 // Ring in Meter umrechnen; doppelte und fast gerade Punkte entfallen (Rasterung der Kacheln: rund 0,35 m)
+// Kleine Schleifen und Dornen im Umriss entfernen (Rundung der Kartendaten): Dort zeigten Wände nach innen
+function untangle(p) {
+  let A = 0; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) A += p[j] * p[i + 1] - p[i] * p[j + 1]; A = Math.abs(A) / 2;
+  for (let guard = 0, i = 0; guard < 400 && i < p.length / 2; guard++) {
+    const n = p.length / 2, X = (q) => p[(i + q) % n * 2], Z = (q) => p[(i + q) % n * 2 + 1]; let cut = 0, x = 0, z = 0;
+    if (n > 3) {   // Dorn: hin und auf derselben Linie zurück
+      const ux = X(0) - X(1), uz = Z(0) - Z(1), vx = X(2) - X(1), vz = Z(2) - Z(1), lu = Math.hypot(ux, uz), lv = Math.hypot(vx, vz); if (ux * vx + uz * vz > 0 && Math.abs(ux * vz - uz * vx) / Math.max(lu, lv, 1e-6) < 0.12) { p.splice((i + 1) % n * 2, 2); i = Math.max(0, i - 2); continue; }
+    }
+    for (let m = 2; m <= 3 && !cut && n > m + 1; m++) {   // Kante 0–1 kreuzt Kante m–(m+1)
+      const rx = X(1) - X(0), rz = Z(1) - Z(0), sx = X(m + 1) - X(m), sz = Z(m + 1) - Z(m), den = rx * sz - rz * sx; if (Math.abs(den) < 1e-9) continue;
+      const qx = X(m) - X(0), qz = Z(m) - Z(0), t = (qx * sz - qz * sx) / den, u = (qx * rz - qz * rx) / den; if (t <= 1e-6 || t >= 1 - 1e-6 || u <= 1e-6 || u >= 1 - 1e-6) continue;
+      x = X(0) + rx * t; z = Z(0) + rz * t; let a = 0; for (let q = 1; q <= m; q++) { const px = q === 1 ? x : X(q - 1), pz = q === 1 ? z : Z(q - 1); a += px * Z(q) - X(q) * pz; } a += X(m) * z - x * Z(m); if (Math.abs(a) / 2 < A * 0.3) cut = m;
+    }
+    if (!cut) { i++; continue; }
+    const gone = new Set(); for (let q = 2; q <= cut; q++) gone.add((i + q) % n); const w = (i + 1) % n; p[w * 2] = x; p[w * 2 + 1] = z; for (const q of [...gone].sort((a, b) => b - a)) p.splice(q * 2, 2); i = Math.max(0, i - 3);
+  }
+}
 function cleanRing(o, k, tol = 0.22) {
   const p = [];
   for (let i = 0; i < o.length; i += 2) {
@@ -32,6 +49,7 @@ function cleanRing(o, k, tol = 0.22) {
     if (l < 0.5) continue;
     if (Math.abs((p[i] - p[a]) * dz - (p[i + 1] - p[a + 1]) * dx) / l < tol) { p.splice(i, 2); i -= 2; }
   }
+  untangle(p);
   return Float64Array.from(p);
 }
 function bbox(q) {
@@ -140,12 +158,14 @@ export function preparePlots(T, E, k, minArea = 0, over = null) {
   const all = (x, z) => { const c = grid.at(x, z); let r = NONE; if (c) for (let i = 0; i < c.length; i++) if (inPoly(c[i], x, z)) { if (r === NONE) r = []; r.push(c[i]); } return r; };
   // alle Gebäude, deren Umriss-Rechteck höchstens r entfernt ist
   const around = (x, z, r) => { const s = new Set(); for (let a = -r; ; a = Math.min(r, a + 26)) { for (let b = -r; ; b = Math.min(r, b + 26)) { const c = grid.at(x + a, z + b); if (c) for (const q of c) if (q.x0 - r < x && q.x1 + r > x && q.z0 - r < z && q.z1 + r > z) s.add(q); if (b >= r) break; } if (a >= r) break; } return [...s]; };
+  // Gebäude, deren Umriss-Rechteck in dieses Rechteck reicht
+  const within = (x0, z0, x1, z1) => { const s = new Set(), c = 28; for (let j = Math.floor(z0 / c); j <= Math.floor(z1 / c); j++) for (let i = Math.floor(x0 / c); i <= Math.floor(x1 / c); i++) { const l = grid.m.get(i * 65536 + j); if (l) for (const q of l) if (q.x0 < x1 && q.x1 > x0 && q.z0 < z1 && q.z1 > z0) s.add(q); } return s; };
   // Steht im Umkreis r ein Gebäude? (Kanten und Inneres)
   const near = (x, z, r) => {
     for (const [ox, oz] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r], [r * 0.7, r * 0.7], [-r * 0.7, r * 0.7], [r * 0.7, -r * 0.7], [-r * 0.7, -r * 0.7]]) { const b = at(x + ox, z + oz); if (b) return b; }
     return null;
   };
-  return { list, size, k, at, all, near, around, urbanAt, typicalH, landAt, land, urban: f(total / (size * size / 1e6)), count: list.length };
+  return { list, size, k, at, all, near, around, within, urbanAt, typicalH, landAt, land, urban: f(total / (size * size / 1e6)), count: list.length };
 }
 
 // Straßen in der Nähe eines Punktes (Hausfront, Zufahrten)

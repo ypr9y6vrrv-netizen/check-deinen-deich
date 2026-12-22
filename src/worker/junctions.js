@@ -1,7 +1,7 @@
 // Kreuzungen einer Kachel: Knoten aus den Kantenenden bilden, Straßenbänder vor Kreuzungen kürzen (Rückversatz),
 // an einfachen Übergängen (zwei Kanten) eine gemeinsame Tangente setzen (keine Lücken/Überlappungen in Kurven),
 // Kreuzungsflächen mit abgerundeten Ecken, Halte- und Wartelinien, Zebrastreifen und Gehwegecken.
-import { SURF_COUNT, SURF_PERIOD, sampleAt, MARK_COLORS } from './roadlayout.js';
+import { SURF, SURF_COUNT, SURF_PERIOD, sampleAt, MARK_COLORS } from './roadlayout.js';
 import { cornerWalk } from './walks.js';
 
 const left = (dx, dz) => [-dz, dx];
@@ -212,8 +212,9 @@ export function buildJunctionMeshes(J, road, marks, pave, opts) {
   let bx0 = Infinity, bz0 = Infinity, bx1 = -Infinity, bz1 = -Infinity;
   for (const p of ring) { bx0 = Math.min(bx0, p[0]); bz0 = Math.min(bz0, p[2]); bx1 = Math.max(bx1, p[0]); bz1 = Math.max(bz1, p[2]); }
   const top = E.reduce((m, q) => (q.rank > m.rank ? q : m), E[0]);
-  const sf = Math.min(1, surfOf(top.e.prof));   // ruhiger Asphalt (Flicken würden auf der Fläche verzerrt)
-  const half = 0.5 / 2048;
+  // ruhiger Asphalt (Flicken würden auf der Fläche verzerrt); treffen sich nur Feldwege, bleibt es Schotter
+  const own = surfOf(top.e.prof), sf = own === SURF.DIRT ? SURF.GRAVEL : Math.min(SURF.ROAD, own);
+  const half = 0.5 / 256 / SURF_COUNT;
   const u0 = sf / SURF_COUNT + half, u1 = (sf + 1) / SURF_COUNT - half;
   const U = (x) => u0 + (u1 - u0) * ((x - bx0) / Math.max(1, bx1 - bx0));
   const V = (z) => z / SURF_PERIOD;

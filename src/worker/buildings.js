@@ -6,8 +6,8 @@ import { MeshBuf, hexToRgb } from './meshbuf.js';
 import { hash32 } from '../shared/geo.js';
 import { M } from '../shared/surf.js';
 import { hipRoof } from './roofs.js';
-import { inRing } from './plots.js';
-import { findGates, openings, gateway, streetRoof } from './passages.js';
+import { inRing, inPoly } from './plots.js';
+import { findGates, inGate, openings, gateway, streetRoof } from './passages.js';
 
 const C = (l) => l.map(hexToRgb);
 const PAL = {
@@ -58,11 +58,13 @@ export function obb(r) {
 const turn = (o) => ({ ...o, ux: -o.uz, uz: o.ux, hl: o.hw, hw: o.hl });   // Achsen um 90° drehen
 const corners = (o) => [[-o.hl, -o.hw], [o.hl, -o.hw], [o.hl, o.hw], [-o.hl, o.hw]].map(([a, b]) => [o.cx + o.ux * a - o.uz * b, o.cz + o.uz * a + o.ux * b]);
 
-// Das Rechteck ist meist etwas größer als der Grundriss: Seiten einrücken, die dadurch in eine Fahrbahn ragen (null: geht nicht)
-function clearBox(o, lane) {
+// Das Rechteck ist meist etwas größer als der Grundriss: Seiten einrücken, die dadurch in eine Fahrbahn oder (um mehr als tol)
+// in ein Nachbarhaus ragen (null: geht nicht)
+function clearBox(o, lane, tol = 0) {
   let r = o;
   for (let q = 0; q < 4; q++) for (let k = 0; ; k++) {
-    const c = corners(r), a = c[q], b = c[(q + 1) & 3], n = Math.max(2, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]))); let hit = false;
+    if (r.hl <= tol || r.hw <= tol) return null;
+    const c = corners(tol ? { ...r, hl: r.hl - tol, hw: r.hw - tol } : r), a = c[q], b = c[(q + 1) & 3], n = Math.max(2, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]))); let hit = false;
     for (let i = 0; i <= n && !hit; i++) hit = lane(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n);
     if (!hit) break; if (k > 7) return null;
     const s = 0.15, du = q === 1 ? -s : q === 3 ? s : 0, dv = q === 0 ? s : q === 2 ? -s : 0;   // Seite q um 0,3 m einrücken
@@ -90,6 +92,15 @@ function wallOf(mb, x0, z0, x1, z1, nx, nz, y0, y1, u0, u1, v0, v1, c) {
   mb.v(x0, y1, z0, nx, 0, nz, u1, v1, c[0], c[1], c[2]);
   mb.i.push(a, a + 2, a + 1, a, a + 3, a + 2);
 }
+// Aussparungen [von, bis, oben, unten] einer Wand → lückenlose Abschnitte [von, bis, [[unten, oben] …]]
+function spans(cuts, l) {
+  const X = [0, l]; for (const c of cuts) X.push(Math.max(0, c[0]), Math.min(l, c[1])); X.sort((a, b) => a - b); const out = [];
+  for (let i = 0; i + 1 < X.length; i++) {
+    const a = X[i], e = X[i + 1]; if (e - a < 0.02) continue; const m = (a + e) / 2, R = cuts.filter(c => c[0] <= m && c[1] >= m).map(c => [c[3], c[2]]).sort((p, q) => p[0] - q[0]);
+    const p = out[out.length - 1]; if (p && p[2].length === R.length && R.every((r, k) => r[0] === p[2][k][0] && r[1] === p[2][k][1])) p[1] = e; else out.push([a, e, R]);
+  }
+  return out;
+}
 // Quader (Mitte, Richtung u, halbe Maße), ohne Boden
 export function box(mb, cx, cz, ux, uz, hu, hw, y0, y1, lay, col, topLay = lay, topCol = col) {
   const c = [[-hu, -hw], [hu, -hw], [hu, hw], [-hu, hw]].map(([a, b]) => [cx + ux * a - uz * b, cz + uz * a + ux * b]);
@@ -101,16 +112,17 @@ export function box(mb, cx, cz, ux, uz, hu, hw, y0, y1, lay, col, topLay = lay, 
   mb.mat = topLay;
   face(mb, c.map(p => [p[0], y1, p[1]]), c.map(p => [p[0], p[1]]), topCol, 0, 1, 0);
 }
-function lid(mb, ring, holes, y, lay, col) {
+// down: Unterseite (zeigt nach unten)
+function lid(mb, ring, holes, y, lay, col, down = false) {
   const flat = Array.from(ring), hs = [];
   if (holes) for (const h of holes) { hs.push(flat.length / 2); for (let i = 0; i < h.length; i++) flat.push(h[i]); }
   const t = earcut(flat, hs.length ? hs : null, 2), s = mb.count;
   mb.mat = lay;
-  for (let i = 0; i < flat.length; i += 2) mb.v(flat[i], y, flat[i + 1], 0, 1, 0, flat[i], flat[i + 1], col[0], col[1], col[2]);
+  for (let i = 0; i < flat.length; i += 2) mb.v(flat[i], y, flat[i + 1], 0, down ? -1 : 1, 0, flat[i], flat[i + 1], col[0], col[1], col[2]);
   for (let i = 0; i < t.length; i += 3) {
     const a = t[i], b = t[i + 1], c = t[i + 2];
     const cy = (flat[c * 2] - flat[a * 2]) * (flat[b * 2 + 1] - flat[a * 2 + 1]) - (flat[b * 2] - flat[a * 2]) * (flat[c * 2 + 1] - flat[a * 2 + 1]);
-    if (cy > 0) mb.i.push(s + a, s + b, s + c); else mb.i.push(s + a, s + c, s + b);
+    if ((cy > 0) !== down) mb.i.push(s + a, s + b, s + c); else mb.i.push(s + a, s + c, s + b);
   }
 }
 
@@ -272,14 +284,18 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
   const onLane = wide && !far ? (x, z, m) => { let hit = false; wide.each(x, z, (e, i, u, d) => { if (e.brunnel !== 'bridge' && d < e.prof.width / 2 + m) hit = true; }); return hit; } : null;
   // 1. Umriss: rechteckige Häuser als Rechteck, sonst wie in der Karte
   const roofs = [];
+  for (const b of L) if (b.roof || (marks && marks.get(b.i) && marks.get(b.i).skip)) { b.skip = true; if (b.roof && b.own && !(marks && marks.get(b.i) && marks.get(b.i).skip)) roofs.push(b); }
+  const foreign = (b) => (x, z) => { if (inRing(b.outer, x, z)) return false; for (const o of plots.all(x, z)) if (o !== b && !o.skip && o.minH < 2.5) return true; return false; };
   for (const b of L) {
-    if (marks && marks.get(b.i) && marks.get(b.i).skip) { b.skip = true; continue; }
-    if (b.roof) { b.skip = true; if (b.own) roofs.push(b); continue; }
+    if (b.skip) { b.par = b.i; continue; }
     b.box = b.outer.length <= 60 && b.holes.length === 0 ? obb(b.outer) : null;
     b.rect = !!b.box && b.area / b.box.area > 0.8 && b.box.hw > 1.2;
     if (b.rect && onLane) { const o = clearBox(b.box, (x, z) => !inRing(b.outer, x, z) && onLane(x, z, 0.25)); if (o) b.box = o; else b.rect = false; }
+    if (b.rect && !far && b.area / b.box.area < 0.985) { const o = clearBox(b.box, foreign(b), 0.35); if (o) b.box = o; else b.rect = false; }
     b.par = b.i;
   }
+  // Buden und Schuppen mitten auf der Fahrbahn (ungenaue Karte) entfallen
+  if (wide && !far) for (const b of L) if (!b.skip && !b.minH && b.area < 60) { let hit = false; wide.each(b.cx, b.cz, (e, i, u, d) => { if (!e.brunnel && d < e.prof.width / 2 - 0.3) hit = true; }); if (hit) b.skip = true; }
   const gates = edges ? findGates(plots, edges) : new Map();
   // 2. Hausreihen: aneinandergebaute kleine Häuser gleicher Größe bekommen dieselbe Bauart
   const find = (i) => { while (L[i].par !== i) i = L[i].par = L[L[i].par].par; return i; };
@@ -316,9 +332,77 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
     if (b.over !== undefined) { const m = b.over + 4.7 - b.base; if (m > b.minH && m < b.minH + 9 && b.H - m > 2.6) b.minH = m; }
     b.S = S; b.D = design(b, S, ctx); if (b.flat) { b.D.roof = 'flat'; b.D.W = Math.min(b.D.W, b.H - b.minH); }
     if (S.row && b.D.type === 'house') { b.D.wall = b.D.wall.map((c, i) => c * 0.8 + pick(b.D.up === M.F_BRICK ? PAL.brick : PAL.house, hash32(S.g, 5))[i] * 0.2); }
-    b.top = b.base + b.minH + b.D.W; return true;
+    b.top = b.base + b.minH + b.D.W;
+    // Durchfahrt: Über ihr muss das Haus noch Decke und Dach haben, sonst ragen ihre Wände heraus. Schuppen auf der Straße entfallen,
+    // und wo die Straße am Hang über dem Dach liegt, gibt es keine Durchfahrt
+    const G = gates.get(b); if (G) {
+      const keep = []; let need = 0;
+      for (const g of G) {
+        let lo = Infinity, hi = -Infinity; if (!g.deck) for (let i = 0; i + 1 < g.p.length; i++) { const p = g.p[i], q = g.p[i + 1], m = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]))); for (let k = 0; k <= m; k++) { const t = k / m; if (!inPoly(b, p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)) continue; const y = p[2] + (q[2] - p[2]) * t; lo = Math.min(lo, y); hi = Math.max(hi, y); } }
+        if (lo < Infinity && lo > b.top - 0.6) continue; keep.push(g); if (hi > -Infinity) need = Math.max(need, hi + Math.min(g.H, 3.3) + 0.55 - b.top);
+      }
+      if (need > 0 && b.minH < 0.5) { if (b.area < 70) return false; if (need < 4.5) { b.D.W += need; b.top += need; } }
+      if (!keep.length) gates.delete(b); else if (keep.length < G.length) gates.set(b, keep);
+    }
+    let roof = b.D.roof;
+    if (far && !b.rect && roof !== 'flat') { roof = 'flat'; b.top += 1.2; }
+    if (roof !== 'flat' && b.holes.length) roof = 'flat';
+    if (roof !== 'flat' && !b.rect && roof !== 'mansard') roof = 'hip';
+    if (b.rect && roof === 'gable' && b.box.hw > 10.5 && !b.D.hallRoof) roof = 'mansard';
+    b.roofKind = roof; b.useBox = b.rect && roof !== 'flat';
+    if (b.useBox) { const c = corners(b.box), xs = c.map(p => p[0]), zs = c.map(p => p[1]); b.fx0 = Math.min(...xs); b.fx1 = Math.max(...xs); b.fz0 = Math.min(...zs); b.fz1 = Math.max(...zs); }
+    else { b.fx0 = b.x0; b.fx1 = b.x1; b.fz0 = b.z0; b.fz1 = b.z1; }
+    return true;
   };
   for (const b of L) if (!b.skip && !tolerant('Hausentwurf', () => plan(b))) b.skip = true;
+
+  // Zwei gleich hohe Flachdächer übereinander (Haus und Bauteil, doppelt erfasste Häuser) flimmern: das kleinere liegt etwas tiefer
+  const flatOf = (b) => !b.skip && b.D && b.roofKind === 'flat';
+  for (const b of L) if (flatOf(b)) {
+    let k = 0; for (const o of plots.within(b.fx0, b.fz0, b.fx1, b.fz1)) if (o !== b && flatOf(o) && Math.abs(o.top - b.top) < 0.03 && (o.area > b.area || (o.area === b.area && o.i < b.i)) && (inPoly(o, b.cx, b.cz) || inPoly(b, o.cx, o.cz) || [0, 1, 2, 3].some(q => { const i = Math.floor(b.outer.length / 8 * q) * 2; return inPoly(o, b.outer[i] * 0.9 + b.cx * 0.1, b.outer[i + 1] * 0.9 + b.cz * 0.1); }))) k++;
+    if (k) b.down = Math.min(3, k) * 0.045;
+  }
+  for (const b of L) if (b.down) { b.top -= b.down; b.D.W -= b.down; }
+
+  // Liegt der Punkt im sichtbaren Grundriss (Rechteck bei geneigtem Dach, sonst Umriss aus der Karte)?
+  const inFoot = (b, x, z) => {
+    if (x < b.fx0 || x > b.fx1 || z < b.fz0 || z > b.fz1) return false; if (!b.useBox) return inPoly(b, x, z);
+    const o = b.box, dx = x - o.cx, dz = z - o.cz; return Math.abs(dx * o.ux + dz * o.uz) <= o.hl && Math.abs(dz * o.ux - dx * o.uz) <= o.hw;
+  };
+  // Häuser überlappen sich in der Karte oft (Umriss und Bauteile) oder teilen sich eine Wand. Je Wand: Wo verdeckt sie ein anderes
+  // Haus, wo steht dessen Wand in derselben Ebene (die niedrigere entfällt, sonst flimmern beide), wo ist es Brandwand?
+  // Ergebnis: party 0 frei, 1 ganz verdeckt, 2 am Nachbarn, aber höher; cut: Abschnitte [von, bis, oben, unten] ohne Wand
+  // Wessen Wand bleibt, muss von beiden Seiten aus gleich entschieden werden – sonst lassen beide Häuser sie weg
+  const low = (b) => b.minH < 0.5 ? -Infinity : b.base + b.minH, wins = (o, b) => o.top !== b.top ? o.top > b.top : low(o) !== low(b) ? low(o) < low(b) : o.i < b.i;
+  const WAY = 0.35, hides = (b, N, x0, z0, x1, z1, l, ya, yb) => {
+    const tx = (x1 - x0) / l, tz = (z1 - z0) / l, nx = tz, nz = -tx, ax = Math.min(x0, x1) - 0.6, bx = Math.max(x0, x1) + 0.6, az = Math.min(z0, z1) - 0.6, bz = Math.max(z0, z1) + 0.6;
+    const C = N.filter(o => o.fx0 < bx && o.fx1 > ax && o.fz0 < bz && o.fz1 > az), G = new Map(); if (!C.length) return null;
+    for (const o of C) { const g = gates.get(o); if (g) G.set(o, g); }   // neben einer Durchfahrt im Nachbarhaus sieht man die Wand
+    let adj = false, twin = false;
+    const from = (s) => {   // ab welcher Höhe ist die Wand hier verdeckt?
+      const x = x0 + tx * s, z = z0 + tz * s; let r = Infinity; adj = twin = false;
+      for (const o of C) {
+        const g = G.get(o); if (g && inGate(g, x, z)) continue; const lo = low(o);
+        if (inFoot(o, x + nx * 0.55, z + nz * 0.55)) adj = true;
+        if (inFoot(o, x + nx * 0.12, z + nz * 0.12)) { if (o.top >= yb - 0.05 && lo < r) r = lo; }
+        else if (lo < r && inFoot(o, x - nx * 0.12, z - nz * 0.12) && wins(o, b)) { r = lo; twin = true; }
+      }
+      return r <= ya + 0.3 ? -Infinity : r;
+    };
+    const X = []; { const m = Math.max(2, Math.min(64, Math.ceil(l / 0.7))); if (l > 1) X.push(0.012); for (let k = 0; k < m; k++) X.push(l * (k + 0.5) / m); if (l > 1) X.push(l - 0.012); }   // auch dicht an den Enden: Dort überlappen sich Häuser oft um eine Handbreit, oder es bleibt eine Fuge
+    const m = X.length, S = []; let all = true, blind = true;
+    for (let k = 0; k < m; k++) { const r = from(X[k]); S.push([r, twin]); if (r !== -Infinity) { all = false; if (!adj && (l <= 1 || (k && k < m - 1))) blind = false; } }
+    if (all) return { party: 1, cut: [], twin: [] };
+    const cut = [], ends = []; for (let k = 0; k < m;) {
+      const [r, w] = S[k]; let q = k + 1; while (q < m && S[q][0] === r) q++;
+      if (r !== Infinity) {
+        const edge = (i, j) => { if (j < 0) return 0; if (j >= m) return l; let a = X[i], c = X[j]; for (let n = 0; n < 6; n++) { const h = (a + c) / 2; if (from(h) === r) a = h; else c = h; } return a; };
+        const a = edge(k, k - 1), e = edge(q - 1, q); if (e - a > 0.05) { cut.push([a, e, Infinity, r]); if (w || S[q - 1][1]) { if (a > 0.05) ends.push([a, 1, r]); if (e < l - 0.05) ends.push([e, -1, r]); } }
+      }
+      k = q;
+    }
+    return { party: blind ? 2 : 0, cut, ends };
+  };
 
   // 4. Geometrie
   let count = 0;
@@ -328,26 +412,22 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
       collOff.push(coll.length / 2); for (let i = 0; i < b.outer.length; i++) coll.push(b.outer[i]);
       collH.push(y0, yt);
     }
-    let roof = D.roof, bx = b.box;
-    if (far) { D.gf = 0; if (!D.up) D.up = D.type === 'church' || D.type === 'garage' || D.type === 'barn' ? 0 : M.F_HALL; if (!b.rect && roof !== 'flat') { roof = 'flat'; b.top += 1.2; yt = b.top; } }
-    if (roof !== 'flat' && b.holes.length) roof = 'flat';
-    if (roof !== 'flat' && !b.rect && roof !== 'mansard') roof = 'hip';
-    if (b.rect && roof === 'gable' && bx.hw > 10.5 && !D.hallRoof) roof = 'mansard';
-    const useBox = b.rect && roof !== 'flat';
+    const roof = b.roofKind, useBox = b.useBox; let bx = b.box;
+    if (far) { D.gf = 0; if (!D.up) D.up = D.type === 'church' || D.type === 'garage' || D.type === 'barn' ? 0 : M.F_HALL; }
     let ring = useBox ? corners(bx).flat() : b.outer;
     let n = ring.length / 2;
     // Nachbarwände: verdeckt (weglassen) oder Brandwand ohne Fenster
-    const party = new Uint8Array(n);
-    if (!far && !b.minH) for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n, x0 = ring[i * 2], z0 = ring[i * 2 + 1], dx = ring[j * 2] - x0, dz = ring[j * 2 + 1] - z0, l = Math.hypot(dx, dz);
-      if (l < 1.2) continue;
-      let all = true, low = Infinity;
-      for (const f of l > 12 ? [0.06, 0.28, 0.5, 0.72, 0.94] : [0.1, 0.5, 0.9]) { const o = plots.at(x0 + dx * f + dz / l * 0.55, z0 + dz * f - dx / l * 0.55, b); if (!o || o.skip || o.minH > 0.5) { all = false; break; } low = Math.min(low, o.top); }
-      if (all) party[i] = low >= yt - 0.05 ? 1 : 2;
-    }
+    const party = new Uint8Array(n), mates = far ? [] : [...plots.within(b.fx0 - 0.6, b.fz0 - 0.6, b.fx1 + 0.6, b.fz1 + 0.6)].filter(o => o !== b && !o.skip && o.D && o.top > y0 + 0.3 && o.base + o.minH < yt - 0.3 && o.fx0 < b.fx1 + 0.6 && o.fx1 > b.fx0 - 0.6 && o.fz0 < b.fz1 + 0.6 && o.fz1 > b.fz0 - 0.6);
+    const hidden = (rg, m) => { if (!mates.length) return null; const r = []; for (let i = 0; i < m; i++) { const j = (i + 1) % m, l = Math.hypot(rg[j * 2] - rg[i * 2], rg[j * 2 + 1] - rg[i * 2 + 1]); r.push(l < 0.02 ? null : hides(b, mates, rg[i * 2], rg[i * 2 + 1], rg[j * 2], rg[j * 2 + 1], l, y0, yt)); } return r; };
+    let cover = hidden(ring, n); if (cover) for (let i = 0; i < n; i++) if (cover[i]) party[i] = cover[i].party;
+    // Steht an dieser Kante bis zur Höhe y1 die Wand eines Nachbarn? 2: überall (das Dach braucht dort keinen Giebel), 1: teilweise (Giebel etwas zurücksetzen)
+    const behind = (x0, z0, x1, z1, y1) => {
+      const l = Math.hypot(x1 - x0, z1 - z0), nx = (z1 - z0) / l * 0.12, nz = -(x1 - x0) / l * 0.12, N = l > 0.05 ? mates.filter(o => o.top >= y1 - 0.05 && low(o) < yt + 0.05) : []; if (!N.length) return 0; const m = Math.max(2, Math.ceil(l / 1.2)); let c = 0;
+      for (let k = 0; k < m; k++) { const t = (k + 0.5) / m, x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t; if (N.some(o => inFoot(o, x + nx, z + nz) || inFoot(o, x - nx, z - nz))) c++; } return c === m ? 2 : c ? 1 : 0;
+    };
     // Firstrichtung: Brandwände sind immer die Giebelseiten (Reihenhäuser)
     if (useBox && (roof === 'gable' || roof === 'halfhip') && (party[0] || party[2]) && !(party[1] || party[3]) && bx.hl < 11) {
-      bx = turn(bx); ring = corners(bx).flat(); const p = [party[1], party[2], party[3], party[0]]; for (let q = 0; q < 4; q++) party[q] = p[q];
+      bx = turn(bx); ring = corners(bx).flat(); const p = [party[1], party[2], party[3], party[0]]; for (let q = 0; q < 4; q++) party[q] = p[q]; cover = [cover[1], cover[2], cover[3], cover[0]];
     }
     // Schauseite: Wand, die am ehesten zur nächsten Straße zeigt
     let front = -1;
@@ -370,22 +450,25 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
     const upN = D.up ? Math.max(1, Math.round((total - gh) / D.sh)) : 0, home = D.up === M.F_BRICK || D.plain === M.BRICK ? M.G_BRICK : M.G_HOME;
     const parapet = b.flat ? 0 : roof === 'flat' && !b.minH && b.area > 60 ? 0.45 : roof === 'flat' && b.area > 200 ? 0.6 : 0;
     const gate = gates.get(b); let op = null, seg = 0;
-    // Wandstück mit Öffnungen für Durchfahrten
-    const wall = !gate ? wallOf : (mb, x0, z0, x1, z1, nx, nz, ya, yb, u0, u1, v0, v1, c) => {
-      if (!op || !op.length || Math.abs(Math.hypot(x1 - x0, z1 - z0) - seg) > 0.01) return wallOf(mb, x0, z0, x1, z1, nx, nz, ya, yb, u0, u1, v0, v1, c);
+    // Wandstück mit Aussparungen: Durchfahrten und verdeckte Abschnitte
+    const wall = (mb, x0, z0, x1, z1, nx, nz, ya, yb, u0, u1, v0, v1, c) => {
+      if (!op || Math.abs(Math.hypot(x1 - x0, z1 - z0) - seg) > 0.01) return wallOf(mb, x0, z0, x1, z1, nx, nz, ya, yb, u0, u1, v0, v1, c);
       const part = (a, e, lo, hi) => { const s = a / seg, t = e / seg; if (e - a > 0.03 && hi - lo > 0.03) wallOf(mb, x0 + (x1 - x0) * s, z0 + (z1 - z0) * s, x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, nx, nz, lo, hi, u1 + (u0 - u1) * t, u1 + (u0 - u1) * s, v0 + (v1 - v0) * (lo - ya) / (yb - ya), v0 + (v1 - v0) * (hi - ya) / (yb - ya), c); };
-      let a = 0; for (const [p, q, top, low] of op) { part(a, p, ya, yb); if (low > ya) part(p, q, ya, Math.min(yb, low)); part(p, q, Math.max(ya, Math.min(yb, top)), yb); a = q; } part(a, seg, ya, yb);
+      for (const [a, e, R] of op) { let y = ya; for (const [lo, hi] of R) { if (lo > y) part(a, e, y, Math.min(yb, lo)); y = Math.max(y, hi); } if (y < yb) part(a, e, y, yb); }
     };
-    const doWalls = (rg, m, pty) => {
+    const doWalls = (rg, m, pty, cov) => {
       for (let i = 0; i < m; i++) {
         const j = (i + 1) % m, x0 = rg[i * 2], z0 = rg[i * 2 + 1], x1 = rg[j * 2], z1 = rg[j * 2 + 1], l = Math.hypot(x1 - x0, z1 - z0);
         if (l < 0.02 || (pty && pty[i] === 1)) continue;
-        const nx = (z1 - z0) / l, nz = -(x1 - x0) / l; if (gate) { seg = l; op = openings(gate, x0, z0, x1, z1); }
-        // Sockel bis unter das Gelände
-        if (!b.minH && !far) { mb.mat = M.CONCRETE; wall(mb, x0, z0, x1, z1, nx, nz, y0 - 1.5, y0 + (D.gf || !D.up ? 0.02 : 0.25), 0, l, 0, 1.5, PLINTH); }
+        const nx = (z1 - z0) / l, nz = -(x1 - x0) / l, hid = cov && cov[i]; op = null; if (hid && hid.party === 1) continue;
+        const ways = gate ? openings(gate, x0, z0, x1, z1, yt) : []; if (ways.length || (hid && hid.cut.length)) { seg = l; op = spans(hid ? [...ways, ...hid.cut] : ways, l); }
+        // schmale Fuge an den Enden verdeckter Abschnitte schließen
+        if (hid) for (const [s, d, r] of hid.ends) { const ex = x0 + (x1 - x0) * s / l, ez = z0 + (z1 - z0) * s / l, tx = (x1 - x0) / l * d, tz = (z1 - z0) / l * d, y = Math.max(y0 - 0.5, r), ix = ex - nx * WAY, iz = ez - nz * WAY; mb.mat = D.plain; if (d > 0) wallOf(mb, ex, ez, ix, iz, tx, tz, y, yt, 0, WAY, 0, yt - y, dark); else wallOf(mb, ix, iz, ex, ez, tx, tz, y, yt, 0, WAY, 0, yt - y, dark); }
+        // Sockel bis unter das Gelände, 2 cm vor der Wand (in derselben Ebene flimmerten beide)
+        if (!b.minH && !far) { mb.mat = M.CONCRETE; wall(mb, x0 + nx * 0.02, z0 + nz * 0.02, x1 + nx * 0.02, z1 + nz * 0.02, nx, nz, y0 - 1.5, y0 + (D.gf || !D.up ? 0.02 : 0.25), 0, l, 0, 1.5, PLINTH); }
         if (far && !b.minH) y0 = base - 1.5;
         const blind = (pty && pty[i] === 2) || l < 1.7;
-        if (blind || (!D.gf && !D.up)) { mb.mat = D.plain; wall(mb, x0, z0, x1, z1, nx, nz, y0, yt, 0, l, 0, total, blind ? dark : wallC); if (!blind && i === front && (D.door || D.gate) && !(op && op.length)) gateOn(x0, z0, x1, z1, nx, nz, l); continue; }
+        if (blind || (!D.gf && !D.up)) { mb.mat = D.plain; wall(mb, x0, z0, x1, z1, nx, nz, y0, yt, 0, l, 0, total, blind ? dark : wallC); if (!blind && i === front && (D.door || D.gate) && !op) gateOn(x0, z0, x1, z1, nx, nz, l); continue; }
         const nb = Math.max(1, Math.round(l / D.ax)); let yb = y0;
         let a0 = Math.floor(hash32(S.a + i * 17, S.b, 73) * 4);
         if (D.up === M.F_BALCONY) a0 = nb >= 3 ? 0 : 3;
@@ -413,13 +496,19 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
       const ax = x0 + tx * (l * m - w / 2) + nx * 0.04, az = z0 + tz * (l * m - w / 2) + nz * 0.04;
       mb.mat = M.G_HALL; wallOf(mb, ax, az, ax + tx * w, az + tz * w, nx, nz, y0, y0 + hh, 0.105, 0.425, 0.5, 0.72, [0.86, 0.86, 0.84]);
     };
-    doWalls(ring, n, party);
-    for (const hr of b.holes) doWalls(hr, hr.length / 2, null);
-    if (gate) for (const g of gate) gateway(mb, b, g, yt, gate);
+    doWalls(ring, n, party, cover);
+    for (const hr of b.holes) doWalls(hr, hr.length / 2, null, hidden(hr, hr.length / 2));
+    if (gate) for (const g of gate) gateway(mb, b, g, yt, gate, ring, (x, z) => inFoot(b, x, z));
+    // Bauteil über dem Boden (Obergeschoss, Vordach, Steg): von unten sieht man seine Unterseite, wo es nicht ganz auf einem anderen Haus steht
+    if (b.minH > 0.5 && !far) {
+      const on = [...plots.within(b.fx0, b.fz0, b.fx1, b.fz1)].filter(o => o !== b && !o.skip && o.D && o.top > y0 - 0.3 && o.base + o.minH < y0 - 0.3), held = (x, z) => on.some(o => inFoot(o, x, z)); let free = !on.length || !held(b.cx, b.cz);
+      for (let i = 0; i < n && !free; i++) { const j = (i + 1) % n, x0 = ring[i * 2], z0 = ring[i * 2 + 1], x1 = ring[j * 2], z1 = ring[j * 2 + 1], l = Math.hypot(x1 - x0, z1 - z0); if (l < 0.3) continue; const m = Math.ceil(l / 1.5); for (let q = 0; q < m && !free; q++) { const t = (q + 0.5) / m; free = !held(x0 + (x1 - x0) * t - (z1 - z0) / l * 0.6, z0 + (z1 - z0) * t + (x1 - x0) / l * 0.6); } }
+      if (free) lid(mb, ring, useBox ? null : b.holes, y0, M.PLAIN, [wallC[0] * 0.86, wallC[1] * 0.86, wallC[2] * 0.86], true);
+    }
 
     // ---- Dach
     const rl = D.roofLay, rc = D.roofCol.map(c => Math.min(1, c * (0.93 + h(81) * 0.12)));
-    if (useBox && (roof === 'gable' || roof === 'halfhip' || (roof === 'hip' && bx.hl > bx.hw * 1.02))) boxRoof(b, D, bx, party, roof, yt, rl, rc, wallC, h, far);
+    if (useBox && (roof === 'gable' || roof === 'halfhip' || (roof === 'hip' && bx.hl > bx.hw * 1.02))) boxRoof(b, D, bx, party, roof, yt, rl, rc, wallC, h, far, behind);
     else if (roof === 'hip' || roof === 'mansard') {
       const wt = Array.from(party, q => q ? 0 : 1); if (wt.every(q => !q)) wt.fill(1);
       const mans = roof === 'mansard', dMax = mans ? 7 : 11;
@@ -428,10 +517,11 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
       if (!r) lid(mb, ring, b.holes, yt, M.FLATROOF, rc);
       else {
         for (const f of r.faces) {
+          const bh = f.w ? 0 : behind(f.p[0][0], f.p[0][1], f.p[1][0], f.p[1][1], yt + f.p[2][2]); if (bh === 2) continue;
           const i = f.e, j = (i + 1) % n, ex = ring[j * 2] - ring[i * 2], ez = ring[j * 2 + 1] - ring[i * 2 + 1], l = Math.hypot(ex, ez) || 1, tx = ex / l, tz = ez / l, ox = tz, oz = -tx;
           const uv = f.p.map(p => { const px = p[0] - ring[i * 2], pz = p[1] - ring[i * 2 + 1], inw = -(px * ox + pz * oz); return [px * tx + pz * tz, f.w ? Math.hypot(inw, p[2]) : p[2]]; });
           mb.mat = f.w ? rl : D.plain;
-          face(mb, f.p.map(p => [p[0], yt + p[2], p[1]]), uv, f.w ? rc : dark, ox, f.w ? 0.8 : 0, oz);
+          face(mb, f.p.map(p => [p[0] - ox * bh * 0.03, yt + p[2], p[1] - oz * bh * 0.03]), uv, f.w ? rc : dark, ox, f.w ? 0.8 : 0, oz);
         }
         if (r.top) lid(mb, r.top.flat(), null, yt + r.h, r.t > 4 || rl === M.SEAM ? M.FLATROOF : rl, r.t > 4 ? pick(PAL.flat, h(82)) : rc);
         if (detail && !far) {
@@ -444,7 +534,7 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
       const yr = yt - parapet, green = !far && D.type !== 'part' && h(83) < 0.06;
       lid(mb, ring, useBox ? null : b.holes, yr, green ? M.GRASS : M.FLATROOF, green ? [0.55, 0.57, 0.37] : rc);
       if (detail && !far) {
-        if (parapet) for (const rg of [ring, ...b.holes]) { const m = rg.length / 2; dt.mat = M.METAL; for (let i = 0; i < m; i++) { const j = (i + 1) % m, x0 = rg[i * 2], z0 = rg[i * 2 + 1], x1 = rg[j * 2], z1 = rg[j * 2 + 1], l = Math.hypot(x1 - x0, z1 - z0); if (l < 0.6) continue; wallOf(dt, x1, z1, x0, z0, -(z1 - z0) / l, (x1 - x0) / l, yr, yt, 0, l, 0, parapet, GUTTER); } }
+        if (parapet) for (const rg of [ring, ...b.holes]) { const m = rg.length / 2; dt.mat = M.METAL; for (let i = 0; i < m; i++) { const j = (i + 1) % m, x0 = rg[i * 2], z0 = rg[i * 2 + 1], x1 = rg[j * 2], z1 = rg[j * 2 + 1], l = Math.hypot(x1 - x0, z1 - z0); if (l < 0.6 || (rg === ring && party[i] && behind(x0, z0, x1, z1, yt) === 2)) continue; wallOf(dt, x1, z1, x0, z0, -(z1 - z0) / l, (x1 - x0) / l, yr, yt, 0, l, 0, parapet, GUTTER); } }
         if (b.area > 240 && !b.minH && !b.flat) units(b, D, yr, h);
       }
     }
@@ -467,7 +557,7 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
   function facesRoad(r, x0, z0, x1, z1, nx, nz) { const ex = r.x - (x0 + x1) / 2, ez = r.z - (z0 + z1) / 2, e = Math.hypot(ex, ez) || 1; return (nx * ex + nz * ez) / e > 0.55 && e < 40; }
 
   // Sattel-, Krüppelwalm- oder Walmdach auf einem Rechteck, mit Überstand, Ortgang, Rinne, Kamin, Gauben, Solaranlage
-  function boxRoof(b, D, o, party, kind, yt, rl, rc, wallC, h, far) {
+  function boxRoof(b, D, o, party, kind, yt, rl, rc, wallC, h, far, behind) {
     const { cx, cz, ux, uz, hl, hw } = o, wx = -uz, wz = ux;
     const P = (a, w, y) => [cx + ux * a + wx * w, y, cz + uz * a + wz * w];
     let tan = D.pitch; const maxH = D.type === 'church' ? 16 : 6.4; if (hw * tan > maxH) tan = maxH / hw;
@@ -493,13 +583,13 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
       face(mb, F, uv, rc, wx * s, 1, wz * s);
     }
     for (const [s, hh, vo, pt] of [[-1, h0, vo0, party[3]], [1, h1, vo1, party[1]]]) {
-      if (pt === 1 && hh === 0) { /* Nachbarhaus ist mindestens so hoch wie die Traufe; Giebel trotzdem schließen */ }
       const a = s * hl;
       if (hh < 1) {   // Giebeldreieck (bei Krüppelwalm oben abgeschnitten)
         const f = 1 - hh, G = hh ? [P(a, -hw, yt), P(a, hw, yt), P(a, hw * hh, yt + hr * f), P(a, -hw * hh, yt + hr * f)] : [P(a, -hw, yt), P(a, hw, yt), P(a, 0, yr)];
         const win = !pt && D.up && D.gf === M.G_HOME && hw > 2.6 && hr > 2.2;
         mb.mat = D.plain;
-        face(mb, G, G.map((p, q) => [q === 0 ? 0 : q === 1 ? hw * 2 : hw, p[1] - yt]), pt ? wallC.map(c => c * 0.93) : wallC, ux * s, 0, uz * s);
+        const bh = pt ? behind(G[0][0], G[0][2], G[1][0], G[1][2], yr) : 0; if (bh === 1) for (const p of G) { p[0] -= ux * s * 0.03; p[2] -= uz * s * 0.03; }
+        if (bh < 2) face(mb, G, G.map((p, q) => [q === 0 ? 0 : q === 1 ? hw * 2 : hw, p[1] - yt]), pt ? wallC.map(c => c * 0.93) : wallC, ux * s, 0, uz * s);
         if (win && !far) gableWindow(P, a, s, yt, hr, D);
       }
       if (hh > 0) {   // Walmfläche
@@ -510,6 +600,11 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
       if (detail && !far && hh < 1 && vo > 0) {   // Ortgangbretter
         dt.mat = M.WOOD; const col = D.hallRoof ? GUTTER : h(84) < 0.5 ? WHITE : [0.45, 0.36, 0.28], a2 = s * (hl + vo), f = 1 - hh;
         for (const t of [-1, 1]) face(dt, [P(a2, t * (hw + eo), ye - 0.2), P(a2, t * (hw + eo), ye), P(a2, t * hw * (1 - f), yt + hr * f), P(a2, t * hw * (1 - f), yt + hr * f - 0.2)], [[0, 0], [0, 0.2], [hw * sl, 0.2], [hw * sl, 0]], col, ux * s, 0, uz * s);
+        for (const t of [-1, 1]) face(dt, [P(a, t * (hw + eo), ye - 0.03), P(a2, t * (hw + eo), ye - 0.03), P(a2, t * hw * (1 - f), yt + hr * f - 0.03), P(a, t * hw * (1 - f), yt + hr * f - 0.03)], [[0, 0], [vo, 0], [vo, hw * sl], [0, hw * sl]], [0.8, 0.77, 0.7], wx * t * tan, -1, wz * t * tan);   // Unterseite des Überstands
+      }
+      if (detail && !far && hh === 1) {   // Rinne und Dachkasten an der Walmseite
+        const a2 = s * (hl + eo), o = hw + eo; dt.mat = M.METAL; face(dt, [P(a2, -o, ye - 0.17), P(a2, o, ye - 0.17), P(a2, o, ye), P(a2, -o, ye)], [[0, 0], [2 * o, 0], [2 * o, 0.17], [0, 0.17]], GUTTER, ux * s, 0, uz * s);
+        dt.mat = M.WOOD; face(dt, [P(a, -hw, ye - 0.17), P(a, hw, ye - 0.17), P(a2, hw, ye - 0.17), P(a2, -hw, ye - 0.17)], [[0, 0], [2 * hw, 0], [2 * hw, eo], [0, eo]], [0.8, 0.77, 0.7], 0, -1, 0);
       }
     }
     if (!detail || far) return;
@@ -558,6 +653,7 @@ export function buildBuildings(plots, { hAt, region: R, roads = null, shops = nu
     dt.mat = M.F_HOUSE; face(dt, s > 0 ? [P(a - w, wF, yF), P(a + w, wF, yF), P(a + w, wF, top), P(a - w, wF, top)] : [P(a + w, wF, yF), P(a - w, wF, yF), P(a - w, wF, top), P(a + w, wF, top)], [[0.05, 0.8], [0.2, 0.8], [0.2, 0.945], [0.05, 0.945]], wallC, wx * s, 0, wz * s);
     dt.mat = M.SLATE; for (const t of [-1, 1]) face(dt, [P(a + t * w, wF, yF), P(a + t * w, wF, top), P(a + t * w, wB, yB)], [[0, 0], [0, hh], [hw * back, hh]], rc, ux * t, 0, uz * t);
     dt.mat = rl; const o = 0.18; face(dt, [P(a - w - o, wF + s * 0.25, top - 0.04), P(a + w + o, wF + s * 0.25, top - 0.04), P(a + w + o, wB, yB + 0.06), P(a - w - o, wB, yB + 0.06)], [[0, 0], [2 * w, 0], [2 * w, hw * back], [0, hw * back]], rc, 0, 1, 0);
+    dt.mat = M.WOOD; face(dt, [P(a - w - o, wF + s * 0.25, top - 0.05), P(a + w + o, wF + s * 0.25, top - 0.05), P(a + w + o, wB, yB + 0.05), P(a - w - o, wB, yB + 0.05)], [[0, 0], [2 * w, 0], [2 * w, hw * back], [0, hw * back]], [0.8, 0.77, 0.7], 0, -1, 0);   // Unterseite des Überstands
   }
   function gutter(ring, n, party, yt) {
     for (let i = 0; i < n; i++) {

@@ -481,6 +481,15 @@ export function patchVertexSrgb(mat) {
   return mat;
 }
 
+// Zieht eine Fläche in der Tiefe um einen Anteil k ihrer Entfernung zum Auge hin, ohne ihr Bild zu verschieben. Anders als polygonOffset
+// hängt der Vorsprung nicht vom Blickwinkel ab: Linien scheinen bei flachem Blick nicht durch Hügel und Böschungen
+export function patchNearer(mat, k) {
+  const prev = mat.onBeforeCompile, key = mat.customProgramCacheKey(), add = (1 / (1 - k) - 1).toFixed(6);
+  mat.onBeforeCompile = (sh, r) => { if (prev) prev.call(mat, sh, r); sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>\ngl_Position.z += projectionMatrix[3][2] * ${add};`); };
+  mat.customProgramCacheKey = () => 'nah' + k + '|' + key;
+  return mat;
+}
+
 // Fahrbahn: in der Nähe feine Gesteinskörnung aus dem Texturfeld (der Fahrbahn-Atlas allein ist zu grob)
 export function patchRoadDetail(mat, tex) {
   mat.defines = { ...mat.defines, SF_BUMP: '' };

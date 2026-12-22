@@ -294,7 +294,7 @@ export function buildSides(mb, e, G, V, c) {
           if (Math.min(W[i] - K[i], W[i + 1] - K[i + 1]) < 2.15 || H(60 + j, s) > 0.72 || K[i] !== K[i + 1]) continue;
           const o = K[i] + 0.95 + (sp.bike ? sp.bike : 0), [x, z] = P(pt, o);
           if (W[i] - o < 1) continue;
-          pit(mb, x, pt.h + KERB + 0.006, z, pt); c.trees.push(x, pt.h, z, 0.55 + H(90 + j, s) * 0.35, 0);
+          pit(mb, x, pt.h + KERB + 0.012, z, pt, (at(G, d + 0.7, {}).h - at(G, d - 0.7, {}).h) / 1.4); c.trees.push(x, pt.h, z, 0.55 + H(90 + j, s) * 0.35, 0);
         } else if (t === 2 && !ring && e.urb > 0.45 && Math.min(W[i], W[i + 1]) - hw > 2.1 && (pt.rx > 0 || (pt.rx === 0 && pt.rz > 0))) { const [x, z] = P(pt, W[i]); c.trees.push(x, pt.h, z, 0.6 + H(90 + j, s) * 0.35, 0); }
       }
     }
@@ -400,9 +400,9 @@ function border(D, W, T, s, c, e) {
   end();
 }
 
-function pit(mb, x, y, z, q) {   // Baumscheibe
+function pit(mb, x, y, z, q, sl = 0) {   // Baumscheibe, mit dem Gefälle sl des Gehwegs
   mb.mat = M.SOIL; const w = 0.68, a = [];
-  for (const [i, j] of [[-w, -w], [w, -w], [-w, w], [w, w]]) a.push(mb.v(x + q.rx * i + q.rz * j, y, z + q.rz * i - q.rx * j, 0, 1, 0, i, j, ...C.soil));
+  for (const [i, j] of [[-w, -w], [w, -w], [-w, w], [w, w]]) a.push(mb.v(x + q.rx * i + q.rz * j, y + j * sl, z + q.rz * i - q.rx * j, 0, 1, 0, i, j, ...C.soil));
   mb.i.push(a[0], a[1], a[2], a[1], a[3], a[2]);
 }
 
@@ -451,7 +451,11 @@ export function cornerWalk(mb, P, wA, wB, oA, oB, sp, walks, urb, occ, rim = nul
   for (let i = 1; i < n; i++) cum.push(len += Math.hypot(P[i][0] - P[i - 1][0], P[i][2] - P[i - 1][2]));
   if (len < 0.4) return;
   let prev = null, line = [], edge = [];
-  const seam = () => { if (rim && edge.length > 1) rim(edge); edge = []; };
+  // Böschung an der Außenkante: ihre Richtung kommt von der Außenkante selbst, denn wo der Gehweg schmaler wird, läuft sie nicht parallel zum Bordstein
+  const seam = () => {
+    if (rim && edge.length > 1) { const N = edge.map((p, i) => { const a = edge[Math.max(0, i - 1)], b = edge[Math.min(edge.length - 1, i + 1)], l = Math.hypot(b.x - a.x, b.z - a.z); return l < 0.02 ? [p.nx, p.nz] : [(b.z - a.z) / l, -(b.x - a.x) / l]; }); edge.forEach((p, i) => { [p.nx, p.nz] = N[i]; }); rim(edge); }
+    edge = [];
+  };
   const flush = () => { if (walks && line.length >= 6 && Math.min(wA, wB) > 1) walks.add(line, Math.min(wA, wB) - 0.2, urb); line = []; };
   for (let i = 0; i < n; i++) {
     let ox, oz;
@@ -503,42 +507,60 @@ export function buildPaths(mb, T, k, c) {
     }
   };
   const water = waterTest(T, k, size), wet = (x, z) => water(x, z) || (c.basins.length && inBasin(c.basins, x, z, 0.8));
-  // Freier Punkt? Nicht auf Fahrbahn, Straßen-Gehweg, im Wasser oder unter einem Haus
-  const free = (x, z, dx, dz) => {
+  // Freier Punkt? Nicht auf Fahrbahn, Straßen-Gehweg, im Wasser oder unter einem Haus. room: nötige Höhe unter einer Brücke
+  // (der Belag läuft auch unter niedrigen Brücken durch, Fußgänger nicht)
+  // side: gleich daneben verläuft ein Straßen-Gehweg in derselben Richtung → [Richtung x, z, Abstand] dorthin
+  let side = null; const ROOM = 1.5, free = (x, z, dx, dz, room = 2.4) => {
+    side = null;
     if (x < 0 || z < 0 || x > size || z > size) return false;
     let hit = false; const g = hAt(x, z);
     c.wide.each(x, z, (e, i, u, d, h) => {
-      if (hit || h - g > 2.4) return; const o = d - e.prof.width / 2;
+      if (hit || h - g > room) return; const o = d - e.prof.width / 2;
       if (e.prof.rank < 2) { if (o < 0.9 && h < g - 1 && e.tro && (e.tro[i] || e.tro[i + 1])) hit = true; return; }   // Einschnitt einer Zufahrt
       if (o < 0.3) { hit = true; return; }
       const w = e.walk ? e.walk.tw : 0; if (o > w + 2.6) return;
       if (w && o < w * 0.8) { hit = true; return; }
       const sx = e.x[i + 1] - e.x[i], sz = e.z[i + 1] - e.z[i], l = Math.hypot(sx, sz) || 1;
-      if (Math.abs(sx * dx + sz * dz) / l > 0.93 && (w || o < 0.8)) hit = true;   // straßenbegleitend: den Gehweg gibt es schon
+      if (Math.abs(sx * dx + sz * dz) / l > 0.93 && (w || o < 0.8)) { hit = true; if (w && d > 0.1) side = [(e.x[i] + sx * u - x) / d, (e.z[i] + sz * u - z) / d, o - w * 0.75]; }   // straßenbegleitend: den Gehweg gibt es schon
     });
     if (hit) return false;
     const b = plots.at(x, z); return !(b && b.minH < 2.6) && !wet(x, z);
   };
-  let id = 0;
+  // Kreuzen sich Wege, liegen sie je 4,5 mm auseinander (gleich hohe Flächen flimmern): je Zelle die schon belegten Stufen
+  const used = new Map(), level = (p, h) => {
+    const K = new Set(); let m = 0; for (let i = 0; i + 3 < p.length; i += 2) { const dx = (p[i + 2] - p[i]) * k, dz = (p[i + 3] - p[i + 1]) * k, n = Math.ceil(Math.hypot(dx, dz) / 3); for (let q = 0; q <= n; q++) { const x = p[i] * k + dx * q / (n || 1), z = p[i + 1] * k + dz * q / (n || 1); for (const [a, b] of [[-1.5, -1.5], [1.5, -1.5], [-1.5, 1.5], [1.5, 1.5]]) K.add(Math.floor((x + a) / 5) * 65536 + Math.floor((z + b) / 5)); } }
+    for (const c0 of K) m |= used.get(c0) || 0; let n = 0; while (n < 8 && m & 1 << n) n++; if (n > 7) n = Math.floor(h * 8); for (const c0 of K) used.set(c0, (used.get(c0) || 0) | 1 << n); return n;
+  };
   for (const r of T.roads) {
     if (r.prof || r.brunnel || r.props.class !== 'path') continue;
     const sub = r.props.subclass, sp = PATHS[sub]; if (!sp || r.props.indoor) continue;
     const gravel = r.props.surface === 'unpaved' || (r.props.surface !== 'paved' && (sub === 'path' || sub === 'bridleway'));
     for (const part of r.parts) {
-      id++;
-      const mx = part[0] * k, mz = part[1] * k, h = hash32(Math.round(mx), Math.round(mz), 77), u = plots.urbanAt(mx, mz), lift = 0.045 + h * 0.03;
+      const mx = part[0] * k, mz = part[1] * k, h = hash32(Math.round(mx), Math.round(mz), 77), u = plots.urbanAt(mx, mz), lift = 0.045 + level(part, h) * 0.0045;
       const mat = gravel ? M.GRAVEL : sub === 'cycleway' ? M.ASPHALT : u > 0.7 ? M.SLABS : h < 0.45 ? M.PAVERS : M.ASPHALT;
       const col = gravel ? [0.7, 0.64, 0.53] : mat === M.ASPHALT ? (sub === 'cycleway' && c.R.bike ? [0.56, 0.4, 0.37] : [0.52, 0.52, 0.51]) : mat === M.SLABS ? C.slab[Math.floor(h * 97) % 3] : C.paver[Math.floor(h * 97) % 4];
-      let run = null; const end = () => { if (run && run.length >= 4) strip(run, sp[0], lift, mat, col, sp[1] * (0.4 + u)); run = null; };
+      let run = null, from = null;   // from, to: Wo der Weg neben einem Straßen-Gehweg aufhört, mündet er in diesen
+      const link = (p, tx, tz) => { free(p[0], p[1], tx, tz, ROOM); return side; };
+      const end = (to = null) => {
+        if (run && run.length >= 4) {
+          let L = 0; for (let i = 2; i < run.length; i += 2) L += Math.hypot(run[i] - run[i - 2], run[i + 1] - run[i - 1]);
+          if (!((from || to) && L < 45 && beside(run))) {
+            if (from) run.unshift(run[0] + from[0] * from[2] - from[3] * from[2], run[1] + from[1] * from[2] - from[4] * from[2]);
+            if (to) { const n = run.length; run.push(run[n - 2] + to[0] * to[2] + to[3] * to[2], run[n - 1] + to[1] * to[2] + to[4] * to[2]); }
+            strip(run, sp[0], lift, mat, col, sp[1] * (0.4 + u));
+          }
+        }
+        run = null; from = null;
+      };
       for (let i = 0; i + 3 < part.length; i += 2) {
         const ax = part[i] * k, az = part[i + 1] * k, dx = part[i + 2] * k - ax, dz = part[i + 3] * k - az, l = Math.hypot(dx, dz); if (l < 0.05) continue;
-        const tx = dx / l, tz = dz / l, m = Math.max(1, Math.ceil(l / S)); let was = free(ax + tx * 0.01, az + tz * 0.01, tx, tz), pd = 0;
+        const tx = dx / l, tz = dz / l, m = Math.max(1, Math.ceil(l / S)); let was = free(ax + tx * 0.01, az + tz * 0.01, tx, tz, ROOM), pd = 0;
         if (!was) end(); else if (!run) run = [ax, az];
         for (let q = 1; q <= m; q++) {
-          const d = l * q / m, ok = free(ax + tx * d, az + tz * d, tx, tz);
+          const d = l * q / m, ok = free(ax + tx * d, az + tz * d, tx, tz, ROOM);
           if (ok !== was) {   // Grenze genau suchen (Bordstein, Hauswand, Kachelrand)
-            let a = pd, b = d; for (let it = 0; it < 5; it++) { const w = (a + b) / 2; if (free(ax + tx * w, az + tz * w, tx, tz) === was) a = w; else b = w; }
-            const e = was ? a : b; if (was) { run.push(ax + tx * e, az + tz * e); end(); } else run = [ax + tx * e, az + tz * e];
+            let a = pd, b = d; for (let it = 0; it < 5; it++) { const w = (a + b) / 2; if (free(ax + tx * w, az + tz * w, tx, tz, ROOM) === was) a = w; else b = w; }
+            const e = was ? a : b, s = link(was ? [ax + tx * b, az + tz * b] : [ax + tx * a, az + tz * a], tx, tz), j = s && s[2] > 0.1 && s[2] < 3.5 ? [...s, tx, tz] : null; if (was) { run.push(ax + tx * e, az + tz * e); end(j); } else { run = [ax + tx * e, az + tz * e]; from = j; }
           }
           if (ok) run.push(ax + tx * d, az + tz * d);
           was = ok; pd = d;
@@ -546,6 +568,11 @@ export function buildPaths(mb, T, k, c) {
       }
       end();
     }
+  }
+  // Verläuft das Stück ganz neben einer Straße mit Gehweg? Dann ist es der Rest eines eigens eingezeichneten Bürgersteigs
+  function beside(R) {
+    for (let i = 0; i < R.length; i += 2) { let ok = false; const g = hAt(R[i], R[i + 1]); c.wide.each(R[i], R[i + 1], (e, q, u, d, h) => { if (!ok && e.walk && d < e.prof.width / 2 + 10 && Math.abs(h - g) < 2.5) ok = true; }); if (!ok) return false; }
+    return true;
   }
   // Streifen auf dem Gelände: nur so viele Stützpunkte, wie Richtung und Höhe brauchen
   function strip(R, w, lift, mat, col, g) {
@@ -558,6 +585,8 @@ export function buildPaths(mb, T, k, c) {
       if (bad) { keep.push(j - 1); a = j - 1; }
     }
     keep.push(n - 1);
+    // Kante im Gelände (Stützmauer, Portal): So steil ist keine Treppe, der Weg endet dort
+    const cliff = (q) => { const a = keep[q - 1], b = keep[q]; return Math.abs(y[b] - y[a]) > 0.9 + 0.7 * Math.hypot(R[b * 2] - R[a * 2], R[b * 2 + 1] - R[a * 2 + 1]); };
     mb.mat = mat; const line = []; let pr = null, d = 0;
     for (let q = 0; q < keep.length; q++) {
       const i = keep[q], x = R[i * 2], z = R[i * 2 + 1], a = keep[Math.max(0, q - 1)], b = keep[Math.min(keep.length - 1, q + 1)];
@@ -565,9 +594,19 @@ export function buildPaths(mb, T, k, c) {
       if (q) d += Math.hypot(x - R[keep[q - 1] * 2], z - R[keep[q - 1] * 2 + 1]);
       const o = w / 2, lx = x + tz * o, lz = z - tx * o, rx = x - tz * o, rz = z + tx * o;
       const c0 = [mb.v(lx, hAt(lx, lz) + lift, lz, 0, 1, 0, 0, d, ...col), mb.v(rx, hAt(rx, rz) + lift, rz, 0, 1, 0, w, d, ...col)];
-      if (pr) band(mb, pr, c0); pr = c0; line.push(x, y[i] + lift, z);
+      if (pr && !cliff(q)) band(mb, pr, c0); else if (pr) { line.push(NaN, 0, 0); } pr = c0; line.push(x, y[i] + lift, z);
     }
-    walk(line, w - 0.3, g);
+    // Gehlinie: Stücke mit genug Platz über dem Kopf
+    let cur = []; const end = () => { if (cur.length >= 6) walk(cur, w - 0.3, g); cur = []; };
+    for (let q = 0; q < line.length; q += 3) {
+      const x = line[q], z = line[q + 2]; if (x !== x) { end(); continue; } if (q && line[q - 3] === line[q - 3]) {
+        const px = line[q - 3], pz = line[q - 1], l = Math.hypot(x - px, z - pz) || 1, tx = (x - px) / l, tz = (z - pz) / l, m = Math.ceil(l / 1.5); let last = 0, ok = true;
+        for (let i = 1; i <= m && ok; i++) { if (free(px + (x - px) * i / m, pz + (z - pz) * i / m, tx, tz) || i === m && l < 0.3) last = i / m; else ok = false; }
+        if (!ok) { if (last > 0) cur.push(px + (x - px) * last, line[q - 2] + (line[q + 1] - line[q - 2]) * last, pz + (z - pz) * last); end(); if (!free(x, z, tx, tz)) continue; }
+      }
+      cur.push(x, line[q + 1], z);
+    }
+    end();
   }
   // Plätze: Fußgänger laufen kreuz und quer darüber
   for (const pz of T.plazas || []) {

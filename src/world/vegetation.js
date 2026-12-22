@@ -693,7 +693,10 @@ ${near ? `  float dK = 1.0 - smoothstep(14.0, 70.0, length(vViewPosition));
   float wTone = texture2D(uDetail, vDet * 0.004 + 0.11).b;
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.010, 0.030, 0.040) * (0.8 + 0.4 * wTone), wM);
   diffuseColor.rgb *= 1.0 - uWet * 0.22 * (1.0 - wM);
+  if (!gl_FrontFacing && abs(gN.y) > 0.15) { diffuseColor.rgb = vec3(0.075, 0.058, 0.043) * (0.8 + 0.5 * dMid); wM = 0.0; }   // von unten gesehen: Erdreich
 }`)
+        .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+if (!gl_FrontFacing && abs(normalize(cross(dFdx(vWPos), dFdy(vWPos))).y) <= 0.15) normal = -normal;   // Schürzen: beide Seiten gleich hell`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
 roughnessFactor = mix(roughnessFactor, 0.06, wM);
 roughnessFactor = mix(roughnessFactor, 0.55, uWet * (1.0 - wM));`)
@@ -712,7 +715,7 @@ if (wM > 0.01) {
   normal = normalize(mix(normal, normalize((viewMatrix * vec4(nW, 0.0)).xyz), wM));
 }`);
     };
-    mat.customProgramCacheKey = () => 'terrain-detail-water-wet-slope-snow' + near;
+    mat.customProgramCacheKey = () => 'terrain-detail-water-wet-slope-snow-2' + near;
   }
 
   // Kachel eingebaut: Billboards für alle Bäume/Büsche, Index für den Nahbereich

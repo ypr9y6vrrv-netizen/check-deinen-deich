@@ -1,6 +1,7 @@
 // Navi: Routenband auf der Fahrbahn (die nächsten ~650 m, mit wandernden Pfeilen) und Zielsäule
 import * as THREE from 'three';
 import { hdrGlow } from '../env/glow.js';
+import { patchNearer } from '../world/surfaces.js';
 
 const STEP = 3;          // m zwischen zwei Querschnitten
 const AHEAD = 650;       // m sichtbar voraus
@@ -43,10 +44,10 @@ export class RouteRibbon {
     g.setAttribute('uv', new THREE.BufferAttribute(this.uv, 2).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('color', new THREE.BufferAttribute(this.col, 4).setUsage(THREE.DynamicDrawUsage));
     this.tex = chevronTexture();
-    this.mat = new THREE.MeshBasicMaterial({
+    this.mat = patchNearer(new THREE.MeshBasicMaterial({
       map: this.tex, color: new THREE.Color(0.25, 0.72, 1.0), vertexColors: true, transparent: true, depthWrite: false,
-      polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -8, side: THREE.DoubleSide, toneMapped: false, fog: true,
-    });
+      side: THREE.DoubleSide, toneMapped: false, fog: true,
+    }), 0.003);
     this.mesh = new THREE.Mesh(g, this.mat);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 2;

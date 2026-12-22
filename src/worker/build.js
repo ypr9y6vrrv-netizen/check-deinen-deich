@@ -6,7 +6,7 @@ import { buildNetwork } from './net.js';
 import { buildRoadMeshes, packEdges } from './roads.js';
 import { buildPaths } from './walks.js';
 import { markRegion } from './roadlayout.js';
-import { buildTerrain, terrainMesh, gridHeight, tubeCover, tunnelBoxes, approachCuts } from './terrain.js';
+import { buildTerrain, terrainMesh, gridHeight, tubeCover, tunnelBoxes, approachCuts, underground } from './terrain.js';
 import { sealCuts } from './seal.js';
 import { intoBlocks } from './blocks.js';
 import { paintGround } from './ground.js';
@@ -73,7 +73,7 @@ export async function buildTile(req) {
   const terr = buildTerrain(x, y, s, opts.terrainN || 96, edges, segs.length ? segs : null, net.rim && net.rim.roads);
   const hAt = (lx, lz) => gridHeight(terr, lx, lz);
   const portals = [], R = far ? null : buildRoadMeshes(edges, {
-    portals, lht, terrainFn: dem, rnd, hAt, marks: markRegion(center.lon, center.lat), tile: { tx: x, ty: y, E, k }, plots, R: region, wx0: mx0 * s, wz0: my0 * s, rail: tprep ? railAt([...tprep.edges, ...tprep.yards]) : null,
+    portals, ends: coll2, lht, terrainFn: dem, rnd, hAt, marks: markRegion(center.lon, center.lat), tile: { tx: x, ty: y, E, k }, plots, R: region, wx0: mx0 * s, wz0: my0 * s, rail: tprep ? railAt([...tprep.edges, ...tprep.yards]) : null,
   });
   let nWalk = 0, jets = [];
   if (R) {
@@ -181,10 +181,11 @@ export async function buildTile(req) {
   const result = {
     x, y, s, lht, biome, urban, buildingCount: plots.count,
     terrain: terrainMesh(terr, edges, R && R.soil, tro && tro.cuts), heights: terr.heights, N: terr.N, cs: terr.cs, size: terr.size,
+    under: far ? null : underground(terr, tprep ? [...edges, ...tprep.edges] : edges),
     ground,
-    road: R && R.road.faced().out(true, true), marks: R && R.marks.faced().out(true, false), struct: R && R.struct.faced().out(true, false), lights: R && R.lights.out(true, false), pave: R && R.pave.out(true, true),
+    road: R && R.road.faced().out(true, true), marks: R && R.marks.faced().out(true, false), struct: R && R.struct.faced().out(true, false), lights: R && R.lights.out(true, false), pave: R && R.pave.faced().out(true, true),
     lamps: R ? new Float32Array(R.lamps) : null, junctions: R && R.junctions, walks: R && R.walks.pack(R.wide, inDam), parked,
-    buildings: bld.mb.out(true, true), bldDetail: far ? null : bld.dt.out(true, true),
+    buildings: bld.mb.faced().out(true, true), bldDetail: far ? null : bld.dt.faced().out(true, true),
     coll: far || !bld.coll.off.length ? null : { pts: new Float32Array(bld.coll.pts), off: new Uint32Array(bld.coll.off), h: new Float32Array(bld.coll.h) },
     lots, lotIdx, banks, bankIdx, cuts, cutIdx, parkIdx, signs: places3d ? [...bld.signs, ...places3d.signs, ...signs] : null, land: region.de ? 'de' : region.na ? 'us' : region.uk ? 'uk' : region.jp ? 'jp' : region.eu ? 'eu' : '',
     veg, grass, places: far ? [] : places, names: far ? [] : names,
@@ -193,8 +194,8 @@ export async function buildTile(req) {
     far,
   };
   // Große Netze in Blöcke teilen (Kleinteile feiner: Sie werden nur in der Nähe gezeichnet)
-  const { terrain, road, marks, struct, lights, pave, buildings, bldDetail, halls: H } = result;
-  for (const d of [terrain, road, marks, struct, lights, pave, buildings, H.struct, transit && transit.track, transit && transit.struct]) intoBlocks(d);
+  const { terrain, under, road, marks, struct, lights, pave, buildings, bldDetail, halls: H } = result;
+  for (const d of [terrain, under, road, marks, struct, lights, pave, buildings, H.struct, transit && transit.track, transit && transit.struct]) intoBlocks(d);
   intoBlocks(H.glass, 1e9); intoBlocks(bldDetail, 3000); if (transit) intoBlocks(transit.detail, 3000);
   return { result, transfer: transferables(result) };
 }

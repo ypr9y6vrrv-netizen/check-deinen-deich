@@ -112,7 +112,7 @@ export function buildTracks(c) {
     }
     return out.sort((a, b) => a.s - b.s);
   }
-  const half = (d) => d < 3.5 ? 1.76 : d / 2 + 0.02;   // bis hierhin gehört der Schotter zum eigenen Gleis
+  const half = (d) => d < 3.5 ? 1.76 : d / 2 + 0.07;   // bis hierhin gehört der Schotter zum eigenen Gleis (etwas Überlappung, sonst klafft in Kurven ein Spalt)
 
   // Weltlinien: Richtung auf 15° gerundet, damit Nachbargleise dieselben Linien treffen. Liefert die Schnittstellen einer Kante
   function lines(e, cum, step, off = 0) {
@@ -137,7 +137,7 @@ export function buildTracks(c) {
   });
   electrify();
   for (const e of all) { if (!e.F) continue; bed(e); if (e.kind !== 3) rail2(e); if (e.bridge) bridge(e); if (e.cross && e.cross.length) inRoad(e); }
-  const decks = buildDams(all, { hAt, wide, tubes: c.tubes, rim: c.rim, plots, rails, walks: c.walks, st, soil: c.soil, banks: c.banks || [], coll, wx0, wz0, half, railing, quad });
+  const decks = buildDams(all, { hAt, wide, tubes: c.tubes, rim: c.rim, plots, rails, walks: c.walks, st, soil: c.soil, banks: c.banks || [], coll, wx0, wz0, half, railing, quad, lateral });
   mains();
   portals(); overhead(); tramWires(); crossings();
   return decks;
@@ -147,7 +147,7 @@ export function buildTracks(c) {
     const { F, cum, nl, nr } = e, n = e.x.length, tram = e.kind === 3, slot = e.emb ? SLOT.STREET : e.zone ? SLOT.PAVE : tram ? (grassy(e) ? SLOT.GRASS : SLOT.MAIN) : e.yard || e.service === 'spur' || e.dsl ? SLOT.OLD : SLOT.MAIN, y0 = (e.emb || e.zone ? 0.03 : tram ? railTop(e) - 0.02 : BED) + e.lift3 * (e.emb ? 0.3 : 1), col = e.yard ? [0.9, 0.87, 0.83] : [1, 1, 1]; let pr = null;
     for (let i = 0; i < n; i++) {
       const L = nl[i], Q = nr[i], side = (d, y) => {
-        if (e.emb) return [[1.18, 0]]; if (e.zone) return d ? [[Math.max(1.3, half(d) - 0.03), 0], [Math.max(1.32, half(d)), 0], [Math.max(1.33, half(d) + 0.01), 0]] : [[1.8, 0], [2.6, -0.06], [2.68, -0.4]]; if (tram) return d ? [[Math.max(1.3, half(d) - 0.03), 0], [Math.max(1.32, half(d)), 0]] : [[1.42, 0], [1.56, -0.5]];
+        const lo = d && y < -0.06 ? y - 0.1 : 0; if (e.emb) return [[1.18, 0]]; if (e.zone) return d ? [[Math.max(1.3, half(d) - 0.03), 0], [Math.max(1.32, half(d)), 0], [Math.max(1.33, half(d) + 0.01), lo]] : [[1.8, 0], [2.6, -0.06], [2.68, -0.4]]; if (tram) return d ? [[Math.max(1.3, half(d) - 0.03), 0], [Math.max(1.32, half(d)), lo]] : [[1.42, 0], [1.56, -0.5]];
         // Nachbargleis tiefer: der Schotter fällt bis auf dessen Bett ab
         if (d) { const h = half(d), dy = y < -0.12 && !e.bridge ? y - 0.1 : 0, m = Math.min(2.05, h - (dy ? 0.35 : 0.02)); return [[Math.min(1.7, m - 0.02), 0], [m, 0], [dy ? h + 0.25 : h, dy]]; } return e.bridge ? [[1.72, 0], [1.9, -0.03], [2.1, -0.06]] : [[1.74, 0], [2.1, -0.16], [2.52, -0.38]];   // immer gleich viele Punkte je Seite
       };
@@ -227,10 +227,15 @@ export function buildTracks(c) {
       const d = e.cd[i]; if (d > 0.6 && d < S.L - 0.6) continue; if (!own(e.x[i], e.z[i])) continue; const y = e.h[i] - 0.25, g = hAt(e.x[i], e.z[i]); if (y - g < 0.5) continue;
       if (!stump(e, i)) continue;   // Weiche mitten auf der Brücke: kein Widerlager
  const j = i + dir, l = Math.hypot(e.x[j] - e.x[i], e.z[j] - e.z[i]) || 1, dx = (e.x[j] - e.x[i]) / l * dir, dz = (e.z[j] - e.z[i]) / l * dir, s = dir > 0 ? 1 : -1; st.mat = S.t === 'girder' || S.t === 'masonry' ? M.BRICK : M.CONCRETE; const col = st.mat === M.BRICK ? C.brick : C.concrete;
-      const m = (oR[i] - oL[i]) / 2, w = oL[i] + oR[i], bx = e.x[i] + F.rx[i] * m - dx * s * 0.7, bz = e.z[i] + F.rz[i] * m - dz * s * 0.7; if ([-0.4, 0, 0.4].some(q => blocked(bx + F.rx[i] * w * q, bz + F.rz[i] * w * q, g - 1, y, -0.1))) continue; beam(st, [bx, g - 1, bz], [bx, y, bz], w, 1.4, col, [F.rx[i], F.rz[i]]);
+      const m = (oR[i] - oL[i]) / 2, w = oL[i] + oR[i], bx = e.x[i] + F.rx[i] * m - dx * s * 0.7, bz = e.z[i] + F.rz[i] * m - dz * s * 0.7, k = Math.max(3, Math.ceil(w / 1.2)), low = [];
+      // in Stücken quer zum Gleis: über einer Fahrbahn dicht am Dammende nur oberhalb des Lichtraums
+      for (let q = 0; q < k; q++) { const o = (q + 0.5) / k * w - w / 2; low.push(sill(bx + F.rx[i] * o, bz + F.rz[i] * o, g - 1, y)); } for (let q = 0; q < k;) { let r = q; while (r < k && Math.abs(low[r] - low[q]) < 0.1) r++; const o = ((q + r) / 2 / k - 0.5) * w; if (y - low[q] > 0.2) beam(st, [bx + F.rx[i] * o, low[q], bz + F.rz[i] * o], [bx + F.rx[i] * o, y, bz + F.rz[i] * o], w * (r - q) / k, 1.4, col, [F.rx[i], F.rz[i]]); q = r; }
+      if (low.some(v => v > g)) continue;
       for (const sd of [-1, 1]) { if ((sd < 0 ? nl : nr)[i]) continue; const o = sd * ((sd < 0 ? oL : oR)[i] + 0.1), ax = e.x[i] + F.rx[i] * o, az = e.z[i] + F.rz[i] * o, ex = ax - dx * s * 5.5 + F.rx[i] * sd * 2.4, ez = az - dz * s * 5.5 + F.rz[i] * sd * 2.4; quad(st, [ax, g - 1, az], [ex, g - 1, ez], [ex, g + (y - g) * 0.25, ez], [ax, y + 0.3, az], null, col); }
     }
   }
+  // Unterkante eines Bauteils mit Oberkante y: y0, über einer Fahrbahn darunter deren Lichtraum
+  function sill(x, z, y0, y) { let lo = y0; wide.each(x, z, (r, i, u, d, h) => { if (d < r.prof.width / 2 + 0.1 && h > y0 - 0.5 && h < y - 1) lo = Math.max(lo, Math.min(y - 0.5, h + 4.3)); }); return lo; }
   function onLane(x, z, y, self) { let hit = false; wide.each(x, z, (r, i, u, d, h) => { if (!hit && r !== self && Math.abs(h - y) < 2 && d < r.prof.width / 2 + 0.2) hit = true; }); return hit; }
   // Endet die Brücke hier wirklich? (nicht an einer Weiche, hinter der sie weitergeht)
   function stump(e, i) { const q = ends.get(i ? e.keyB : e.keyA); return !q || q.air < 2 || q.land > 0; }

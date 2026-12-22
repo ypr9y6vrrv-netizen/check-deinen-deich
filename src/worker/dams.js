@@ -22,7 +22,7 @@ function wayTest(walks, hAt) {
 // c: { hAt, wide, tubes (Straßentunnel), rim (Fahrbahnen jenseits des Kachelrands), plots, rails, walks, track, st, soil, banks, coll, wx0, wz0, half, railing, quad, shoulder }
 // → Brückendecks der Bahn (Vierecke wie banks): befahrbar, aber hohl
 export function buildDams(edges, c) {
-  const { hAt, wide, tubes, rim, plots, rails, st, banks, coll, wx0, wz0, half, railing, quad } = c, soil = c.soil || st, way = wayTest(c.walks, hAt), ends = new Map(), decks = [];
+  const { hAt, wide, tubes, rim, plots, rails, st, banks, coll, wx0, wz0, half, railing, quad, lateral } = c, soil = c.soil || st, way = wayTest(c.walks, hAt), ends = new Map(), decks = [];
 
   // Deckt eine Böschung mit der Höhe y an dieser Stelle etwas zu?
   function taken(x, z, y, o) {
@@ -77,6 +77,20 @@ export function buildDams(edges, c) {
     const I = [T, F, [p.x, g, p.z]].map(v => st.v(v[0], v[1], v[2], tx, 0, tz, 0, 0, ...col)); st.i.push(...I);
   }
 
+  // Liegt das Nachbargleis schon auf seiner Brücke, dieses noch auf dem Damm (versetzte Widerlager), steht dazwischen eine Wand
+  function flank(e, sd, N, w) {
+    const { F } = e, n = e.x.length, near = (x, z, rx, rz, h) => { let b = null; for (const q of lateral(x, z, rx, rz, h, 7.6)) if (q.e !== e && q.par > 0.8 && q.s * sd > 0.3 && (!b || Math.abs(q.s) < Math.abs(b.s))) b = q; return b; };
+    for (let i = 0; i < n - 1; i++) {
+      if ((!N[i] && !N[i + 1]) || Math.max(e.h[i] - hAt(e.x[i], e.z[i]), e.h[i + 1] - hAt(e.x[i + 1], e.z[i + 1])) < 0.8) continue;
+      const l = Math.hypot(e.x[i + 1] - e.x[i], e.z[i + 1] - e.z[i]), m = Math.max(1, Math.ceil(l / 0.8)), at = (t) => { const g = (a) => a[i] + (a[i + 1] - a[i]) * t, x = g(e.x), z = g(e.z), h = g(e.h), rx = g(F.rx), rz = g(F.rz), q = near(x, z, rx, rz, h); return { x, z, h, rx, rz, on: !!q && !!q.e.bridge, o: q ? half(Math.abs(q.s)) : w }; }; let a = null, p = null;
+      for (let k = 0; k <= m + 1; k++) {
+        const v = k <= m ? at(k / m) : null; if (v && v.on) { if (!a) a = v; p = v; continue; } if (!a) continue;
+        if (p !== a) { const X = (q, y) => [q.x + q.rx * q.o * sd, y, q.z + q.rz * q.o * sd], A = X(a, 0), B = X(p, 0), L = Math.hypot(B[0] - A[0], B[2] - A[2]) || 1, lo = mouth((A[0] + B[0]) / 2, (A[2] + B[2]) / 2, a.h, (B[0] - A[0]) / L, (B[2] - A[2]) / L), br = old(a.x, a.z); st.mat = br ? M.BRICK : M.CONCRETE; quad(st, X(a, lo ?? hAt(A[0], A[2]) - 0.8), X(p, lo ?? hAt(B[0], B[2]) - 0.8), X(p, p.h + 0.12), X(a, a.h + 0.12), [a.rx * sd, 0, a.rz * sd], br ? BRICK : CONCRETE); }
+        a = null;
+      }
+    }
+  }
+
   for (const e of edges) {
     if (!e.F || e.emb || e.tunnel) continue; const { F, nl, nr } = e, n = e.x.length;
     if (e.bridge) { if (e.oL) for (let i = 0; i < n - 1; i++) { const P = (k, o) => [e.x[k] + F.rx[k] * o * F.sc[k], e.h[k] + 0.1, e.z[k] + F.rz[k] * o * F.sc[k]]; decks.push(...P(i, -e.oL[i]), ...P(i + 1, -e.oL[i + 1]), ...P(i + 1, e.oR[i + 1]), ...P(i, e.oR[i])); } continue; }
@@ -101,12 +115,14 @@ export function buildDams(edges, c) {
         if (S[i] === 1) slope(a, P[j]); else wall(a, P[j]); i = j - 1;
       }
       for (let i = 1; i < P.length - 1; i++) if (S[i - 1] !== S[i] && (S[i - 1] === 1 || S[i] === 1)) cheek(P[i]);
-      for (const [i, s, clip] of [[0, S[0], e.clipA], [P.length - 1, S[P.length - 2], e.clipB]]) { const p = P[i], u = i ? n - 1 : 0, k = Math.round(e.x[u] * 8) + ',' + Math.round(e.z[u] * 8); if (s !== 1 || clip) continue; const l = ends.get(k); if (l) l.push(p); else ends.set(k, [p]); }
+      for (const [i, s, clip] of [[0, S[0], e.clipA], [P.length - 1, S[P.length - 2], e.clipB]]) { const p = P[i], u = i ? n - 1 : 0, k = Math.round(e.x[u] * 8) + ',' + Math.round(e.z[u] * 8); if (s !== 1 || clip) continue; const v = i ? n - 2 : 1; p.ix = e.x[v] - e.x[u]; p.iz = e.z[v] - e.z[u]; const l = ends.get(k); if (l) l.push(p); else ends.set(k, [p]); }
+      if (lateral && e.kind !== 3) flank(e, sd, N, w);
     }
     // Dammkrone: trägt Fahrzeuge, die die Böschung hinauffahren
     const X = (N, i) => N[i] ? half(N[i]) : w; for (let i = 0; i < n - 1; i++) { if (Math.max(e.h[i] - hAt(e.x[i], e.z[i]), e.h[i + 1] - hAt(e.x[i + 1], e.z[i + 1])) < 0.6) continue; const T = (k, o) => [e.x[k] + F.rx[k] * o * F.sc[k], e.h[k] + 0.05, e.z[k] + F.rz[k] * o * F.sc[k]]; banks.push(...T(i, -X(nl, i)), ...T(i + 1, -X(nl, i + 1)), ...T(i + 1, X(nr, i + 1)), ...T(i, X(nr, i))); }
   }
   // Enden: geht die Böschung im nächsten Gleisstück weiter? Sonst Wange (z. B. am Widerlager einer Brücke)
-  for (const l of ends.values()) for (const p of l) if (!l.some(q => q !== p && q.nx * p.nx + q.nz * p.nz > 0.5)) cheek(p);
+  // (zwei Gleise, die hier nur zusammenlaufen, führen sie nicht fort: ix, iz zeigt ins jeweilige Gleis hinein)
+  for (const l of ends.values()) for (const p of l) if (!l.some(q => q !== p && q.nx * p.nx + q.nz * p.nz > 0.5 && q.ix * p.ix + q.iz * p.iz < 0)) cheek(p);
   return decks;
 }

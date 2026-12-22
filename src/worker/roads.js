@@ -8,6 +8,7 @@ import { bridgeDeck, bridgeStructures, pairTwins } from './bridges.js';
 import { MeshBuf } from './meshbuf.js';
 import { RoadIndex } from './overlap.js';
 import { M } from '../shared/surf.js';
+import { cellIndex, quadHeight } from '../shared/grid.js';
 import { hash32 } from '../shared/geo.js';
 import { walkSpec, buildSides, Walks, Front } from './walks.js';
 import { Verge } from './verge.js';
@@ -56,7 +57,7 @@ function forkHall(J, st, terrainFn, inTube) {
   }
 }
 
-export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region = { yellowCenter: false }, tile = null, plots, R, wx0 = 0, wz0 = 0, rail = null, portals = [] }) {
+export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region = { yellowCenter: false }, tile = null, plots, R, wx0 = 0, wz0 = 0, rail = null, portals = [], ends = null }) {
   const ctx = tile ? { ...tile, terrainFn } : null;
   const bridgeRanges = new Map();
   const road = new MeshBuf();
@@ -68,7 +69,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
   const streetTrees = [];
   const parked = [];              // geparkte Autos: x, y, z, Drehung, Zufallszahl
   const walks = new Walks();      // Wegenetz der Fußgänger
-  const half = 0.5 / 2048;
+  const half = 0.5 / 256 / SURF_COUNT;
   // Bebauungsdichte und Gehweg je Kante
   for (const e of edges) {
     const n = e.x.length, m = Math.max(1, Math.min(6, n)); let u = 0;
@@ -158,7 +159,12 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
     // Böschung oder Stützmauer: Fahrbahnränder bis ins Gelände ziehen (keine schwebenden Straßen)
     if (!e.brunnel) for (const side of [-1, 1]) {
       const P = []; for (let i = 0; i < n; i++) P.push({ x: G.x[i] + rx[i] * (hw + 0.02 + Xi(i, side)) * sc[i] * side, y: Gl.h[i], z: G.z[i] + rz[i] * (hw + 0.02 + Xi(i, side)) * sc[i] * side, nx: rx[i] * side, nz: rz[i] * side });
-      verge.run(P, (i) => sideOpen(e, G, V, i, side, hw + 0.5 + Xi(i, side)), pr.cls !== 'motorway' && pr.cls !== 'trunk');
+      const ow = pr.oneway || 0; verge.run(P, (x, z, y, i) => occ.occupied(x, z, y - lift, e, ow ? [(G.x[i + 1] - G.x[i]) * ow, (G.z[i + 1] - G.z[i]) * ow] : null, 1.2, 0.15, true), pr.cls !== 'motorway' && pr.cls !== 'trunk');
+    }
+    // Sackgasse auf einem Damm: Abschluss quer zur Straße
+    if (!e.brunnel) for (const [i, k, end] of [[0, 1, !e.clipA && !e.jA && !e.tanA], [n - 1, n - 2, !e.clipB && !e.jB && !e.tanB]]) {
+      if (!end) continue; const l = Math.hypot(G.x[i] - G.x[k], G.z[i] - G.z[k]) || 1, nx = (G.x[i] - G.x[k]) / l, nz = (G.z[i] - G.z[k]) / l, C = (s) => ({ x: G.x[i] + rx[i] * (hw + 0.02) * sc[i] * s + nx * 0.02, y: Gl.h[i], z: G.z[i] + rz[i] * (hw + 0.02) * sc[i] * s + nz * 0.02, nx, nz });
+      verge.run([C(-1), C(1)], (x, z, y) => occ.occupied(x, z, y - lift, e, null, 1.2, 0.15, true), true, true);
     }
 
     // Gehwege, Radwege, Parkstreifen, Mittelstreifen, Straßenbäume und Laternen (enden an der Kreuzungsausrundung)
@@ -188,6 +194,12 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
       if (c && c.L >= 40) for (const [i, k, open, clip] of [[0, 1, e._openA, e.clipA], [n - 1, n - 2, e._openB, e.clipB]]) {
         if (!open || clip) continue; const l = Math.hypot(G.x[k] - G.x[i], G.z[k] - G.z[i]) || 1, dx = (G.x[k] - G.x[i]) / l, dz = (G.z[k] - G.z[i]) / l, y = G.h[i] + lift, f = i ? sB : sA, px = G.x[i] + dx * f, pz = G.z[i] + dz * f, gy = hAt ? hAt(px + dx * 2, pz + dz * 2) : y;
         portals.push({ x: px, z: pz, y, dx, dz, hw, H, cover: gy - y, e });
+      }
+      // Sackgasse unter der Erde (Tiefgarage): Rückwand mit Rolltor
+      for (const [i, shut] of [[0, !e.clipA && !e.jA && !e.tanA && !e._openA], [n - 1, !e.clipB && !e.jB && !e.tanB && !e._openB]]) {
+        if (!shut) continue; const y = G.h[i] + lift, P = (o) => [G.x[i] + rx[i] * o, G.z[i] + rz[i] * o], k = i ? n - 2 : 1, l = Math.hypot(G.x[k] - G.x[i], G.z[k] - G.z[i]) || 1, dx = (G.x[k] - G.x[i]) / l, dz = (G.z[k] - G.z[i]) / l, o = hw + 1.0, d = Math.min(hw * 0.8, 2.6), a = P(-o), b = P(o), c0 = P(-d), c1 = P(d);
+        struct.mat = M.CONCRETE; struct.wall(a[0], a[1], b[0], b[1], y - 0.4, y + H, y - 0.4, y + H, COL_TUNNEL_WALL, 0, 0, 0, !!i); struct.mat = M.SEAM; struct.wall(c0[0] + dx * 0.05, c0[1] + dz * 0.05, c1[0] + dx * 0.05, c1[1] + dz * 0.05, y, y + 2.7, y, y + 2.7, [0.66, 0.68, 0.7], 0, 0, 0, !!i);
+        if (ends) { ends.off.push(ends.pts.length / 2); ends.pts.push(a[0], a[1], b[0], b[1], b[0] - dx * 0.8, b[1] - dz * 0.8, a[0] - dx * 0.8, a[1] - dz * 0.8); ends.h.push(y - 0.3, y + H); }
       }
       for (let i = 0; i < n - 1; i++) {
         const j = i + 1, sl = Math.max(1e-6, G.cum[j] - G.cum[i]), t0 = Math.max(0, (sA - G.cum[i]) / sl), t1 = Math.min(1, (LT - sB - G.cum[i]) / sl); if (t1 - t0 < 1e-4) continue;
@@ -275,7 +287,11 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
   const low = new Set(sunk); for (const pass of [true, false]) for (const [e, Gl, V] of later) if (low.has(e) === pass) buildSides(pave, e, Gl, V, sides);
   // Pfeiler, Widerlager und Tragwerke der Brücken (je Kette einmal, nur Bauteile mit Anker in dieser Kachel)
   if (bridgeRanges.size && ctx) pairTwins([...bridgeRanges.keys()], ctx.k);   // Kettenkoordinaten (Kacheleinheiten) → Meter
-  for (const [c, r] of bridgeRanges) bridgeStructures(struct, c, r.ranges, { ...ctx, wide, tubes }, r.lift);
+  if (bridgeRanges.size) {
+    const Q = verge.quads, D = ctx.E * ctx.k, idx = Q.length ? cellIndex(D, 10, Q.length / 12, (i, b) => { const o = i * 12; b[0] = Math.min(Q[o], Q[o + 3], Q[o + 6], Q[o + 9]); b[2] = Math.max(Q[o], Q[o + 3], Q[o + 6], Q[o + 9]); b[1] = Math.min(Q[o + 2], Q[o + 5], Q[o + 8], Q[o + 11]); b[3] = Math.max(Q[o + 2], Q[o + 5], Q[o + 8], Q[o + 11]); }) : null;
+    const bank = (x, z, y) => (idx ? quadHeight(idx, Q, x, z, y) ?? -Infinity : -Infinity);   // Böschungen der Rampen
+    for (const [c, r] of bridgeRanges) bridgeStructures(struct, c, r.ranges, { ...ctx, wide, tubes, hAt, bank }, r.lift);
+  }
   // Kreuzungsflächen, Linien an den Zufahrten, Gehwegecken
   const jout = [];
   for (const J of junctions) {
@@ -285,12 +301,13 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
     // je Kreuzung: Mitte x, z, Höhe, Umkreis, Kante, Zahl der Randpunkte, dann die Randpunkte (x, y, z)
     // Böschung an den Ecken der Kreuzung (ohne Gehweg)
     if (r) for (const cb of r.curbs) {
-      const own = J.ends.map(q => q.e); if (own.some(q => q.brunnel)) continue;
+      if (cb.a.e.brunnel || cb.b.e.brunnel) continue;
       const P = cb.pts.map((p, i, A) => { const a = A[Math.max(0, i - 1)], b = A[Math.min(A.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1; let nx = (b[2] - a[2]) / l, nz = -(b[0] - a[0]) / l; if (nx * (p[0] - r.x) + nz * (p[2] - r.z) < 0) { nx = -nx; nz = -nz; } return { x: p[0], y: p[1], z: p[2], nx, nz }; });
-      verge.run(P, (i) => occ.occupied(P[i].x + P[i].nx * 0.5, P[i].z + P[i].nz * 0.5, P[i].y, cb.a.e, null));
+      verge.run(P, (x, z, y) => occ.occupied(x, z, y, cb.a.e, null, 1.2, 0.15, true));
     }
     if (r) { jout.push(r.x, r.z, r.h, r.r, edges.indexOf(r.e), r.ring.length); for (const p of r.ring) jout.push(p[0], p[1], p[2]); }
   }
+  verge.close(ctx ? ctx.E * ctx.k : 0);
   for (const e of edges) { e.Gl = null; e.cutA = e.cutB = null; }
   return { road, marks, struct, soil: verge.soil, banks: verge.quads, pave, lights, lamps, streetTrees, parked, walks, occ, wide, tubes, paved: sides.paved, borders: sides.borders, front: sides.front, junctions: new Float32Array(jout), nodes: junctions };
 }

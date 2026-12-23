@@ -733,6 +733,9 @@ export class Menu {
     if (!OFFLINE || OFFLINE.osm) chk(L, 'Windräder, Einzelbäume und Hecken laden', 'osm', OFFLINE ? 'Zusatzdaten aus OpenStreetMap (im Ausschnitt enthalten)' : 'Zusatzdaten aus OpenStreetMap (Overpass-API)');
     else el('div', 'muted', L, 'Windräder, Einzelbäume und Hecken (OpenStreetMap/Overpass) sind in dieser Offline-Fassung nicht enthalten.');
     chk(L, 'HUD anzeigen', 'hud', 'Taste O');
+    chk(L, 'Nachtmodus (dunkle Karte)', 'night', 'Weltkarte und Minikarte dunkel – angenehmer bei Nacht und im Dunkeln');
+    slider(L, 'Augenschoner (Blaufilter)', 'eyeFilter', 0, 70, 5, v => v ? v + ' %' : 'aus');
+    el('div', 'muted', L, 'Der Augenschoner legt einen warmen Schleier über das ganze Bild und senkt so den Blauanteil – weniger Blendung am Abend.');
     seg(L, 'Einheit', 'units', [['kmh', 'km/h'], ['mph', 'mph']]);
     seg(R, 'Getriebe', 'gearbox', [['auto', 'Automatik'], ['manual', 'Manuell (E/Q)']]);
     chk(R, 'Traktionskontrolle (TC)', 'tc', 'Taste J');

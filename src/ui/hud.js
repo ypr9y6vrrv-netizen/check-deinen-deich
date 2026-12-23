@@ -11,6 +11,7 @@ export class HUD {
   constructor(root) {
     this.root = root;
     this.units = 'kmh';
+    this.night = false;   // Nachtmodus: dunklere Minikarte
     this.visible = true;
     // Ort/Straße
     this.loc = el('div', 'hud-loc', root);
@@ -259,7 +260,7 @@ export class HUD {
     c.save();
     c.clearRect(0, 0, S, S);
     c.beginPath(); c.arc(R, R, R - 4, 0, Math.PI * 2); c.closePath();
-    c.fillStyle = 'rgba(14,18,24,0.78)'; c.fill();
+    c.fillStyle = this.night ? 'rgba(2,3,5,0.92)' : 'rgba(14,18,24,0.78)'; c.fill();
     c.clip();
     const range = 420 + Math.min(500, car.speed * 6); // Meter bis zum Rand
     const k = (R - 6) / range;
@@ -274,6 +275,7 @@ export class HUD {
       if (t.ox > car.x + range || t.ox + t.size < car.x - range || t.oz > car.z + range || t.oz + t.size < car.z - range) continue;
       for (const e of t.edges) { const b = buckets.get(e.cls); if (b) b.push(e); }
     }
+    c.globalAlpha = this.night ? 0.7 : 1;
     for (const cls of order) {
       const list = buckets.get(cls);
       if (!list.length) continue;
@@ -292,6 +294,7 @@ export class HUD {
       }
       c.stroke();
     }
+    c.globalAlpha = 1;
     // Navi-Route
     const nr = info.naviMap;
     if (nr) {

@@ -28,6 +28,7 @@ import { Navi } from './navi/navi.js';
 import { SaveGame } from './save/savegame.js';
 import { Battle } from './battle/battle.js';
 import { PRESETS } from './ui/places.js';
+import { applyDisplay } from './ui/display.js';
 import { OFFLINE, inRegion } from './offline.js';
 import { tzOffsetHours, isLeftHandTraffic, RAD } from './shared/geo.js';
 import { laneOffset } from './shared/roadclasses.js';
@@ -66,6 +67,7 @@ function guessSettings() {
 const DEFAULTS = {
   quality: 'medium', radius: 2, renderScale: 1, autoRes: true, fov: 62, shadows: true, fx: true, trees: true, hud: true, units: 'kmh',
   gearbox: 'auto', tc: true, esc: true, abs: true, rails: true, collide: true, volume: 0.7, osm: true, perf: false, transit: true, transitDensity: 1, parked: true, peds: true,
+  night: false, eyeFilter: 0,   // Nachtmodus (dunkle Karte) und Augenschoner in Prozent
 };
 // Performance-Modus (für schwache PCs): ein Schalter stellt alles auf schnell; die vorherigen Werte kommen beim Ausschalten zurück.
 // Dazu: Pixeldichte höchstens 1, keine Kantenglättung (ab dem nächsten Start), höchstens 40 Verkehrsfahrzeuge, Himmel in halber Auflösung.
@@ -222,6 +224,7 @@ class App {
     this.osm.setEnabled(S.osm !== false);
     this.rig.baseFov = S.fov;
     this.hud.units = S.units;
+    this.hud.night = !!S.night; applyDisplay(S);
     this.audio.setVolume(S.volume);
     this._resize();
     if (!initial && this.started) this.hud.setVisible(S.hud);

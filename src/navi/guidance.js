@@ -156,7 +156,7 @@ export function buildResult(G, R, dest) {
       X.push(pts[i], pts[i + 1]); cum.push(dist);
     }
     const frac = Math.max(0, pc.f1 - pc.f0);
-    const t = arcCost(G, pc.arc) * frac;
+    const t = arcCost(G, pc.arc) * frac / (G.fac ? G.fac[ei] : 1);
     time += t;
     pc.i0 = Math.max(0, i0 - (i0 > 0 ? 1 : 0));
     pc.i1 = X.length / 2 - 1;
@@ -171,7 +171,7 @@ export function buildResult(G, R, dest) {
     s.name = nm ? nm.name : ''; s.ref = nm ? nm.ref : '';
   }
   // Ankunftszeit: Summe aus Fahrzeiten plus Abbiegekosten (wie in der Suche)
-  const duration = Math.max(time, R.cost || time);
+  const duration = G.fac ? time : Math.max(time, R.cost || time);
 
   // 3) Anweisungen
   const man = [];

@@ -50,6 +50,7 @@ export class Vehicle {
     this.tcActive = false; this.escActive = false; this.absActive = false; this.limiter = false; this.limiterHit = false;
     this.events = []; this.throttle = 0; this.brake = 0; this.revTimer = 0; this.airborne = false; this.wade = 0; this.sink = 0; this.escCut = 0; this.fdPrev = 0;
     this.onRoad = null; this.surface = 'road'; this.lastThrottle = 0; this.engineBrake = 0;
+    this.wait = 0; this.risen = false; this._ok = null; this._tube = null;   // wait: s, die der Wagen auf die Karte wartet; risen: aus dem Erdreich gehoben (Kamera springt mit)
     this.odometer = 0; this.crash = 0;
     // Formel 1: Ladezustand (J), MGU-K-Leistung (kW, + Abgabe / − Rückgewinnung), Überholmodus, Flügelstellung (0 Kurve … 1 Gerade)
     this.soc = this.ers ? this.ers.mj * 1e6 : 0; this.ersP = 0; this.overtake = false; this.harvesting = false;
@@ -102,6 +103,7 @@ export class Vehicle {
   step(dt, inp, world, opts) {
     const s = this.spec, e = s.engine, tr = s.trans;
     this.events.length = 0;
+    if (world && this._awaitMap(world, dt)) return;
     // Geheimmodus (nur Fahrzeuge mit spec.secret): eigene Übersetzung, mehr Leistung, Energie unbegrenzt.
     // opts.secret: 600 → Stufe 600 (spec.secret), 800 → spec.secret800, 1000 → spec.secret1000
     const SX = opts.secret === 1000 && s.secret1000 ? s.secret1000 : opts.secret === 800 && s.secret800 ? s.secret800 : opts.secret && s.secret ? s.secret : null;
@@ -454,7 +456,7 @@ export class Vehicle {
     this.lastThrottle = throttle;
 
     // --- Vertikal (robust: Fahrbahn folgen, nur an echten Kanten abheben)
-    const g2 = world ? world.groundAt(this.x, this.z, this.y, this._gnd, this.onRoad) : { h: 0, known: true };
+    const g2 = world ? this._solid(world, dt) : { h: 0, known: true };
     const wat = world && world.waterAt && !g2.edge ? world.waterAt(this.x, this.z, this._wat || (this._wat = {})) : null;
     if (g2.known) {
       let h = g2.h;
@@ -470,7 +472,7 @@ export class Vehicle {
         const vyG = clamp((h - this.y) / dt, -15, 15);
         this.vy += (vyG - this.vy) * Math.min(1, dt * 8);
         // kleine Höhenversätze (Kreuzung am Hang, Bordstein) federt das Fahrwerk in ein paar Hundertstelsekunden ab
-        const lim = Math.max(4, Math.abs(this.u) * 0.35) * dt, dh = h - this.y; this.y = Math.abs(dh) > 1.5 ? h : this.y + clamp(dh, -lim, lim);
+        const dh = h - this.y, lim = Math.max(4 * dt, Math.abs(this.u) * 0.35 * dt, dh - 0.35); this.y = Math.abs(dh) > 1.5 ? h : this.y + clamp(dh, -lim, lim);   // höchstens 35 cm im Boden
       }
     }
     // --- Wasser: eine Handbreit tief fährt man durch (Furt, Bach), tiefer bremst es stark
@@ -601,6 +603,76 @@ export class Vehicle {
     const p = (out - inn) / 1000;
     this.ersP += (p - this.ersP) * Math.min(1, dt * 10);
     if (this.secretOn) this.soc = cap;   // Geheimmodus: Energie unbegrenzt – das Tempo bleibt
+  }
+
+  // ---------- Nie unter die Karte
+  // Die Kachel gleich voraus ist noch nicht geladen: Der Wagen wartet an ihrem Rand und fährt danach mit demselben Tempo weiter.
+  // Kommt sie lange nicht (Verbindung weg), steht er dort und kann nur noch zurück
+  _awaitMap(world, dt) {
+    if (!world.loadedAt) return false;
+    if (!world.loadedAt(this.x, this.z)) { this.wait += dt; return true; }
+    if (world.loadedAt(this.x + this.vx * dt * 2, this.z + this.vz * dt * 2)) { if (this.wait > 0) this.wait = this.speed > 5 ? 0 : Math.max(0, this.wait - dt); return false; }
+    this.wait += dt; if (this.wait < 12) return true;
+    this.u = this.v = this.yawRate = 0; return false;
+  }
+
+  // Boden unter dem Wagen nach einer Bewegung. Erdreich, Straßendämme und Bahndämme sind fest: Der Wagen bleibt davor und gleitet daran
+  // entlang. Steckt er schon darin (geschoben, gesetzt, Karte erst jetzt geladen), kommt er sofort heraus.
+  _solid(world, dt) {
+    const at = (x, z, y, o, p) => world.groundAt(x, z, y, o, p), q = this._q || (this._q = {}), L2 = Math.min(2.1, this.spec.dims.L / 2 - 0.2);
+    let g = at(this.x, this.z, this.y, this._gnd, this.onRoad); if (!g.known) return g; const O = this._ok;
+    // Sperrt an der Stelle (x, z) etwas? Neben der Straße zählen auch Bug und Heck
+    const shut = (x, z, th, nose = true) => {
+      const m = at(x, z, this.y, q, this.onRoad); if (m.bad || m.edge || !m.known || !nose) return m.bad; const y = Math.max(this.y, Math.min(m.h, this.y + 1.5)), c = Math.cos(th) * L2, s = -Math.sin(th) * L2;
+      return at(x + c, z + s, y, q, null).bad || at(x - c, z - s, y, q, null).bad;
+    };
+    const moved = O ? Math.hypot(this.x - O.x, this.z - O.z) : Infinity; let bad = g.bad;
+    if (!bad && !g.edge && !this.airborne && moved > 1e-4) bad = shut(this.x, this.z, this.theta);
+    if (bad) {
+      const vx = this.vx, vz = this.vz, sp = Math.hypot(vx, vz);
+      // Lücke zwischen zwei Tunnelstücken: Höhe halten, bis das nächste beginnt
+      if (g.bad === 1 && this._tube && sp > 0.5 && this._gap(world, vx / sp, vz / sp, q)) { g.bad = 0; return g; }
+      // Steiler, aber befahrbarer Hang (bei hohem Tempo steigt das Gelände je Schritt weiter als der Wagen)
+      if (g.bad === 1 && O && !this._tube && moved > 0.2 && moved < 4 && g.top - Math.max(this.y, O.y) < 0.4 + moved * 1.2) { g.h = g.top; g.bad = 0; this._ok = { x: this.x, z: this.z, y: g.h, th: this.theta }; return g; }
+      if (!O || moved > 8 || !this._hold(shut, O, vx, vz, sp, g.bad === 1 && !!this._tube)) this._rise(world, g, q);
+      g = at(this.x, this.z, this.y, this._gnd, this.onRoad); if (g.bad) { this._rise(world, g, q); g = at(this.x, this.z, this.y, this._gnd, null); g.bad = 0; }
+    }
+    const k = this._ok || (this._ok = {}); k.x = this.x; k.z = this.z; k.y = this.y; k.th = this.theta; if (g.edge) this._tube = g.edge.brunnel === 'tunnel' ? g.edge : null; else if (!g.terrain || g.terrain < this.y + 1) this._tube = null;
+    return g;
+  }
+
+  // Beginnt in Fahrtrichtung (ux, uz) hinter dem Ende der bisherigen Röhre gleich die nächste?
+  _gap(world, ux, uz, q) {
+    const e = this._tube, p = e.pts, n = e.n, fwd = (p[n * 3 - 3] - p[0]) * ux + (p[n * 3 - 1] - p[2]) * uz > 0, i = fwd ? n - 1 : 0, j = fwd ? n - 2 : 1;
+    let dx = p[i * 3] - p[j * 3], dz = p[i * 3 + 2] - p[j * 3 + 2]; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l; const rx = this.x - p[i * 3], rz = this.z - p[i * 3 + 2], along = rx * dx + rz * dz;
+    if (along < -1 || along > 16 || Math.abs(rx * -dz + rz * dx) > e.width / 2 + 1) return false;
+    for (let k = 1.5; k <= 16; k += 1.5) { world.groundAt(this.x + ux * k, this.z + uz * k, this.y, q, e); if (q.edge && q.edge !== e && Math.abs(q.h - this.y) < 2.2) return true; }
+    return false;
+  }
+
+  // Zurück an die letzte freie Stelle vor dem Hindernis; der Anteil der Bewegung hinein entfällt (in der Röhre bleibt das Tempo, wie an der Leitplanke)
+  _hold(shut, O, vx, vz, sp, tube) {
+    let nose = true; if (shut(O.x, O.z, this.theta)) {
+      if (!shut(O.x, O.z, O.th)) { this.theta = O.th; this.yawRate = 0; }
+      else if (shut(O.x, O.z, this.theta, false)) return false; else if (!shut(this.x, this.z, this.theta, false)) return true; else nose = false;   // Bug oder Heck stecken schon im Hang: Nur die Wagenmitte zählt
+    }
+    let a = 0, b = 1; const X = this.x - O.x, Z = this.z - O.z; for (let i = 0; i < 4; i++) { const m = (a + b) / 2; if (shut(O.x + X * m, O.z + Z * m, this.theta, nose)) b = m; else a = m; }
+    this.x = O.x + X * a; this.z = O.z + Z * a; let nx = 0, nz = 0; for (let i = 0; i < 12; i++) { const w = i * Math.PI / 6, c = Math.cos(w), s = Math.sin(w), f = shut(this.x + c * 0.6, this.z + s * 0.6, this.theta, nose) ? -1 : 1; nx += c * f; nz += s * f; }
+    let l = Math.hypot(nx, nz); if (l < 0.5) { if (sp < 0.01) return true; nx = -vx; nz = -vz; l = sp; } nx /= l; nz /= l; const vn = vx * nx + vz * nz; if (vn >= 0) return true;   // Normale zeigt ins Freie
+    let tx = vx - nx * vn, tz = vz - nz * vn; const tl = Math.hypot(tx, tz);
+    if (tube && tl > 0.05 * sp) { tx *= sp / tl; tz *= sp / tl; const d = Math.atan2(tz, tx) - Math.atan2(this.fz, this.fx), f = d - Math.round(d / Math.PI) * Math.PI; this.theta -= f * 0.3; }
+    else if (-vn > 2) { this.events.push({ type: 'crash', v: -vn }); this.crash = Math.max(this.crash, -vn); tx *= 0.92; tz *= 0.92; }
+    this._setWorldVel(tx, tz); this.yawRate *= 0.6; return true;
+  }
+
+  // Aus dem Erdreich heraus: in die Röhre daneben, wenn dort eine auf gleicher Höhe liegt, sonst hinauf auf Gelände oder Straße
+  _rise(world, g, q) {
+    const r = world.nearestRoad(this.x, this.z, 12, (e) => e.brunnel === 'tunnel' || !!e.tro);
+    if (r) {
+      const p = r.e.pts, i = r.seg * 3, h = p[i + 1] + (p[i + 4] - p[i + 1]) * r.t, x = p[i] + (p[i + 3] - p[i]) * r.t, z = p[i + 2] + (p[i + 5] - p[i + 2]) * r.t, w = Math.max(0, r.e.width / 2 - this.spec.dims.W / 2 - 0.2);
+      if (Math.abs(h - this.y) < 2.5) { const f = r.dist > w ? w / r.dist : 1; this.x = x + (this.x - x) * f; this.z = z + (this.z - z) * f; this.y = h; this.onRoad = r.e; this.airborne = false; this.vy = 0; this._ok = null; return; }
+    }
+    const top = world.groundAt(this.x, this.z, (g.top ?? this.y) + 0.8, q, null), y = Math.max(top.bad ? top.top : top.h, g.top ?? -Infinity); if (Math.abs(y - this.y) > 1.5) this.risen = true; this.y = y; this.vy = 0; this.airborne = false; this.onRoad = null; this._tube = null; this._ok = null;
   }
 
   _insideOther(world, gnd, corner) {

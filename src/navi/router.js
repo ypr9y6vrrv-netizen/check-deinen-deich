@@ -3,8 +3,8 @@ import { decodeTile } from '../worker/mvt.js';
 import { unwrapTile, packBlob, hasPack } from '../offline.js';
 import { tileSource } from '../worker/tiles.js';
 import { isLeftHandTraffic, mercToLonLat } from '../shared/geo.js';
-import { NAV_LAYERS, buildFragment, tileSize, latOfMercY } from './graph.js';
-import { buildGraph, snap, findRoute } from './astar.js';
+import { NAV_LAYERS, CLS, buildFragment, tileSize, latOfMercY } from './graph.js';
+import { buildGraph, snap, connected, findRoute, angDiff } from './astar.js';
 import { buildResult } from './guidance.js';
 
 const cache = new Map();   // "z/x/y" → Promise<Fragment>
@@ -88,9 +88,52 @@ async function loadAll(tiles, progress, cancelled) {
   return frags.filter(Boolean);
 }
 
-// Anfrage: { from:{x,y} (Mercator), heading, speed, to:{x,y}, offline, avoidMotorways, avoidToll }
+// Einrasten auf eine Straße mit Anschluss ans Netz: abgeschnittene Parkplatz- und Hofwege nur, wenn es nichts anderes gibt
+function onNet(G, p, back, r1, o1, r2, o2) {
+  const cap = Math.min(400, G.N >> 2), ok = (L) => L.filter(c => connected(G, c.edge, back, cap)), near = snap(G, p.x, p.y, r1, o1);
+  let L = ok(near); if (!L.length && near.length) L = ok(snap(G, p.x, p.y, r1, { max: 60, spread: 80 })).slice(0, 4);
+  if (!L.length) L = ok(snap(G, p.x, p.y, r2, { max: 80, spread: 500 })).slice(0, 3);
+  return L.length ? L : near.length ? near : snap(G, p.x, p.y, r2, o2);
+}
+
+// Grobes Stück einer Route durch die genauen Straßen ersetzen: m.along = { pts (alte Linie A→B, Mercator), tol (m), start, end } – die Route
+// bleibt dieselbe, weil Straßen abseits der alten Linie teurer sind. start/end: { heading, cls, ramp, exact } der alten Route dort (end fehlt am Ziel)
+async function planAlong(m, progress, cancelled) {
+  const { pts: P, tol, start, end } = m.along, k = Math.cos(latOfMercY(P[1])), S = tileSize(14), W = 420 / k, want = new Map(), t0 = Date.now();
+  const lht = (() => { const ll = mercToLonLat(P[0], P[1]); return isLeftHandTraffic(ll.lon, ll.lat); })();
+  const C = 160 / k, grid = new Map(), cell = (x, y) => Math.floor(x / C) * 1048576 + Math.floor(y / C), n = P.length;
+  for (let i = 0; i + 3 < n; i += 2) {
+    const dx = P[i + 2] - P[i], dy = P[i + 3] - P[i + 1], N = Math.max(1, Math.ceil(Math.hypot(dx, dy) / (60 / k)));
+    for (let q = 0; q <= N; q++) {
+      const x = P[i] + dx * q / N, y = P[i + 1] + dy * q / N; const c = cell(x, y); let a = grid.get(c); if (!a) grid.set(c, a = []); a.push(x, y);
+      for (const [u, v] of [[-W, -W], [W, -W], [-W, W], [W, W]]) { const tx = Math.floor((x + u) / S), ty = Math.floor((y + v) / S); want.set(tx + '/' + ty, { z: 14, x: tx, y: ty }); }
+    }
+  }
+  if (want.size > 90) throw new Error('Abschnitt zu lang');
+  const frags = await loadAll([...want.values()], progress, cancelled); if (cancelled()) return null;
+  // Abstand (m) eines Punktes zur alten Linie (Stützpunkte alle 60 m, Suche im Umkreis von ein bis zwei Zellen)
+  const off = (x, y) => { let b = 340 * 340; const g = Math.floor(x / C), h = Math.floor(y / C); for (let i = g - 2; i <= g + 2; i++) for (let j = h - 2; j <= h + 2; j++) { const a = grid.get(i * 1048576 + j); if (a) for (let q = 0; q < a.length; q += 2) { const d = ((a[q] - x) ** 2 + (a[q + 1] - y) ** 2) * k * k; if (d < b) b = d; } } return Math.sqrt(b); };
+  const free = 45 + tol, factor = (e) => { const p = e.pts, q = p.length, mid = (q >> 2) << 1, d = Math.max(off(p[0], p[1]), off(p[q - 2], p[q - 1]), off(p[mid], p[mid + 1])); return d < free ? 1 : 1 + Math.min(5, (d - free) / 60); };
+  const G = buildGraph(frags, { lht, avoidMotorways: m.avoidMotorways, avoidToll: m.avoidToll, factor });
+  // Anschluss: Straße derselben Art und Richtung wie in der alten Route
+  const join = (x, y, o, back) => {
+    const fits = (e, dir) => { const a = Math.abs(angDiff(o.heading, dir)); if (e.oneway === 1 && a > 90 || e.oneway === -1 && a < 90) return false; return Math.min(a, 180 - a) < 50; }, ci = CLS.indexOf(o.cls), same = (e) => Math.abs(e.ci - ci) <= (o.exact ? 0 : 1) && !!e.ramp === !!o.ramp;
+    for (const [r, f, all] of [[8, (e, d) => fits(e, d) && same(e)], [tol + 12, (e, d) => fits(e, d) && same(e)], [tol + 12, fits, true], [tol * 2 + 40, fits, true]]) { let L = snap(G, x, y, r, { max: 6, spread: 60, filter: f }); if (all) L = L.filter(c => connected(G, c.edge, back, 30)); if (L.length) return L; }
+    return [];
+  };
+  const starts = start ? join(P[0], P[1], start, false) : onNet(G, { x: P[0], y: P[1] }, false, 80, { max: 4, spread: 15 }, 600, { max: 2, spread: 30 });
+  const goals = end ? join(P[n - 2], P[n - 1], end, true) : onNet(G, { x: P[n - 2], y: P[n - 1] }, true, 60, { max: 3, spread: 25 }, 400, { max: 2, spread: 40 });
+  if (!starts.length || !goals.length) throw new Error('Kein Anschluss an die Route');
+  const R = findRoute(G, starts, goals, { heading: start ? start.heading : m.heading, strict: !!start, speed: m.speed || 0, goalHeading: end ? end.heading : null }); if (cancelled()) return null; if (!R.ok) throw new Error('Keine Route gefunden');
+  const res = buildResult(G, R, end ? null : m.to); let old = 0; for (let i = 2; i < n; i += 2) old += Math.hypot(P[i] - P[i - 2], P[i + 1] - P[i - 1]) * k;
+  if (res.length > old * 1.5 + 900) throw new Error('Umweg');   // die grobe Route benutzt eine Verbindung, die es nicht gibt
+  return Object.assign(res, { along: true, coarseFrom: Infinity, lht, stats: { tiles: want.size, nodes: G.N, edges: G.M, pops: R.pops, ms: Date.now() - t0 } });
+}
+
+// Anfrage: { from:{x,y} (Mercator), heading, speed, to:{x,y}, offline, avoidMotorways, avoidToll, along }
 // Ohne Autobahn keine Route (z. B. Insel, Ausnahmegebiet): dann mit Autobahn, und das Ergebnis trägt noAvoid
 export async function computeRoute(m, progress = () => {}, cancelled = () => false) {
+  if (m.along) return planAlong(m, progress, cancelled);
   try { return await planRoute(m, progress, cancelled); }
   catch (e) {
     if (!m.avoidMotorways || cancelled()) throw e;
@@ -122,11 +165,9 @@ async function planRoute(m, progress, cancelled) {
     if (cancelled()) return null;
     progress({ stage: 'graph' });
     const G = buildGraph(frags, { lht, avoidMotorways: m.avoidMotorways, avoidToll: m.avoidToll });
-    let starts = snap(G, s.x, s.y, 80, { max: 4, spread: 15 });
-    if (!starts.length) starts = snap(G, s.x, s.y, 600, { max: 2, spread: 30 });
+    const starts = onNet(G, s, false, 80, { max: 4, spread: 15 }, 600, { max: 2, spread: 30 });
     if (!starts.length) { lastErr = 'Keine Straße in der Nähe des Startpunkts'; continue; }
-    let goals = snap(G, t.x, t.y, 250, { max: 3, spread: 25 });
-    if (!goals.length) goals = snap(G, t.x, t.y, 2500, { max: 2, spread: 40 });
+    const goals = onNet(G, t, true, 250, { max: 3, spread: 25 }, 2500, { max: 2, spread: 40 });
     if (!goals.length) { lastErr = 'Keine Straße in der Nähe des Ziels'; continue; }
     progress({ stage: 'search' });
     const R = findRoute(G, starts, goals, { heading: m.heading, speed: m.speed || 0 });

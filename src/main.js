@@ -223,7 +223,7 @@ class App {
     if (this.env.sun.shadow.map) { this.env.sun.shadow.map.dispose(); this.env.sun.shadow.map = null; }
     this.env.followShadow(null, S.shadows, q.shadowBox);
     this.world.setShadows(S.shadows);
-    this.world.setRelief(!S.perf && S.quality !== 'minimal' && S.quality !== 'sparsam');
+    this.world.setDetail(S.perf ? 0 : { minimal: 0, sparsam: 0, low: 1, medium: 2 }[S.quality] ?? 3);
     this.osm.setEnabled(S.osm !== false);
     this.rig.baseFov = S.fov;
     this.hud.units = S.units;
@@ -529,8 +529,11 @@ class App {
     const prog = this.world.progress || { loaded: 0, total: 1 };
     const el = (performance.now() - p.t0) / 1000;
     this.hud.setLoading(true, `Lade echte Welt bei ${p.name || 'Zielort'} … ${prog.loaded}/${prog.total} Kacheln`, prog.total ? prog.loaded / prog.total : 0);
-    const ready = this.world.isReadyAround(pos.x, pos.z, 1);
+    const surf = this.world.surf; surf.update(true);
+    let ready = this.world.isReadyAround(pos.x, pos.z, 1);
     const center = this.world.tileAt(pos.x, pos.z);
+    // Kacheln da: noch kurz warten, bis die Fassaden gemalt sind (danach ginge es auch mit glatten Wänden los)
+    if (ready && surf.open) { p.paint ??= performance.now(); if (performance.now() - p.paint < 12000) { ready = false; this.hud.setLoading(true, `Male Fassaden und Dächer … noch ${surf.open}`, 1); return; } }
     if (!ready && !(el > 25 && center)) {
       if (el > 45) this.hud.setLoading(true, 'Kartendaten laden sehr langsam oder sind nicht erreichbar … (' + prog.loaded + '/' + prog.total + ')', prog.loaded / Math.max(1, prog.total));
       return;
@@ -710,12 +713,12 @@ class App {
       }
     }
     if (this.freeze) {
-      const prog = W.progress || { loaded: 0, total: 1 };
+      W.surf.update(true); const prog = W.progress || { loaded: 0, total: 1 };
       this.hud.setLoading(true, `${this.freeze.msg} ${prog.loaded}/${prog.total}`, prog.loaded / Math.max(1, prog.total));
       if (W.isReadyAround(car.x, car.z, 1) || performance.now() - this.freeze.t0 > 30000) {
         this.freeze = false; this.hud.setLoading(false);
-        const g = W.groundAt(car.x, car.z, car.y + 50, {});
-        if (g.known) car.y = Math.max(car.y, g.h);
+        const g = W.groundAt(car.x, car.z, car.y + 0.5, {});   // gleiche Ebene (auch in der Röhre); liegt dort nichts, hinauf aufs Gelände
+        if (g.known) car.y = g.bad ? g.top : g.h; car._ok = null;
         W.rebase(car.x, car.z); this.rig.snap();
       }
     }
@@ -739,6 +742,9 @@ class App {
       }
       void shiftUp; void shiftDown;
       if (this.acc > PHYS_DT * 12) this.acc = 0;
+      if (car.risen) { car.risen = false; this.rig.snap(); }
+      // Schneller gefahren, als die Karte lädt: Der Wagen wartet am Rand der nächsten Kachel
+      if (car.wait > 0.35) { const p = W.progress || { loaded: 0, total: 1 }; this._mapHint = true; this.hud.setLoading(true, car.wait > 12 ? 'Karte voraus nicht erreichbar – umdrehen oder warten' : 'Karte voraus wird geladen …', p.loaded / Math.max(1, p.total)); } else if (this._mapHint) { this._mapHint = false; this.hud.setLoading(false); }
       // Absturz ins Bodenlose verhindern
       if (car.y < -500 || !isFinite(car.x)) this.resetToRoad();
       // Ins tiefe Wasser gefahren: nach einem Moment zurück auf die Straße
@@ -898,7 +904,7 @@ class App {
     for (let i = 0; i < M.trailers.length; i++) {
       const t = car.trailers[i], tm = M.trailers[i];
       if (!t) continue;
-      const at = (x, z) => { const g = W.groundAt(x, z, car.y + 1, this._ga || (this._ga = {})); return g.known ? g.h : car.y; };
+      const at = (x, z) => { const g = W.groundAt(x, z, car.y + 1, this._ga || (this._ga = {}), car.onRoad); return g.known && g.bad !== 1 ? g.h : car.y; };
       const ya = at(t.ax, t.az), yh = at(t.hx, t.hz);
       tm.body.position.set(t.ax - W.origin.x, ya, t.az - W.origin.z);
       tm.body.rotation.set(Math.atan2(yh - ya, t.axleBack), t.phi - Math.PI / 2, 0, 'YXZ');

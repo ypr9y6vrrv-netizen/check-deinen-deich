@@ -27,6 +27,19 @@ export class CameraRig {
     this.first = true;
   }
 
+  // Kamera nie ins Erdreich, in einen Straßendamm oder neben die Tunnelröhre: Zwischen Auto und (geglätteter) Lage die weiteste freie
+  // Stelle nehmen; ist keine frei, über das Gelände heben. tube: Der Wagen ist im Tunnel, top: so hoch über der Fahrbahn darf sie dort sein
+  _clear(dt, world, car, origin, tube, top, roof) {
+    const P = this.pos, px = car.x - origin.x, pz = car.z - origin.z, py = car.y, dx = P.x - px, dz = P.z - pz, G = this._g || (this._g = {}), ref = py + (tube ? 0.6 : 2);
+    const at = (k) => world.groundAt(px + dx * k + origin.x, pz + dz * k + origin.z, ref, G, car.onRoad); let k = 0;
+    for (const c of [1, 0.84, 0.68, 0.54, 0.42, 0.32]) { const g = at(c); if (!g.known || (!g.bad && (!tube || g.edge || g.terrain < py + 1.5))) { k = c; break; } }
+    if (this.first || !(this.near > 0)) this.near = k || 1;
+    if (k) this.near = k < this.near ? k : Math.min(k, this.near + (k - this.near) * (1 - Math.exp(-dt * 2.5)));
+    const n = k ? this.near : 1, g = at(n), C = this.cam.position; let y = n < 0.995 ? py + Math.max(roof, (P.y - py) * (0.4 + 0.6 * n)) : P.y;
+    if (g.known) { if (g.bad) y = Math.max(y, g.top + 0.8); else if (tube && g.edge) y = Math.min(y, g.h + top); else y = Math.max(y, this._dry(world, px + dx * n + origin.x, pz + dz * n + origin.z, g.h) + 0.5); }
+    C.set(px + dx * n, y, pz + dz * n);
+  }
+
   // Höhe, über der die Kamera bleiben muss: Boden oder Wasserspiegel
   _dry(world, x, z, h) { const w = world.waterAt ? world.waterAt(x, z, this._w || (this._w = {})) : null; return w ? Math.max(h, w.level) : h; }
 
@@ -38,7 +51,8 @@ export class CameraRig {
   snap() { this.first = true; }
 
   update(dt, car, model, world, origin, mouse, lookBack) {
-    const id = CAM_MODES[this.mode].id;
+    const inTunnel = !!(car.onRoad && car.onRoad.brunnel === 'tunnel');
+    let id = CAM_MODES[this.mode].id; if (id === 'cinema' && (inTunnel || this.noCine > 0)) { this.noCine = inTunnel ? 0.5 : this.noCine - dt; id = 'chase'; if (this.cine) { this.cine = null; this.first = true; } }   // im Tunnel ist kein Platz am Straßenrand
     const spec = car.spec;
     const truck = !!spec.truck;
     const px = car.x - origin.x, pz = car.z - origin.z, py = car.y;
@@ -67,7 +81,6 @@ export class CameraRig {
       const yaw = this.yaw + this.yawOff + back;
       const far = id === 'far';
       let dist, height;
-      const inTunnel = !!(car.onRoad && car.onRoad.brunnel === 'tunnel');
       if (truck) {   // hinter dem ganzen Zug; im Tunnel dicht über das Dach des Aufliegers
         const T = (car.trailers || []).reduce((l, t) => l + t.len, 0); this.tun = this.first ? +inTunnel : (this.tun || 0) + (inTunnel - (this.tun || 0)) * (1 - Math.exp(-dt * 2));
         dist = far ? 22 + T * 0.85 : 23; height = far ? 9 + T * 0.32 : 8.4; dist += (13 - dist) * this.tun;
@@ -79,7 +92,7 @@ export class CameraRig {
       let cy = py + height;
       // nicht unter das Gelände / gegen Tunneldecke
       const g = world.groundAt(cx + origin.x, cz + origin.z, py + 2, this._g || (this._g = {}));
-      if (g.known) {
+      if (g.known && !g.bad) {
         if (inTunnel) cy = Math.min(cy, py + (truck ? 4.35 : 3.2));
         else cy = Math.max(cy, this._dry(world, cx + origin.x, cz + origin.z, g.h) + 0.8);
       }
@@ -87,7 +100,7 @@ export class CameraRig {
       this.pos.lerp(this._v.set(cx, cy, cz), t);
       if (this.first) this.pos.set(cx, cy, cz);
       this.look.set(px + Math.cos(yaw) * (truck ? 8 : 3), py + (truck ? 3 : H * 0.75), pz - Math.sin(yaw) * (truck ? 8 : 3));
-      cam.position.copy(this.pos);
+      this._clear(dt, world, car, origin, inTunnel, truck ? 4.35 : 3.4, H + 0.5);
       cam.lookAt(this.look);
       fov = this.baseFov + Math.min(16, sp * 0.13);
     } else if (id === 'hood' || id === 'bumper') {
@@ -99,6 +112,8 @@ export class CameraRig {
         : new THREE.Vector3(0, truck ? 1.3 : 0.42, zF - 0.1);
       o.updateMatrixWorld();
       const p = local.applyMatrix4(o.matrixWorld);
+      const G = this._g || (this._g = {}), dx = p.x - px, dz = p.z - pz;   // steckt die Nase in der Tunnelwand oder im Hang, rückt die Kamera zum Wagen zurück
+      for (const k of [1, 0.75, 0.5, 0.25, 0]) { const g = world.groundAt(px + dx * k + origin.x, pz + dz * k + origin.z, py + 0.5, G, car.onRoad); p.x = px + dx * k; p.z = pz + dz * k; if (!g.known || (!g.bad && (!inTunnel || g.edge))) { if (g.known && (!g.edge || g.h < py + 1.5)) p.y = Math.max(p.y, g.h + 0.25); break; } }
       cam.position.copy(p);
       const yaw = car.theta + this.yawOff + (lookBack ? Math.PI : 0);
       const dir = new THREE.Vector3(Math.cos(yaw), Math.sin(-car.pitch * 0.8 + this.pitchOff * -0.5), -Math.sin(yaw));
@@ -109,11 +124,12 @@ export class CameraRig {
     } else {
       // Kino: Kamera steht am Straßenrand und schaut dem Auto nach
       if (!this.cine || Math.hypot(this.cine.x - px, this.cine.z - pz) > 140 + sp * 1.2 || this.first) {
-        const ahead = 60 + sp * 2.2;
-        const side = (Math.random() < 0.5 ? -1 : 1) * (6 + Math.random() * 8);
-        const cx = px + fx * ahead - fz * side, cz = pz + fz * ahead + fx * side;
-        const g = world.groundAt(cx + origin.x, cz + origin.z, py + 5, {});
-        this.cine = { x: cx, z: cz, y: (g.known ? this._dry(world, cx + origin.x, cz + origin.z, g.h) : py) + 1.6 + Math.random() * 3 };
+        let c = null; for (let q = 0; q < 8 && !c; q++) {   // freie Stelle am Straßenrand: nicht im Hang, nicht in einem Haus
+          const ahead = (60 + sp * 2.2) * (1 - q * 0.11), side = (Math.random() < 0.5 ? -1 : 1) * (6 + Math.random() * 8), cx = px + fx * ahead - fz * side, cz = pz + fz * ahead + fx * side, wx = cx + origin.x, wz = cz + origin.z;
+          const g = world.groundAt(wx, wz, py + 5, {}); if (!g.known || g.bad || (world.collideBuildings && world.collideBuildings(wx, wz, 0.6, g.h + 1.5))) continue; c = { x: cx, z: cz, y: this._dry(world, wx, wz, g.h) + 1.6 + Math.random() * 3 };
+        }
+        if (!c) { this.noCine = 1.5; this.first = true; this.mode = CAM_MODES.findIndex(m => m.id === 'cinema'); return; }
+        this.cine = c;
       }
       cam.position.set(this.cine.x, this.cine.y, this.cine.z);
       cam.lookAt(px, py + 0.8, pz);

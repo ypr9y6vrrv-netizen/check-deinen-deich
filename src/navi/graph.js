@@ -85,11 +85,13 @@ export function buildFragment(layers, z, x, y) {
       unpaved: p.surface === 'unpaved',
       toll: p.toll === 1 || p.toll === '1',
     };
+    const br = z < 12 ? 0 : p.brunnel === 'bridge' ? 1 : p.brunnel === 'tunnel' ? 2 : 0;
+    const tier = br ? (br === 1 ? 'b' : 't') + (p.layer !== undefined && p.layer !== null ? +p.layer : br === 1 ? 1 : -1) : 'g';
     for (const part of f.geom) {
       if (part.length < 4) continue;
       for (const c of clip(part, E)) {
         if (c.u.length < 2) continue;
-        pieces.push({ info, ...c });
+        pieces.push({ info, tier, ...c });
         if (ci >= 5 && ci <= 6) for (let i = 1; i < c.u.length; i++) minorLen += Math.hypot(c.u[i] - c.u[i - 1], c.v[i] - c.v[i - 1]) * unit * kTile;
       }
     }
@@ -98,17 +100,26 @@ export function buildFragment(layers, z, x, y) {
     const areaKm2 = Math.pow(TS * kTile / 1000, 2);
     frag.urban = Math.max(0, Math.min(1, (minorLen / 1000 / areaKm2 - 5) / 10));
   }
-  // 2) Knoten: gemeinsame Stützpunkte (global gerastert)
+  // 2) Knoten: gemeinsame Stützpunkte (global gerastert). Berühren sich Strecken verschiedener Ebenen nur zufällig (keine endet dort),
+  // sind sie nicht verbunden – sonst ginge die Route von der Brücke auf die Straße darunter. Dieselbe Regel wie in der Spielwelt (worker/net.js)
   const keyOf = (u, v) => Math.round((frag.x0 + u * unit) / KEY_UNIT) + ',' + Math.round((frag.y0 + v * unit) / KEY_UNIT);
   const count = new Map();
   for (const p of pieces) {
     const n = p.u.length;
     p.keys = new Array(n);
     for (let i = 0; i < n; i++) {
-      const k = keyOf(p.u[i], p.v[i]);
+      const k = keyOf(p.u[i], p.v[i]), end = i === 0 || i === n - 1, w = end ? 2 : 1;
       p.keys[i] = k;
-      count.set(k, (count.get(k) || 0) + (i === 0 || i === n - 1 ? 2 : 1));
+      let q = count.get(k); if (!q) count.set(k, q = { ends: 0, n: 0, tier: p.tier, tiers: null });
+      if (end) q.ends++;
+      if (!q.tiers && q.tier !== p.tier) q.tiers = new Map([[q.tier, q.n]]);
+      q.n += w;
+      if (q.tiers) q.tiers.set(p.tier, (q.tiers.get(p.tier) || 0) + w);
     }
+  }
+  for (const p of pieces) {
+    p.node = p.keys.map((k) => { const q = count.get(k); return (q.tiers && !q.ends ? q.tiers.get(p.tier) : q.n) >= 2; });
+    p.keys = p.keys.map((k) => { const q = count.get(k); return q.tiers && !q.ends ? k + '~' + p.tier : k; });
   }
   const onEdge = (u, v) => u <= 1e-6 || v <= 1e-6 || u >= E - 1e-6 || v >= E - 1e-6;
   // 3) An Knoten in Kanten zerlegen
@@ -116,7 +127,7 @@ export function buildFragment(layers, z, x, y) {
     const n = p.u.length;
     let s = 0;
     for (let i = 1; i < n; i++) {
-      if (i !== n - 1 && count.get(p.keys[i]) < 2) continue;
+      if (i !== n - 1 && !p.node[i]) continue;
       const pts = [];
       for (let j = s; j <= i; j++) {
         const X = frag.x0 + p.u[j] * unit, Y = frag.y0 + p.v[j] * unit;

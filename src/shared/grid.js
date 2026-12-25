@@ -20,11 +20,12 @@ export function cellsNear(g, x, z, r, fn) {
 }
 
 // Höhe befestigter Flächen (Vierecke aus je 4 × x, y, z) an einem Punkt; null, wenn dort keine liegt. Bei mehreren zählt die nächste an yRef
-export function quadHeight(g, L, x, z, yRef) {
+// only: nur die ersten so vielen Vierecke
+export function quadHeight(g, L, x, z, yRef, only = Infinity) {
   // etwas außerhalb der Kachel gelten die Randzellen (Beläge dürfen überstehen)
   const c = Math.max(0, Math.min(g.n - 1, Math.floor(z / g.cell))) * g.n + Math.max(0, Math.min(g.n - 1, Math.floor(x / g.cell))); let best = null;
   for (let q = g.off[c]; q < g.off[c + 1]; q++) {
-    const o = g.items[q] * 12;
+    if (g.items[q] >= only) continue; const o = g.items[q] * 12;
     for (let k = 1; k < 3; k++) {   // Dreiecke 0-1-2 und 0-2-3
       const ax = L[o], az = L[o + 2], b = o + k * 3, d = b + 3, v0x = L[b] - ax, v0z = L[b + 2] - az, v1x = L[d] - ax, v1z = L[d + 2] - az, den = v0x * v1z - v1x * v0z; if (den > -1e-9 && den < 1e-9) continue;
       const px = x - ax, pz = z - az, u = (px * v1z - v1x * pz) / den, w = (v0x * pz - px * v0z) / den; if (u < -1e-4 || w < -1e-4 || u + w > 1.0001) continue;

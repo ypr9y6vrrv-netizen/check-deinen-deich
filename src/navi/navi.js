@@ -4,6 +4,7 @@ import { lonLatToMerc, mercToLonLat, RAD } from '../shared/geo.js';
 import { OFFLINE, inRegion } from '../offline.js';
 import { maneuverText } from './guidance.js';
 import { RouteRibbon } from './ribbon.js';
+import { refineJob, spliceRoute } from './splice.js';
 import { sayDist, sayDur, sayLen, fmtDist, fmtDur, lowerLead } from './icons.js';
 
 const STORE = 'weltfahrt.navi.v1';
@@ -98,8 +99,10 @@ export class Navi {
     return true;
   }
 
-  async _request(reason) {
-    const app = this.app;
+  // reason: new | opts | off | jump, im Hintergrund: refine (grobes Stück voraus durch die genauen Straßen ersetzen, job aus refineJob),
+  // full (die grobe Route benutzt eine Verbindung, die es nicht gibt: ganze Route neu, aber ohne Ansage)
+  async _request(reason, job = null) {
+    const app = this.app, quiet = reason === 'refine' || reason === 'full';
     if (!this.dest) return;
     if (!app.started || app.pending) {
       if (!this.R) { this.status = 'waiting'; this.msg = 'Route wird nach dem Start berechnet'; }
@@ -108,18 +111,18 @@ export class Navi {
     }
     const W = app.world, car = app.car;
     const id = ++this.reqId;
-    this.pending = { id, reason, t0: performance.now() };
-    this.lastReq = performance.now();
-    if (reason !== 'refine') { this.status = this.R && reason !== 'new' ? 'rerouting' : 'routing'; this.msg = 'Route wird berechnet …'; this.prog = null; }
+    this.pending = { id, reason, job, rid: this.R ? this.R.id : 0, t0: performance.now() };
+    if (quiet) this.lastRefine = performance.now(); else this.lastReq = performance.now();
+    if (!quiet) { this.status = this.R && reason !== 'new' ? 'rerouting' : 'routing'; this.msg = 'Route wird berechnet …'; this.prog = null; }
     await app.worldReady;
     if (!this.pending || this.pending.id !== id) return;
     if (!app.worldOk || !this._ensureWorker()) { this._fail('Kartendaten nicht verfügbar', reason); this.pending = null; return; }
     const heading = (Math.atan2(Math.cos(car.theta), Math.sin(car.theta)) / RAD + 360) % 360;
     this.worker.postMessage({
       type: 'route', id, from: { x: car.x / W.s, y: car.z / W.s }, to: { x: this.dest.x, y: this.dest.y },
-      heading, speed: Math.abs(car.u), offline: !!OFFLINE, avoidMotorways: !!this.cfg.avoidMotorways,
+      heading, speed: Math.abs(car.u), offline: !!OFFLINE, avoidMotorways: !!this.cfg.avoidMotorways && !(quiet && this.R && this.R.noAvoid), along: job ? job.along : undefined,
     });
-    this._changed();
+    if (!quiet) this._changed();
   }
 
   // Route nur berechnen (ohne sie zu fahren), z. B. für die Strecke eines Battle-Rennens.
@@ -159,19 +162,20 @@ export class Navi {
     if (!this.pending || m.id !== this.pending.id) return;
     if (m.type === 'naviProgress') {
       this.prog = m;
-      if (this.pending.reason !== 'refine') this._changed();
+      if (this.pending.reason !== 'refine' && this.pending.reason !== 'full') this._changed();
       return;
     }
     if (m.type === 'naviRoute') {
-      const reason = this.pending.reason;
+      const { reason, job, rid } = this.pending;
       this.pending = null; this.prog = null;
       if (!m.ok) this._fail(m.error, reason);
-      else this._setRoute(m.result, reason);
+      else if (reason !== 'refine') this._setRoute(m.result, reason);
+      else if (this.R && this.R.id === rid) this._setRoute(spliceRoute(this.R, job.a, job.b, m.result, job.toEnd), reason);
     }
   }
 
   _fail(err, reason) {
-    if (reason === 'refine' && this.R) return;   // Verfeinerung misslungen: bisherige Route bleibt
+    if ((reason === 'refine' || reason === 'full') && this.R) { this.R.refineFail = (this.R.refineFail || 0) + 1; this.rfails = (this.rfails || 0) + 1; return; }   // Verfeinerung misslungen: bisherige Route bleibt
     if (this.R && reason === 'off') { this.status = 'active'; this.app.toast('Neuberechnung fehlgeschlagen: ' + err); return; }
     this.R = null; this.ribbon.hide();
     this.status = 'error'; this.msg = err || 'Keine Route gefunden';
@@ -181,14 +185,9 @@ export class Navi {
   }
 
   _setRoute(res, reason) {
-    // Feine Nachrechnung nur übernehmen, wenn sie spürbar schneller ist (mind. 7 % der Restzeit). Sonst wechselt die Route ohne Grund
-    // und die Ansagen springen (Abbiegen, wo die Strecke gerade geradeaus geht).
-    if (reason === 'refine' && this.R) {
-      const left = this.R.duration * Math.max(0, 1 - this.pd / this.R.len);
-      if (res.duration > left * 0.93) { this.R.refined = true; return; }
-    }
-    const W = this.app.world;
-    const R = { ...res, id: ++this.routeSeq, n: res.pts.length / 2, len: res.length };
+    // refine: dieselbe Route, nur das grobe Stück voraus liegt jetzt genau auf der Straße. Der Wagen behält seine Stelle
+    const W = this.app.world, keep = reason === 'refine';
+    const R = { ...res, id: ++this.routeSeq, n: res.pts.length / 2, len: res.length, refineFail: 0 };
     this._toWorld(R, W.s);
     // Fahrzeit je Abschnitt (für die Restzeit), Abbiegezeiten anteilig
     R.tcum = new Float64Array(R.segs.length + 1);
@@ -197,20 +196,20 @@ export class Navi {
     R.tcum[R.segs.length] = t;
     R.tscale = t > 0 ? R.duration / t : 1;
     // Lage der Manöver; schon angesagte Stufen von der alten Route übernehmen
-    for (const m of R.man) { const p = this._pointAt(R, m.d); m.wx = p.x; m.wz = p.z; m.said = 0; }
-    const old = this.R;
+    const old = this.R, was = old ? old.man.map(m => ({ ...m })) : null;
+    for (const m of R.man) { const p = this._pointAt(R, m.d); m.wx = p.x; m.wz = p.z; if (!keep || m.said === undefined) m.said = 0; }
     if (old) for (const m of R.man) {
-      const o = old.man.find(q => q.type === m.type && q.side === m.side && Math.hypot(q.wx - m.wx, q.wz - m.wz) < 35);
-      if (o) m.said = o.said;
+      const o = was.find(q => q.type === m.type && q.side === m.side && Math.hypot(q.wx - m.wx, q.wz - m.wz) < 35);
+      if (o) m.said |= o.said || 0;
     }
     this.R = R;
-    this.pd = 0; this.pi = 0; this.si = 0; this.mi = 1; this.offT = 0; this.wrongT = 0;
+    if (keep) { let i = 0; while (i < R.n - 2 && R.cum[i + 1] < this.pd) i++; this.pi = i; this.si = 0; this.mi = 1; }
+    else { this.pd = 0; this.pi = 0; this.si = 0; this.mi = 1; this.offT = 0; this.wrongT = 0; this.edgeT = 0; }
     this.status = 'active'; this.msg = '';
-    this.baseLat = Infinity;
+    if (!keep) this.baseLat = Infinity; else this.rfails = 0;
     this._track(0);
     // Beginnt die Route hinter dem Wagen (z. B. im Stand gestartet oder Sackgasse voraus)? → „Bitte wenden“
-    const wasTurn = this.turnAround && reason === 'refine';
-    this.turnAround = wasTurn || (reason !== 'refine' && this._routeDot() < -0.5);
+    if (!keep) this.turnAround = this._routeDot() < -0.5;
     if (reason === 'new' || reason === 'opts') {
       const via = R.via && R.via.length ? ' über ' + R.via.join(', ') : '';
       this.app.toast(`Route: ${fmtDist(R.len)} · ${fmtDur(R.duration)}${esc(via)}`, 4500);
@@ -258,14 +257,18 @@ export class Navi {
     let i = this.pi;
     while (i > 0 && cum[i] > this.pd - 60) i--;
     const dMax = this.pd + Math.max(250, Math.abs(car.u) * 4 + 150);
-    let best = Infinity, bi = this.pi, bd = this.pd;
+    let best = Infinity, bs = Infinity, bi = this.pi, bd = this.pd;
+    // Führt die Route über sich selbst hinweg (Kleeblatt, Wendeschleife, Rückweg auf der Gegenfahrbahn), zählt das Stück in Fahrtrichtung
+    // nahe der bisherigen Stelle und nicht einfach die nächste Linie – sonst springt die Anzeige ein ganzes Ohr weiter
+    const mv = Math.abs(car.u) > 3 ? Math.sign(car.u) : 0, reach = this.pd + Math.abs(car.u) * dt * 3 + 12;
     for (; i < R.n - 1 && cum[i] <= dMax; i++) {
       const ax = R.wx[i], az = R.wz[i], dx = R.wx[i + 1] - ax, dz = R.wz[i + 1] - az;
       const l2 = dx * dx + dz * dz;
       let t = l2 > 0 ? ((car.x - ax) * dx + (car.z - az) * dz) / l2 : 0;
       t = t < 0 ? 0 : t > 1 ? 1 : t;
-      const d = Math.hypot(ax + dx * t - car.x, az + dz * t - car.z);
-      if (d < best - 0.01) { best = d; bi = i; bd = cum[i] + (cum[i + 1] - cum[i]) * t; }
+      const d = Math.hypot(ax + dx * t - car.x, az + dz * t - car.z), q = cum[i] + (cum[i + 1] - cum[i]) * t, dot = mv && l2 > 1e-6 ? (car.fx * dx + car.fz * dz) * mv / Math.sqrt(l2) : 1;
+      const s = d + (dot < 0.5 ? (0.5 - dot) * 9 : 0) + Math.max(0, q - reach) * 0.05;
+      if (s < bs - 0.01) { bs = s; best = d; bi = i; bd = q; }
     }
     this.lateral = best;
     // Startpunkt abseits der Straße (Parkplatz, Gelände): Abweichung erst ab diesem Abstand zählen
@@ -303,20 +306,34 @@ export class Navi {
     const dDest = Math.hypot(car.x - R.wx[n - 1], car.z - R.wz[n - 1]);
     if ((remain < 22 && this.lateral < 40) || dDest < 18) { this._arrive(); return; }
     // Weit weg (Teleport) → neu berechnen
-    if (this.lateral > 1500 && !this.pending && now - this.lastReq > 5000) {
+    const free = !this.pending || this.pending.reason === 'refine' || this.pending.reason === 'full';   // stille Nachrechnung hält eine echte nicht auf
+    if (this.lateral > 1500 && free && now - this.lastReq > 5000) {
       this.app.toast('Route wird neu berechnet …');
       this._request('jump');
       return;
     }
     // Abweichung / Gegenrichtung → neu berechnen
-    if ((this.offT > 2.5 || this.wrongT > 3.5) && !this.pending && now - this.lastReq > 6000) {
+    this._offRoad(dt);
+    if ((this.offT > 2.5 || this.wrongT > 3.5 || this.edgeT > 1.6) && free && now - this.lastReq > 6000) {
       this.speak('Route wird neu berechnet', true);
-      this.offT = 0; this.wrongT = 0;
+      this.offT = 0; this.wrongT = 0; this.edgeT = 0;
       this._request('off');
     }
-    // Grobe Abschnitte voraus fein nachrechnen
-    if (isFinite(R.coarseFrom) && !R.refined && R.coarseFrom - this.pd < 900 && !this.pending && now - this.lastReq > 8000) this._request('refine');
+    // Grobe Abschnitte voraus durch die genauen Straßen ersetzen, lange bevor der Wagen dort ist
+    if (!this.pending && now - (this.lastRefine || 0) > (this.rfails ? 4000 * 2 ** Math.min(4, this.rfails) : 700)) {
+      const J = refineJob(R, this.pd, Math.abs(car.u)); if (J && !R.refineFail) this._request('refine', J); else if (J && J.near < 1500) this._request('full');
+    }
     this._announce();
+  }
+
+  // Fährt der Wagen auf einer Straße, die nicht zur Route gehört und auch nicht gleich wieder auf sie führt (falsche Ausfahrt, Parallelstraße)?
+  // Dann rechnet das Navi nach wenigen Metern neu, statt zu warten, bis der Abstand zur Linie groß genug ist
+  _offRoad(dt) {
+    const car = this.app.car, e = car.onRoad, B = this.ribbon; this.edgeT = this.edgeT || 0;
+    if (!e || e.dead || Math.abs(car.u) < 4 || this.lateral < 5 || !B.covers(this.R, this.pd)) { this.edgeT = Math.max(0, this.edgeT - dt); return; }
+    if (B.owns(e)) { this.edgeT = 0; return; }
+    if (e !== this._offE || this.R.id !== this._offR) { this._offE = e; this._offR = this.R.id; const s = Math.sign(car.u) || 1, p = e.sample(e.len / 2, this._sm || (this._sm = {})); this._offJoin = B.joins(this.app.world.graph, e, (car.fx * p.tx + car.fz * p.tz) * s > 0 ? 1 : -1, 400); }
+    this.edgeT = this._offJoin ? Math.max(0, this.edgeT - dt) : this.edgeT + dt;
   }
 
   renderUpdate(dt) {
@@ -420,7 +437,7 @@ export class Navi {
     // Ankunft nach Spieluhr: Fahrzeit (Echtzeit) mal Zeitraffer; bei angehaltener Zeit wie Echtzeit
     if (hourNow !== undefined) out.eta = ((hourNow + out.time * (timeScale > 0 ? timeScale : 1) / 3600) % 24 + 24) % 24;
     out.road = sg ? (sg.ref && /^[A-Z]/.test(sg.ref) && (sg.cls === 'motorway' || sg.cls === 'trunk') ? sg.ref : sg.name) : '';
-    out.rerouting = !!(this.pending && this.pending.reason !== 'refine');
+    out.rerouting = !!(this.pending && this.pending.reason !== 'refine' && this.pending.reason !== 'full');
     return out;
   }
 

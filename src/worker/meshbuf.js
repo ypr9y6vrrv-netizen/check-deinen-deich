@@ -51,6 +51,12 @@ export class MeshBuf {
   }
 }
 
+// Welche Flächenarten in fertigen Netzen vorkommen (dafür malt das Spiel die Texturen)
+export function surfacesIn(list) {
+  const seen = new Uint8Array(256); for (const d of list) if (d && d.color) for (let i = 3, c = d.color; i < c.length; i += 4) seen[c[i]] = 1;
+  const out = []; for (let i = 0; i < 256; i++) if (seen[i]) out.push(i); return new Uint8Array(out);
+}
+
 export function transferables(obj, list = []) {
   if (!obj) return list;
   if (ArrayBuffer.isView(obj)) { if (!list.includes(obj.buffer)) list.push(obj.buffer); return list; }

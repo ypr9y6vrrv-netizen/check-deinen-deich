@@ -22,7 +22,7 @@ import { SHOP_POI } from './tiles.js';
 import { prepareTransit, buildTransitMeshes, packTransit, railSegs } from './transit.js';
 import { findStations, buildStations, RailGrid } from './station.js';
 import { buildEntrances, platformSegs } from './platforms.js';
-import { MeshBuf, transferables } from './meshbuf.js';
+import { MeshBuf, transferables, surfacesIn } from './meshbuf.js';
 import { railAt } from './verge.js';
 import { waterLevels, Water } from './water.js';
 import { buildShore } from './shore.js';
@@ -209,7 +209,7 @@ export async function buildTile(req) {
     lamps: R ? new Float32Array(R.lamps) : null, junctions: R && R.junctions, walks: R && R.walks.pack(R.wide, inDam), parked,
     buildings: bld.mb.faced().out(true, true), bldDetail: far ? null : bld.dt.faced().out(true, true),
     coll: far || !bld.coll.off.length ? null : { pts: new Float32Array(bld.coll.pts), off: new Uint32Array(bld.coll.off), h: new Float32Array(bld.coll.h) },
-    lots, lotIdx, banks, bankIdx, cuts, cutIdx, parkIdx, signs: places3d ? [...bld.signs, ...places3d.signs, ...signs] : null, land: region.de ? 'de' : region.na ? 'us' : region.uk ? 'uk' : region.jp ? 'jp' : region.eu ? 'eu' : '',
+    lots, lotIdx, banks, bankIdx, bankN: solid ? solid.length / 12 : 0, cuts, cutIdx, parkIdx, signs: places3d ? [...bld.signs, ...places3d.signs, ...signs] : null, land: region.de ? 'de' : region.na ? 'us' : region.uk ? 'uk' : region.jp ? 'jp' : region.eu ? 'eu' : '',
     fuel: places3d ? places3d.fuel : null, cams: cams.length ? new Float32Array(cams) : null,
     veg, grass, places: far ? [] : places, names: far ? [] : names,
     edges: far ? null : packEdges(edges),
@@ -220,6 +220,7 @@ export async function buildTile(req) {
   const { terrain, under, water: sea, road, marks, struct, lights, pave, buildings, bldDetail, halls: H } = result;
   for (const d of [terrain, under, sea, road, marks, struct, lights, pave, buildings, H.struct, transit && transit.track, transit && transit.struct]) intoBlocks(d);
   intoBlocks(H.glass, 1e9); intoBlocks(bldDetail, 3000); if (transit) intoBlocks(transit.detail, 3000);
+  result.surfs = surfacesIn([struct, pave, buildings, bldDetail, H.struct, transit && transit.struct, transit && transit.detail]);
   return { result, transfer: transferables(result) };
 }
 

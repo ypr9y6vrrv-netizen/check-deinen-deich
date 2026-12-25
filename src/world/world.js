@@ -6,7 +6,7 @@ import { quadHeight } from '../shared/grid.js';
 import { RoadGraph } from './roadgraph.js';
 import { KERB, PARK_W } from '../shared/roadclasses.js';
 import { makeRoadAtlas, makeRailTexture, makeLampGeometry, makeGlowTexture } from './assets.js';
-import { makeSurfaceArray, patchSurface, patchVertexSrgb, patchRoadDetail, patchNearer, setSurfaceBump, SURF_NIGHT, SURF_LIT } from './surfaces.js';
+import { SurfaceSet, patchSurface, patchVertexSrgb, patchRoadDetail, patchNearer, setSurfaceDetail, SURF_NIGHT, SURF_LIT } from './surfaces.js';
 import { Vegetation, SNOW_LINE } from './vegetation.js';
 import { OFFLINE, absPath, loadEmbeddedPack, getPack } from '../offline.js';
 import { hdrGlow } from '../env/glow.js';
@@ -100,32 +100,34 @@ export class World {
     const r = this.renderer;
     this.roadTex = makeRoadAtlas(r);
     this.railTex = makeRailTexture(r);
-    // Fassaden, Dächer, Beläge: ein Texturfeld für alles (schwache Rechner: halbe Auflösung, ohne Relief)
-    this.surfTex = makeSurfaceArray(r, this.settings.lite ? 256 : 512);
+    // Fassaden, Dächer, Beläge: Texturfelder für alles; die Worker malen, was die Häuser ringsum brauchen (schwache Rechner: klein, ohne Relief)
+    this.paintJobs = [];
+    this.surf = new SurfaceSet(r, this.settings.lite ? 0 : 1, (job) => { if (this.workers.length) this._paint(job); else this.paintJobs.push(job); });
     const std = (o) => new THREE.MeshStandardMaterial(o);
     this.mats = {
       // Fahrbahn, Gleise und Markierungen liegen dicht übereinander: jede Lage etwas näher am Auge
-      road: patchNearer(patchWet(patchRoadDetail(std({ map: this.roadTex, vertexColors: true, roughness: 0.92, metalness: 0 }), this.surfTex), 'road'), 0.001),
+      road: patchNearer(patchWet(patchRoadDetail(std({ map: this.roadTex, vertexColors: true, roughness: 0.92, metalness: 0 }), this.surf), 'road'), 0.001),
       marks: patchNearer(patchWet(patchVertexSrgb(std({ vertexColors: true, roughness: 0.55, metalness: 0 })), 'marks'), 0.002),
       rail: patchNearer(patchWet(patchVertexSrgb(std({ map: this.railTex, vertexColors: true, roughness: 0.95, metalness: 0, side: THREE.DoubleSide })), 'struct'), 0.0015),
-      struct: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.88, metalness: 0, side: THREE.DoubleSide }), this.surfTex, 'struct'), 'struct'),
+      struct: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.88, metalness: 0, side: THREE.DoubleSide }), this.surf, 'struct'), 'struct'),
       // Scheiben von Hallen, Bahnsteigdächern und Wartehäuschen (Deckkraft im Alphawert der Farbe)
       glass: patchVertexSrgb(std({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, roughness: 0.2, metalness: 0, envMapIntensity: 0.7 })),
       lights: hdrGlow(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false })),
-      building: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.86, metalness: 0 }), this.surfTex, 'building'), 'facade'),
-      pave: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }), this.surfTex, 'building'), 'struct'),
+      building: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.86, metalness: 0 }), this.surf, 'building'), 'facade'),
+      pave: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }), this.surf, 'building'), 'struct'),
       lamp: std({ vertexColors: true, roughness: 0.6, metalness: 0.4 }),
       under: new THREE.MeshLambertMaterial({ color: 0x3a2f25 }),
       jets: jetsMaterial(),
       glow: hdrGlow(new THREE.PointsMaterial({ size: 9, map: makeGlowTexture(), color: new THREE.Color(1.0, 0.78, 0.48), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true, toneMapped: false }), 0.45),
     };
     this.sea = new WaterFX(r); this.mats.sea = this.sea.material(null, 1, 2, this.settings.lite);   // Gewässer ferner Kacheln; nahe haben je Kachel ein eigenes Material
-    this.setRelief(!this.settings.lite);
+    this.setDetail(this.surf.level);
     this.lampGeo = makeLampGeometry();
   }
 
-  // Relief und feine Fahrbahnkörnung (für schwache Rechner abschaltbar)
-  setRelief(on) { this.relief = on; for (const k of ['road', 'struct', 'building', 'pave']) setSurfaceBump(this.mats[k], on); }
+  // Oberflächen: 0 einfach (schwache Rechner) · 1 mit Relief · 2 dazu Fenstertiefe und Räume hinter dem Glas · 3 doppelt so feine Fassaden
+  setDetail(level) { this.relief = level > 0; this.surf.setLevel(level); for (const k of ['road', 'struct', 'building', 'pave']) setSurfaceDetail(this.mats[k], level); }
+  _paint(job) { this.workers[this.paintNext = ((this.paintNext || 0) + 1) % this.workers.length].postMessage(job); }
 
   async init(params = {}) {
     let tileUrl = params.tiles, demUrl = params.dem || DEFAULT_DEM, tileBounds = null, demBounds = null, pack = null;
@@ -159,10 +161,12 @@ export class World {
       w.postMessage(this.workerInit);
       this.workers.push(w);
     }
+    for (const j of this.paintJobs.splice(0)) this._paint(j);
   }
 
   _onWorker(w, m) {
     if (m.type === 'ready') return;
+    if (m.type === 'painted') { this.surf.take(m); return; }
     const p = this.pending.get(m.id);
     if (!p) return;
     this.pending.delete(m.id);
@@ -226,7 +230,7 @@ export class World {
       const D = this.settings.detailR || 520;
       for (const t of this.tiles.values()) if (t.detail) for (const m of t.detail) { const b = m.geometry.boundingSphere; m.visible = Math.hypot(t.ox + b.center.x - focus.x, t.oz + b.center.z - focus.z) - b.radius < D; }
     }
-    this._integrateReady(ctx, cty);
+    this._integrateReady(ctx, cty); this.surf.update(false);
   }
 
   _planTiles(focus, vel, ctx, cty, R, Rn, TW, nowT) {
@@ -327,14 +331,14 @@ export class World {
   _adoptNet(tile, data) {
     const n = this.net.get(tile.key); if (!n) return null;
     if (!n.edges || n.edges.some(e => !data[e.dataIndex] || data[e.dataIndex].keyA !== e.keyA || data[e.dataIndex].keyB !== e.keyB)) { this._dropNet(n); return null; }
-    this.net.delete(tile.key); for (const e of n.edges) { e.fill(data[e.dataIndex], tile.ox, tile.oz); e.tile = tile; } tile.heirOf = n; return n.edges;
+    this.net.delete(tile.key); for (const e of n.edges) { e.fill(data[e.dataIndex], tile.ox, tile.oz); e.tile = tile; } tile.heirOf = n; this.graph.rev++; return n.edges;
   }
   // Kanten einer Kachel abgeben, die entladen wird: Braucht ein Mitspieler sie noch, bleibt das Netz als Nur-Netz-Kachel stehen (t.heir)
   _dropEdges(t) {
     if (!t.edges) return; t.heir = null;
     if (this.wantNet && this.wantNet.has(t.key) && !this.net.has(t.key)) {
       const n = t.heir = { key: t.key, x: t.x, y: t.y, net: true, state: 'ready', reqId: 0, ox: t.ox, oz: t.oz, size: t.size, lht: t.lht, biome: t.biome, edges: t.edges, transit: t.transit };
-      for (const e of t.edges) e.tile = n; this.net.set(t.key, n);
+      for (const e of t.edges) e.tile = n; this.net.set(t.key, n); this.graph.rev++;
     }
     for (const fn of this.listeners.tileRemoved) fn(t);
     if (!t.heir) this.graph.removeTile(t); t.edges = null;
@@ -443,6 +447,7 @@ export class World {
   }
 
   _integrate(tile, d) {
+    tile.surfs = d.surfs; this.surf.use(d.surfs, 1);   // Texturen für die Häuser dieser Kachel malen lassen
     if (d.far) { this._integrateFar(tile, d); return; }
     this._dropReplaced(tile);
     const g = new THREE.Group();
@@ -470,7 +475,7 @@ export class World {
     if (d.lights) addNet(g, d.lights, this.mats.lights);
     if (d.pave) addNet(g, d.pave, this.mats.pave, { name: 'pave', receiveShadow: true });
     tile.walks = d.walks; tile.parked = d.parked; tile.parkIdx = d.parkIdx; tile.signs = d.signs; tile.land = d.land; tile.fuel = d.fuel; tile.cams = d.cams;   // Wegenetz der Fußgänger, geparkte Autos, Schilder
-    tile.banks = d.banks; tile.bankIdx = d.bankIdx;   // hohe Straßendämme
+    tile.banks = d.banks; tile.bankIdx = d.bankIdx; tile.bankN = d.bankN;   // hohe Straßendämme und Bahndämme (die ersten bankN massiv, danach Brückendecks)
     tile.cuts = d.cuts; tile.cutIdx = d.cutIdx;   // Einschnitte vor Tunneln und unter Brücken (Boden und Böschungen)
     tile.lots = d.lots; tile.lotIdx = d.lotIdx;   // befahrbare Plätze (Parkplätze, Tankstellen, Busbahnhöfe)
     // Gleise, Bahnsteige, Haltestellen
@@ -567,6 +572,7 @@ export class World {
     }
     if (t.groundTex) { t.groundTex.dispose(); if (t.groundTex.image && t.groundTex.image.close) t.groundTex.image.close(); t.groundTex = null; }
     if (t.groundMat) { t.groundMat.dispose(); t.groundMat = null; }
+    if (t.surfs) { this.surf.use(t.surfs, -1); t.surfs = null; }
     if (t.seaTex) { t.seaTex.dispose(); t.seaMat.dispose(); t.seaTex = t.seaMat = null; } t.chart = null;
     this._dropEdges(t);
     this.veg.removeTile(t);
@@ -613,10 +619,15 @@ export class World {
     return out;
   }
 
+  // Ist die Karte an dieser Stelle fertig (Kachel mit Straßen)? Solange sie noch lädt, gibt es dort keinen Boden zum Fahren
+  loadedAt(x, z) { const t = this.tileAt(x, z); return !!t && !t.far; }
+
   // Fahrbahnoberfläche/Gelände unter einem Punkt
+  // out.bad: Dort kann nichts fahren – 1 im Erdreich, 2 im Straßenkörper (unter einer Straße, die weder Brücke noch Tunnel ist),
+  // 3 in einem Damm; out.top: Höhe der Oberfläche darüber
   groundAt(x, z, yRef, out = {}, prefer = null) {
     let th = this.terrainAt(x, z); if (th !== null) { const w = this.waterAt(x, z, this._wa || (this._wa = {})); if (w) th = Math.min(th, w.level - Math.min(w.depth, 1.9)); }   // Böschung, Grund des Gewässers
-    out.h = th; out.edge = null; out.lateral = 0; out.known = th !== null; out.seg = -1; out.t = 0; out.terrain = th; out.paved = false;
+    out.h = th; out.edge = null; out.lateral = 0; out.known = th !== null; out.seg = -1; out.t = 0; out.terrain = th; out.paved = false; out.bad = 0; out.top = th;
     if (th === null) return out;
     const segs = this._segsNear(x, z, this._tmpSegs || (this._tmpSegs = []));
     let bestH = null, bestE = null, bestLat = 0, bestSeg = -1, bestT = 0;
@@ -630,10 +641,11 @@ export class World {
     // Fahrbahn auf Höhe des Fahrzeugs (auch beim Übergang auf eine anschließende Kante, z. B. in einen Tunnel oder auf eine
     // Brücke): hat Vorrang vor Gelände und vor Fahrbahnen anderer Ebenen. Anschlusskanten der bisherigen Fahrbahn bevorzugt.
     const nA = prefer && prefer.nodeA, nB = prefer && prefer.nodeB;
-    let lvH = null, lvE = null, lvLat = 0, lvSeg = -1, lvT = 0, lvScore = Infinity;
+    let lvH = null, lvE = null, lvLat = 0, lvSeg = -1, lvT = 0, lvScore = Infinity, body = Infinity;   // body: Straßenkörper über dem Fahrzeug
+    const kin = (e) => e === prefer || (prefer && ((nA && (e.nodeA === nA || e.nodeB === nA)) || (nB && (e.nodeA === nB || e.nodeB === nB))));
     const level = (h, e, lat, seg, t, edgeZone) => {
       const dh = h - yRef;
-      const linked = e === prefer || (prefer && ((nA && (e.nodeA === nA || e.nodeB === nA)) || (nB && (e.nodeA === nB || e.nodeB === nB))));
+      const linked = kin(e);
       if (dh > 0.9 || dh < (linked ? -1.4 : -0.9)) return;
       const sc = Math.abs(dh) - (e === prefer ? 0.4 : linked ? 0.3 : 0) + (edgeZone ? 0.25 : 0);
       if (sc < lvScore) { lvScore = sc; lvH = h; lvE = e; lvLat = lat; lvSeg = seg; lvT = t; }
@@ -646,7 +658,7 @@ export class World {
       if (J) {
         if (Math.hypot(x - J[0], z - J[1]) > J[3] + 4) continue;
         const jh = junctionHeight(J, ring, x, z, 0);
-        if (jh !== null) { consider(jh, e, 0, 0, 0); level(jh, e, 0, 0, 0, false); }
+        if (jh !== null) { consider(jh, e, 0, 0, 0); level(jh, e, 0, 0, 0, false); if (!e.brunnel && jh > yRef + 1.3 && jh < body && jh - th < 7) body = jh; }
         else {
           // knapp neben einer erhöhten Kreuzung: auf ihrer Randhöhe bleiben statt abzustürzen
           const nh = junctionHeight(J, ring, x, z, 2);
@@ -679,6 +691,7 @@ export class World {
       }
       consider(h, e, dist * side, i, t);
       level(h, e, dist * side, i, t, over > 0.3 || dist > hw);
+      if (!e.brunnel && h > yRef + 1.3 && h < body && dist < hw - 0.1 && over < 0.2 && !(e.tro && e.tro[i])) body = h;
       if (e === prefer && dist <= hw + 0.3 && (prefH === null || over < prefOver - 0.01 || (over <= prefOver + 0.01 && Math.abs(h - yRef) < Math.abs(prefH - yRef)))) { prefH = h; prefLat = dist * side; prefSeg = i; prefT = t; prefOver = over; }
     }
     // Hysterese: auf der bisherigen Fahrbahn bleiben (verhindert Springen an Kreuzungen/Überlappungen)
@@ -691,12 +704,15 @@ export class World {
     if (lot !== null && lot > th - 0.6 && (Math.abs(lot - yRef) < 1.3 || yRef > lot) && (bestH === null || bestH < lot || bestH > yRef + 1.3)) { out.h = lot; out.paved = true; return out; }
     // Im Einschnitt ist das Gelände ausgeschnitten: dort zählen Boden und Böschung
     const cut = tl.cuts ? quadHeight(tl.cutIdx, tl.cuts, lx, lz, yRef) : null;
+    // Unter einer Straße auf ihrem Damm oder in einem Bahndamm: massiv, auch wenn die Flächen innen hohl gezeichnet sind
+    if (cut === null && body < Infinity && !(bestE && bestH <= yRef + 1.3 && bestH > yRef - 4)) { out.bad = 2; out.top = body; }
     if (cut !== null) { consider(cut, null, 0, -1, 0); out.h = bestH; out.edge = bestE; out.lateral = bestLat; out.seg = bestSeg; out.t = bestT; return out; }
     // Gelände als Kandidat (in Tunneln liegt es über dem Fahrzeug); an hohen Straßendämmen zählt die Böschung
-    const bank = tl.banks ? quadHeight(tl.bankIdx, tl.banks, lx, lz, yRef) : null; consider(bank !== null && bank > th && yRef > bank - 1.6 ? bank : th, null, 0, -1, 0);
+    const bank = tl.banks ? quadHeight(tl.bankIdx, tl.banks, lx, lz, yRef) : null; if (bank !== null && !out.bad && bank > yRef + 1.6 && bank > th + 1.6 && tl.bankN) { const m = quadHeight(tl.bankIdx, tl.banks, lx, lz, yRef, tl.bankN); if (m !== null && m > yRef + 1.6) { out.bad = 3; out.top = m; } }
+    consider(bank !== null && bank > th && yRef > bank - 1.6 ? bank : th, null, 0, -1, 0);
     if (bestE && bestE.brunnel !== 'tunnel' && bestE.brunnel !== 'bridge' && bestH < th - 0.5 && yRef > th - 1) { bestH = th; bestE = null; }
-    // Unter dem Gelände ohne Fahrbahn (Lücke im Tunnel): nicht nach oben teleportieren
-    if (!bestE && th > yRef + 2) { out.h = yRef; out.edge = null; out.known = true; return out; }
+    // Unter dem Gelände und auf keiner Fahrbahn: im Erdreich. In der Röhre darf der Wagen auch ein Stück über ihrem Boden sein (Sprung)
+    if (th > yRef + 2 && !(bestE && bestH < yRef + 2.5 && bestH > yRef - (kin(bestE) ? 6 : 2.5))) { out.h = yRef; out.edge = null; out.bad = 1; out.top = th; return out; }
     out.h = bestH; out.edge = bestE; out.lateral = bestLat; out.seg = bestSeg; out.t = bestT;
     return out;
   }

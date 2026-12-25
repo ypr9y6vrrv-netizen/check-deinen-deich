@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { VT, VT_COUNT, VT_ASPECT, GRASS_S } from '../shared/veg.js';
 import { junctionHeight } from '../shared/junction.js';
 import { M } from '../shared/surf.js';
+import { groundLayer } from './surfaces.js';
 import { waterIn } from './water.js';
 import { hash32 } from '../shared/geo.js';
 import { WET } from '../env/wet.js';
@@ -645,18 +646,19 @@ export class Vegetation {
 
   // Bodenmaterial einer Kachel um feine Struktur ergänzen (nah: Grashalme, fern: großflächige Variation)
   patchTerrain(mat) {
-    const tex = this.detailTex, off = this.detailOff, surf = this.world.surfTex, near = this.world.relief !== false;
+    const tex = this.detailTex, off = this.detailOff, surf = this.world.surf.U, near = this.world.relief !== false;
     // Bodendetail im Nahbereich: Gras, Erde oder Belag je nach Farbe des Bodenbilds
-    const lay = (id, m) => `texture(uSurf, vec3(vDet / ${m.toFixed(2)}, ${id}.0)).rgb * ${(1 / surf.userData.mean[id]).toFixed(3)}`;
+    const lay = (id, m) => groundLayer(id, 'vDet', m);
     mat.onBeforeCompile = (sh) => {
-      if (near) sh.uniforms.uSurf = { value: surf };
+      if (near) { sh.uniforms.uSurf = surf.uSurf; sh.uniforms.uSurfN = surf.uSurfN; }
       sh.uniforms.uDetail = { value: tex }; sh.uniforms.uDetOff = off; sh.uniforms.uWet = WET; sh.uniforms.uSnow = SNOW_LINE;
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec2 vDet;\nvarying vec3 vWPos;\nuniform vec2 uDetOff;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvDet = vWPos.xz + uDetOff;');
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vDet;\nvarying vec3 vWPos;\nuniform sampler2D uDetail;\nuniform float uWet;\nuniform float uSnow;' + (near ? '\nprecision highp sampler2DArray;\nuniform sampler2DArray uSurf;' : ''))
+        .replace('#include <common>', '#include <common>\nvarying vec2 vDet;\nvarying vec3 vWPos;\nuniform sampler2D uDetail;\nuniform float uWet;\nuniform float uSnow;' + (near ? '\nprecision highp sampler2DArray;\nuniform sampler2DArray uSurf, uSurfN;' : ''))
         .replace('#include <map_fragment>', `#include <map_fragment>
+vec3 detN = vec3(0.0);   // Bodenrelief: Neigung nach x und z, Verschattung
 {
   float hLum = dot(diffuseColor.rgb, vec3(0.3333));   // Helligkeit des Bodenbilds: unterscheidet Asphalt, Pflaster und Platten
   float dNear = 1.0 - smoothstep(25.0, 170.0, length(vViewPosition));
@@ -672,12 +674,20 @@ export class Vegetation {
   diffuseColor.rgb *= mix(vec3(1.0), tintV, min(1.0, abs(hv) * 2.2) * 0.75 * dVeg);
   // kleinere Flecken (≈ 25 m): mal dichter und dunkler, mal lichter
   diffuseColor.rgb *= 1.0 + (texture2D(uDetail, vDet * 0.04 + 0.29).g - 0.5) * 0.34 * dVeg;
-${near ? `  float dK = 1.0 - smoothstep(14.0, 70.0, length(vViewPosition));
+${near ? `  float dK = 1.0 - smoothstep(18.0, 95.0, length(vViewPosition));
   if (dK > 0.0) {
     float mxC = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), mnC = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
     float hard = 1.0 - smoothstep(0.16, 0.42, (mxC - mnC) / max(mxC, 1e-3));   // graue Flächen: Pflaster, Asphalt, Beton
-    vec3 dt = mix(mix(${lay(M.SOIL, 4)}, ${lay(M.GRASS, 3.2)}, dVeg), mix(mix(${lay(M.ASPHALT, 2.56)}, ${lay(M.PAVERS, 1.6)}, smoothstep(0.125, 0.15, hLum)), ${lay(M.SLABS, 2.4)}, smoothstep(0.2, 0.225, hLum)), hard);
-    diffuseColor.rgb *= mix(vec3(1.0), dt, dK * mix(0.85, 0.8, hard));
+    vec2 dQ = vec2(vDet.x * 0.8 - vDet.y * 0.6, vDet.x * 0.6 + vDet.y * 0.8);   // zweite, gedrehte Lage: sonst sieht man das Muster sich wiederholen
+    vec3 gras = ${lay(M.GRASS, 2.4)} * 0.6 + ${groundLayer(M.GRASS, 'dQ', 7.3)} * 0.4, erde = ${lay(M.SOIL, 2.4)} * 0.55 + ${groundLayer(M.SOIL, 'dQ', 8.1)} * 0.45;
+    float kP = smoothstep(0.125, 0.15, hLum), kS = smoothstep(0.2, 0.225, hLum);
+    vec3 dt = mix(mix(erde, gras, dVeg), mix(mix(${lay(M.ASPHALT, 2.56)}, ${lay(M.PAVERS, 2.4)}, kP), ${lay(M.SLABS, 4)}, kS), hard);
+    diffuseColor.rgb *= mix(vec3(1.0), dt, dK * mix(0.9, 0.8, hard));
+    if (dK > 0.4) {
+      vec4 nw = mix(texture(uSurfN, vec3(vDet / 2.4, ${M.SOIL}.0)), texture(uSurfN, vec3(vDet / 2.4, ${M.GRASS}.0)), dVeg);
+      vec4 nh = kS > 0.5 ? texture(uSurfN, vec3(vDet / 4.0, ${M.SLABS}.0)) : kP > 0.5 ? texture(uSurfN, vec3(vDet / 2.4, ${M.PAVERS}.0)) : texture(uSurfN, vec3(vDet / 2.56, ${M.ASPHALT}.0));
+      vec4 nn = mix(nw, nh, hard); float kn = smoothstep(0.4, 0.75, dK); detN = vec3((nn.xy * 2.0 - 1.0) * (1.0 - uWet * 0.5), 1.0 - nn.a) * kn;
+    }
   }
 ` : ''}  // Hangneigung: steile Hänge erdig, sehr steile felsig. Weich aus den Normalen der Eckpunkte, sonst zeichnen sich die Dreiecke des Netzes ab
   vec3 gN = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
@@ -696,11 +706,13 @@ ${near ? `  float dK = 1.0 - smoothstep(14.0, 70.0, length(vViewPosition));
   if (!gl_FrontFacing && abs(gN.y) > 0.15) { diffuseColor.rgb = vec3(0.075, 0.058, 0.043) * (0.8 + 0.5 * dMid); }   // von unten gesehen: Erdreich
 }`)
         .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
-if (!gl_FrontFacing && abs(normalize(cross(dFdx(vWPos), dFdy(vWPos))).y) <= 0.15) normal = -normal;   // Schürzen: beide Seiten gleich hell`)
+if (!gl_FrontFacing && abs(normalize(cross(dFdx(vWPos), dFdy(vWPos))).y) <= 0.15) normal = -normal;   // Schürzen: beide Seiten gleich hell
+normal = normalize(normal + (viewMatrix * vec4(detN.x, 0.0, detN.y, 0.0)).xyz);`)
+        .replace('#include <aomap_fragment>', '#include <aomap_fragment>\nreflectedLight.indirectDiffuse *= 1.0 - detN.z;')
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
 roughnessFactor = mix(roughnessFactor, 0.55, uWet);`);
     };
-    mat.customProgramCacheKey = () => 'terrain-detail-wet-slope-snow-4' + near;
+    mat.customProgramCacheKey = () => 'terrain-detail-wet-slope-snow-5' + near;
   }
 
   // Kachel eingebaut: Billboards für alle Bäume/Büsche, Index für den Nahbereich

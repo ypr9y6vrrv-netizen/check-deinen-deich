@@ -5,6 +5,7 @@ import { TILE_M } from '../shared/geo.js';
 import { buildTile } from './build.js';
 import { setPack } from '../offline.js';
 import { handleRouteMessage } from '../navi/router.js';
+import { paintLayer } from './paint/index.js';
 
 // Nächste Tankstellen aus den Kartenpunkten: Ring für Ring, einer über den ersten Treffer hinaus (der Nächste kann in der Nachbarkachel liegen)
 async function findFuel(x, y) {
@@ -33,6 +34,8 @@ self.onmessage = (ev) => {
     handleRouteMessage(m, (msg, transfer) => self.postMessage(msg, transfer || []));
   } else if (m.type === 'fuel') {
     findFuel(m.x, m.y).then(list => self.postMessage({ type: 'fuel', id: m.id, list }), () => self.postMessage({ type: 'fuel', id: m.id, list: [] }));
+  } else if (m.type === 'paint') {   // Texturebene malen (Fassade oder Werkstoff)
+    const t = paintLayer(m.id, m.S, m.relief); self.postMessage({ type: 'painted', id: m.id, gen: m.gen, a: t.a, n: t.n }, [...t.a, ...(t.n || [])].map(q => q.buffer));
   } else if (m.type === 'cancel') {
     cancelled.add(m.id);
   } else if (m.type === 'build') {

@@ -108,11 +108,11 @@ export function buildGraph(frags, opts = {}) {
   const edges = E.filter(o => { o.a = remap[o.a]; o.b = remap[o.b]; return o.a !== o.b || o.e.len > 30; });
   const M = edges.length;
   const ea = new Int32Array(M), eb = new Int32Array(M);
-  const costF = new Float32Array(M), costB = new Float32Array(M);
+  const costF = new Float32Array(M), costB = new Float32Array(M), fac = opts.factor ? new Float32Array(M) : null;
   for (let i = 0; i < M; i++) {
     const o = edges[i], e = o.e;
     ea[i] = o.a; eb[i] = o.b;
-    const t = edgeTime(e, frags[o.f].urban, opts);
+    let t = edgeTime(e, frags[o.f].urban, opts); if (fac) t *= fac[i] = opts.factor(e);   // Aufschlag für Straßen abseits der bisherigen Route
     costF[i] = e.oneway === -1 ? INF : t;
     costB[i] = e.oneway === 1 ? INF : t;
   }
@@ -129,7 +129,7 @@ export function buildGraph(frags, opts = {}) {
   const kLat = new Float32Array(N);
   for (let i = 0; i < N; i++) kLat[i] = Math.cos(latOfMercY(Y[i]));
   return {
-    frags, edges, N, M, X: Float64Array.from(X), Y: Float64Array.from(Y), ea, eb, costF, costB, adjStart: deg, adj, kLat, cross,
+    frags, edges, N, M, fac, X: Float64Array.from(X), Y: Float64Array.from(Y), ea, eb, costF, costB, adjStart: deg, adj, kLat, cross,
     lht: !!opts.lht, opts,
   };
 }
@@ -181,7 +181,7 @@ export function snap(G, x, y, maxDist, opts = {}) {
       acc += L;
     }
     if (bd > maxM) continue;
-    const e = o.e;
+    const e = o.e; if (opts.filter && !opts.filter(e, segDir)) continue;
     let pen = 0;   // Nebenwege nur, wenn nichts Besseres in der Nähe ist
     if (e.ci === SERVICE) pen = 12; else if (e.ci === TRACK) pen = 25;
     if (opts.noRamp && e.ramp) pen += 10;
@@ -192,6 +192,15 @@ export function snap(G, x, y, maxDist, opts = {}) {
   if (!out.length) return out;
   const lim = out[0].score + (opts.spread ?? 20);
   return out.filter((c, i) => i < (opts.max || 4) && c.score <= lim);
+}
+
+// Hängt die Kante am Straßennetz? Parkplatz- und Hofwege sind in den Kartendaten oft kleine Inseln ohne Anschluss: Von dort führt keine
+// Route weg. back: umgekehrt gefragt (kommt man hin?). Ab `cap` erreichbaren Knoten gilt der Anschluss als vorhanden.
+export function connected(G, edge, back = false, cap = 400) {
+  const seen = new Set(), st = [], go = (a) => { if (arcCost(G, back ? a ^ 1 : a) < INF) { const n = arcTo(G, a); if (!seen.has(n)) { seen.add(n); st.push(n); } } };
+  go(edge * 2); go(edge * 2 + 1);
+  while (st.length) { if (seen.size >= cap) return true; const n = st.pop(); for (let p = G.adjStart[n], e = G.adjStart[n + 1]; p < e; p++) go(G.adj[p]); }
+  return false;
 }
 
 // ------------------------------------------------------------ Binärer Heap (Priorität, Bogen)
@@ -225,7 +234,8 @@ class Heap {
 }
 
 // ------------------------------------------------------------ Suche
-// start/goal: Listen von snap()-Kandidaten. heading: Fahrtrichtung am Start (Kompassgrad) oder null.
+// start/goal: Listen von snap()-Kandidaten. heading: Fahrtrichtung am Start (Kompassgrad) oder null, strict: nur in dieser Richtung
+// losfahren, goalHeading: nur in dieser Richtung ankommen (Anschluss an ein bestehendes Stück Route).
 export function findRoute(G, starts, goals, opts = {}) {
   const VMAX = 34;   // m/s für die Schätzfunktion (≈ 122 km/h)
   const W = opts.weight ?? 1.0;
@@ -247,7 +257,7 @@ export function findRoute(G, starts, goals, opts = {}) {
       let pen = s.d / 4;   // Abstand zur Straße
       if (opts.heading != null) {
         const segBear = dir === 0 ? s.dir : s.dir + 180;
-        const dd = Math.abs(angDiff(opts.heading, segBear));
+        const dd = Math.abs(angDiff(opts.heading, segBear)); if (opts.strict && dd > 95) continue;
         if (dd > 100) pen += opts.speed > 3 ? 45 : 15;   // dafür müsste man wenden
         else if (dd > 60) pen += 5;
       }
@@ -256,11 +266,11 @@ export function findRoute(G, starts, goals, opts = {}) {
     }
   }
   // Ziel-Bögen je Knoten: Einfahrt in die Zielkante bis zum Einrastpunkt
-  const goalAt = new Map();
+  const goalAt = new Map(), wrong = (t, dir) => opts.goalHeading != null && Math.abs(angDiff(opts.goalHeading, dir === 0 ? t.dir : t.dir + 180)) > 95;
   for (const t of goals) for (const dir of [0, 1]) {
     const arc = t.edge * 2 + dir;
     const c = arcCost(G, arc);
-    if (c === INF) continue;
+    if (c === INF || wrong(t, dir)) continue;
     const frac = dir === 0 ? t.t : 1 - t.t;
     const n = arcFrom(G, arc);
     let a = goalAt.get(n); if (!a) goalAt.set(n, a = []);
@@ -272,7 +282,7 @@ export function findRoute(G, starts, goals, opts = {}) {
     if (s.edge !== t.edge) continue;
     for (const dir of [0, 1]) {
       const arc = s.edge * 2 + dir;
-      if (arcCost(G, arc) === INF || !seedOf.has(arc)) continue;
+      if (arcCost(G, arc) === INF || !seedOf.has(arc) || wrong(t, dir)) continue;
       const ahead = dir === 0 ? t.t - s.t : s.t - t.t;
       if (ahead < 0) continue;
       const cost = arcCost(G, arc) * ahead + seedOf.get(arc).pen + t.d / 4;

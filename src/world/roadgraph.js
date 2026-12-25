@@ -92,6 +92,7 @@ export class RoadGraph {
     this.nodes = new Map();
     this.edgesByTile = new Map();
     this.edgeCount = 0;
+    this.rev = 0;   // ändert sich mit jeder Kachel, die dazukommt oder wegfällt
     this.dangling = new Set();
   }
   node(key) {
@@ -111,7 +112,7 @@ export class RoadGraph {
       e.nodeB = this._attach(e, false);
     }
     this.edgesByTile.set(tile.key, list);
-    this.edgeCount += list.length;
+    this.edgeCount += list.length; this.rev++;
     return list;
   }
   _attach(e, atStart) {
@@ -146,7 +147,7 @@ export class RoadGraph {
       }
       e.dead = true;
     }
-    this.edgeCount -= list.length;
+    this.edgeCount -= list.length; this.rev++;
     this.edgesByTile.delete(tile.key);
   }
   *allEdges() { for (const l of this.edgesByTile.values()) yield* l; }

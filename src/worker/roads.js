@@ -58,7 +58,7 @@ function forkHall(J, st, terrainFn, inTube) {
   }
 }
 
-export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region = { yellowCenter: false }, tile = null, plots, R, wx0 = 0, wz0 = 0, rail = null, portals = [], ends = null, cs = 0 }) {
+export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region = { yellowCenter: false }, tile = null, plots, R, wx0 = 0, wz0 = 0, rail = null, portals = [], ends = null, cs = 0, bare = false }) {   // bare: nur Kreuzungen und Haltelinien ausrechnen (Nur-Netz-Kachel)
   const ctx = tile ? { ...tile, terrainFn } : null;
   const bridgeRanges = new Map();
   const road = new MeshBuf();
@@ -140,6 +140,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
       if (i === 0) e.cutA = { L: [xl, y, zl], R: [xr, y, zr] };
       if (i === n - 1) e.cutB = { L: [xl, y, zl], R: [xr, y, zr] };
     }
+    if (bare) continue;
     // Beschleunigungs- und Verzögerungsstreifen neben der Fahrbahn
     const aux = !!(e.xl || e.xr), X = (s, d) => aux ? extraAt(e, s, G.off + d) : 0, Xi = (i, s) => aux ? extraAt(e, s, G.off + G.cum[i]) : 0;
     if (aux) for (const s of [-1, 1]) {
@@ -283,7 +284,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
   }
   // Gehwege: zuerst an den Einschnitten, denn die oberen Gehwege enden vor deren Stützmauern
   const low = new Set(sunk); for (const pass of [true, false]) for (const [e, Gl, V] of later) if (low.has(e) === pass) buildSides(pave, e, Gl, V, sides);
-  buildGores(edges, { pave, marks, wide, plots, rail, hAt: hAt || terrainFn, add: (Q) => { sides.front.add(Q); verge.quads.push(...Q); }, end: (a, b, nx, nz) => verge.tip(a, b, nx, nz) });
+  if (!bare) buildGores(edges, { pave, marks, wide, plots, rail, hAt: hAt || terrainFn, add: (Q) => { sides.front.add(Q); verge.quads.push(...Q); }, end: (a, b, nx, nz) => verge.tip(a, b, nx, nz) });
   // Pfeiler, Widerlager und Tragwerke der Brücken (je Kette einmal, nur Bauteile mit Anker in dieser Kachel)
   if (bridgeRanges.size && ctx) pairTwins([...bridgeRanges.keys()], ctx.k);   // Kettenkoordinaten (Kacheleinheiten) → Meter
   if (bridgeRanges.size) {
@@ -295,8 +296,9 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
   const jout = [];
   for (const J of junctions) {
     for (const q of J.ends) { q.cut = q.atStart ? q.e.cutA : q.e.cutB; q.G = q.e.Gl; }
-    if (J.ends.every(q => q.e.brunnel === 'tunnel')) forkHall(J, struct, terrainFn, inTube);
+    if (!bare && J.ends.every(q => q.e.brunnel === 'tunnel')) forkHall(J, struct, terrainFn, inTube);
     const r = buildJunctionMeshes(J, road, marks, pave, { lht, walks, occ, rim: sides.rim, wear: (x, z) => wear(wx0 + x, wz0 + z), surfOf: (p) => surfaceOf(p, J.urban) });
+    if (bare) continue;
     // je Kreuzung: Mitte x, z, Höhe, Umkreis, Kante, Zahl der Randpunkte, dann die Randpunkte (x, y, z)
     // Böschung an den Ecken der Kreuzung (ohne Gehweg)
     if (r) for (const cb of r.curbs) {

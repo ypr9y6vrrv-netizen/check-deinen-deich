@@ -18,13 +18,7 @@ export class Edge {
     this.cum = new Float64Array(n);
     for (let i = 1; i < n; i++) this.cum[i] = this.cum[i - 1] + Math.hypot(this.pts[i * 3] - this.pts[i * 3 - 3], this.pts[i * 3 + 2] - this.pts[i * 3 - 1]);
     this.len = this.cum[n - 1];
-    Object.assign(this, {
-      keyA: d.keyA, keyB: d.keyB, clipA: d.clipA, clipB: d.clipB, cls: d.cls, rank: d.rank, oneway: d.oneway, ramp: d.ramp,
-      lanes: d.lanes, laneW: d.laneW, groupOff: d.groupOff, width: d.width, speed: d.speed, traffic: d.traffic, brunnel: d.brunnel, bt: d.bt || '',
-      urban: d.urban || 0, sw: d.sw || null, swk: d.swk || null, bays: d.bays || null, xl: d.xl || null, xr: d.xr || null, tro: d.tro || null,
-      kind: d.kind, tunnel: d.tunnel, bridge: d.bridge, service: d.service, emb: d.emb, diesel: d.diesel, dirRule: d.dirRule || 0, crossD: d.cross,
-      stopA: d.stopA || 0, stopB: d.stopB || 0, ctlA: d.ctlA || 0, ctlB: d.ctlB || 0, postA: post(d.postA, ox, oz), postB: post(d.postB, ox, oz),
-    });
+    this.fill(d, ox, oz);
     this.nodeA = null; this.nodeB = null;
     // Kurvigkeit: Geschwindigkeitslimit pro Punkt (aus Richtungsänderung)
     this.vmax = new Float32Array(n);
@@ -45,6 +39,16 @@ export class Edge {
       v2[i] = m;
     }
     this.vmax = v2;
+  }
+  // Angaben aus den Kachel-Daten übernehmen (auch nachträglich, wenn eine Nur-Netz-Kachel zur vollen Kachel wird)
+  fill(d, ox, oz) {
+    Object.assign(this, {
+      keyA: d.keyA, keyB: d.keyB, clipA: d.clipA, clipB: d.clipB, cls: d.cls, rank: d.rank, oneway: d.oneway, ramp: d.ramp,
+      lanes: d.lanes, laneW: d.laneW, groupOff: d.groupOff, width: d.width, speed: d.speed, traffic: d.traffic, brunnel: d.brunnel, bt: d.bt || '',
+      urban: d.urban || 0, sw: d.sw || null, swk: d.swk || null, bays: d.bays || null, xl: d.xl || null, xr: d.xr || null, tro: d.tro || null,
+      kind: d.kind, tunnel: d.tunnel, bridge: d.bridge, service: d.service, emb: d.emb, diesel: d.diesel, dirRule: d.dirRule || 0, crossD: d.cross,
+      stopA: d.stopA || 0, stopB: d.stopB || 0, ctlA: d.ctlA || 0, ctlB: d.ctlB || 0, postA: post(d.postA, ox, oz), postB: post(d.postB, ox, oz),
+    });
   }
   // Zusatzbreite des Belags (Beschleunigungs- und Verzögerungsstreifen) auf der Seite s (−1 links, +1 rechts) im Abschnitt i bei t
   extra(s, i, t) { const X = s < 0 ? this.xl : this.xr; return X && i >= 0 && i < this.n - 1 ? X[i] + (X[i + 1] - X[i]) * t : 0; }

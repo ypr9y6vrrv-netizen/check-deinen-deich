@@ -8,6 +8,8 @@
 import { PROTO, makeCode, cleanCode, cleanText, cleanColor, COLORS } from './protocol.js';
 import { ServerLink, ArtifactLink, artifactRoom, detectServer, serverInfo, isLocalHost } from './net.js';
 import { RemoteCars, packState } from './remote.js';
+import { Shared } from './shared.js';
+import { bandScale, RAD } from '../shared/geo.js';
 import { BattleUI } from './ui.js';
 import { carById } from '../vehicles/specs.js';
 import { OFFLINE, inRegion } from '../offline.js';
@@ -59,6 +61,7 @@ export class Battle {
     this.race = { phase: 'idle', rid: -1 };
     this.hold = false;
     this.remote = new RemoteCars(app);
+    this.traffic = new Shared(app, this);   // gemeinsamer Verkehr: einer rechnet, die anderen zeigen an
     this.chat = []; this.chatSeen = new Map(); this.chatSeq = 0;
     this.known = new Map();   // u → Name (für Beitritt/Verlassen-Meldungen)
     this.finCache = new Map(); // u → letzter Stand im Rennen (bleibt, auch wenn jemand geht)
@@ -194,6 +197,7 @@ export class Battle {
     this.race = { phase: 'idle', rid: -1 };
     link.onChange = () => this._onPeers();
     link.onStatus = (s, t) => this._onStatus(s, t);
+    link.onData = (kind, bytes, from) => this.traffic.onData(kind, bytes, from);
     await link.join(code, this._presence());
     if (create) { this.room = { rid: 0, ph: 'lobby', t: Date.now(), ft: 0, grid: [], res: [], set: this._defaultSetup() }; this.isHost = true; this._publishRoom(); this.planRoute(); }
     this._onPeers();
@@ -210,7 +214,8 @@ export class Battle {
   setPresence(patch) { if (this.link) this.link.setPresence(patch); }
 
   _leaveRoom() {
-    if (this.link) { this.link.onChange = null; this.link.onStatus = null; this.link.leave(); }
+    this.traffic.stop();
+    if (this.link) { this.link.onChange = null; this.link.onStatus = null; this.link.onData = null; this.link.leave(); }
     this.link = null; this.code = ''; this.peers = []; this.room = null; this.isHost = false;
     this.remote.clear();
     if (this.race.phase !== 'idle') this._endRace();
@@ -366,6 +371,23 @@ export class Battle {
     this._goTo({ name: p.name, lat: p.lat, lon: p.lon, hd: p.heading ?? hd }, null);
     a.toast('📍 Alle werden zu ' + escHtml(p.name) + ' geholt');
     return true;
+  }
+
+  // Maßstab eines Mitspielers nahe einem Ort (bis 40 km): Nur bei gleichem Maßstab sehen beide denselben Verkehr. undefined = keiner in der Nähe
+  bandNear(lat, lon, km = 40) {
+    if (!this.link || this.race.phase === 'idle' || !this.room) return undefined; let best = null; const s = this.app.world.s || 1;
+    for (const p of this.peers) {
+      const b = p.p.b, st = p.p.s; if (p.me || p.p.rid !== this.room.rid || !Number.isInteger(b) || !Array.isArray(st) || Math.abs(Math.cos(lat * RAD) / bandScale(b) - 1) > 0.028) continue;
+      const g = this.app.world.toLonLat(st[0] * s, st[1] * s), d = Math.hypot((g.lat - lat) * 111.3, (g.lon - lon) * 111.3 * Math.cos(lat * RAD)); if (d < km && (!best || p.order < best.order)) best = p;
+    } return best ? best.p.b : undefined;
+  }
+  // Mitspieler ganz in der Nähe mit anderem Maßstab (getrennt losgefahren): Der spätere Teilnehmer wechselt in die Welt des früheren
+  _joinBand() {
+    const a = this.app, me = this.me(); if (!me || !a.cache.lat) return; const s = a.world.s;
+    for (const p of this.peers) {
+      const b = p.p.b, st = p.p.s; if (p.me || p.order > me.order || p.p.rid !== this.race.rid || !Number.isInteger(b) || b === a.world.band || !Array.isArray(st)) continue;
+      if (Math.hypot(st[0] * s - a.car.x, st[1] * s - a.car.z) < 1800 && Math.abs(Math.cos(a.cache.lat * RAD) / bandScale(b) - 1) < 0.028) { a._reloadRegion('Gemeinsame Welt wird geladen …', b); return; }
+    }
   }
 
   _slot() { return Math.max(0, [...this.peers].sort((x, y) => x.order - y.order).findIndex(p => p.me)); }
@@ -691,7 +713,7 @@ export class Battle {
         this.lastMeet = m.i;
         if (!this.isHost) { const slot = this._slot(); this._goTo({ name: m.nm || 'Treffpunkt', lat: m.lat, lon: m.lon, hd: m.hd }, { slot }); a.toast('📍 Treffpunkt: ' + escHtml(m.nm || 'beim Gastgeber')); }
       }
-      if (R.placed && (this.findT -= dt) <= 0) { this.findT = 1; this._checkFind(); this._syncDest(); }
+      if (R.placed && (this.findT -= dt) <= 0) { this.findT = 1; this._checkFind(); this._syncDest(); this._joinBand(); }
     }
     if (R.phase === 'grid' && R.placed && this.room && this.room.ph === 'go' && this.room.rid === R.rid) { R.phase = 'count'; R.countEnd = now + 3000; }
     if (R.phase === 'count') {

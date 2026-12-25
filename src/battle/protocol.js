@@ -4,11 +4,17 @@
 // Stand, nie Differenzen). Der Server – oder im claude.ai-Artefakt der eingebaute Echtzeit-Raum – verteilt
 // diese Objekte an alle im selben Raum. Die Spiellogik (Phasen, Start, Wertung) läuft beim Gastgeber, der
 // seinen Raumzustand ebenfalls in seiner Presence veröffentlicht; fällt er weg, übernimmt der Nächste.
-export const PROTO = 1;
+//
+// Dazu ein Datenkanal (nur eigener Server): Binärnachrichten, die der Server nicht aufhebt, sondern sofort weiterreicht.
+// Aufbau: 1 Byte Art, 8 Zeichen Kennung (hin: Empfänger oder Nullen = alle; her: Absender), dann die Daten.
+// Darüber schickt der Gastgeber Verkehr und ÖPNV (siehe wire.js), Gäste melden Zusammenstöße mit diesen Fahrzeugen.
+export const PROTO = 2;
 export const DEFAULT_PORT = 8092;
 export const ROOM_RE = /^[a-z0-9][a-z0-9_.-]{0,47}$/;
 export const MAX_PRESENCE = 4096;   // Bytes JSON je Teilnehmer (wie im Artefakt-Raum)
 export const MAX_PEERS = 16;        // Teilnehmer je Raum
+export const ID_LEN = 8;            // Länge einer Teilnehmer-Kennung (Zeichen)
+export const MAX_DATA = 48 * 1024;  // größte Binärnachricht
 const CODE_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789';
 
 // Gut lesbarer Raumcode (5 Zeichen, ohne 0/o/1/l/i)

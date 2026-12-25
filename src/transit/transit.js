@@ -9,12 +9,14 @@ import { buildRailCar } from './stock.js';
 import { CAR_SPECS, MODELS } from './fleet.js';
 import { pickTrain, stationAt, stopsAt, landAt } from './service.js';
 import { fillTrack } from './yard.js';
+import { trailStep } from '../battle/wire.js';
 import { Barriers } from './barriers.js';
 import { spine, boxes } from '../shared/umriss.js';
 
 const LOOK = 650;          // so weit voraus wird die Strecke geplant (m)
 const CAP_CARS = 110;      // Instanzen je Wagentyp
-const dtor = Math.PI / 180;
+const TRAIL = 70;          // so viel länger als der Zug ist die gemerkte Spur (m)
+const seeded = (a) => () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 
 // Züge je km Gleis (Spitzenzeit) und Gleisart: 0 Fern/Regional, 1 S-Bahn, 2 U-Bahn, 3 Straßenbahn
 const DENS = [0.34, 0.55, 0.6, 0.45];
@@ -66,8 +68,10 @@ export class Transit {
     this._smp = {}; this._smp2 = {};
     this._occEdges = [];
     this.time = 0;
-    world.on('tileAdded', (t) => this._addTile(t));
-    world.on('tileRemoved', (t) => this._removeTile(t));
+    // Online: others = Autos der Mitspieler, um die herum dieser Rechner mitrechnet; puppets = Züge kommen vom Gastgeber (battle/shared.js)
+    this.others = []; this.puppets = null; this.foci = []; this.turn = 0;
+    for (const k of ['tileAdded', 'netAdded']) world.on(k, (t) => this._addTile(t));
+    for (const k of ['tileRemoved', 'netRemoved']) world.on(k, (t) => this._removeTile(t));
     // Kacheln, die schon da sind
     for (const t of world.tiles.values()) if (t.state === 'ready' && t.edges) this._addTile(t);
   }
@@ -75,6 +79,8 @@ export class Transit {
   // ------------------------------------------------------------ Gleisnetz
   _addTile(tile) {
     const tr = tile.transit;
+    if (tile.heirOf && this.tiles.has(tile.key)) { if (tr) tr._busDone = true; this._heir(tile.heirOf, tile); return; }   // die Kanten der Nur-Netz-Kachel gelten weiter
+    if (tile.heirOf && tr && tile.edges.some(e => e.busStops)) tr._busDone = true;
     // Bushaltestellen an die Straßenkanten hängen (Verkehr: Linienbusse halten dort), unabhängig vom Gleisnetz
     if (tr && tr.bus && tr.bus.length && !tr._busDone && tile.edges) {
       tr._busDone = true;
@@ -108,7 +114,11 @@ export class Transit {
     this.tiles.set(tile.key, { tile, edges: list, crossings: cr, stab: tr.stab || [], cars: null });
   }
 
+  // Kachel a wird durch b ersetzt (volle ↔ Nur-Netz-Kachel), Gleise und Züge bleiben
+  _heir(a, b) { const rec = this.tiles.get(b.key); if (!rec) return; rec.tile = b; for (const e of rec.edges) e.tile = b; this.barriers.move(a, b); }
+
   _removeTile(tile) {
+    if (tile.heir) { this._heir(tile, tile.heir); return; }
     const rec = this.tiles.get(tile.key);
     if (!rec) return;
     for (const t of this.trains) if (t.segs.some(s => s.e.tile === tile)) t.dead = true;
@@ -162,8 +172,15 @@ export class Transit {
   _modelFor(kind, tctx, key) { return key && MODELS[key] ? MODELS[key] : pickTrain(kind, tctx, null); }
 
   // ------------------------------------------------------------ Zug anlegen
-  _makeTrain(model, edge, sd, dir) {
-    const list = model.make(Math.random());
+  // Zug aus seinen Kenndaten [Gleisart | Merkmale, Zufallszahl, Rasterfeld]: Alle Mitspieler lassen damit denselben Zug entstehen
+  _def(e, x, z, hour) {
+    const g = this.world.toLonLat(x, z); return { kind: e.kind, fl: (hour < 4.8 || hour > 23 ? 1 : 0) | (e.rule !== 0 ? 2 : 0) | (e.diesel ? 4 : 0) | (e.tunnel ? 8 : 0), seed: Math.floor(Math.random() * 65536), la: Math.round(g.lat * 40), lo: Math.round(g.lon * 26) };
+  }
+  _draw(d) {
+    const rnd = seeded(d.seed * 7919 + 17), model = pickTrain(d.kind, { lat: d.la / 40, lon: d.lo / 26, hour: d.fl & 1 ? 0 : 12 }, { rule: d.fl & 2 ? 1 : 0, diesel: d.fl & 4 ? 1 : 0, tunnel: d.fl & 8 ? 1 : 0 }, rnd); return { model, list: model.make(rnd()) };
+  }
+  // Wagen mit ihrem Abstand zur Zugspitze: { cars, len } oder null
+  _cars(list) {
     const cars = [];
     let off = 0;
     for (let i = 0; i < list.length; i++) {
@@ -173,7 +190,10 @@ export class Transit {
       cars.push({ t: list[i].t, flip: !!list[i].flip, L: sp.L, pv: sp.pv, c: off + sp.L / 2, x: 0, y: 0, z: 0, hx: 0, hz: 1, pitch: 0 });
       off += sp.L + gap;
     }
-    const len = off - (CAR_SPECS[list[list.length - 1].t].gap ?? 0.5);
+    return { cars, len: off - (CAR_SPECS[list[list.length - 1].t].gap ?? 0.5) };
+  }
+  _makeTrain(model, edge, sd, dir, list = model.make(Math.random()), def = null) {
+    const C = this._cars(list); if (!C) return null; const { cars, len } = C;
     // Gleisfolge hinter dem Kopf (Rückwärtsverfolgung), damit der Zug auf die Strecke passt
     const segs = [{ e: edge, dir }];
     let need = len + 8 - sd, cur = { e: edge, dir }, guard = 0;
@@ -184,8 +204,11 @@ export class Transit {
     }
     const t = { id: (this._id = (this._id || 0) + 1), model, kind: model.kind, cars, len, segs, s: sd, route: [], v: 0, state: 'run', dwell: 0, stop: null, served: new Set(), decide: new Map(), waitT: 0, noMore: false, noMoreT: 0, hitT: 0, dead: false, spans: [], endT: 0, headX: 0, headZ: 0, pseudo: { type: { name: 'zug' }, hx: 0, hz: 1, v: 0, crashed: 0, train: null } };
     t.pseudo.train = t;
+    // Spur hinter der Zugspitze in festen Abständen (Mitspieler stellen den Zug darauf auf): dist = gefahrener Weg, mark = Weg am ersten Punkt
+    t.def = def; t.step = trailStep(def ? def.kind : t.kind); t.dist = t.mark = 0; t.trail = []; for (let b = 0; b < len + TRAIL; b += t.step) t.trail.push(this._mark(t, b));
     return t;
   }
+  _mark(t, back) { const p = this._sampleBack(t, back, this._smp2); return { x: p.x, y: p.y, z: p.z }; }
 
   // vorherige Kante (in Fahrtrichtung gesehen) wählen: möglichst geradeaus
   _choosePrev(model, e, dir) {
@@ -235,8 +258,9 @@ export class Transit {
   }
 
   // ------------------------------------------------------------ Spawnen
-  _target(px, pz, tctx) {
-    const R = this.radius, byKind = [0, 0, 0, 0], list = [];
+  _far(x, z) { let d = Infinity; for (const f of this.foci) d = Math.min(d, Math.hypot(f.x - x, f.z - z)); return d; }
+  _target(px, pz, tctx, others = []) {
+    const R = this.radius, byKind = [0, 0, 0, 0], list = []; let all = 0;
     for (const rec of this.tiles.values()) {
       const t = rec.tile;
       if (px < t.ox - R || px > t.ox + t.size + R || pz < t.oz - R || pz > t.oz + t.size + R) continue;
@@ -245,7 +269,7 @@ export class Transit {
         const mi = Math.floor(e.n / 2);
         const d = Math.hypot(e.pts[mi * 3] - px, e.pts[mi * 3 + 2] - pz);
         if (d > R) continue;
-        const w = e.len / 1000 * DENS[e.kind];
+        const w = e.len / 1000 * DENS[e.kind]; all += w; if (others.length && others.some(o => Math.hypot(e.pts[mi * 3] - o.x, e.pts[mi * 3 + 2] - o.z) < d)) continue;   // gehört zu einem anderen Spieler
         byKind[e.kind] += w;
         list.push({ e, w, d });
       }
@@ -254,33 +278,34 @@ export class Transit {
     const h = tctx ? tctx.hour : 12;
     const f = h < 4.5 ? 0.12 : h < 5.5 ? 0.35 : h < 21.5 ? (h > 6.5 && h < 9 || h > 15.5 && h < 19 ? 1 : 0.75) : h < 23.5 ? 0.45 : 0.2;
     let n = 0; for (const k of byKind) n += k;
-    return { list, n: Math.min(this.maxTrains, n * f * this.density), byKind };
+    return { list, n: Math.min(this.maxTrains * (all > 0 ? n / all : 0), n * f * this.density), byKind };
   }
 
-  _spawnStep(P, tctx) {
-    const c = this._target(P.x, P.z, tctx);
-    this.targetN = c.n;
-    if (this.trains.length >= c.n || !c.list.length) return;
-    const initial = this.trains.length < c.n * 0.5;
+  _spawnStep(player, tctx) {
+    const F = this.foci, P = F[this.turn++ % F.length], others = F.length > 1 ? F.filter(o => o !== P) : [];
+    if (P !== player && Math.hypot(P.x - player.x, P.z - player.z) > 3000) { const g = this.world.toLonLat(P.x, P.z); tctx = { ...tctx, lat: g.lat, lon: g.lon }; }
+    const c = this._target(P.x, P.z, tctx, others); if (P === player) this.targetN = c.n;
+    let have = this.trains.length; if (others.length) { have = 0; for (const t of this.trains) { const d = Math.hypot(t.headX - P.x, t.headZ - P.z); if (!others.some(o => Math.hypot(t.headX - o.x, t.headZ - o.z) < d)) have++; } }
+    if (have >= c.n || !c.list.length) return;
+    const initial = have < c.n * 0.5;
     let tries = 0;
     let total = 0; for (const it of c.list) total += it.w;
-    while (this.trains.length < c.n && tries++ < (initial ? 24 : 6)) {
+    while (have < c.n && tries++ < (initial ? 24 : 6)) {
       let r = Math.random() * total, pick = c.list[0];
       for (const it of c.list) { r -= it.w; if (r <= 0) { pick = it; break; } }
       const e = pick.e;
       if (e.tunnel && Math.random() < 0.6) continue;   // Tunnelzüge sieht man kaum
-      const model = pickTrain(e.kind, tctx, e); if (model.freight && e.len < 40) continue;
       let dir = e.rule !== 0 ? e.rule : (Math.random() < 0.5 ? 1 : -1);
       const sd = Math.random() * e.len;
       const smp = this._smp; e.sample(dir > 0 ? sd : e.len - sd, smp);
-      const dist = Math.hypot(smp.x - P.x, smp.z - P.z);
-      if (dist < (initial ? 110 : 280)) continue;
-      const t = this._makeTrain(model, e, sd, dir);
+      if (this._far(smp.x, smp.z) < (initial ? 110 : 280)) continue;
+      const def = this._def(e, smp.x, smp.z, tctx ? tctx.hour : 12), { model, list } = this._draw(def); if (model.freight && e.len < 40) continue;
+      const t = this._makeTrain(model, e, sd, dir, list, def);
       if (!t) continue;
       // Belegung prüfen: eigene Strecke und die Strecke voraus muss frei sein
       if (this._blocked(t)) continue;
       t.v = Math.min(model.v * 0.6, e.speed * 0.6);
-      this.trains.push(t);
+      this.trains.push(t); have++;
       this._buildOcc();
     }
   }
@@ -457,26 +482,30 @@ export class Transit {
     }
     dt = Math.min(dt, 0.1);
     this.time += dt;
-    this.spawnTimer -= dt;
-    if (this.spawnTimer <= 0) { this.spawnTimer = 0.4; this._spawnStep(P, tctx); }
-    this._buildOcc();
-    for (const t of this.trains) this._step(t, dt, P);
-    // entfernen
-    if (this.trains.some(t => t.dead)) {
-      this.trains = this.trains.filter(t => !t.dead);
+    this.foci = [P, ...this.others];
+    if (this.puppets) this.puppets(dt);
+    else {
+      this.spawnTimer -= dt;
+      if (this.spawnTimer <= 0) { this.spawnTimer = 0.4 / this.foci.length; this._spawnStep(P, tctx); }
       this._buildOcc();
+      for (const t of this.trains) this._step(t, dt);
+      // entfernen
+      if (this.trains.some(t => t.dead)) {
+        this.trains = this.trains.filter(t => !t.dead);
+        this._buildOcc();
+      }
+      for (const t of this.trains) this._pose(t);
+      this._updateCrossings();
     }
-    for (const t of this.trains) this._pose(t);
-    this._updateCrossings(P);
     this._parkedStep(dt, P, tctx);
     this._collide(P);
     this._render(origin, nightF, P);
     this.barriers.render(dt, P, origin);
   }
 
-  _step(t, dt, P) {
+  _step(t, dt) {
     const M = t.model;
-    if (Math.hypot(t.headX - P.x, t.headZ - P.z) > this.radius + 450 && t.headX !== 0) { t.dead = true; return; }
+    if (t.headX !== 0 && this._far(t.headX, t.headZ) > this.radius + 450) { t.dead = true; return; }
     if (t.state === 'dwell') {
       t.v = 0; t.dwell -= dt;
       if (t.dwell <= 0) { t.state = 'run'; if (t.stopObj0) t.served.add(t.stopObj0); t.stopObj0 = null; }
@@ -496,26 +525,26 @@ export class Transit {
       t.dwell = M.every ? 16 + Math.random() * 14 : 26 + Math.random() * 30;
       if (t.kind === 3) t.dwell = 12 + Math.random() * 10;
       t.stopObj0 = t.stopObj;
-      this._advance(t);
+      this._advance(t, ds);
       return;
     }
     t.s += ds;
-    this._advance(t);
+    this._advance(t, ds);
     // Warten / Endhalt
     if (t.v < 0.08) {
       t.waitT += dt;
-      const far = Math.hypot(t.headX - P.x, t.headZ - P.z) > 90;
+      const far = this._far(t.headX, t.headZ) > 90;
       if (t.noMore && t.endDist >= 0 && t.endDist < 12 && t.waitT > 8) t.dead = true;
       else if (t.waitT > 45 && far) t.dead = true;
       else if (t.waitT > 150) t.dead = true;
     } else t.waitT = 0;
   }
 
-  _advance(t) {
+  _advance(t, ds = 0) {
     let g = 0;
     while (g++ < 4 && t.s >= t.segs[0].e.len) {
       const nx = t.route[0];
-      if (!nx || nx.e.dead) { t.s = Math.min(t.s, t.segs[0].e.len - 0.01); t.v = 0; if (!nx) t.noMore = true; break; }
+      if (!nx || nx.e.dead) { ds -= t.s - Math.min(t.s, t.segs[0].e.len - 0.01); t.s = Math.min(t.s, t.segs[0].e.len - 0.01); t.v = 0; if (!nx) t.noMore = true; break; }
       t.s -= t.segs[0].e.len;
       t.segs.unshift(nx); t.route.shift();
     }
@@ -524,7 +553,8 @@ export class Transit {
     for (let k = 1; k < t.segs.length; k++) { tot += t.segs[k].e.len; if (tot > t.len + 30) { t.segs.length = k + 1; break; } }
     const e = t.segs[0].e, d = t.segs[0].dir > 0 ? t.s : e.len - t.s;
     const p = e.sample(d, this._smp);
-    t.headX = p.x; t.headZ = p.z;
+    t.headX = p.x; t.headY = p.y; t.headZ = p.z;
+    t.dist += Math.max(0, ds); while (t.dist - t.mark >= t.step) { t.mark += t.step; t.trail.unshift(this._mark(t, t.dist - t.mark)); if (t.trail.length * t.step > t.len + TRAIL) t.trail.pop(); }
   }
 
   // ------------------------------------------------------------ Wagenpositionen
@@ -546,24 +576,28 @@ export class Transit {
     const a = this._smp, b = this._smp2;
     for (const c of t.cars) {
       this._sampleBack(t, c.c - c.pv, a);
-      const ax = a.x, ay = a.y, az = a.z;
       this._sampleBack(t, c.c + c.pv, b);
-      let dx = ax - b.x, dz = az - b.z, dl = Math.hypot(dx, dz);
-      if (dl < 0.01) { dx = a.tx; dz = a.tz; dl = 1; }
-      c.hx = dx / dl; c.hz = dz / dl;
-      c.x = (ax + b.x) / 2; c.z = (az + b.z) / 2; c.y = (ay + b.y) / 2;
-      c.pitch = Math.atan2(ay - b.y, Math.max(0.5, dl));
+      this._bogies(c, a, b);
     }
     const h = t.cars[0];
     t.pseudo.hx = h.hx; t.pseudo.hz = h.hz; t.pseudo.v = t.v;
   }
 
+  // Wagen auf seine beiden Drehgestelle (vorn a, hinten b) stellen
+  _bogies(c, a, b) {
+    let dx = a.x - b.x, dz = a.z - b.z, dl = Math.hypot(dx, dz);
+    if (dl < 0.01) { dx = a.tx; dz = a.tz; dl = 1; }
+    c.hx = dx / dl; c.hz = dz / dl;
+    c.x = (a.x + b.x) / 2; c.z = (a.z + b.z) / 2; c.y = (a.y + b.y) / 2;
+    c.pitch = Math.atan2(a.y - b.y, Math.max(0.5, dl));
+  }
+
   // ------------------------------------------------------------ Bahnübergänge (für den Straßenverkehr)
-  _updateCrossings(P) {
+  _updateCrossings() {
     this.closed.length = 0;
     for (const c of this.crossings) {
       c.shut = false;
-      if (Math.abs(c.x - P.x) > 700 || Math.abs(c.z - P.z) > 700) continue;
+      if (this.foci.every(P => Math.abs(c.x - P.x) > 700 || Math.abs(c.z - P.z) > 700)) continue;
       let shut = false;
       for (const t of this.trains) {
         const warn = Math.min(LOOK - 60, 60 + t.v * 15);
@@ -628,7 +662,7 @@ export class Transit {
     this.parkedT -= dt; if (this.parkedT > 0) return; this.parkedT = 0.5; const R = 900, near = [];
     for (const rec of this.tiles.values()) {
       const t = rec.tile; if (!rec.stab.length || P.x < t.ox - R || P.x > t.ox + t.size + R || P.z < t.oz - R || P.z > t.oz + t.size + R) continue;
-      if (!rec.cars) { rec.cars = []; for (const tr of rec.stab) rec.cars.push(...fillTrack(tr, t.ox, t.oz, tctx, (x, z) => this.world.toLonLat(x, z))); }
+      if (!rec.cars) { rec.cars = []; for (const tr of rec.stab) rec.cars.push(...fillTrack(tr, t.ox, t.oz, (x, z) => this.world.toLonLat(x, z))); }
       for (const c of rec.cars) { const d = (c.x - P.x) * (c.x - P.x) + (c.z - P.z) * (c.z - P.z); if (d < R * R) { c.d = d; near.push(c); } }
     }
     near.sort((a, b) => a.d - b.d); near.length = Math.min(near.length, this.parkedMax); this.parked = near;
@@ -643,7 +677,7 @@ export class Transit {
     const hp = this.headPts.geometry.attributes.position.array, tp = this.tailPts.geometry.attributes.position.array;
     let nh = 0, nt = 0, fresh = 1;
     for (const t of this.trains) {
-      const nc = t.cars.length;
+      const nc = t.cars.length; if (Math.abs(t.headX - px) > 2200 || Math.abs(t.headZ - pz) > 2200) continue;   // bei einem entfernten Mitspieler
       for (let i = 0; i < nc; i++) {
         const c = t.cars[i], T = this.types.get(c.t) || (fresh-- > 0 ? this._type(c.t) : null);   // höchstens ein neuer Wagentyp je Bild (kein Ruckeln)
         if (!T || T.used >= CAP_CARS) continue;

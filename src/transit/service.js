@@ -60,6 +60,7 @@ function draw(txt, r) {
 const local = new Map();
 function offer(lat, lon) {
   const k = Math.round(lat * 40) * 10000 + Math.round(lon * 26); let o = local.get(k); if (o) return o; if (local.size > 200) local.clear();
+  lat = Math.round(lat * 40) / 40; lon = Math.round(lon * 26) / 26;   // Mitte des Felds: für alle Mitspieler dasselbe Angebot
   o = { land: landAt(lat, lon), auth: '', ice: false, ic: false, s: false, re: false, city: paletteAt(lat, lon) };
   if (o.land === 'DE') { let bd = 1e9; each(lat, lon, 36, (s, d, T) => { const m = T.mask[s]; if (m & 1 && d < 36) o.ice = true; if (m & 2 && d < 30) o.ic = true; if (m & 8 && d < 5) o.s = true; if (m & 4 && d < 14) o.re = true; if (d < bd && T.auth[s]) { bd = d; o.auth = AUTHORITIES[T.auth[s]]; } }); if (!NET[o.auth]) o.auth = ''; }
   else { o.ice = o.ic = o.re = true; o.auth = o.land; o.s = o.land === 'CH' || o.land === 'AT' ? !!o.city.id : false; }

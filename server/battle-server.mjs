@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { PROTO, DEFAULT_PORT, ROOM_RE, MAX_PRESENCE, MAX_PEERS, cleanText } from '../src/battle/protocol.js';
+import { PROTO, DEFAULT_PORT, ROOM_RE, MAX_PRESENCE, MAX_PEERS, ID_LEN, MAX_DATA, cleanText } from '../src/battle/protocol.js';
 import { findCloudflared, startTunnel } from './tunnel.mjs';
 import { findTailscale, startFunnel } from './tailscale.mjs';
 import { lanAddrs, visitorKind } from './addresses.mjs';
@@ -29,6 +29,8 @@ let tunnelState = WANT_TUNNEL ? 'starting' : 'off';   // off | starting | up | f
 const MAX_FRAME = 16 * 1024;        // größte Nachricht eines Spielers
 const MAX_CLIENTS = 500, MAX_ROOMS = 200;
 const RATE = 60, BURST = 120;       // Nachrichten je Sekunde je Spieler
+const DATA_RATE = 1200 * 1024, DATA_BURST = 2400 * 1024;   // Datenkanal: Bytes je Sekunde je Spieler (Verkehr vom Gastgeber)
+const SLOW = 768 * 1024;            // so viel darf bei einem Empfänger warten, dann entfallen Daten für ihn (statt den Speicher zu füllen)
 const log = (...a) => { if (!QUIET) console.log(new Date().toLocaleTimeString('de-DE'), ...a); };
 
 // ------------------------------------------------------------------ Spieldateien
@@ -91,7 +93,7 @@ class Client {
     this.id = crypto.randomBytes(6).toString('base64url');
     this.o = 0; this.room = null; this.presence = {}; this.size = 2;
     this.buf = Buffer.alloc(0); this.frag = null;
-    this.tokens = BURST; this.tLast = Date.now(); this.drops = 0;
+    this.tokens = BURST; this.tLast = Date.now(); this.drops = 0; this.bytes = DATA_BURST; this.bLast = Date.now();
     this.alive = Date.now(); this.closed = false;
     socket.on('data', (d) => this._data(d));
     socket.on('close', () => this._gone());
@@ -108,7 +110,7 @@ class Client {
       let len = b[1] & 0x7f, p = 2;
       if (len === 126) { if (b.length < 4) return; len = b.readUInt16BE(2); p = 4; }
       else if (len === 127) { if (b.length < 10) return; const hi = b.readUInt32BE(2); len = b.readUInt32BE(6); p = 10; if (hi) return this.close(1009); }
-      if (len > MAX_FRAME) return this.close(1009);
+      if (len > Math.max(MAX_FRAME, MAX_DATA)) return this.close(1009);
       if (!masked) return this.close(1002);   // Browser maskieren immer
       if (b.length < p + 4 + len) return;
       const mask = b.subarray(p, p + 4);
@@ -121,11 +123,11 @@ class Client {
       if (op === 0x1 || op === 0x2) this.frag = { op, parts: [data] };
       else if (op === 0x0 && this.frag) this.frag.parts.push(data);
       else return this.close(1002);
-      if (this.frag.parts.reduce((n, x) => n + x.length, 0) > MAX_FRAME) return this.close(1009);
+      if (this.frag.parts.reduce((n, x) => n + x.length, 0) > (this.frag.op === 0x2 ? MAX_DATA : MAX_FRAME)) return this.close(1009);
       if (fin) {
         const msg = Buffer.concat(this.frag.parts); const isText = this.frag.op === 0x1;
         this.frag = null;
-        if (isText) this._message(msg.toString('utf8'));
+        if (isText) this._message(msg.toString('utf8')); else this._relay(msg);
       }
     }
   }
@@ -154,6 +156,18 @@ class Client {
     if (!clients.has(this)) return;
     clients.delete(this);
     this._leave();
+  }
+
+  // ---------------------------------------------------------------- Datenkanal: [Art][Empfänger oder Nullen][Daten] weiterreichen
+  _relay(buf) {
+    const now = Date.now();
+    this.bytes = Math.min(DATA_BURST, this.bytes + (now - this.bLast) / 1000 * DATA_RATE); this.bLast = now;
+    if (!this.room || buf.length <= 1 + ID_LEN || this.bytes < buf.length) return;
+    this.bytes -= buf.length;
+    const to = buf[1] === 0 ? null : buf.toString('latin1', 1, 1 + ID_LEN), out = Buffer.from(buf);
+    out.write(this.id, 1, ID_LEN, 'latin1');
+    const give = (c) => { if (c && c !== this && c.socket.writableLength < SLOW) c._frame(0x2, out); };
+    if (to) give(this.room.peers.get(to)); else for (const c of this.room.peers.values()) give(c);
   }
 
   // ---------------------------------------------------------------- Nachrichten

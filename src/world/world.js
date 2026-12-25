@@ -1,6 +1,6 @@
 // Kachelverwaltung: Streaming der echten Welt rund um das Fahrzeug
 import * as THREE from 'three';
-import { TILE_M, lonLatToMerc, mercToLonLat, RAD } from '../shared/geo.js';
+import { TILE_M, lonLatToMerc, mercToLonLat, bandOf, bandScale } from '../shared/geo.js';
 import { junctionHeight } from '../shared/junction.js';
 import { quadHeight } from '../shared/grid.js';
 import { RoadGraph } from './roadgraph.js';
@@ -53,6 +53,7 @@ class CellGrid {
 }
 
 const _OFFS = [0, 0, -8, 0, 8, 0, 0, -8, 0, 8];
+const NET_R = 1150, NET_KEEP = 1650;   // so weit um einen entfernten Mitspieler wird das Netz geladen bzw. behalten (m)
 
 // Bordstein neben der Fahrbahn: Höhe über der Straße, o Meter neben dem Rand, d Meter entlang der Kante (−1: kein Gehweg).
 // Auf Parkstreifen beginnt der Gehweg erst dahinter; die Kante ist auf 35 cm verschliffen, damit das Auto weich hinauffährt.
@@ -74,7 +75,10 @@ export class World {
     scene.add(this.root);
     this.tiles = new Map();
     this.graph = new RoadGraph();
-    this.s = 1;
+    this.net = new Map();       // Nur-Netz-Kacheln: Straßen und Gleise ohne Grafik (siehe _planNet)
+    this.foci = [];             // Mitspieler, um die herum dieser Rechner den Verkehr rechnet: [{ x, z }]
+    this.wantNet = null; this.netOpen = -1;   // netOpen: so viele Netz-Kacheln fehlen noch (−1 = noch nicht geplant)
+    this.s = 1; this.band = 0;
     this.origin = { x: 0, z: 0 };
     this.workers = [];
     this.pending = new Map();
@@ -83,7 +87,7 @@ export class World {
     this.generation = 0;
     this.status = '';
     this.night = 0;
-    this.listeners = { tileAdded: [], tileRemoved: [] };
+    this.listeners = { tileAdded: [], tileRemoved: [], netAdded: [], netRemoved: [] };
     this._makeMaterials();
     this.veg = new Vegetation(this);
   }
@@ -160,6 +164,11 @@ export class World {
     if (!p) return;
     this.pending.delete(m.id);
     w.busy--;
+    if (p.net) {
+      const n = this.net.get(p.key); if (!n || n.reqId !== m.id) return;
+      if (m.type === 'built') this.ready.push({ tile: n, data: m.result }); else if (m.type === 'error') { n.state = 'error'; n.retryAt = performance.now() + 8000; } else this.net.delete(p.key);
+      return;
+    }
     const tile = this.tiles.get(p.key);
     if (!tile || tile.reqId !== m.id) { if (m.result && m.result.ground && m.result.ground.close) m.result.ground.close(); return; }
     if (m.type === 'built') { this.ready.push({ tile, data: m.result }); }
@@ -167,18 +176,19 @@ export class World {
     else if (m.type === 'cancelled') { this.tiles.delete(p.key); }
   }
 
-  // Neue Region: alles verwerfen, Maßstab und Ursprung neu setzen
-  reset(lon, lat) {
+  // Neue Region: alles verwerfen, Maßstab und Ursprung neu setzen. band: Maßstab eines Mitspielers übernehmen (siehe shared/geo.js)
+  reset(lon, lat, band = bandOf(lat)) {
     // Schneegrenze nach geografischer Breite (Alpen ≈ 2200 m, Skandinavien ≈ 1500 m, Tropen ≈ 4800 m)
     SNOW_LINE.value = Math.max(700, Math.min(4800, 4800 - 55 * Math.abs(lat)));
+    this.wantNet = null; this.foci = []; this.netOpen = -1;
     for (const t of [...this.tiles.values()]) this._unload(t);
+    for (const n of [...this.net.values()]) this._dropNet(n);
     this.tiles.clear();
     for (const [id, p] of this.pending) { p.worker.postMessage({ type: 'cancel', id }); }
     this._plan = null;
     this.ready.length = 0;
     this.generation++;
-    this.s = Math.cos(lat * RAD);
-    this.latRef = lat;
+    this.band = band; this.s = bandScale(band);
     const m = lonLatToMerc(lon, lat);
     this.origin = { x: Math.round(m.x * this.s), z: Math.round(m.y * this.s) };
     this.root.position.set(0, 0, 0);
@@ -267,7 +277,64 @@ export class World {
       if (this.pending.size >= maxInFlight) break;
       this._request(w.tx, w.ty, w.far);
     }
+    if (this.foci.length || this.net.size) this._planNet(maxInFlight, nowT);
     return { ctx, cty, R, Rn, want, t: nowT };
+  }
+
+  // Straßen- und Gleisnetz ohne Grafik rund um entfernte Mitspieler: Dort rechnet der Gastgeber Verkehr und Züge mit (battle/shared.js)
+  _planNet(maxInFlight, nowT) {
+    const TW = this.tileW, need = new Map(), keep = new Map();
+    for (const f of this.foci) for (const [R, M] of [[NET_R, need], [NET_KEEP, keep]]) {
+      for (let ty = Math.floor((f.z - R) / TW); ty <= Math.floor((f.z + R) / TW); ty++) for (let tx = Math.floor((f.x - R) / TW); tx <= Math.floor((f.x + R) / TW); tx++) {
+        const k = this.tileKey(tx, ty), d = Math.hypot((tx + 0.5) * TW - f.x, (ty + 0.5) * TW - f.z), o = M.get(k); if (!o || o.d > d) M.set(k, { k, tx, ty, d });
+      }
+    }
+    this.wantNet = keep;
+    for (const n of [...this.net.values()]) if (!keep.has(n.key)) this._dropNet(n);
+    let busy = 0, open = 0; for (const p of this.pending.values()) if (p.net) busy++;
+    for (const w of [...need.values()].sort((a, b) => a.d - b.d)) {
+      if (this.hasNet(w.k)) continue; open++; const t = this.tiles.get(w.k), n = this.net.get(w.k);
+      if (busy >= 2 || this.pending.size >= maxInFlight || (t && !t.far && t.state === 'loading') || (n && (n.state !== 'error' || nowT < n.retryAt))) continue;
+      this._requestNet(w.tx, w.ty); busy++;
+    }
+    this.netOpen = open;
+  }
+  hasNet(key) { const t = this.tiles.get(key), n = this.net.get(key); return !!(t && t.state === 'ready' && t.edges) || !!(n && n.edges); }
+  // Alle Kacheln mit befahrbarem Netz
+  *roadTiles() { for (const t of this.tiles.values()) if (t.state === 'ready' && t.edges) yield t; for (const n of this.net.values()) if (n.edges) yield n; }
+
+  _requestNet(tx, ty) {
+    const key = this.tileKey(tx, ty), id = this.reqId++, TW = this.tileW; let w = this.workers[0];
+    for (const x of this.workers) if (x.busy < w.busy) w = x;
+    w.busy++; this.pending.set(id, { key, worker: w, net: true });
+    this.net.set(key, { key, x: tx, y: ty, net: true, state: 'loading', reqId: id, ox: tx * TW, oz: ty * TW, size: TW, edges: null, transit: null });
+    w.postMessage({ type: 'build', id, x: tx, y: ty, s: this.s, opts: { net: true, terrainN: 48, transit: this.settings.transit !== false } });
+  }
+  _integrateNet(n, d) {
+    if (this.hasNet(n.key)) { this.net.delete(n.key); return; }
+    n.lht = d.lht; n.biome = d.biome; n.state = 'ready'; n.edges = this.graph.addTile(n, d.edges, n.ox, n.oz); n.transit = d.transit || null;
+    for (const fn of this.listeners.netAdded) fn(n);
+  }
+  _dropNet(n) {
+    if (n.edges) { for (const fn of this.listeners.netRemoved) fn(n); this.graph.removeTile(n); n.edges = null; }
+    for (const [id, p] of this.pending) if (p.net && p.key === n.key) p.worker.postMessage({ type: 'cancel', id });
+    this.net.delete(n.key);
+  }
+  // Volle Kachel über einer Nur-Netz-Kachel: Kanten übernehmen, damit die Fahrzeuge darauf weiterfahren. Ergebnis: Kantenliste oder null
+  _adoptNet(tile, data) {
+    const n = this.net.get(tile.key); if (!n) return null;
+    if (!n.edges || n.edges.some(e => !data[e.dataIndex] || data[e.dataIndex].keyA !== e.keyA || data[e.dataIndex].keyB !== e.keyB)) { this._dropNet(n); return null; }
+    this.net.delete(tile.key); for (const e of n.edges) { e.fill(data[e.dataIndex], tile.ox, tile.oz); e.tile = tile; } tile.heirOf = n; return n.edges;
+  }
+  // Kanten einer Kachel abgeben, die entladen wird: Braucht ein Mitspieler sie noch, bleibt das Netz als Nur-Netz-Kachel stehen (t.heir)
+  _dropEdges(t) {
+    if (!t.edges) return; t.heir = null;
+    if (this.wantNet && this.wantNet.has(t.key) && !this.net.has(t.key)) {
+      const n = t.heir = { key: t.key, x: t.x, y: t.y, net: true, state: 'ready', reqId: 0, ox: t.ox, oz: t.oz, size: t.size, lht: t.lht, biome: t.biome, edges: t.edges, transit: t.transit };
+      for (const e of t.edges) e.tile = n; this.net.set(t.key, n);
+    }
+    for (const fn of this.listeners.tileRemoved) fn(t);
+    if (!t.heir) this.graph.removeTile(t); t.edges = null;
   }
 
   // Fertige Kacheln einbauen (Zeitbudget)
@@ -276,6 +343,7 @@ export class World {
     this.ready.sort((a, b) => Math.hypot(a.tile.x - ctx, a.tile.y - cty) - Math.hypot(b.tile.x - ctx, b.tile.y - cty));
     while (this.ready.length && performance.now() - t0 < 7) {
       const r = this.ready.shift();
+      if (r.tile.net) { if (this.net.get(r.tile.key) === r.tile) this._integrateNet(r.tile, r.data); continue; }
       if (this.tiles.get(r.tile.key) !== r.tile) continue;
       this._integrate(r.tile, r.data);
     }
@@ -306,7 +374,7 @@ export class World {
 
   // Detail-Kachel zurückstufen: Bäume, Straßengraph und Hilfsdaten sofort freigeben; das Bild bleibt, bis die Fern-Kachel da ist
   _strip(t) {
-    if (t.edges) { for (const fn of this.listeners.tileRemoved) fn(t); this.graph.removeTile(t); t.edges = null; }
+    this._dropEdges(t);
     this.veg.removeTile(t);
     t.segGrid = new CellGrid(24); t.bGrid = new CellGrid(20);
     t.lots = t.parked = t.signs = t.walks = null;
@@ -314,7 +382,7 @@ export class World {
   }
 
   _cancel(t) {
-    for (const [id, p] of this.pending) if (p.key === t.key) { p.worker.postMessage({ type: 'cancel', id }); }
+    for (const [id, p] of this.pending) if (p.key === t.key && !p.net) { p.worker.postMessage({ type: 'cancel', id }); }
   }
 
   isReadyAround(x, z, r = 1) {
@@ -444,7 +512,7 @@ export class World {
     tile.far = false; tile.stale = false;
     tile.state = 'ready';
     // Straßengraph + Segment-Index (lokal)
-    tile.edges = this.graph.addTile(tile, d.edges, tile.ox, tile.oz);
+    tile.edges = this._adoptNet(tile, d.edges) || this.graph.addTile(tile, d.edges, tile.ox, tile.oz);
     tile.transit = tr || null;   // Gleise/Haltestellen für Züge und Busse (siehe transit/transit.js)
     tile.segGrid = new CellGrid(24);
     for (const e of tile.edges) {
@@ -480,6 +548,7 @@ export class World {
     }
     this._markPassages(tile);
     for (const fn of this.listeners.tileAdded) fn(tile);
+    tile.heirOf = null;
   }
 
   _unload(t) {
@@ -494,7 +563,7 @@ export class World {
     }
     if (t.groundTex) { t.groundTex.dispose(); if (t.groundTex.image && t.groundTex.image.close) t.groundTex.image.close(); t.groundTex = null; }
     if (t.groundMat) { t.groundMat.dispose(); t.groundMat = null; }
-    if (t.edges) { for (const fn of this.listeners.tileRemoved) fn(t); this.graph.removeTile(t); t.edges = null; }
+    this._dropEdges(t);
     this.veg.removeTile(t);
     t.state = 'gone';
   }

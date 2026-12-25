@@ -4,7 +4,11 @@
 // Schnittstelle: connect(), rooms(), join(code, presence), setPresence(patch), peers(), leave(),
 // onChange (bei jeder Änderung, höchstens einmal je Frame), onStatus(state, text), rtt (ms), kind
 // peers(): [{ id, order, me, p }] – p ist die Presence des Teilnehmers (fremde Daten, nur lesen)
-import { PROTO, DEFAULT_PORT } from './protocol.js';
+// cast(art, daten) schickt Bytes an alle, onData(art, daten, von) empfängt sie; ServerLink (link.fast) kann mit send(art, daten, an) auch einen
+// einzelnen Teilnehmer ansprechen. Im claude.ai-Raum trägt jeder seine letzte Nachricht als Text in einem zweiten Raum mit sich (höchstens ~2,9 KB).
+// now(): gemeinsame Uhr aller im Raum in ms (Serveruhr; ohne Server die eigene)
+import { PROTO, DEFAULT_PORT, ID_LEN, MAX_DATA } from './protocol.js';
+import { toText, fromText } from './wire.js';
 
 const raf = (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : setTimeout(fn, 16));
 
@@ -56,7 +60,10 @@ export async function serverInfo() {
 }
 
 class Base {
-  constructor() { this.onChange = null; this.onStatus = null; this.rtt = 0; this._pend = false; }
+  constructor() { this.onChange = null; this.onStatus = null; this.onData = null; this.rtt = 0; this._pend = false; this.fast = false; }
+  now() { return Date.now(); }
+  send() { return false; }
+  cast(kind, data) { return this.send(kind, data, null); }   // an alle
   _changed() {
     if (this._pend) return;
     this._pend = true;
@@ -75,6 +82,23 @@ export class ServerLink extends Base {
     this.selfId = null; this.code = null; this.myP = {};
     this.out = null; this.outT = null; this.waiters = [];
     this.closedByUs = false; this.tries = 0;
+    this.fast = true; this.clock = 0; this.clockRtt = Infinity;   // clock: Serveruhr − eigene Uhr, aus dem schnellsten Ping
+  }
+
+  now() { return Date.now() + this.clock; }
+
+  // Bytes sofort verschicken; staut sich die Leitung, entfällt die Nachricht (die nächste ist ohnehin neuer)
+  send(kind, data, to = null) {
+    const ws = this.ws; if (!ws || ws.readyState !== 1 || ws.bufferedAmount > 400000 || data.length + 1 + ID_LEN > MAX_DATA) return false;
+    const b = new Uint8Array(1 + ID_LEN + data.length); b[0] = kind;
+    if (to) for (let i = 0; i < ID_LEN; i++) b[1 + i] = to.charCodeAt(i) & 255;
+    b.set(data, 1 + ID_LEN); ws.send(b); return true;
+  }
+
+  _data(buf) {
+    const b = new Uint8Array(buf); if (b.length <= 1 + ID_LEN || !this.onData) return;
+    let from = ''; for (let i = 0; i < ID_LEN; i++) from += String.fromCharCode(b[1 + i]);
+    if (this.map.has(from)) this.onData(b[0], b.subarray(1 + ID_LEN), from);
   }
 
   get label() { try { return new URL(this.url).host; } catch (e) { return this.url; } }
@@ -86,18 +110,20 @@ export class ServerLink extends Base {
       const fail = (msg) => { if (!done) { done = true; reject(new Error(msg)); } };
       let ws;
       try { ws = new WebSocket(this.url); } catch (e) { fail('Ungültige Serveradresse'); return; }
-      this.ws = ws;
+      this.ws = ws; ws.binaryType = 'arraybuffer';
       const t = setTimeout(() => { fail('Server antwortet nicht (' + this.label + ')'); try { ws.close(); } catch (e) { void e; } }, 7000);
       ws.onopen = () => ws.send(JSON.stringify({ t: 'hello', v: PROTO }));
       ws.onerror = () => { clearTimeout(t); fail(location.protocol === 'https:' && this.url.startsWith('ws:') ? 'Von einer https-Seite aus geht nur ein Server mit wss:// (z. B. über einen Tunnel)' : 'Server nicht erreichbar (' + this.label + ')'); };
       ws.onclose = () => { clearTimeout(t); fail('Verbindung abgelehnt (' + this.label + ')'); this._closed(); };
       ws.onmessage = (e) => {
+        if (typeof e.data !== 'string') { this._data(e.data); return; }
         let m; try { m = JSON.parse(e.data); } catch (x) { return; }
         if (m.t === 'hi' && !done) {
           clearTimeout(t); done = true;
           if (m.v !== PROTO) { reject(new Error('Der Server hat eine andere Version – bitte Spiel und Server aktualisieren')); ws.close(); return; }
           this._status('connected');
-          this._pingT = setInterval(() => this._send({ t: 'ping', c: performance.now() }), 5000);
+          const ping = () => this._send({ t: 'ping', c: performance.now() });
+          clearInterval(this._pingT); this._pingT = setInterval(ping, 5000); ping(); setTimeout(ping, 400);
           resolve();
         }
         this._msg(m);
@@ -132,7 +158,10 @@ export class ServerLink extends Base {
         break;
       }
       case 'pl': if (this.map.delete(m.id)) this._changed(); break;
-      case 'pong': if (typeof m.c === 'number') this.rtt = Math.round(performance.now() - m.c); break;
+      case 'pong': if (typeof m.c === 'number') {
+        this.rtt = Math.round(performance.now() - m.c);
+        if (typeof m.s === 'number' && this.rtt <= this.clockRtt + 15) { this.clockRtt = Math.min(this.clockRtt, this.rtt); this.clock = Math.round(m.s + this.rtt / 2 - Date.now()); }
+      } break;
       case 'err': if (this.onStatus) this.onStatus('warn', m.msg || 'Serverfehler'); break;
       default: break;
     }
@@ -222,7 +251,7 @@ export class ArtifactLink extends Base {
   advertise(info) { this.ns.presence({ wf: info || null }).catch(() => {}); }
 
   async join(code, presence) {
-    this.code = code;
+    this.code = code; this.u = presence.u;
     this.r = await this.ns.join('wf-' + code);
     await this.r.presence(presence);
     this.offPeers = this.r.onPeers(() => this._changed(), (e) => this._status('closed', 'Raum beendet (' + e.code + ')'));
@@ -232,6 +261,19 @@ export class ArtifactLink extends Base {
 
   setPresence(patch) { if (this.r) this.r.presence(patch).catch(() => {}); }
 
+  // Zweiter Raum für Verkehrsdaten; er wird erst betreten, wenn mindestens zwei Spieler da sind
+  async listen() {
+    if (this.tr || this.trP || !this.r) return; this.trP = true; const code = this.code;
+    try { const t = await this.ns.join('wf-' + code + '-t'); if (!this.r || this.code !== code) { t.leave().catch(() => {}); return; } this.tr = t; this.seen = new Map(); this.offT = t.onPeers(() => this._read(), () => { this.tr = null; }); } catch (e) { void e; } finally { this.trP = false; }
+  }
+  _read() {
+    if (!this.tr || !this.onData) return; for (const p of this.tr.peers()) {
+      const q = p.presence; if (!q || (p.isMe && p.sameTab) || typeof q.u !== 'string' || typeof q.d !== 'string' || q.d.length > 4096 || this.seen.get(p.peer) === q.q) continue;
+      this.seen.set(p.peer, q.q); const b = fromText(q.d); if (b) this.onData(q.k | 0, b, q.u);
+    }
+  }
+  cast(kind, data) { if (!this.tr) { this.listen(); return false; } this.tr.presence({ u: this.u, k: kind, q: this.tq = ((this.tq || 0) + 1) % 1e6, d: toText(data) }).catch(() => {}); return true; }
+
   peers() {
     if (!this.r) return [];
     return this.r.peers().filter(p => p.kind === 'viewer').map(p => ({ id: p.peer, order: +(p.presence && p.presence.j) || p.updatedAt || 0, me: p.isMe && p.sameTab, p: p.presence || {} }));
@@ -240,8 +282,9 @@ export class ArtifactLink extends Base {
   leave() {
     if (this.offPeers) this.offPeers();
     if (this.offConn) this.offConn();
-    if (this.r) this.r.leave().catch(() => {});
-    this.r = null;
+    if (this.offT) this.offT();
+    for (const r of [this.r, this.tr]) if (r) r.leave().catch(() => {});
+    this.r = this.tr = this.offT = null;
     this.advertise(null);
   }
 }

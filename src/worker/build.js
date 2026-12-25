@@ -75,13 +75,13 @@ export async function buildTile(req) {
   const terr = buildTerrain(x, y, s, opts.terrainN || 96, edges, segs.length ? segs : null, net.rim && net.rim.roads);
   const hAt = (lx, lz) => gridHeight(terr, lx, lz);
   const portals = [], R = far ? null : buildRoadMeshes(edges, {
-    portals, ends: coll2, lht, terrainFn: dem, rnd, hAt, cs: terr.cs, marks: markRegion(center.lon, center.lat), tile: { tx: x, ty: y, E, k }, plots, R: region, wx0: mx0 * s, wz0: my0 * s, rail: tprep ? railAt([...tprep.edges, ...tprep.yards]) : null,
+    portals, ends: coll2, lht, terrainFn: dem, rnd, hAt, cs: terr.cs, marks: markRegion(center.lon, center.lat), tile: { tx: x, ty: y, E, k }, plots, R: region, wx0: mx0 * s, wz0: my0 * s, rail: tprep ? railAt([...tprep.edges, ...tprep.yards]) : null, bare: !!opts.net,
   });
   let nWalk = 0, jets = [], drape = null;
   if (R) {
     nWalk = R.walks.l.length;
     drape = new Drape(hAt, terr.cs, R.skin, E * k);
-    buildPaths(R.pave, T, k, { basins, tracks: tprep ? tprep.edges.filter(e => e.zone) : null, hAt, wide: R.wide, tubes: R.tubes, plots, walks: R.walks, front: R.front, skin: R.skin, drape, size: E * k, R: region });
+    if (!opts.net) buildPaths(R.pave, T, k, { basins, tracks: tprep ? tprep.edges.filter(e => e.zone) : null, hAt, wide: R.wide, tubes: R.tubes, plots, walks: R.walks, front: R.front, skin: R.skin, drape, size: E * k, R: region });
   }
 
   // Straßen der Nachbarkacheln dicht hinter der Grenze
@@ -93,6 +93,12 @@ export async function buildTile(req) {
       urbanAt: plots.urbanAt, walks: R.walks, signs, lights: R.lights, glass: halls.glass, nameAt, portals,
     })), packed = built && packTransit(tprep, built, (re) => edges.indexOf(re));
     if (built) { decks = built.decks; transit = { track: built.track.faced().out(true, true), struct: built.struct.faced().out(true, false), detail: opts.detail !== false ? built.detail.faced().out(true, false) : null, rails: packed.rails, stops: packed.stops, bus: packed.bus, stab: packed.stab, gates: packed.gates }; }
+  }
+
+  // Nur das Netz (opts.net): Straßen- und Gleiskanten samt Halten, Haltelinien und Schranken – für den Verkehr um einen entfernten Mitspieler
+  if (opts.net) {
+    const result = { x, y, s, lht, biome, net: true, N: terr.N, cs: terr.cs, size: terr.size, edges: packEdges(edges), transit: transit && { rails: transit.rails, stops: transit.stops, bus: transit.bus, stab: transit.stab, gates: transit.gates } };
+    return { result, transfer: transferables(result) };
   }
 
   if (R) tolerant('Portale', () => buildPortals(portals, halls.struct, (px, pz, py) => { let hit = false; R.wide.each(px, pz, (e, i, u, d, h) => { if (!hit && e.brunnel !== 'tunnel' && d < e.prof.width / 2 && Math.abs(h - py) < 3) hit = true; }); return hit; },

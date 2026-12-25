@@ -23,6 +23,7 @@ export class Barriers {
     }
   }
   remove(tile) { this.gates = this.gates.filter(g => g.tile !== tile); }
+  move(a, b) { for (const g of this.gates) if (g.tile === a) g.tile = b; }
   hide() { this.arm.count = this.weight.count = this.lamp.count = 0; }
   // Lichtzeichen: 3 s gelb, dann rot; der Baum senkt sich 3 s nach Rot und braucht etwa 6 s
   render(dt, P, origin, r = 420) {

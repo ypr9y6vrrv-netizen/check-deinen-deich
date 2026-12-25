@@ -30,7 +30,7 @@ import { Battle } from './battle/battle.js';
 import { PRESETS } from './ui/places.js';
 import { applyDisplay } from './ui/display.js';
 import { OFFLINE, inRegion } from './offline.js';
-import { tzOffsetHours, isLeftHandTraffic, RAD } from './shared/geo.js';
+import { tzOffsetHours, isLeftHandTraffic, bandOf, RAD } from './shared/geo.js';
 import { laneOffset } from './shared/roadclasses.js';
 
 // nearTiles: Kacheln rund ums Auto mit vollem Detail (Straßen, Bäume, Laternen); weiter draußen (bis zur Sichtweite)
@@ -180,6 +180,7 @@ class App {
     else this.menu.open(resumed ? 'save' : 'car');
     this.last = performance.now();
     this.renderer.setAnimationLoop(() => this._loop());
+    document.addEventListener('visibilitychange', () => this._background(document.hidden && !!this.battle.link));
     window.__app = this;
   }
 
@@ -441,22 +442,22 @@ class App {
     await this.worldReady;
     if (this.worldError) { this.hud.setLoading(true, 'Fehler: ' + this.worldError.message + ' – Internetverbindung prüfen und Seite neu laden.', 0); return; }
     if (this.pending !== null && this.pending.lat === place.lat && this.pending.lon === place.lon) {
-      let near = false;
-      if (this.world.s && this.started && Math.abs(Math.cos(place.lat * RAD) / this.world.s - 1) < 0.02) {
+      let near = false; const band = this.battle.bandNear(place.lat, place.lon);   // online: Maßstab eines Freundes am Ziel
+      if (this.world.s && this.started && Math.abs(Math.cos(place.lat * RAD) / this.world.s - 1) < 0.02 && (band === undefined || band === this.world.band)) {
         const t = this.world.fromLonLat(place.lon, place.lat);
         near = Math.hypot(t.x - this.car.x, t.z - this.car.z) < 3000;
       }
-      if (!near) this.world.reset(place.lon, place.lat);
+      if (!near) this.world.reset(place.lon, place.lat, band);
       this.env.setViewDistance(this.world.tileW * (this.settings.radius + 0.2));
       this.pending.t0 = performance.now();
       this.pending.ready = true;
     }
   }
 
-  _reloadRegion(msg) {
+  _reloadRegion(msg, band) {
     const ll = this.world.toLonLat(this.car.x, this.car.z);
     const ox = this.car.x, oz = this.car.z;
-    this.world.reset(ll.lon, ll.lat);
+    this.world.reset(ll.lon, ll.lat, band ?? this.battle.bandNear(ll.lat, ll.lon) ?? bandOf(ll.lat));
     const p = this.world.fromLonLat(ll.lon, ll.lat);
     const dx = p.x - ox, dz = p.z - oz;
     this.car.x += dx; this.car.z += dz;
@@ -633,6 +634,32 @@ class App {
     this.peds.update(dt, { x: b.x, y: c.y, z: b.z, fx: c.fx, fz: c.fz, v: c.u, speed: Math.abs(c.u), w: b.w, l: b.len, trail: b.trail }, { hour: this.time.hour, month: this.time.mo, lat: this.cache.lat, lon: this.cache.lon, rain: this.env.fogInfo.rain || 0 }, o, { x: this.camera.position.x + o.x, y: this.camera.position.y, z: this.camera.position.z + o.z, dx: d.x / l, dz: d.z / l }, live, this.transit.trains);
   }
 
+  // Verkehr, Bahn, geparkte Wagen, Fußgänger und Ampeln einen Schritt weiter
+  _simulate(dt, pl) {
+    const O = this.world.origin, N = this.env.nightF, c = this.car, tctx = { hour: this.time.hour, weekday: this._weekday(), lon: this.cache.lon, lat: this.cache.lat };
+    this.transit.update(dt, pl, tctx, O, N);
+    this.traffic.blockers = this.transit.closed; this.traffic.busService = this.transit.enabled; this.traffic.busShare = this.transit.density;
+    this.traffic.update(dt, pl, tctx, O, N);
+    if (!document.hidden) { this.parked.update(dt, pl, tctx, O, this.camera); this._updatePeds(dt, true); }
+    this.signals.update(dt, c.x, c.z, O, this.traffic.lht);
+    this.battle.traffic.after(dt);
+  }
+
+  // Online mit verdecktem oder minimiertem Fenster: Der Browser hält dann die Bildschleife an. Ein kleiner Taktgeber (Worker) lässt die Welt
+  // weiterlaufen, damit die Mitspieler Verkehr und Auto dieses Rechners weiter sehen.
+  _background(on) {
+    if (on === !!this.beat) return;
+    if (!on) { this.beat.terminate(); this.beat = null; this.last = performance.now(); return; }
+    try { const u = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 100)'], { type: 'text/javascript' })); this.beat = new Worker(u); URL.revokeObjectURL(u); } catch (e) { this.beat = null; return; }
+    this.beat.onmessage = () => {
+      if (!document.hidden || !this.battle.link) { this._background(false); return; }
+      const now = performance.now(), dt = Math.min(0.25, (now - this.last) / 1000), W = this.world, car = this.car, running = this.started && !this.pending && !this.freeze; if (dt < 0.05) return; this.last = now; this.frame++;
+      if (this.time.scale && !this.paused) this.time.hour = (this.time.hour + dt * this.time.scale / 3600) % 24;
+      if (running) { W.update({ x: car.x, z: car.z }, { x: 0, z: 0 }); this.battle.traffic.before(dt); if (this.battle.traffic.on) { this._updateCache(false); this._simulate(dt, { ...this._playerBox(), speed: 0 }); } }
+      this.battle.update(dt);
+    };
+  }
+
   _loop() {
     const now = performance.now();
     const rawDt = (now - this.last) / 1000;
@@ -686,7 +713,8 @@ class App {
     }
     const opts = { autoGear: this.settings.gearbox === 'auto' || car.ev, tc: this.settings.tc, esc: this.settings.esc, abs: this.settings.abs, limitKmh: this.limitKmh || 0, rails: this.settings.rails, collide: this.settings.collide, ers: this.settings.ers !== false, secret: this.secret && (!this.battle.active || this.battle.race.phase === 'free') ? this.secret : 0 };
     const inp = this.input.poll(dt);
-    const active = this.started && !this.paused && !this.pending && !this.freeze;
+    const running = this.started && !this.pending && !this.freeze, active = running && !this.paused, shared = this.battle.traffic;
+    shared.before(dt);
     if (active) {
       // Physik mit festem Zeitschritt
       this.acc += dt;
@@ -707,15 +735,8 @@ class App {
       if (car.y < -500 || !isFinite(car.x)) this.resetToRoad();
       this._updateCache(false);
       // Verkehr
-      const pl = this._playerBox();
-      const tctx = { hour: this.time.hour, weekday: this._weekday(), lon: this.cache.lon, lat: this.cache.lat };
       const tC = performance.now(); P.phys = P.phys * 0.9 + (tC - tB) * 0.1;
-      this.transit.update(dt, pl, tctx, W.origin, this.env.nightF);
-      this.traffic.blockers = this.transit.closed; this.traffic.busService = this.transit.enabled; this.traffic.busShare = this.transit.density;
-      this.traffic.update(dt, pl, tctx, W.origin, this.env.nightF);
-      this.parked.update(dt, pl, tctx, W.origin, this.camera);
-      this._updatePeds(dt, true);
-      this.signals.update(dt, car.x, car.z, W.origin, this.traffic.lht);
+      this._simulate(dt, this._playerBox());
       P.traffic = P.traffic * 0.9 + (performance.now() - tC) * 0.1;
       this._trafficCollisions();
       this.odo += Math.abs(car.u) * dt;
@@ -733,7 +754,9 @@ class App {
         this.rig.pos.x -= W.origin.x - ox; this.rig.pos.z -= W.origin.z - oz;
         if (this.rig.cine) { this.rig.cine.x -= W.origin.x - ox; this.rig.cine.z -= W.origin.z - oz; }
       }
-    } else if (this.started && this.pending == null && !this.freeze) {
+    } else if (running && shared.on) {   // online läuft die Welt auch bei offenem Menü weiter
+      this._updateCache(false); this._simulate(dt, { ...this._playerBox(), speed: 0 });
+    } else if (running) {
       this.traffic._render(W.origin, this.env.nightF); this.transit._render(W.origin, this.env.nightF);
       this.parked.place({ x: car.x, z: car.z, speed: 0 }, { lon: this.cache.lon, lat: this.cache.lat }, W.origin, this.camera); this._updatePeds(0, false);
     }

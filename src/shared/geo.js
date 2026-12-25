@@ -4,6 +4,9 @@ export const EARTH_CIRC = 40075016.686; // Erdumfang am Äquator in Metern
 export const TILE_Z = 14;               // Zoomstufe der Vektor-Kacheln
 export const DEM_Z = 13;                // Zoomstufe der Höhen-Kacheln
 export const RAD = Math.PI / 180;
+// Maßstab der Welt: je halbem Breitengrad fest. So haben alle Mitspieler einer Gegend dieselben Weltkoordinaten (Verkehr, Ampeln, Züge)
+export const bandOf = (lat) => Math.round(lat * 2);
+export const bandScale = (band) => Math.cos(band / 2 * RAD);
 
 export const tileSizeMerc = (z) => EARTH_CIRC / Math.pow(2, z);
 export const TILE_M = tileSizeMerc(TILE_Z);

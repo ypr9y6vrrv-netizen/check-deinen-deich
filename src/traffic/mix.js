@@ -1,5 +1,5 @@
 // Fahrzeugmischung des Verkehrs nach Region: Pkw-Bauarten, Lkw, Farben, Linien- und Reisebusse
-import { cityAt } from '../transit/fleet.js';
+import { cityAt, CITIES, DEFAULT_PAL } from '../transit/fleet.js';
 import { landAt } from '../transit/service.js';
 
 // 'us' Nordamerika, 'jp' Japan, 'uk' Britische Inseln, 'eu' alles Übrige
@@ -75,11 +75,12 @@ function lineAt(lat, lon, R, k) {
   const h = Math.abs(Math.floor(lat * 4) * 7919 + Math.floor(lon * 4) * 104729 + k * 613), fr = lon > -5 && lon < 7.6 && lat > 42 && lat < 49.6, Z = R === 'us' || R === 'uk' || R === 'jp' ? TERM[R] : fr ? TERM.fr : ZIELE;
   const nr = String(R === 'us' ? 1 + h % 98 : R === 'uk' ? 3 + h % 180 : 1 + h % 99 + (h % 3 === 0 ? 100 : 0)); return [nr + ' ' + Z[h % Z.length], nr];
 }
+const REISE = [['#d9dadb', '#a01818'], ['#f4f4f2', '#1f4f9a'], ['#1f3f7a', '#e0b010'], ['#2f9e44', '#f2f2f0'], ['#8a1c1c', '#e3d9b3']];
 // { model, accent, line, nr, color }; mode 'linie' | 'reise' | 'schule' | 'land'
 export function pickBus(lat, lon, edge, mode = 'linie', rnd = Math.random) {
   const R = regionAt(lat, lon), { city, pal } = busPalette(lat, lon), r = rnd();
   if (mode === 'schule') return { model: 'schul', accent: '#1a1a1a', line: '', nr: '', color: '#e8a400' };
-  if (mode === 'reise') { const c = [['#d9dadb', '#a01818'], ['#f4f4f2', '#1f4f9a'], ['#1f3f7a', '#e0b010'], ['#2f9e44', '#f2f2f0'], ['#8a1c1c', '#e3d9b3']][Math.floor(r * 5)]; return { model: 'reise', accent: c[1], line: 'REISEBUS', nr: '', color: c[0] }; }
+  if (mode === 'reise') { const c = REISE[Math.floor(r * 5)]; return { model: 'reise', accent: c[1], line: 'REISEBUS', nr: '', color: c[0] }; }
   const big = edge && (edge.cls === 'primary' || edge.cls === 'secondary' || edge.cls === 'trunk'), [line, nr] = lineAt(lat, lon, R, Math.floor(rnd() * 2)); let model;
   if (R === 'us') model = 'xcel'; else if (R === 'jp') model = 'erga'; else if (R === 'uk') model = r < 0.8 ? 'dd' : 'ecitaro';
   else if (city && city.id === 'lo') model = 'dd';
@@ -90,4 +91,23 @@ export function pickBus(lat, lon, edge, mode = 'linie', rnd = Math.random) {
     model = r < (big ? (city ? 0.5 : 0.2) : city ? 0.15 : 0.04) ? G[r * 7 % 1 < 0.6 ? 0 : 1] : S[r * 13 % 1 < 0.6 ? 0 : 1];
   }
   return { model, accent: pal[1], line, nr, color: pal[0] };
+}
+
+// ---------- Aussehen als kurze Zahlenfolge (Online-Modus: Der Gastgeber schickt nur diese Nummern, siehe battle/wire.js)
+const uniq = (a) => [...new Set(a.flat(Infinity).filter(Boolean))], names = (o) => Object.values(o).map(L => L.map(q => q[0]));
+const CAR_L = uniq([names(CARS), names(PARK), 'taxi', 'taxiUS', 'police', 'polizei', 'rettung']), TRUCK_L = uniq([FAR, CITY, US].map(L => L.map(q => q[0])));
+const BUS_L = ['schul', 'reise', 'xcel', 'erga', 'dd', 'ecitaro', 'intouro', 'citaro', 'lion', 'urbino', 'citaroG', 'lionG', 'urbinoG'], ALL = [...CAR_L, ...TRUCK_L, ...BUS_L], T0 = CAR_L.length, B0 = T0 + TRUCK_L.length;
+const PAINT = uniq([[COLORS, VAN_COLORS, CAB_COLORS, CURTAINS, BOXES].map(L => L.map(q => q[0])), Object.values(FIXED), '#0c0c0d', '#e3d9b3', '#e0b010', REGIONAL, '#f4f4f2', '#1f4f9a', '#f2c800', '#c8102e', '#1a1a1a', '#e8a400', REISE, DEFAULT_PAL.bus, CITIES.map(c => c.bus)]);
+const GOALS = uniq([ZIELE, Object.values(TERM)]);
+const nrOf = (i) => (i < 0 ? 255 : i);
+if (ALL.length > 255 || PAINT.length > 254) throw new Error('Zu viele Bauarten oder Farben für ein Byte');
+// Pkw und Lkw: Bauart, Farbe, Zweitfarbe; Busse dazu Linie und Ziel
+export function lookCode(kind, q) {
+  const c = (x) => nrOf(PAINT.indexOf(x)); if (kind !== 'bus') return [ALL.indexOf(q.name), c(q.color), c(q.color2)];
+  const goal = q.line === 'REISEBUS' ? 254 : nrOf(GOALS.indexOf(q.line.slice(q.nr.length + 1))); return [B0 + BUS_L.indexOf(q.model), c(q.color), c(q.accent), +q.nr || 0, goal];
+}
+export const lookSize = (first) => (first >= B0 ? 5 : 3);
+export function lookOf(a) {
+  const i = a[0], col = PAINT[a[1]] || '#9ea3a8'; if (i < B0) return ALL[i] ? { kind: i < T0 ? 'car' : 'truck', q: { name: ALL[i], color: col, color2: PAINT[a[2]] || null } } : null;
+  if (!ALL[i]) return null; const nr = a[3] ? String(a[3]) : '', g = GOALS[a[4]]; return { kind: 'bus', q: { model: ALL[i], color: col, accent: PAINT[a[2]] || '#f2f2f0', nr, line: a[4] === 254 ? 'REISEBUS' : g ? nr + ' ' + g : '' } };
 }

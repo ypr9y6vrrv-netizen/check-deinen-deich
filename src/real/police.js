@@ -116,7 +116,8 @@ export class Police {
     this.near = near; this.t += dt; this.spawnT -= dt; const seen = near < see || (this.witT = (this.witT || 0) - dt, this.witT <= 0 && (this.witT = 0.4, this.wit = !!this.witness()), this.wit);
     if (seen) { this.away = 0; this.seenT += dt; if (near < 70) this.flee += dt; } else this.away += dt * (this.real.watch.rate > 8 ? 0.6 : 1);
     this.lvl = this.seenT > 80 ? 3 : this.seenT > 28 ? 2 : 1;
-    const max = Math.min(CARS[this.lvl], this.app.settings.perf ? 2 : 4); if (C.length < max && this.spawnT <= 0 && (this.away < 5 || !C.length && this.t < 12)) this.spawnT = this._spawn() ? 8 + Math.random() * 6 : 0.7;
+    // Verstärkung kommt nur, solange jemand den Spieler im Blick hat: Wer sich einen Vorsprung herausfährt, soll auch entkommen können
+    const max = Math.min(CARS[this.lvl], this.app.settings.perf ? 2 : 4); if (C.length < max && this.spawnT <= 0 && (near < see * 1.4 || !C.length && this.t < 12)) this.spawnT = this._spawn() ? 8 + Math.random() * 6 : 0.7;
     // Aufgaben: der erste bleibt dahinter, der zweite setzt sich bei langsamer Fahrt davor, die übrigen daneben und dahinter
     C.sort((x, y) => (y.role === 'front') - (x.role === 'front') || x.d - y.d); const box = vp < 22 && this.lvl > 1; let k = 0; for (const c of C) { if (box && C.length > 1 && !C.some(o => o !== c && o.role === 'front') && (c.role === 'front' || c.d < 45)) c.role = 'front'; else { if (c.role === 'front') c.role = ''; c.k = k++; } if (!box && c.role === 'front') c.role = ''; }
     for (const c of C) { c.far = c.d > (this.real.fastRoad ? 900 : 620) ? c.far + dt : 0; if (c.far > 4) c.gone = true; }

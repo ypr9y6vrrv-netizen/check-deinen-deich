@@ -77,9 +77,12 @@ export class Police {
     return out.length > 1 ? { pts: soften(out), e: segs[0].e, dir: segs[0].dir, s: segs[0].dir > 0 ? segs[0].p0 : segs[0].e.len - segs[0].p0 } : null;
   }
 
+  _type() { const c = this.app.car, t = this.app.world.tileAt(c.x, c.z), name = t && t.land === 'us' ? 'police' : 'polizei'; return { name, color: name === 'police' ? '#101112' : '#cfd2d5' }; }
+  // Das Modell der Streife gleich nach dem Einschalten bauen, sonst ruckelt es genau dann, wenn die Verfolgung beginnt
+  prepare() { const q = this._type(); if (this.ready !== q.name && this.app.traffic._set('car', q)) this.ready = q.name; }
+
   _spawn(want) {
-    const a = this.app, T = a.traffic, P = this.P, us = a.world.tileAt(P.x, P.z), name = us && us.land === 'us' ? 'police' : 'polizei', q = { name, color: name === 'police' ? '#101112' : '#cfd2d5' };
-    const set = want ? want.set : T._set('car', q); if (!set) return false; const fast = this.real.fastRoad, L = this._search(fast ? 260 : 170, fast ? 620 : 420, want); if (!L) return false;
+    const a = this.app, T = a.traffic, P = this.P, q = this._type(), set = want ? want.set : T._set('car', q); if (!set) return false; const fast = this.real.fastRoad, L = this._search(fast ? 260 : 170, fast ? 620 : 420, want); if (!L) return false;
     const v = T._make(set, 'car', q, L.e, L.dir, L.s, 0); v.chase = true; v.blue = true; v.drl = 0.9; const path = new Path(L.pts); path.add(P.x, a.car.y, P.z); const vp = Math.abs(a.car.u); v.v = want ? want.v : clamp(vp * 0.8, 14, 45);
     const c = { v, path, s: 1.5, lat: 0, latT: 0, th: path.dir(4), mode: 'chase', tick: Math.random() * 0.1, far: 0, skipT: 0, role: '', free: 99, d: 999 }; this.cars.push(c); this._pose(c, 0); this._sync(); return true;
   }

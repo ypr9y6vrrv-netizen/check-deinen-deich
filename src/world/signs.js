@@ -119,7 +119,7 @@ export class Signs {
   }
 
   _atlas() {
-    const N = this.N = 2048 * this.scale, t = this.atlas = new THREE.DataTexture(null, N, N, THREE.RGBAFormat); t.colorSpace = THREE.SRGBColorSpace; t.flipY = false; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true;
+    const N = this.N = 2048 * this.scale, t = this.atlas = new THREE.DataTexture(null, N, N, THREE.RGBAFormat); t.colorSpace = THREE.SRGBColorSpace; t.flipY = false; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.source.dataReady = false; t.needsUpdate = true;   // nur Speicher anlegen, die Schilder kommen einzeln hinein
     this.free = {}; this.stage = {};
     for (const k in CLS) { const [w, h, y0, nx, ny] = CLS[k].map((v, i) => i < 3 ? v * this.scale : v), L = this.free[k] = []; for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) L.push({ k, x: i * w, y: y0 + j * h, w, h, key: null, used: 0, ready: false }); const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const T = new THREE.CanvasTexture(cv); this.stage[k] = { cv, c: cv.getContext('2d', { willReadFrequently: true }), T, reg: new THREE.Box2(new THREE.Vector2(0, 0), new THREE.Vector2(w, h)) }; }
   }

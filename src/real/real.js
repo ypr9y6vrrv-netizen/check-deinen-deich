@@ -135,7 +135,7 @@ export class RealMode {
       const use = burn(car.spec, T, { rpm: car.rpm, torque: car.engT || 0, throttle: car.throttle, brake: car.brake, speed: v, mass: car.m }) * dt; this.fuel -= use * S.burn; if (v > 2) { const q = use / d * 1e5; this.avg += (Math.max(1, Math.min(400, q)) - this.avg) * (1 - Math.exp(-d / 2500)); }
       if (this.empty) { a.toast('Tank leer! Rolle an den Rand – Enter ruft die Pannenhilfe', 7000); a.audio.event({ type: 'signal', k: 'mahn' }); } else if (this.low && this.warned < 1) { this.warned = 1; a.toast('⛽ Der Tank ist fast leer – Enter zeigt den Weg zur nächsten Tankstelle', 6000); a.audio.event({ type: 'signal', k: 'mahn' }); } else if (!this.low) this.warned = 0;
     }
-    if ((this.atT -= dt) <= 0) { this.atT = 0.2; this._station(); } this._pumping(dt); a.audio.pump(this.pump ? 1 : 0);
+    if ((this.atT -= dt) <= 0) { this.atT = 0.2; this._station(); this.police.prepare(); } this._pumping(dt); a.audio.pump(this.pump ? 1 : 0);
     if (this.tow > 0) { if (v > 2 || !this.empty) this.tow = 0; else if ((this.tow -= dt) <= 0) { this.tow = 0; const p = T.kind === 'ev' ? 0.7 : 1.95, c = TOW + T.aid * p; this.fuel += T.aid; S.geld -= c; this.pop = { v: -c, t: this.t }; a.toast(`Pannenhilfe: ${T.aid} ${T.unit} nachgefüllt für ${euro(c)}`, 6000); this.save(); } }
     // Regeln und Polizei
     if (!this.ticket) { const r = this.watch.update(dt); if (r > 0 && !this.police.active) this.heatUp(r * dt); else if (!this.police.active) this.heat = Math.max(0, this.heat - dt * 1.6); if (this.file.length && !this.police.active && this.heat <= 0 && this.t - this.fileT > 45) this.file = []; } this.police.update(dt);

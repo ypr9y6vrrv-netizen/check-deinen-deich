@@ -256,6 +256,7 @@ export class Hide {
   // Darf ich diesen Spieler auf Karte, Minikarte und als Namensschild sehen? Sucher sehen einander immer, alle anderen nur bei der Anzeige;
   // wer länger außerhalb des Spielgebiets ist, wird ebenfalls sichtbar. Gefundene, die nicht mitsuchen, sehen alles.
   sees(u, r, mine, ph, out) { return (this.rev && this.rev.on) || (r === 's' && mine === 's') || (mine === 'f' || mine === 'z') || r === 'f' || (ph === 'seek' && out > OUT_SHOW); }
+  get color() { const r = this.roleFor(this.battle.u); return r === 's' ? BLUE : r === 'h' ? RED : r ? GREY : null; }   // eigene Farbe auf dem Stadtplan
   mark(u) { return this.running && this.marks ? this.marks.find(m => m.u === u) : null; }
 
   // Stand als Zeilen (Anzeige im Spiel, Esc-Menü)

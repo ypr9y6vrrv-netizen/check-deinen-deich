@@ -498,6 +498,9 @@ export class Battle {
     return out;
   }
 
+  // Eigene Farbe auf dem Stadtplan beim Verstecken (Sucher blau, Verstecker rot), sonst null
+  mapColor() { return this.active && this.race.phase === 'hide' ? this.hide.color : null; }
+
   // Die anderen als Punkte für die Weltkarte (Längen-/Breitengrad)
   mapFriends() {
     const W = this.app.world;

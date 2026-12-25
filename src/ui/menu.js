@@ -113,7 +113,7 @@ export class Menu {
   _syncFriendsOnMap() {
     const map = this.map, B = this.app.battle;
     if (!map || !this.mapModal || this.mapModal.style.display === 'none') return;
-    this._drawZoneOnMap(); const M = this.fMarkers || (this.fMarkers = new Map());
+    this._drawZoneOnMap(); this._pinColors(); const M = this.fMarkers || (this.fMarkers = new Map());
     const want = new Map();
     if (this.online && B.active) {
       for (const f of B.mapFriends()) want.set('p:' + f.u + f.c, { kind: 'p', f });
@@ -143,6 +143,11 @@ export class Menu {
       const pt = w.kind === 'p' ? w.f : w.d;
       m.setLngLat([pt.lon, pt.lat]).addTo(map);
     }
+  }
+  // Versteckspiel: eigene Nadel in der Farbe der Rolle (Sucher blau, Verstecker rot), der angeklickte Punkt dann gelb
+  _pinColors() {
+    const c = this.online && this.app.battle.mapColor(), set = (m, f) => { if (!m || m.farbe === f) return; m.farbe = f; for (const g of m.getElement().querySelectorAll('g[fill]')) if (!/^#(000000|ffffff)$/i.test(g.getAttribute('fill'))) g.setAttribute('fill', f); };
+    set(this.carMarker, c || '#ff3b30'); set(this.pickMarker, c ? '#ffd23f' : '#36c5ff');
   }
   // Versteckspiel: Spielgebiet als Kreis auf der Weltkarte (außerhalb abgedunkelt)
   _drawZoneOnMap() {

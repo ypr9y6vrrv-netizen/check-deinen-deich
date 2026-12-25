@@ -166,7 +166,7 @@ void main() {
 const FINAL_FRAG = /* glsl */`
 precision highp float;
 uniform sampler2D tColor, tBloom, tRays;
-uniform float uExposure, uBloom, uRays, uTime, uVignette, uGrain, uSat, uContrast, uFlash, uWarm;
+uniform float uExposure, uBloom, uRays, uTime, uVignette, uGrain, uSat, uContrast, uFlash, uWarm, uSharp;
 uniform vec3 uRayCol;
 varying vec2 vUv;
 vec3 RRTAndODTFit(vec3 v) {
@@ -182,6 +182,13 @@ vec3 aces(vec3 c) {
 float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 void main() {
   vec3 c = texture(tColor, vUv).rgb;
+  // Nachschärfen innerhalb der Nachbarfarben (holt Asphalt und Fassaden aus dem Weichen, ohne helle Säume)
+  if (uSharp > 0.0) {
+    vec2 px = 1.0 / vec2(textureSize(tColor, 0));
+    vec3 n1 = texture(tColor, vUv + vec2(0.0, px.y)).rgb, n2 = texture(tColor, vUv - vec2(0.0, px.y)).rgb, n3 = texture(tColor, vUv + vec2(px.x, 0.0)).rgb, n4 = texture(tColor, vUv - vec2(px.x, 0.0)).rgb;
+    vec3 lo = min(c, min(min(n1, n2), min(n3, n4))), hi = max(c, max(max(n1, n2), max(n3, n4)));
+    c = clamp(c + (c - (n1 + n2 + n3 + n4) * 0.25) * uSharp, lo, hi);
+  }
   c += texture(tBloom, vUv).rgb * uBloom;
   c += texture(tRays, vUv).rgb * uRayCol * uRays;
   c *= uExposure / 0.6 * (1.0 + uFlash * 0.5);
@@ -236,7 +243,7 @@ export class PostFX {
     this.rayMat = new THREE.ShaderMaterial({ uniforms: { tSrc: { value: null }, uSunUV: { value: new THREE.Vector2() }, uLen: { value: 0.6 } }, vertexShader: QUAD_VERT, fragmentShader: RAYBLUR_FRAG, depthTest: false, depthWrite: false });
     this.finalMat = new THREE.ShaderMaterial({
       uniforms: { tColor: { value: null }, tBloom: { value: null }, tRays: { value: null }, uExposure: { value: 0.6 }, uBloom: { value: 0.06 }, uRays: { value: 0 }, uRayCol: { value: new THREE.Color(1, 0.9, 0.7) },
-        uTime: { value: 0 }, uVignette: { value: 0.22 }, uGrain: { value: 0.012 }, uSat: { value: 1.08 }, uContrast: { value: 0.12 }, uFlash: { value: 0 }, uWarm: { value: 1 } },
+        uTime: { value: 0 }, uVignette: { value: 0.22 }, uGrain: { value: 0.012 }, uSat: { value: 1.08 }, uContrast: { value: 0.12 }, uFlash: { value: 0 }, uWarm: { value: 1 }, uSharp: { value: 0.45 } },
       vertexShader: QUAD_VERT, fragmentShader: FINAL_FRAG, depthTest: false, depthWrite: false, toneMapped: false,
     });
     this.quad = new FullScreenQuad(this.fogMat);

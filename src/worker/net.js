@@ -9,6 +9,7 @@
 //   3. Grundhöhen: Gelände bzw. Brücken-/Tunnelprofil, entlang des Netzes geglättet (auch durch die Knoten hindurch)
 //   4. Kreuzungen auf verschiedenen Ebenen: fehlt Durchfahrtshöhe, steigt die obere und fällt die untere Strecke – weich
 //      über alle angeschlossenen Straßen verteilt (S-förmige Rampen mit klassentypischer Neigung)
+import { fillet, roundness } from '../shared/fillet.js';
 import { TILE_M } from '../shared/geo.js';
 import { getNetTile, railKind } from './tiles.js';
 import { ensureDem, demHeight } from './dem.js';
@@ -94,7 +95,12 @@ const levelOf = (p, br) => p.layer !== undefined && p.layer !== null ? +p.layer 
 
 // Teilstücke (u, v, d, clip, code) an gemeinsamen Punkten zerlegen. Punkte, an denen sich Strecken verschiedener Ebenen
 // nur zufällig treffen (keine endet dort), sind keine Knoten – sonst wäre die Brücke mit der Straße darunter verbunden.
-function splitPieces(pieces, keyOf, k, maxSeg) {
+function splitPieces(pieces, keyOf, k, maxSeg, E) {
+  // Enden aller Strecken (in Metern): Wo eine endet, ohne denselben Punkt zu teilen (Einmündung auf ein Geradstück), bleibt die Linie, wie sie ist
+  const tips = new Map(), cell = (x, z) => Math.floor(x / 16) * 65536 + Math.floor(z / 16);
+  const tipNear = (x, z, r) => { for (let ax = Math.floor((x - r) / 16); ax <= Math.floor((x + r) / 16); ax++) for (let az = Math.floor((z - r) / 16); az <= Math.floor((z + r) / 16); az++) { const a = tips.get(ax * 65536 + az); if (a) for (let i = 0; i < a.length; i += 2) if (Math.abs(a[i] - x) <= r && Math.abs(a[i + 1] - z) <= r) return true; } return false; };
+  // Punkte dicht an der Kachelgrenze bleiben: Beide Kacheln zeichnen dort dieselbe Linie
+  const atBorder = (x, z, m) => E !== undefined && (x < m || z < m || x > E * k - m || z > E * k - m);
   const at = new Map();
   for (const p of pieces) {
     const n = p.u.length;
@@ -109,6 +115,8 @@ function splitPieces(pieces, keyOf, k, maxSeg) {
       if (q.codes) q.codes.set(p.code, (q.codes.get(p.code) || 0) + w);
     }
   }
+  // lose Enden: nur dieser eine Endpunkt liegt dort (Einmündung auf ein Geradstück ohne gemeinsamen Punkt)
+  for (const p of pieces) for (const i of [0, p.u.length - 1]) { if (at.get(p.keys[i]).n !== 2) continue; const x = p.u[i] * k, z = p.v[i] * k, c = cell(x, z); let a = tips.get(c); if (!a) tips.set(c, a = []); a.push(x, z); }
   const edges = [];
   for (const p of pieces) {
     const n = p.u.length;
@@ -119,15 +127,18 @@ function splitPieces(pieces, keyOf, k, maxSeg) {
     for (let i = 1; i < n; i++) {
       if (i !== n - 1 && !isNode(i)) continue;
       const x = [], z = [], d = [], c = [0];
-      for (let j = start; j <= i; j++) {
-        const X = p.u[j] * k, Z = p.v[j] * k;
-        if (j > start) {
+      const raw = [];
+      for (let j = start; j <= i; j++) { const X = p.u[j] * k, Z = p.v[j] * k, l = raw[raw.length - 1]; if (!l || Math.hypot(X - l[0], Z - l[1]) >= 0.05) raw.push([X, Z, p.d[j]]); }
+      const o = roundness(p.r.prof), line = fillet(raw, o, (q) => atBorder(raw[q][0], raw[q][1], o.tmax + 2) || tipNear(raw[q][0], raw[q][1], o.tmax * 0.6));
+      for (let j = 0; j < line.length; j++) {
+        const [X, Z, D] = line[j];
+        if (j > 0) {
           const m = x.length - 1, px = x[m], pz = z[m], pd = d[m], pc = c[m];
           const L = Math.hypot(X - px, Z - pz);
           if (L < 0.05) continue;
           const ns = maxSeg ? Math.ceil(L / maxSeg) : 1;
-          for (let q = 1; q <= ns; q++) { const t = q / ns; x.push(px + (X - px) * t); z.push(pz + (Z - pz) * t); d.push(pd + (p.d[j] - pd) * t); c.push(pc + L * t); }
-        } else { x.push(X); z.push(Z); d.push(p.d[j]); }
+          for (let q = 1; q <= ns; q++) { const t = q / ns; x.push(px + (X - px) * t); z.push(pz + (Z - pz) * t); d.push(pd + (D - pd) * t); c.push(pc + L * t); }
+        } else { x.push(X); z.push(Z); d.push(D); }
       }
       if (x.length >= 2) edges.push({ p, x, z, d, c, keyA: name(start), keyB: name(i), clipA: p.clip[start], clipB: p.clip[i] });
       start = i;
@@ -159,7 +170,7 @@ function tileEdges(T, tx, ty, E, k, R, own) {
       for (const c of clipRect(part, partDist(part, k), ...R)) out.push({ ri, pi, r, br, lvl, kind: list === T.railNet ? railKind(r.props) : -1, code: br ? (br === 1 ? 'b' : 't') + lvl : 'g', ...c });
     });
   });
-  return { roads: splitPieces(roadPieces, keyOf, k, own ? MAX_SEG : 0), rails: splitPieces(railPieces, keyOf, k, own ? RAIL_SEG : 0) };
+  return { roads: splitPieces(roadPieces, keyOf, k, own ? MAX_SEG : 0, E), rails: splitPieces(railPieces, keyOf, k, own ? RAIL_SEG : 0, E) };
 }
 
 // ------------------------------------------------------------------ Höhennetz

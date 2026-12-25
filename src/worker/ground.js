@@ -1,4 +1,5 @@
 // Bodentextur einer Kachel (Landnutzung, Wald, Felder, Wasser, Straßen) per OffscreenCanvas
+import { fillet, roundness } from '../shared/fillet.js';
 import { hash32 } from '../shared/geo.js';
 import { classifyRings } from './mvt.js';
 
@@ -133,6 +134,13 @@ function farmland(ctx, p, fields, mU, tx, ty, E, id) {
   pathPolys(ctx, [p]); ctx.globalAlpha = 0.5; ctx.strokeStyle = '#5c6a38'; ctx.lineWidth = 3.4 * mU; ctx.stroke(); ctx.globalAlpha = 1;
 }
 
+// Straßenstück (Kacheleinheiten) wie die Fahrbahn runden
+function rounded(part, k, E, prof) {
+  const P = []; for (let i = 0; i < part.length; i += 2) P.push([part[i] * k, part[i + 1] * k]);
+  const o = roundness(prof), m = o.tmax + 2, at = (q) => P[q][0] < m || P[q][1] < m || P[q][0] > E * k - m || P[q][1] > E * k - m;
+  return fillet(P, o, at).flatMap(q => [q[0] / k, q[1] / k]);
+}
+
 export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false, plots = null, edges = []) {
   const cv = new OffscreenCanvas(size, size);
   const ctx = cv.getContext('2d');
@@ -263,7 +271,7 @@ export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false,
   for (const r of byRank) {
     const c = r.prof ? (r.prof.slot === 5 ? '#94825f' : '#5e5d5a') : r.props.class === 'path' ? 'rgba(158,148,126,0.85)' : r.props.class === 'pier' ? '#9b9488' : '', w = r.prof ? r.prof.width + 1.2 : c === '#9b9488' ? 5 : 2;
     if (!c) continue; if (c !== col || w !== lw) { flush(); col = c; lw = w; }
-    for (const p of r.parts) parts.push(p);
+    for (const p of r.parts) parts.push(r.prof ? rounded(p, k, E, r.prof) : p);   // Anstrich folgt den gerundeten Fahrbahnen
   }
   flush();
   return cv;

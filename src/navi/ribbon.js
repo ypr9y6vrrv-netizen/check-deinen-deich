@@ -7,6 +7,47 @@ const STEP = 3;          // m zwischen zwei Querschnitten
 const AHEAD = 650;       // m sichtbar voraus
 const MAXN = Math.ceil((AHEAD + 30) / STEP) + 4;
 const LANE_W = { motorway: 3.75, trunk: 3.6, primary: 3.4, secondary: 3.2, tertiary: 3.0, minor: 2.6, service: 2.6, track: 0 };
+const SNAP = 10, CELL = 32;   // m: so weit darf die Route von der gebauten Fahrbahn abweichen
+const grids = new WeakMap();  // Kantenliste einer Kachel → Raster ihrer Abschnitte
+
+function gridOf(edges) {
+  let g = grids.get(edges); if (g) return g;
+  grids.set(edges, g = new Map());
+  for (const e of edges) {
+    const p = e.pts;
+    for (let i = 0; i < e.n - 1; i++) {
+      const x0 = Math.min(p[i * 3], p[i * 3 + 3]) - SNAP, x1 = Math.max(p[i * 3], p[i * 3 + 3]) + SNAP, z0 = Math.min(p[i * 3 + 2], p[i * 3 + 5]) - SNAP, z1 = Math.max(p[i * 3 + 2], p[i * 3 + 5]) + SNAP;
+      for (let a = Math.floor(x0 / CELL); a <= Math.floor(x1 / CELL); a++) for (let b = Math.floor(z0 / CELL); b <= Math.floor(z1 / CELL); b++) { const k = a * 65536 + b; let l = g.get(k); if (!l) g.set(k, l = []); l.push(e, i); }
+    }
+  }
+  return g;
+}
+
+// Passenden Abschnitt der gebauten Straße zum Routenpunkt (x, z) mit Fahrtrichtung (tx, tz): Lage der rechten Spur (lht: linken) oder null
+function laneAt(world, x, z, tx, tz, sg, side, out) {
+  let best = Infinity;
+  const k = Math.floor(x / CELL) * 65536 + Math.floor(z / CELL);
+  for (const t of world.tiles.values()) {
+    if (t.state !== 'ready' || !t.edges || x < t.ox - 40 || z < t.oz - 40 || x > t.ox + t.size + 40 || z > t.oz + t.size + 40) continue;
+    const l = gridOf(t.edges).get(k); if (!l) continue;
+    for (let j = 0; j < l.length; j += 2) {
+      const e = l[j], i = l[j + 1], p = e.pts, ax = p[i * 3], az = p[i * 3 + 2], dx = p[i * 3 + 3] - ax, dz = p[i * 3 + 5] - az, len = Math.hypot(dx, dz);
+      if (len < 0.01) continue;
+      let ux = dx / len, uz = dz / len; const dot = ux * tx + uz * tz; if (Math.abs(dot) < 0.7) continue;
+      if (e.oneway && e.oneway * dot < 0) continue;
+      let q = ((x - ax) * dx + (z - az) * dz) / (len * len); q = q < 0 ? 0 : q > 1 ? 1 : q;
+      const px = ax + dx * q, pz = az + dz * q, d = Math.hypot(px - x, pz - z); if (d > SNAP) continue;
+      const score = d + (1 - Math.abs(dot)) * 8 + (e.cls !== sg.cls ? 3 : 0) + ((e.brunnel || '') !== (sg.brunnel || '') ? 5 : 0);
+      if (score >= best) continue; best = score;
+      if (dot < 0) { ux = -ux; uz = -uz; }
+      // rechte Spur: bei Gegenverkehr die Mitte der eigenen Hälfte, auf der Einbahn die Mitte der äußersten Spur
+      const lane = e.laneW || (e.width / Math.max(1, e.lanes || (e.oneway ? 1 : 2)));
+      const off = (e.oneway ? Math.max(0, (e.width - lane) / 2) : e.width / 4) * side;
+      out.x = px - uz * off; out.z = pz + ux * off;
+    }
+  }
+  return best < Infinity;
+}
 
 function chevronTexture() {
   const c = document.createElement('canvas');
@@ -103,8 +144,7 @@ export class RouteRibbon {
     while (si < R.segs.length - 1 && R.segs[si].d1 < d0) si++;
     const P = this.pos, UV = this.uv, C = this.col;
     let k = 0, i = lo, yPrev = carY + 0.6;
-    const offs = [];
-    const pts = [];
+    const side = lht ? -1 : 1, lane = {}, pts = [];
     for (let d = d0; d <= d1 + 0.01 && k < MAXN; d += STEP, k++) {
       while (i < n - 2 && cum[i + 1] < d) i++;
       const l = cum[i + 1] - cum[i], t = l > 0 ? Math.min(1, Math.max(0, (d - cum[i]) / l)) : 0;
@@ -113,21 +153,22 @@ export class RouteRibbon {
       const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
       while (si < R.segs.length - 1 && R.segs[si].d1 < d) si++;
       const sg = R.segs[si];
-      const off = sg.oneway || sg.ramp ? 0 : (LANE_W[sg.cls] || 3) * 0.5;
-      offs.push(off); pts.push(x, z, tx, tz);
+      // auf der gebauten Straße einrasten; wo (noch) keine geladen ist, wie bisher neben der Linie der Karte
+      if (laneAt(world, x, z, tx, tz, sg, side, lane)) pts.push(lane.x, lane.z);
+      else { const off = (sg.oneway || sg.ramp ? 0 : (LANE_W[sg.cls] || 3) * 0.5) * side; pts.push(x - tz * off, z + tx * off); }
     }
     const N = k;
-    // Querversatz glätten (Übergänge Einbahn ↔ Gegenverkehr), Tangenten glätten (Kurven ohne Knicke)
-    const side = lht ? -1 : 1;
-    const W = 1.15;
+    // Glätten (Übergänge zwischen Kanten, Abbiegen): gleitendes Mittel, an den Enden kürzer
+    const W = 1.15, C2 = new Float64Array(N * 2);
     for (let q = 0; q < N; q++) {
-      let so = 0, sn = 0, stx = 0, stz = 0;
-      for (let r = -3; r <= 3; r++) { const j = Math.min(N - 1, Math.max(0, q + r)); so += offs[j]; sn++; stx += pts[j * 4 + 2]; stz += pts[j * 4 + 3]; }
-      const off = so / sn * side;
-      const tl = Math.hypot(stx, stz) || 1;
-      const tx = stx / tl, tz = stz / tl;
-      const nx = -tz, nz = tx;   // rechts der Fahrtrichtung
-      const cx = pts[q * 4] + nx * off, cz = pts[q * 4 + 1] + nz * off;
+      const h = Math.min(2, q, N - 1 - q); let sx = 0, sz = 0;
+      for (let r = -h; r <= h; r++) { sx += pts[(q + r) * 2]; sz += pts[(q + r) * 2 + 1]; }
+      C2[q * 2] = sx / (2 * h + 1); C2[q * 2 + 1] = sz / (2 * h + 1);
+    }
+    for (let q = 0; q < N; q++) {
+      const a = Math.max(0, q - 1), b = Math.min(N - 1, q + 1);
+      let tx = C2[b * 2] - C2[a * 2], tz = C2[b * 2 + 1] - C2[a * 2 + 1]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
+      const nx = -tz, nz = tx, cx = C2[q * 2], cz = C2[q * 2 + 1];
       const g = world.groundAt(cx, cz, yPrev + 0.8, this._g);
       const y = (g.known ? g.h : yPrev) + 0.14;
       yPrev = y - 0.14;

@@ -344,7 +344,7 @@ export class World {
     g.name = 'tile-far ' + tile.key;
     const tex = new THREE.Texture(d.ground);
     tex.flipY = false; tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+    tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
     tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.needsUpdate = true;

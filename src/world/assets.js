@@ -74,6 +74,11 @@ export function makeRoadAtlas(renderer) {
     // dunklere Rollspuren (bei Asphalt mit Spurrillen leicht sichtbar)
     ctx.fillStyle = 'rgba(0,0,0,0.06)';
     for (const f of [0.15, 0.33, 0.62, 0.8]) ctx.fillRect(x0 + SW * f, 0, SW * 0.07, H);
+    if (s <= 2) {   // Staub und Splitt am Fahrbahnrand
+      const g = ctx.createLinearGradient(x0, 0, x0 + SW, 0);
+      for (const [t, a] of [[0, 0.2], [0.03, 0.1], [0.08, 0], [0.92, 0], [0.97, 0.1], [1, 0.2]]) g.addColorStop(t, `rgba(120,100,70,${a})`);
+      ctx.fillStyle = g; ctx.fillRect(x0, 0, SW, H);
+    }
     if (s === 5) {
       // Gummiabrieb auf der Ideallinie
       ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.fillRect(x0 + SW * 0.35, 0, SW * 0.3, H);

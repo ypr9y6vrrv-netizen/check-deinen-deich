@@ -249,6 +249,8 @@ export function buildResult(G, R, dest) {
     }
     // geradeaus ohne gleichwertige Konkurrenz: keine Ansage
     if (mod === 'straight' && !straighter.some(a => Math.abs(a.d) < 30 && RANK[a.ci] >= rB - 1)) continue;
+    // Sanfte Kurve ohne Abzweig in eine wichtigere Straße ist keine Abbiegung (sonst wird auf jeder Landstraßenkurve angesagt)
+    if ((mod === 'straight' || mod === 'slight') && !alts.some(a => Math.abs(a.d) >= 25 && RANK[a.ci] >= 3) && RANK[sB.ci] <= RANK[sA.ci]) continue;
     // gleiche Straße, die nur abknickt, und Abzweige sind kleiner
     if (sameRoad && Math.abs(d) < 60 && rB >= mainAlt) continue;
     if (Math.abs(d) < 35 && rB >= mainAlt + 2) continue;
@@ -280,6 +282,16 @@ export function buildResult(G, R, dest) {
       if (tot > 150) { man.splice(i, 2, { type: 'uturn', d: a.d, onto: b.onto }); }
       else { a.onto = b.onto; man.splice(i + 1, 1); }
     }
+  }
+  // Kurvenfolgen auf einer Strecke: zwei gleichsinnige Ansagen binnen 150 m werden eine (die zweite entfällt); zwei sanfte Gegenkurven
+  // (links, dann rechts oder umgekehrt) heben sich auf, sofern nichts dazwischen liegt
+  for (let i = 1; i + 1 < man.length; i++) {
+    const a = man[i], b = man[i + 1];
+    if (a.type === 'arrive' || b.type === 'arrive' || a.type === 'depart' || b.type === 'depart' || b.d - a.d >= 150) continue;
+    const soft = (m) => m.type === 'keep' || (m.type === 'turn' && m.mod !== 'sharp' && Math.abs(m.angle) < 60);
+    if (!soft(a) || !soft(b)) continue;
+    if (a.side === b.side) { if (b.onto && !a.onto) a.onto = b.onto; man.splice(i + 1, 1); i--; }
+    else if (a.type === 'turn' && b.type === 'turn' && a.mod !== 'straight' && b.mod !== 'straight') { man.splice(i, 2); i--; }
   }
   for (const m of man) {
     if (m.type === 'uturn') m.side = G.lht ? 'right' : 'left';   // Symbol: Wenden zur Fahrbahnmitte hin

@@ -31,7 +31,8 @@ function edgeTime(e, u, opts) {
   if (e.ci === TRACK) t *= 4;
   if (e.noAccess) t *= 8;
   if (e.brunnel === 'ford') t *= 5;
-  if (opts.avoidMotorways && (e.ci === MOTORWAY || (e.ci === TRUNK && e.oneway))) t *= 4;
+  if (opts.avoidMotorways && e.ci === MOTORWAY) return INF;          // Autobahn und Autobahnrampen: ausgeschlossen (sonst nur teurer)
+  if (opts.avoidMotorways && e.ci === TRUNK && e.oneway) t *= 4;
   if (opts.avoidToll && e.toll) t *= 4;
   return t;
 }
@@ -227,7 +228,7 @@ class Heap {
 // start/goal: Listen von snap()-Kandidaten. heading: Fahrtrichtung am Start (Kompassgrad) oder null.
 export function findRoute(G, starts, goals, opts = {}) {
   const VMAX = 34;   // m/s für die Schätzfunktion (≈ 122 km/h)
-  const W = opts.weight ?? 1.15;
+  const W = opts.weight ?? 1.0;
   const gx = goals[0].x, gy = goals[0].y;
   const h = (n) => Math.hypot(G.X[n] - gx, G.Y[n] - gy) * G.kLat[n] / VMAX * W;
   const A = 2 * G.M;

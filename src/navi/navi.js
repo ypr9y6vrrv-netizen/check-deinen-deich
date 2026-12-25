@@ -174,6 +174,12 @@ export class Navi {
   }
 
   _setRoute(res, reason) {
+    // Feine Nachrechnung nur übernehmen, wenn sie spürbar schneller ist (mind. 7 % der Restzeit). Sonst wechselt die Route ohne Grund
+    // und die Ansagen springen (Abbiegen, wo die Strecke gerade geradeaus geht).
+    if (reason === 'refine' && this.R) {
+      const left = this.R.duration * Math.max(0, 1 - this.pd / this.R.len);
+      if (res.duration > left * 0.93) { this.R.refined = true; return; }
+    }
     const W = this.app.world;
     const R = { ...res, id: ++this.routeSeq, n: res.pts.length / 2, len: res.length };
     this._toWorld(R, W.s);
@@ -302,7 +308,7 @@ export class Navi {
       this._request('off');
     }
     // Grobe Abschnitte voraus fein nachrechnen
-    if (isFinite(R.coarseFrom) && R.coarseFrom - this.pd < 900 && !this.pending && now - this.lastReq > 8000) this._request('refine');
+    if (isFinite(R.coarseFrom) && !R.refined && R.coarseFrom - this.pd < 900 && !this.pending && now - this.lastReq > 8000) this._request('refine');
     this._announce();
   }
 

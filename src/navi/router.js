@@ -89,7 +89,18 @@ async function loadAll(tiles, progress, cancelled) {
 }
 
 // Anfrage: { from:{x,y} (Mercator), heading, speed, to:{x,y}, offline, avoidMotorways, avoidToll }
+// Ohne Autobahn keine Route (z. B. Insel, Ausnahmegebiet): dann mit Autobahn, und das Ergebnis trägt noAvoid
 export async function computeRoute(m, progress = () => {}, cancelled = () => false) {
+  try { return await planRoute(m, progress, cancelled); }
+  catch (e) {
+    if (!m.avoidMotorways || cancelled()) throw e;
+    const r = await planRoute({ ...m, avoidMotorways: false }, progress, cancelled);
+    if (r) r.noAvoid = true;
+    return r;
+  }
+}
+
+async function planRoute(m, progress, cancelled) {
   const s = m.from, t = m.to;
   const k = Math.cos(latOfMercY(s.y));
   const D = Math.hypot(t.x - s.x, t.y - s.y) * k;
@@ -97,8 +108,10 @@ export async function computeRoute(m, progress = () => {}, cancelled = () => fal
   const ll = mercToLonLat(s.x, s.y);
   const lht = isLeftHandTraffic(ll.lon, ll.lat);
   const t0 = Date.now();
+  // Ohne Autobahn sind die Umwege oft lang: dann gleich der breite Korridor (sonst findet die Suche zweimal andere Wege)
+  const narrow = { corridor: 1.3, slack: 3500, halfWidth: 60000 }, wide = { corridor: 1.8, slack: 9000, scale: 1.3, halfWidth: 150000 };
   const tries = m.offline ? [{ corridor: 1.4, slack: 3000 }, { corridor: 2.2, slack: 8000 }]
-    : [{ corridor: 1.3, slack: 3500, halfWidth: 60000 }, { corridor: 1.8, slack: 9000, scale: 1.3, halfWidth: 150000 }];
+    : m.avoidMotorways ? [wide, narrow] : [narrow, wide];
   let lastErr = 'Keine Route gefunden';
   for (const tr of tries) {
     let tiles = cover(s, t, { ...tr, offline: m.offline });

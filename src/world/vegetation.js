@@ -741,8 +741,8 @@ roughnessFactor = mix(roughnessFactor, 0.55, uWet);`);
       v[o] = base[i * 5]; v[o + 1] = base[i * 5 + 1]; v[o + 2] = base[i * 5 + 2]; v[o + 3] = base[i * 5 + 3]; v[o + 4] = type; o += 5;
     }
     for (let i = 0; i < ne; i++) {
-      const lx = ex[i * 4], lz = ex[i * 4 + 1];
-      v[o] = lx; v[o + 1] = W.heightInTile(tile, lx, lz) - 0.2; v[o + 2] = lz; v[o + 3] = ex[i * 4 + 2]; v[o + 4] = ex[i * 4 + 3] % 16; o += 5;
+      const lx = ex[i * 4], lz = ex[i * 4 + 1], w = waterIn(tile, lx, lz, _wat); if (w && w.depth > -0.15) continue;   // nicht im Wasser
+      v[o] = lx; v[o + 1] = (w ? Math.min(W.heightInTile(tile, lx, lz), w.level - w.depth) : W.heightInTile(tile, lx, lz)) - 0.2; v[o + 2] = lz; v[o + 3] = ex[i * 4 + 2]; v[o + 4] = ex[i * 4 + 3] % 16; o += 5;
     }
     tile.veg = o ? v.subarray(0, o) : null; tile.vegIdx = null; tile.vegDat = null;
     if (!o) return;

@@ -158,7 +158,7 @@ export async function buildTile(req) {
     for (const e of edges) {
       if (e.brunnel !== 'tunnel') continue;
       for (let i = 0; i < e.x.length - 1; i++) {
-        if (Math.min(e.hT[i] - e.h[i], e.hT[i + 1] - e.h[i + 1]) < tubeCover(e) + 3) shallowTunnels.push({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], w: e.prof.width + 5 });
+        if (Math.min(Math.min(e.hT[i], hAt(e.x[i], e.z[i])) - e.h[i], Math.min(e.hT[i + 1], hAt(e.x[i + 1], e.z[i + 1])) - e.h[i + 1]) < tubeCover(e) + 3) shallowTunnels.push({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], w: e.prof.width + 5 });
       }
     }
     const v = tolerant('Bewuchs', () => buildVegetation(T, E, k, {

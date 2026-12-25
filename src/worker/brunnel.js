@@ -281,6 +281,26 @@ async function waterAlong(pos, ns, step, E, terr) {
   return { kind, runs, main };
 }
 
+// Tunnel dicht an einem Fluss oder See: Das Land zwischen Röhre und Ufer liegt tiefer als das über ihr (water.js: shape).
+// Je Profilpunkt die Höhe dieses Landes an der Außenwand (Infinity: kein Ufer in der Nähe); half: halbe Breite der Röhre
+async function shoreAlong(pos, ns, E, unitM, half) {
+  const cap = new Float32Array(ns).fill(Infinity), tiles = new Map(), mu = TILE_M / E;
+  const wet = async (gx, gy) => {
+    const tx = Math.floor(gx / E), ty = Math.floor(gy / E), key = tx + '/' + ty; let T = tiles.get(key);
+    if (T === undefined) { try { T = await getNetTile(tx, ty); } catch (e) { T = null; } tiles.set(key, T); }
+    const k = T && T.extent === E ? waterKind(waterOf(T), gx - tx * E, gy - ty * E) : 0; return k === 1 || k === 2;
+  };
+  for (let i = 0; i < ns; i++) {
+    const a = Math.max(0, i - 1) * 2, b = Math.min(ns - 1, i + 1) * 2, dx = pos[b] - pos[a], dy = pos[b + 1] - pos[a + 1], l = Math.hypot(dx, dy) * unitM || 1;
+    for (const sd of [-1, 1]) {
+      let at = 0, lv = Infinity;
+      for (let o = 6; o <= (at ? at + 24 : 48); o += 6) { const gx = pos[i * 2] - dy / l * o * sd, gy = pos[i * 2 + 1] + dx / l * o * sd; if (await wet(gx, gy)) { at = at || o; lv = Math.min(lv, demHeight(gx * mu, gy * mu)); } else if (at) break; }
+      if (at) { const d = Math.max(0, at - 3 - half); cap[i] = Math.min(cap[i], lv + 3 + 0.1 * d + 0.4 * Math.max(0, d - 16)); }
+    }
+  }
+  return cap;
+}
+
 // Straßen und Gleise unter einer Brückenkette: Bereiche (Kettenmeter), in denen kein Pfeiler stehen darf
 async function crossingsAlong(NL, self, chain, cum, L, E, unitM) {
   let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
@@ -486,19 +506,20 @@ async function buildChain(NL, tx, ty, T, ri, pi, s, onMembers, stack) {
   } else {
     // Tunnel liegen dicht unter dem Gelände (Stadttunnel gut 7 m); nur unter Gewässern tauchen sie tief ab
     water = await waterAlong(pos, ns, step, E, ground);
-    const dip = Math.min(L * 0.006, 5);
+    const dip = Math.min(L * 0.006, 5), far = 80 / s; if (!rail) await ensureDem(minx * mPerUnit - far, miny * mPerUnit - far, maxx * mPerUnit + far, maxy * mPerUnit + far);
+    const shore = rail ? null : await shoreAlong(pos, ns, E, unitM, r.prof.width / 2 + 1);
     for (let i = 0; i < ns; i++) {
       const t = i / (ns - 1);
       const dEnd = Math.min(i * step, L - i * step);
       const clear = !rail && r.prof.cls === 'service' ? 4.5 * smoothstep(0, 34, dEnd) : !rail && r.prof.rank <= 4 ? 6 * smoothstep(0, 46, dEnd) : 7.5 * smoothstep(0, 70, dEnd);
-      prof[i] = Math.min(hA + (hB - hA) * t - dip * Math.sin(Math.PI * t), ground[i] - clear);
+      prof[i] = Math.min(hA + (hB - hA) * t - dip * Math.sin(Math.PI * t), (shore && ground[i] - shore[i] < 14 ? Math.min(ground[i], shore[i]) : ground[i]) - clear);
     }
     // Beginnt der Tunnel dicht am Ufer, darf seine Rampe steiler sein: Sonst ragte die Röhre aus dem Wasser (Alter Elbtunnel, in Wirklichkeit mit Fahrkörben)
     const svc = !rail && r.prof.cls === 'service', cap = rail ? 0.04 : svc ? 0.22 : Math.max(0.05, maxSlope(r.prof) * 0.75), roof = rail ? 6 : svc ? 4.4 : 6; let g = G;
     for (const q of water.runs) {
-      const W = q.d1 - q.d0, deep = svc ? 9.5 : q.kind === 1 ? (W > 150 ? 24 : W > 50 ? 15 : 10.5) : 9.5;
+      const W = q.d1 - q.d0, pond = q.kind === 3, deep = pond ? (svc ? 5.2 : 7.3) : svc ? 9.5 : q.kind === 1 ? (W > 150 ? 24 : W > 50 ? 15 : 10.5) : 9.5;   // Teiche und Zierbecken sind flach
       for (let i = 0; i < ns; i++) if (i * step > q.d0 - 10 && i * step < q.d1 + 10) prof[i] = Math.min(prof[i], q.level - deep);
-      if (W > 8) for (const [h, d] of [[hA, q.d0 + 6], [hB, L - q.d1 + 6]]) g = Math.max(g, Math.min(cap, (h - q.level + roof) / Math.max(10, d)));
+      if (W > 8 && !pond) for (const [h, d] of [[hA, q.d0 + 6], [hB, L - q.d1 + 6]]) g = Math.max(g, Math.min(cap, (h - q.level + roof) / Math.max(10, d)));
     }
     anchorProfile(prof, hA, hB, step, g, false);
   }

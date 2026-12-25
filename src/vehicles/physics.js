@@ -109,6 +109,7 @@ export class Vehicle {
 
     // --- Eingaben
     let throttle = inp.throttle, brake = inp.brake;
+    if (this.sink > 0) { throttle *= 0.1; brake *= 0.1; }   // schwimmend finden die Räder keinen Halt
     const hb = inp.handbrake && !this.ers;   // Formel 1: keine Handbremse, die Taste ist der Überholmodus
     // Geschwindigkeitsbegrenzer (LIM)
     if (opts.limitKmh && this.u * 3.6 > opts.limitKmh - 3) throttle = Math.min(throttle, Math.max(0, (opts.limitKmh - this.u * 3.6) / 3));

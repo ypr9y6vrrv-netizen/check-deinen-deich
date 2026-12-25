@@ -66,7 +66,7 @@ vec2 wSlope = vec2(0.0); float wAmp = 0.0, wDist = 20.0, wDep = 4.0, wFoam = 0.0
   if (uRain > 0.02) { wSlope += wv(vPos * 1.9 + uTime * vec2(1.7, -1.3)) * wv(vPos * 1.3 - uTime * vec2(1.1, 1.9)) * uRain * 0.5 * (1.0 - smoothstep(20.0, 90.0, far)); }
   // In der Ferne gehen die Wellen in Rauigkeit über, sonst flimmert es
   float keep = 1.0 / (1.0 + far * far / 9000.0); wVar = (1.0 - keep) * (wAmp * 0.085 + sp * 0.03) + uRain * 0.12; wSlope *= mix(0.22, 1.0, keep);
-  diffuseColor.rgb = vColor.rgb * 0.16;
+  diffuseColor.rgb = vColor.rgb * 0.21;
   ${chart ? `// Am Rand scheint der Grund durch
   float shal = 1.0 - smoothstep(0.0, 1.3, wDep); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.062, 0.06, 0.042), shal * 0.5 * (1.0 - wAmp * 0.6));
   diffuseColor.a = min(1.0, (1.0 - exp(-max(0.0, wDep + 0.015) * 7.0)) * 1.02);   // ab gut einem halben Meter ganz deckend: Tunnellichter darunter schienen sonst durch
@@ -95,7 +95,7 @@ ${chart && !plain ? `{   // Ufer im Spiegelbild: dem gespiegelten Strahl folgen,
   }
 }` : ''}`);
     };
-    mat.customProgramCacheKey = () => 'wasser-4' + (chart ? 'n' : 'f') + (plain ? 'e' : 'v'); return mat;
+    mat.customProgramCacheKey = () => 'wasser-5' + (chart ? 'n' : 'f') + (plain ? 'e' : 'v'); return mat;
   }
 }
 

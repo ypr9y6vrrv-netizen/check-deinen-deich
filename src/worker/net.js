@@ -1008,13 +1008,19 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
   embedTrams(net, grid, at);
   const depth = railDepth(net, at);
 
+  // Brücken über niedrigen Ufern: Überbau nur so dick, dass er nicht ins Wasser taucht
+  if (W) for (const e of net.E) {
+    const c = e.info && e.info.chain; if (!c || c.brunnel !== 'bridge' || c.slim || !c.style || !c.water) continue; c.slim = true; let gap = Infinity;
+    for (let i = 0; i < c.water.kind.length; i++) { if (!c.water.kind[i]) continue; const x = (c.pos[i * 2] - tx * E) * k, z = (c.pos[i * 2 + 1] - ty * E) * k, y = W.level(x, z); if (y === y) gap = Math.min(gap, Math.max(c.prof[i], W.deck(x, z)) - y); }
+    if (gap < c.style.deckT + 0.45) c.style.deckT = Math.max(0.5, gap - 0.45);
+  }
   // Grundhöhen
   const H = new Float64Array(net.np), P = {};
   for (const e of net.E) {
     const c = e.info && e.info.chain, d0 = c ? e.info.off + e.info.scale * e.src.d[0] : 0, sc = c ? (e.info.off + e.info.scale * e.src.d[e.src.d.length - 1] - d0) / e.L : 0;
     if (c) e.cdOf = { id: c, d0, sc };
     for (let i = 0; i <= e.m; i++) {
-      if (c) { H[e.p0 + i] = profileAt(c, d0 + sc * i * e.ds); continue; }
+      if (c) { H[e.p0 + i] = profileAt(c, d0 + sc * i * e.ds); if (W && c.brunnel === 'bridge') { net.at(e, i * e.ds, P); H[e.p0 + i] = Math.max(H[e.p0 + i], W.deck(P.x, P.z)); } continue; }
       net.at(e, i * e.ds, P);
       H[e.p0 + i] = terrainAt(P.x, P.z);
     }

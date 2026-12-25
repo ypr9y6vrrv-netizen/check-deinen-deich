@@ -63,7 +63,7 @@ export function buildTerrain(tx, ty, s, N, own, extraSegs, rim = null, water = n
     if (e.brunnel !== 'tunnel' || !e.info || !e.info.chain || e.info.chain.L < 60) continue;
     const hw = e.prof.width / 2, n = e.x.length;
     for (let i = 0; i < n - 1; i++) {
-      if (e.hT[i] - e.h[i] > tubeCover(e) + 3 && e.hT[i + 1] - e.h[i + 1] > tubeCover(e) + 3) continue;   // tief genug
+      if (e.hT[i] - e.h[i] > tubeCover(e) + 3 && e.hT[i + 1] - e.h[i + 1] > tubeCover(e) + 3 && !(water && water.W.near(e.x[i], e.z[i], 4))) continue;   // tief genug (am Ufer liegt das Gelände tiefer als in den Höhendaten)
       if (water && water.at(e.x[i], e.z[i]) < -0.5 && water.at(e.x[i + 1], e.z[i + 1]) < -0.5) continue;   // unter dem Wasser
       tgrid.add({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i] + tubeCover(e), hb: e.h[i + 1] + tubeCover(e), hw,
         openA: i === 0 && e._openA, openB: i === n - 2 && e._openB }, hw + tFull + tFade);
@@ -112,9 +112,9 @@ export function buildTerrain(tx, ty, s, N, own, extraSegs, rim = null, water = n
         }
         if (bestW > 0) h = h + (bestH - h) * bestW;
       }
-      const tc = tgrid.query(x, z);
-      if (tc && sideW < 1) {
-        let need = h;
+      const tc = tgrid.query(x, z), ds = tc && water ? water.at(x, z) : 60;   // am Ufer läuft die Überdeckung schneller aus
+      if (tc && sideW < 1 && ds > 0) {
+        let need = h; const fadeT = tFade * Math.max(0.15, Math.min(1, ds / 45));
         for (const si of tc) {
           const sg = tgrid.segs[si];
           const dx = sg.bx - sg.ax, dz = sg.bz - sg.az; const l2 = dx * dx + dz * dz;
@@ -122,9 +122,9 @@ export function buildTerrain(tx, ty, s, N, own, extraSegs, rim = null, water = n
           if ((t < 0 && sg.openA) || (t > 1 && sg.openB)) continue;   // vor dem Portal bleibt es offen
           t = t < 0 ? 0 : t > 1 ? 1 : t;
           const d = Math.hypot(sg.ax + dx * t - x, sg.az + dz * t - z);
-          const lim0 = sg.hw + tFull, lim1 = lim0 + tFade;
+          const lim0 = sg.hw + tFull, lim1 = lim0 + fadeT;
           if (d > lim1) continue;
-          const u = d <= lim0 ? 1 : 1 - (d - lim0) / tFade, w = u * u * (3 - 2 * u);
+          const u = d <= lim0 ? 1 : 1 - (d - lim0) / fadeT, w = u * u * (3 - 2 * u);
           const hh = sg.ha + (sg.hb - sg.ha) * t;
           if (hh > h) need = Math.max(need, h + (hh - h) * w);
         }

@@ -14,10 +14,12 @@ import { tubeHeight } from './terrain.js';
 
 const P = 96;        // Bildpunkte des Spiegel-Rasters je Kachel (≈ 15 m)
 const IT = 60;       // Glättungsschritte: Jeder trägt einen Bildpunkt weit, zusammen weniger als eine Kachelbreite
+const MORE = 3;      // Ringe zusätzlich für die Schritte nach der Glättung
 const KEEP = 30;     // so weit (Bildpunkte ≈ 450 m) gilt der Spiegel auch außerhalb der Kachel (Straßennetz, net.js)
 const DIL = 7;       // … und so weit über das Ufer hinaus
 const DROP = 0.5;    // der Spiegel liegt etwas unter der Untergrenze der Höhendaten (sie sehen oft nur das Ufer)
 const RISE = 0.65;   // mindestens so hoch liegt das Land am Ufer über dem Wasser
+const TOWN = [0, 1.15, 0.6, 0.2, 1.15, 0, 0.5, 0.3];   // in der Stadt liegt der Spiegel tiefer unter den Kais: In engen Fleeten sehen die Höhendaten nur die Ufer (je Art, m)
 const NIL = 1e6;
 
 export const KIND = { RIVER: 1, LAKE: 2, POND: 3, CANAL: 4, OCEAN: 5, STREAM: 6, DITCH: 7 };
@@ -100,23 +102,37 @@ class Levels {
       for (const p of t.src.polys) if (p.kind !== 5) for (const r of p.rings) along(r, U * 0.45, true, (u, v) => mark(t, u, v, p.kind, true));
       for (const l of t.src.lines) along(l.p, U * 0.45, false, (u, v) => mark(t, u, v, l.kind, l.kind < 6));
     }
+    this._town(); const px = this.S / P;
+    // Quellen und andere Linienenden behalten ihre Höhe: Die Glättung zöge sie am Hang sonst tief in den Boden
+    const tip = new Uint8Array(n), ring2 = [-2 * W - 2, -2 * W - 1, -2 * W, -2 * W + 1, -2 * W + 2, 2 - W, 2, W + 2, 2 * W + 2, 2 * W + 1, 2 * W, 2 * W - 1, 2 * W - 2, W - 2, -2, -W - 2];
+    for (const t of tiles) for (const l of t.src.lines) for (const a of [0, l.p.length - 2]) {
+      const i = Math.floor(l.p[a] / U), j = Math.floor(l.p[a + 1] / U); if (i < 0 || j < 0 || i >= P || j >= P) continue; const q = at(t) + j * W + i; if (art[q] !== 1) continue;
+      let g = 0; for (let c = 0; c < 16; c++) if (art[q + ring2[c]] && !art[q + ring2[(c + 15) & 15]]) g++; if (g < 2) tip[q] = 1;   // höchstens ein Arm führt weiter
+    }
     // Wasserpunkte nach ihrer Entfernung vom Gebiet, in dem der Spiegel gebraucht wird: Weiter außen genügen weniger Schritte
-    const lo = o * P - (far ? 0 : KEEP), hi = o * P + P - 1 + (far ? 0 : KEEP), rings = Array.from({ length: IT + 1 }, () => []);
+    const lo = o * P - (far ? 0 : KEEP), hi = o * P + P - 1 + (far ? 0 : KEEP), rings = Array.from({ length: IT + MORE + 1 }, () => []);
     const ring = (i, j) => Math.max(0, lo - i, i - hi, lo - j, j - hi);
     for (let j = 0; j < B * P; j++) for (let i = 0; i < B * P; i++) {
-      const q = (j + 1) * W + i + 1; if (!art[q]) continue; const r = ring(i, j); if (r > IT) { art[q] = 0; h[q] = 0; continue; }
-      h[q] = art[q] === 3 ? 0 : art[q] === 1 ? h[q] / cnt[q] : dem({ dx: Math.floor(i / P) - o, dy: Math.floor(j / P) - o }, (i % P + 0.5) * U, (j % P + 0.5) * U); rings[r].push(q);
+      const q = (j + 1) * W + i + 1; if (!art[q]) continue; const r = ring(i, j); if (r > IT + MORE) { art[q] = 0; h[q] = 0; continue; }
+      h[q] = art[q] === 3 ? 0 : art[q] === 1 ? h[q] / cnt[q] : dem({ dx: Math.floor(i / P) - o, dy: Math.floor(j / P) - o }, (i % P + 0.5) * U, (j % P + 0.5) * U); if (art[q] < 3) h[q] -= TOWN[kind[q]] * this.town((i + 0.5 - o * P) * px, (j + 0.5 - o * P) * px); rings[r].push(q);
     }
     this.any = false; if (!rings[0].length) return;
     const L = [], end = []; for (const r of rings) { for (const q of r) L.push(q); end.push(L.length); }
     const nb = [-W - 1, -W, -W + 1, -1, 0, 1, W - 1, W, W + 1], num = new Uint8Array(n); for (const q of L) { let c = 0; for (const d of nb) if (art[q + d]) c++; num[q] = c; }
-    let u = h.slice(), v = new Float32Array(n);
+    let u = h.slice(), v = new Float32Array(n), hs = null; const avg = (u, q) => (u[q - W - 1] + u[q - W] + u[q - W + 1] + u[q - 1] + u[q] + u[q + 1] + u[q + W - 1] + u[q + W] + u[q + W + 1]) / num[q];
     for (let it = 0; it < IT; it++) {
-      const m = end[far ? 0 : IT - 1 - it];
-      for (let a = 0; a < m; a++) { const q = L[a]; v[q] = art[q] === 3 ? 0 : (u[q - W - 1] + u[q - W] + u[q - W + 1] + u[q - 1] + u[q] + u[q + 1] + u[q + W - 1] + u[q + W] + u[q + W + 1]) / num[q]; }
-      const w = u; u = v; v = w;
+      const m = end[far ? 0 : IT + MORE - 1 - it];
+      for (let a = 0; a < m; a++) { const q = L[a]; v[q] = art[q] === 3 ? 0 : tip[q] ? h[q] : avg(u, q); }
+      const w = u; u = v; v = w; if (it === 5) hs = u.slice();
       if (it === 19 || it === 39) for (let a = 0; a < m; a++) { const q = L[a]; if (h[q] < u[q]) u[q] = h[q]; }   // Untergrenze: Buckel der Höhendaten zählen nicht
     }
+    // Steile Bäche folgen dem Hang: Je größer ihr Gefälle, desto weniger darf der Spiegel vom kaum geglätteten Gelände abweichen
+    for (let a = 0; a < end[far ? 0 : 1]; a++) {
+      const q = L[a]; v[q] = u[q]; if (art[q] !== 1 || tip[q]) continue; let sl = 0.004;
+      for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) { const r = q + y * W + x; if ((x || y) && art[r]) sl = Math.max(sl, Math.abs(u[r] - u[q]) / (Math.hypot(x, y) * px)); }
+      v[q] = Math.max(hs[q] - 3 - 0.6 / sl, Math.min(hs[q] + 0.5 + 0.1 / sl, u[q]));
+    }
+    for (let a = 0; a < end[0]; a++) { const q = L[a]; u[q] = art[q] !== 1 || tip[q] ? v[q] : avg(v, q); }
     // Spiegel über das Ufer hinaus fortsetzen
     const lev = this.lev = new Float32Array(n).fill(NaN), step = this.step = new Uint8Array(n).fill(255); let front = [];
     for (let a = 0; a < end[0]; a++) { const q = L[a]; lev[q] = u[q] - DROP; step[q] = 0; front.push(q); }
@@ -126,9 +142,9 @@ class Levels {
       const val = next.map(r => { let a = 0, b = 0, m = 0; for (const d of nb) if (step[r + d] < c) { a += lev[r + d]; b += big[r + d]; m++; } return [a / m, b / m]; });
       next.forEach((r, i) => { lev[r] = val[i][0]; big[r] = val[i][1]; step[r] = c; }); front = next;
     }
-    this.any = true; this.big = big; this.art = art; this.kind = kind; this._flow(at, U); this._town();
+    this.any = true; this.big = big; this.art = art; this.kind = kind; this._flow(at, U);
     // tiefste erlaubte Höhe des Landes; landeinwärts verliert sich das
-    const low = this.low = new Float32Array(n).fill(-9999), px = this.S / P; for (let q = 0; q < n; q++) if (step[q] < 255) low[q] = lev[q] + RISE - Math.max(0, step[q] - 1) * px * 0.06;
+    const low = this.low = new Float32Array(n).fill(-9999); for (let q = 0; q < n; q++) if (step[q] < 255) low[q] = lev[q] + RISE - Math.max(0, step[q] - 1) * px * 0.06;
   }
 
   // Strömung (Richtung und Stärke) von den Flusslinien in die Flächen tragen
@@ -171,6 +187,11 @@ class Levels {
     return ((w0 ? A[q] * w0 : 0) + (w1 ? A[q + 1] * w1 : 0) + (w2 ? A[q + W] * w2 : 0) + (w3 ? A[q + W + 1] * w3 : 0)) / w;
   }
   level(x, z) { return this._get(this.lev, x, z); }
+  // So hoch liegt eine Brücke hier mindestens (über Flüssen, Kanälen und Seen; −9999: kein solches Wasser darunter)
+  deck(x, z) {
+    const { W, S, o, art, kind } = this, i = Math.floor((x / S + o) * P) + 1, j = Math.floor((z / S + o) * P) + 1; if (i < 1 || j < 1 || i >= W - 1 || j >= W - 1) return -9999; const q = j * W + i;
+    if (!art[q] || !kind[q] || kind[q] > 5) return -9999; const y = this.level(x, z); return y === y ? y + 1.15 : -9999;
+  }
   // Wert eines Rasters nur aus Wasserpunkten (Strömung, Art)
   wet(A, x, z) {
     const { W, S, o, art } = this, u = (x / S + o) * P + 0.5, v = (z / S + o) * P + 0.5, i = Math.max(0, Math.min(W - 2, Math.floor(u))), j = Math.max(0, Math.min(W - 2, Math.floor(v))), q = j * W + i; let s = 0, w = 0;

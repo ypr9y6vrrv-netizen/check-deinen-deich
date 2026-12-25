@@ -1,6 +1,14 @@
 // Synthetischer Motorsound (WebAudio): Zündfrequenz aus Drehzahl und Zylinderzahl,
 // Klangcharakter je Motorbauart, Turbo-Pfeifen, Blow-Off-Ventil, Schaltknall, Reifen, Wind, Tunnelhall
 const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+// Signaltöne: [Frequenz, Versatz (s), Dauer (s), Lautstärke, Wellenform]
+const SIGNALS = {
+  tick: [[880, 0, 0.06, 0.1, 'square']],
+  go: [[523, 0, 0.16, 0.22], [784, 0.15, 0.16, 0.22], [1047, 0.3, 0.5, 0.26]],
+  found: [[1047, 0, 0.13, 0.24], [1319, 0.1, 0.13, 0.24], [1568, 0.2, 0.4, 0.24]],
+  radar: [[1400, 0, 0.5, 0.22], [1400, 0.6, 0.5, 0.14], [1400, 1.2, 0.5, 0.08]],
+  zone: [[196, 0, 0.8, 0.2, 'sawtooth'], [175, 0.7, 1.1, 0.2, 'sawtooth']],
+};
 
 // Obertonspektren je Motorbauart (relative Amplituden der Harmonischen der Zündfrequenz)
 const TIMBRE = {
@@ -207,6 +215,11 @@ export class CarAudio {
     s.connect(f); f.connect(g); g.connect(this.bus);
     s.start(t, Math.random()); s.stop(t + dur + 0.05);
   }
+  _tone(freq, delay, dur, gain, type = 'sine') {
+    const ctx = this.ctx, t = ctx.currentTime + delay, o = ctx.createOscillator(), g = ctx.createGain(); o.type = type; o.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(gain, t + 0.012); g.gain.setValueAtTime(gain, t + dur * 0.4); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(this.dry); o.start(t); o.stop(t + dur + 0.05);
+  }
   _thump(freq, dur, gain) {
     const ctx = this.ctx, t = ctx.currentTime;
     const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(freq * 0.4, t + dur);
@@ -261,6 +274,8 @@ export class CarAudio {
         this._burst({ freq: 4200, q: 2, dur: 0.5, gain: 0.25 * k, sweep: 0.7 }); // Glas/Metall
         break;
       }
+      // Signaltöne (Versteckspiel, Blitzer …): Folge aus Frequenz und Versatz (s)
+      case 'signal': { const L = SIGNALS[ev.k]; if (L) for (const [f, t, d, g, w] of L) this._tone(f, t, d, g * (ev.g || 1), w); break; }
       case 'scrape': this._burst({ freq: 2200, q: 1.2, dur: 0.3, gain: clamp(ev.v / 20, 0.1, 0.5), sweep: 0.8 }); break;
       case 'land': this._thump(60, 0.25, clamp(ev.v / 8, 0.2, 0.9)); break;
       default: break;

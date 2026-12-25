@@ -353,7 +353,7 @@ class App {
   }
 
   // Im Battle-Rennen gehört das Navi-Ziel zum Rennen; in der Open World darf jeder sein eigenes Ziel setzen
-  naviLocked() { return this.battle.active && this.battle.race.phase !== 'free'; }
+  naviLocked() { return this.battle.active && !this.battle.roaming; }
 
   // Weltkarte öffnen (Taste M)
   openWorldMap() {
@@ -387,7 +387,7 @@ class App {
     this.last = performance.now();
   }
 
-  resumeFromMap() { this.paused = false; this.input.enabled = true; this.audio.resume(); this.last = performance.now(); }
+  resumeFromMap() { if (this.battle.hide.covered) return; this.paused = false; this.input.enabled = true; this.audio.resume(); this.last = performance.now(); }
 
   // ------------------------------------------------------------ Fahrzeug
   _makeCar(spec) {
@@ -827,7 +827,7 @@ class App {
         hour: this.time.hour, weekday: this._weekday(), dateText: this.timeInfo().dateText, timeScale: this.time.scale,
         trafficOn: this.traffic.enabled, trafficCount: this.traffic.vehicles.length, fps: this.fps, res: Math.round((this.resScale || 1) * 100), world: W, traffic: this.traffic,
         surfaceText: car.surface === 'grass' ? 'Gelände' : car.surface === 'gravel' ? 'Schotter' : '',
-        navi: this.navi.hudInfo(this.time.hour, this.time.scale), naviMap: this.navi.mapData(), naviLock: this.naviLocked(), battle: this.battle.hudMarkers(),
+        navi: this.navi.hudInfo(this.time.hour, this.time.scale), naviMap: this.navi.mapData(), naviLock: this.naviLocked(), battle: this.battle.hudMarkers(), zone: this.battle.hudZone(),
         f1: car.ers ? { soc: car.soc / (car.ers.mj * 1e6), p: car.ersP, ovr: car.overtake, aero: car.aeroOpen, off: this.settings.ers === false, secret: car.secretOn && this.settings.ers !== false ? (car.SX ? car.SX.vmax : 600) : 0 } : null,
       });
     }

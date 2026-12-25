@@ -78,7 +78,7 @@ export class Menu {
   // Ort, Spielstand sowie Zeit und Wetter gehören dem Raum (der Gastgeber stellt sie ein).
   onlineTabs() {
     const B = this.app.battle;
-    return B && B.active && B.race && B.race.phase === 'free' ? ['car', 'navi', 'settings', 'keys'] : ['navi', 'settings', 'keys'];
+    return B && B.active && B.race && B.roaming ? ['car', 'navi', 'settings', 'keys'] : ['navi', 'settings', 'keys'];
   }
 
   setOnline(on) {
@@ -111,10 +111,10 @@ export class Menu {
   _syncFriendsOnMap() {
     const map = this.map, B = this.app.battle;
     if (!map || !this.mapModal || this.mapModal.style.display === 'none') return;
-    const M = this.fMarkers || (this.fMarkers = new Map());
+    this._drawZoneOnMap(); const M = this.fMarkers || (this.fMarkers = new Map());
     const want = new Map();
     if (this.online && B.active) {
-      for (const f of B.mapFriends()) want.set('p:' + f.u, { kind: 'p', f });
+      for (const f of B.mapFriends()) want.set('p:' + f.u + f.c, { kind: 'p', f });
       for (const d of B.friendDests()) want.set('d:' + d.u, { kind: 'd', d });
     }
     for (const [k, m] of M) if (!want.has(k)) { m.remove(); M.delete(k); }
@@ -140,6 +140,17 @@ export class Menu {
       }
       const pt = w.kind === 'p' ? w.f : w.d;
       m.setLngLat([pt.lon, pt.lat]).addTo(map);
+    }
+  }
+  // Versteckspiel: Spielgebiet als Kreis auf der Weltkarte (außerhalb abgedunkelt)
+  _drawZoneOnMap() {
+    const map = this.map, z = this.online && this.app.battle.hudZone(), ready = map && map.isStyleLoaded(); if (!ready && !(map && map.getSource('spielgebiet'))) return;
+    const ring = []; if (z) for (let i = 0; i <= 90; i++) { const w = -i / 90 * 2 * Math.PI; ring.push([z.lon + Math.cos(w) * z.r / (111320 * Math.cos(z.lat * Math.PI / 180)), z.lat + Math.sin(w) * z.r / 111320]); }
+    const o = 3, data = { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: z ? [[[z.lon - o, z.lat - o], [z.lon + o, z.lat - o], [z.lon + o, z.lat + o], [z.lon - o, z.lat + o], [z.lon - o, z.lat - o]], ring] : [] } };
+    if (map.getSource('spielgebiet')) map.getSource('spielgebiet').setData(data);
+    else if (z) {
+      map.addSource('spielgebiet', { type: 'geojson', data }); map.addLayer({ id: 'spielgebiet', type: 'fill', source: 'spielgebiet', paint: { 'fill-color': '#3a0a22', 'fill-opacity': 0.45 } });
+      map.addLayer({ id: 'spielgebiet-rand', type: 'line', source: 'spielgebiet', paint: { 'line-color': '#7a5cff', 'line-width': 4 } });
     }
   }
   close() { this.isOpen = false; this.root.style.display = 'none'; if (this.mapModal) this.mapModal.style.display = 'none'; }
@@ -554,7 +565,8 @@ export class Menu {
     this.mapDel.style.display = this.app.navi.dest && !this.app.naviLocked() ? '' : 'none';
     // Online (Open World): kein Teleport, dafür Mitspieler und ihre Ziele auf der Karte
     this.mapGo.style.display = this.online ? 'none' : '';
-    this.mapTitle.textContent = this.online ? 'Klicke auf dein Ziel und wähle „Als Navi-Ziel“ – Mitspieler (●) und ihre Ziele (⚑) sind markiert'
+    this.mapTitle.textContent = this.online && this.app.battle.race.phase === 'hide' ? 'Spielgebiet: der helle Kreis – Mitspieler siehst du nur, wenn alle angezeigt werden'
+      : this.online ? 'Klicke auf dein Ziel und wähle „Als Navi-Ziel“ – Mitspieler (●) und ihre Ziele (⚑) sind markiert'
       : mode === 'navi' ? 'Klicke auf dein Ziel und wähle „Als Navi-Ziel“' : 'Klicke auf eine Straße, um dorthin zu springen (oder setze sie als Navi-Ziel)';
     this.mapNavi.classList.toggle('primary', mode === 'navi' || this.online);
     this.mapGo.classList.toggle('primary', mode !== 'navi');

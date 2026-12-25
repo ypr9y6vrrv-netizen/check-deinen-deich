@@ -14,10 +14,11 @@ import { BattleUI } from './ui.js';
 import { carById } from '../vehicles/specs.js';
 import { OFFLINE, inRegion } from '../offline.js';
 import { startPlaces, fmtTime, escHtml, WEATHER } from './common.js';
+import { Hide, cleanCities, cleanHide } from './hide.js';
 
 const STORE = 'weltfahrt.battle.v1';
 const FOUND_STORE = 'weltfahrt.found.v1';   // Orte, die du schon entdeckt hast (Open World)
-const PHASES = ['lobby', 'grid', 'go', 'res', 'free'];
+const PHASES = ['lobby', 'grid', 'go', 'res', 'free', 'hide'];
 // Ein Ort gilt als entdeckt, wenn du näher als dieser Radius (m) an ihm bist – je nach Ortsart
 const FIND_R = { city: 3500, town: 1800, suburb: 1200, quarter: 800, village: 900, hamlet: 450, neighbourhood: 500, isolated_dwelling: 250 };
 const MAX_FOUND = 3000, MAX_DL = 24;
@@ -31,7 +32,7 @@ function cleanRoom(R) {
   const S = R.set && typeof R.set === 'object' ? R.set : {};
   const ll = (a) => Array.isArray(a) && isFinite(a[0]) && isFinite(a[1]) ? [num(a[0], -85, 85, 0), num(a[1], -180, 180, 0), num(a[2], 0, 360, 0)] : null;
   return {
-    rid: Math.round(num(R.rid, 0, 1e9, 0)),
+    rid: Math.round(num(R.rid, 0, 1e9, 0)), n: num(R.n, 0, 1e14, 0),
     ph: PHASES.includes(R.ph) ? R.ph : 'lobby',
     t: num(R.t, 0, 1e14, 0), ft: num(R.ft, 0, 1e14, 0),
     grid: Array.isArray(R.grid) ? R.grid.filter(x => typeof x === 'string').slice(0, 16).map(x => x.slice(0, 16)) : [],
@@ -39,13 +40,15 @@ function cleanRoom(R) {
     meet: R.meet && typeof R.meet === 'object' && isFinite(R.meet.lat) && isFinite(R.meet.lon)
       ? { i: Math.round(num(R.meet.i, 0, 1e9, 0)), lat: num(R.meet.lat, -85, 85, 0), lon: num(R.meet.lon, -180, 180, 0), hd: num(R.meet.hd, 0, 360, 0), nm: cleanText(R.meet.nm, 40) } : null,
     set: {
-      mode: S.mode === 'free' ? 'free' : 'race',
+      mode: ['free', 'hide'].includes(S.mode) ? S.mode : 'race',
       s: ll(S.s), sn: cleanText(S.sn, 60), road: ['motorway', 'trunk', 'primary', 'any', 'raceway'].includes(S.road) ? S.road : 'any',
       d: ll(S.d), dn: cleanText(S.dn, 60), dk: cleanText(S.dk, 24),
       len: num(S.len, 0, 2e6, 0), dur: num(S.dur, 0, 1e6, 0), h: num(S.h, 0, 24, 13),
       w: WEATHER.some(x => x[0] === S.w) ? S.w : 'leicht', tr: S.tr ? 1 : 0, col: S.col === 0 ? 0 : 1,
       calc: S.calc ? 1 : 0, err: cleanText(S.err, 120),
+      ci: cleanCities(S.ci), r: num(S.r, 200, 20000, 3000), ns: Math.round(num(S.ns, 0, 8, 0)), jo: S.jo === 0 ? 0 : 1,   // Versteckspiel
     },
+    hs: cleanHide(R.hs),
   };
 }
 
@@ -62,6 +65,9 @@ export class Battle {
     this.hold = false;
     this.remote = new RemoteCars(app);
     this.traffic = new Shared(app, this);   // gemeinsamer Verkehr: einer rechnet, die anderen zeigen an
+    this.hide = new Hide(app, this);        // Versteckspiel
+    this.remote.tagOf = (u) => (this.race.phase === 'hide' ? this.hide.mark(u) || null : undefined);   // dort nur Schilder, die man sehen darf
+    this.clkOff = 0; this.clkD = []; this.clkN = 0;
     this.chat = []; this.chatSeen = new Map(); this.chatSeq = 0;
     this.known = new Map();   // u → Name (für Beitritt/Verlassen-Meldungen)
     this.finCache = new Map(); // u → letzter Stand im Rennen (bleibt, auch wenn jemand geht)
@@ -109,6 +115,14 @@ export class Battle {
     }
     if (this.detected) this._pollInfo();
     if (opts.join && !this.link) this.ui.prefillJoin(cleanCode(opts.join));
+  }
+
+  // Gemeinsame Uhr des Raums in ms. Mit eigenem Server ist es die Serveruhr; im claude.ai-Raum gilt die Uhr des Gastgebers,
+  // geschätzt aus der Zeitangabe in seinem Raumzustand (kleinster Abstand der letzten Meldungen)
+  clock() { return this.link ? this.link.now() - this.clkOff : Date.now(); }
+  _setClock(R) {
+    if (!this.link || this.link.kind !== 'artifact' || !R.n || R.n === this.clkN) return;
+    this.clkN = R.n; this.clkD.push(this.link.now() - R.n); if (this.clkD.length > 12) this.clkD.shift(); this.clkOff = Math.min(...this.clkD);
   }
 
   // Adressen für Freunde (Heimnetz, Internet-Tunnel) vom Server holen; solange der Tunnel startet, öfter nachsehen
@@ -162,8 +176,9 @@ export class Battle {
 
   // Overlay ein/aus (Esc im Battle-Modus)
   toggleOverlay() {
+    if (this.hide.covered) return;   // der Sucher sieht nichts, solange sich die anderen verstecken
     if (this.ui.isOpen) { if (this.app.started && this.link && this.race.phase !== 'idle') { this.ui.close(); this._pause(false); } }
-    else { this._pause(true); this.ui.open(this.race.phase === 'free' ? 'free' : this.race.phase !== 'idle' ? 'race' : this.link ? 'lobby' : 'connect'); }
+    else { this._pause(true); this.ui.open(this.roaming ? this.race.phase : this.race.phase !== 'idle' ? 'race' : this.link ? 'lobby' : 'connect'); }
   }
 
   resume() { this.ui.close(); this._pause(false); }
@@ -193,15 +208,15 @@ export class Battle {
     const link = await this.connect(how);
     this.joinT = Date.now();
     this.link = link; this.code = code;
-    this.peers = []; this.room = null; this.isHost = false; this.chat = []; this.known.clear(); this.finCache.clear(); this.chatSeen.clear(); this.lastKey = '';
+    this.peers = []; this.room = null; this.isHost = false; this.chat = []; this.known.clear(); this.finCache.clear(); this.chatSeen.clear(); this.lastKey = ''; this.clkOff = 0; this.clkD = []; this.clkN = 0;
     this.race = { phase: 'idle', rid: -1 };
     link.onChange = () => this._onPeers();
     link.onStatus = (s, t) => this._onStatus(s, t);
     link.onData = (kind, bytes, from) => this.traffic.onData(kind, bytes, from);
     await link.join(code, this._presence());
-    if (create) { this.room = { rid: 0, ph: 'lobby', t: Date.now(), ft: 0, grid: [], res: [], set: this._defaultSetup() }; this.isHost = true; this._publishRoom(); this.planRoute(); }
+    if (create) { this.room = { rid: 0, ph: 'lobby', t: this.clock(), ft: 0, grid: [], res: [], set: this._defaultSetup() }; this.isHost = true; this._publishRoom(); this.planRoute(); }
     this._onPeers();
-    if (this.race.phase !== 'free') this.ui.open('lobby');
+    if (!this.roaming) this.ui.open('lobby');
     this.app.toast(create ? 'Raum ' + code.toUpperCase() + ' erstellt – lade Freunde ein' : 'Raum ' + code.toUpperCase() + ' beigetreten');
   }
 
@@ -242,10 +257,10 @@ export class Battle {
     this.isHost = !!host && host.me;
     if (!this.isHost && host && host.p.room) {
       const R = cleanRoom(host.p.room);
-      if (R && (!this.room || R.rid >= this.room.rid)) this.room = R;
+      if (R && (!this.room || R.rid >= this.room.rid)) { this.room = R; this._setClock(R); }
     }
     if (this.isHost && !wasHost) {
-      if (!this.room) this.room = { rid: 0, ph: 'lobby', t: Date.now(), ft: 0, grid: [], res: [], set: this._defaultSetup() };
+      if (!this.room) this.room = { rid: 0, ph: 'lobby', t: this.clock(), ft: 0, grid: [], res: [], set: this._defaultSetup() };
       this._publishRoom();
       if (this.peers.length > 1) this.app.toast('Du bist jetzt Gastgeber');
       if (!this.room.set.len && !this.room.set.calc) this.planRoute();
@@ -270,7 +285,7 @@ export class Battle {
     this.ui.refresh();
   }
 
-  _publishRoom() { if (this.isHost && this.room) this.setPresence({ room: this.room }); }
+  _publishRoom() { if (this.isHost && this.room) { this.room.n = this.clock(); this.pubT = performance.now(); this.setPresence({ room: this.room }); } }
   _setRoom(part) { Object.assign(this.room, part); this._publishRoom(); this._follow(); this.ui.refresh(); }
 
   peerByU(u) { return this.peers.find(p => p.p.u === u); }
@@ -328,25 +343,30 @@ export class Battle {
     if (!S.d || !S.len || S.calc) { this.app.toast('Die Strecke ist noch nicht fertig berechnet'); return; }
     const grid = [...this.peers].sort((a, b) => (b.p.rd || 0) - (a.p.rd || 0) || a.order - b.order).map(p => p.p.u).slice(0, 16);
     this.finCache.clear();
-    this._setRoom({ rid: this.room.rid + 1, ph: 'grid', t: Date.now(), ft: 0, grid, res: [] });
+    this._setRoom({ rid: this.room.rid + 1, ph: 'grid', t: this.clock(), ft: 0, grid, res: [] });
   }
 
-  backToLobby() { if (this.isHost && this.room) this._setRoom({ ph: 'lobby', t: Date.now() }); }
-  endRaceNow() { if (this.isHost && this.room && this.room.ph === 'go') this._setRoom({ ph: 'res', t: Date.now(), res: this._results() }); }
+  backToLobby() { if (this.isHost && this.room) this._setRoom({ ph: 'lobby', t: this.clock() }); }
+  endRaceNow() { if (this.isHost && this.room && this.room.ph === 'go') this._setRoom({ ph: 'res', t: this.clock(), res: this._results() }); }
 
   // ------------------------------------------------------------ Open World: alle fahren frei und entdecken gemeinsam Orte
   setMode(mode) {
     if (!this.isHost || !this.room || this.room.ph !== 'lobby') return;
-    this.setSetup({ mode: mode === 'free' ? 'free' : 'race' });
-    if (mode !== 'free' && !this.room.set.len && !this.room.set.calc) this.planRoute();
+    const S = this.room.set, was = S.mode;
+    this.setSetup({ mode: mode === 'free' || mode === 'hide' ? mode : 'race', ...(mode === 'hide' && was !== 'hide' ? { tr: 1, ...(S.ci && S.ci.length ? {} : { ci: this.hide.draw(), r: 3000, ns: 0, jo: 1 }) } : {}) });
+    if (mode === 'race' && !this.room.set.len && !this.room.set.calc) this.planRoute();
   }
+  // Fährt man gerade frei durch die Welt (Navi und Weltkarte erlaubt)?
+  get roaming() { return this.race.phase === 'free' || this.race.phase === 'hide'; }
+  endHide() { if (this.isHost && this.room && this.room.ph === 'hide') this._setRoom({ ph: 'res', t: this.clock(), res: [] }); }
+  newHide() { if (this.isHost && this.room) this._setRoom({ ph: 'lobby', t: this.clock(), set: { ...this.room.set, ci: this.hide.draw() } }); }
 
   startFree() {
     if (!this.isHost || !this.room || this.room.ph !== 'lobby' || !this.room.set.s) return;
-    this._setRoom({ rid: this.room.rid + 1, ph: 'free', t: Date.now(), ft: 0, grid: [], res: [], meet: null });
+    this._setRoom({ rid: this.room.rid + 1, ph: 'free', t: this.clock(), ft: 0, grid: [], res: [], meet: null });
   }
 
-  endFree() { if (this.isHost && this.room && this.room.ph === 'free') this._setRoom({ ph: 'lobby', t: Date.now() }); }
+  endFree() { if (this.isHost && this.room && this.room.ph === 'free') this._setRoom({ ph: 'lobby', t: this.clock() }); }
 
   // Treffpunkt: alle springen zum Standort des Gastgebers
   gather() {
@@ -419,7 +439,7 @@ export class Battle {
     }
     this.race = { phase: 'free', rid: R.rid, placed: false, off: { slot: this._slot() } };
     this._ndKey = ''; this.setPresence({ rid: R.rid, ld: null, fin: null, dnf: null, rem: null, s: null, dl: [], pl: null, nd: null });
-    a.setTime({ hour: (((S.h + (Date.now() - R.t) / 3.6e6) % 24) + 24) % 24, timeScale: 1 });
+    a.setTime({ hour: (((S.h + (this.clock() - R.t) / 3.6e6) % 24) + 24) % 24, timeScale: 1 });
     a.setWeather(S.w, true);
     a.traffic.enabled = !!S.tr; a.traffic.spawnTimer = 0;
     a.lightsMode = 'auto';
@@ -468,7 +488,7 @@ export class Battle {
 
   // Ziele der anderen (für die Weltkarte und die Freundesliste)
   friendDests() {
-    const out = [];
+    const out = []; if (this.race.phase === 'hide') return out;
     for (const p of this.peers) {
       if (p.me || !this._valid(p) || !this.room || p.p.rid !== this.room.rid) continue;
       const nd = p.p.nd;
@@ -482,7 +502,7 @@ export class Battle {
   mapFriends() {
     const W = this.app.world;
     if (!W.s) return [];
-    return this.remote.markers().map(m => { const ll = W.toLonLat(m.x, m.z); return { u: m.u, n: m.n, c: m.c, lat: ll.lat, lon: ll.lon }; });
+    return this.hudMarkers().map(m => { const ll = W.toLonLat(m.x, m.z); return { u: m.u, n: m.n, c: m.c, lat: ll.lat, lon: ll.lon }; });
   }
 
   // Das Ziel eines Freundes als eigenes Navi-Ziel übernehmen
@@ -559,10 +579,11 @@ export class Battle {
     }
   }
 
-  _hostTick() {
+  _hostTick(dt) {
     const R = this.room;
     if (!R) return;
-    const now = Date.now();
+    const now = this.clock();
+    if (R.ph === 'hide') { this.hide.tick(dt, now); if (this.link.kind === 'artifact' && performance.now() - this.pubT > 2500) this._publishRoom(); return; }
     const racers = R.grid.map(u => this.peerByU(u)).filter(Boolean);
     if (R.ph === 'grid') {
       if (!racers.length) { this._setRoom({ ph: 'lobby', t: now }); return; }
@@ -617,6 +638,7 @@ export class Battle {
     else if (R.ph === 'grid') { if (mine && this.race.rid !== R.rid) this._prepare(R); else if (!mine) this.ui.open('lobby'); }
     else if (R.ph === 'go') { if (mine && this.race.rid !== R.rid) this._prepare(R); }
     else if (R.ph === 'free') { if (this.race.phase !== 'free' || this.race.rid !== R.rid) this._prepareFree(R); }
+    else if (R.ph === 'hide') { if (this.race.phase !== 'hide' || this.race.rid !== R.rid) this.hide.prepare(R); }
     else if (R.ph === 'res') {
       if (this.race.phase !== 'idle') {
         if (this.race.phase !== 'done' && this.race.rid === R.rid) this.setPresence({ dnf: 1 });
@@ -661,10 +683,11 @@ export class Battle {
   }
 
   _endRace() {
+    if (this.race.phase === 'hide') this.hide.stop();
     this.hold = false;
     this.race = { phase: 'idle', rid: this.race.rid };
     this.app.navi.cancel(true);
-    this._ndKey = ''; this.setPresence({ s: null, rem: null, pl: null, dl: null, nd: null });
+    this._ndKey = ''; this.setPresence({ s: null, rem: null, pl: null, dl: null, nd: null, ld: null });
     this.ui.countdown(null);
   }
 
@@ -702,7 +725,7 @@ export class Battle {
   update(dt) {
     if (!this.active || !this.link) return;
     const a = this.app, now = performance.now();
-    if (this.isHost && (this.hostT -= dt) <= 0) { this.hostT = 0.3; this._hostTick(); }
+    if (this.isHost && (this.hostT -= dt) <= 0) { const t = Math.min(2, (now - (this.tickT || now)) / 1000); this.tickT = now; this.hostT = this.room && this.room.ph === 'hide' ? 0.1 : 0.3; this._hostTick(t); }
     const R = this.race;
     // Startaufstellung, sobald die Welt am Start geladen ist
     if (R.phase === 'grid' && !R.placed && a.started && !a.pending && !a.freeze) this._placeOnGrid();
@@ -715,6 +738,7 @@ export class Battle {
       }
       if (R.placed && (this.findT -= dt) <= 0) { this.findT = 1; this._checkFind(); this._syncDest(); this._joinBand(); }
     }
+    if (R.phase === 'hide' && a.started && !a.pending && !a.freeze && !R.placed) { this._placeFree(); this.hide.placed(); }
     if (R.phase === 'grid' && R.placed && this.room && this.room.ph === 'go' && this.room.rid === R.rid) { R.phase = 'count'; R.countEnd = now + 3000; }
     if (R.phase === 'count') {
       const left = (R.countEnd - now) / 1000;
@@ -745,11 +769,12 @@ export class Battle {
     if (R.phase !== 'idle') for (const p of this.peers) if (!p.me && p.p.rid === R.rid && p.p.s) list.push(p.p);
     this.remote.sync(list);
     this.remote.update(dt);
-    const colOn = R.phase === 'free' ? !!(this.room && this.room.set.col) : !!(R.set && R.set.col);
-    if ((R.phase === 'race' || R.phase === 'done' || R.phase === 'free') && colOn && a.started) {
+    if (R.phase === 'hide' || this.hide.ph) this.hide.update(dt);
+    const colOn = this.roaming ? !!(this.room && this.room.set.col) : !!(R.set && R.set.col);
+    if ((R.phase === 'race' || R.phase === 'done' || this.roaming) && colOn && a.started) {
       for (const h of this.remote.collide(a.car)) if (h.v > 1.5) { a.audio.event({ type: 'crash', v: h.v }); a.rig.shake = Math.max(a.rig.shake, h.v * 0.02); }
     }
-    if ((this.uiT -= dt) <= 0) { this.uiT = 0.1; this.ui.hud(); if (R.phase === 'free' && this.ui.isOpen && this.ui.view === 'free') this.ui.refresh(); }
+    if ((this.uiT -= dt) <= 0) { this.uiT = 0.1; this.ui.hud(); if (this.roaming && this.ui.isOpen && this.ui.view === R.phase) this.ui.refresh(); }
   }
 
   _airTo() {
@@ -760,5 +785,7 @@ export class Battle {
   }
 
   raceTime() { return this.race.phase === 'race' ? performance.now() - this.race.t0 : this.race.fin || 0; }
-  hudMarkers() { return this.active ? this.remote.markers() : null; }
+  // Versteckspiel: nur, wen man gerade sehen darf (Verstecker rot, Sucher blau)
+  hudZone() { return this.active && this.race.phase === 'hide' ? this.hide.zone : null; }
+  hudMarkers() { return !this.active ? null : this.race.phase === 'hide' ? this.hide.marks || [] : this.remote.markers(); }
 }

@@ -5,6 +5,7 @@ import { CARS, carById } from '../vehicles/specs.js';
 import { fmtDist, fmtDur } from '../navi/icons.js';
 import { OFFLINE } from '../offline.js';
 import { TIMES, WEATHER, DISTS, startPlaces, fmtTime, airDist } from './common.js';
+import { AREAS, mmss } from './hide.js';
 
 const el = (tag, cls, parent, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; if (parent) parent.appendChild(e); return e; };
 const opt = (sel, value, text) => { const o = el('option', '', sel, text); o.value = value; return o; };
@@ -23,7 +24,7 @@ async function copyText(text) {
     return ok;
   } catch (e) { return false; }
 }
-const PH_TEXT = { lobby: 'Lobby', grid: 'Startaufstellung', go: 'Rennen läuft', res: 'Ergebnis', free: 'Open World läuft' };
+const PH_TEXT = { lobby: 'Lobby', grid: 'Startaufstellung', go: 'Rennen läuft', res: 'Ergebnis', free: 'Open World läuft', hide: 'Verstecken läuft' };
 
 export class BattleUI {
   constructor(B) {
@@ -32,15 +33,15 @@ export class BattleUI {
     const root = this.root = el('div', 'battle', document.body);
     root.style.display = 'none';
     const head = el('div', 'bt-head', root);
-    el('div', 'logo', head).innerHTML = '<b>⚔ BATTLE</b><small>Rennen gegen Freunde – eigener Modus, getrennt von der freien Fahrt</small>';
+    el('div', 'logo', head).innerHTML = '<b>⚔ BATTLE</b><small>Online mit Freunden: Rennen, Open World und Verstecken – getrennt von der freien Fahrt</small>';
     this.status = el('div', 'bt-status', head);
     const exit = el('button', 'btn', head, '✕ Battle beenden');
     exit.title = 'Zurück zur freien Fahrt (dein Spielstand dort bleibt erhalten)';
     exit.onclick = () => B.exit();
     const body = this.body = el('div', 'bt-body', root);
     this.views = {}; this._chatBoxes = [];
-    for (const v of ['connect', 'lobby', 'race', 'results', 'free']) this.views[v] = el('div', 'bt-view bt-' + v, body);
-    this._buildConnect(); this._buildLobby(); this._buildRace(); this._buildResults(); this._buildFree();
+    for (const v of ['connect', 'lobby', 'race', 'results', 'free', 'hide']) this.views[v] = el('div', 'bt-view bt-' + v, body);
+    this._buildConnect(); this._buildLobby(); this._buildRace(); this._buildResults(); this._buildFree(); this._buildHide();
     // Anzeige im Spiel
     this.hudEl = el('div', 'bt-hud', document.body);
     this.hudEl.style.display = 'none';
@@ -49,6 +50,11 @@ export class BattleUI {
     this.hBoard = el('div', 'bt-board', this.hudEl);
     this.countEl = el('div', 'bt-count', document.body);
     this.countEl.style.display = 'none';
+    // Versteckspiel: Auslosung, große Meldungen, Warnung am Rand des Spielgebiets
+    this.lotEl = el('div', 'bt-lot', document.body); el('small', '', this.lotEl, '🎲 Wer sucht?'); this.lotName = el('b', '', this.lotEl); this.lotSub = el('span', '', this.lotEl);
+    this.annEl = el('div', 'bt-ann', document.body); this.annT = el('b', '', this.annEl); this.annS = el('span', '', this.annEl);
+    this.warnEl = el('div', 'bt-warn', document.body);
+    for (const e of [this.lotEl, this.annEl, this.warnEl]) e.style.display = 'none';
   }
 
   open(view) {
@@ -173,13 +179,29 @@ export class BattleUI {
     this.readyBtn.onclick = () => { const me = B.me(); B.setReady(!(me && me.p.rd)); };
     // Strecke
     const rc = el('div', 'bt-card', cols);
-    el('h3', '', rc, 'Rennen');
+    el('h3', '', rc, 'Spiel');
     this.phaseEl = el('div', 'bt-phase', rc);
+    this.modeRow = el('div', 'seg', rc);
+    this.modeBtns = [['race', '🏁 Rennen'], ['free', '🌍 Open World'], ['hide', '🙈 Verstecken']].map(([k, n]) => { const b = el('button', 'segb', this.modeRow, n); b.dataset.k = k; b.onclick = () => B.setMode(k); return b; });
+    // Versteckspiel: drei zufällige Städte, über die alle abstimmen
+    this.cityBox = el('div', 'bt-cities', rc);
+    el('div', 'lbl', this.cityBox, 'Drei zufällige Städte – stimmt ab, wo ihr spielt:');
+    this.cityBtns = [0, 1, 2].map((i) => {
+      const b = el('button', 'bt-city', this.cityBox), n = el('b', '', b), l = el('span', '', b), v = el('i', '', b);
+      b.onclick = () => { const c = B.room && B.room.set.ci[i]; if (c) B.hide.vote(c[0]); };
+      return { b, n, l, v };
+    });
+    this.rerollBtn = el('button', 'btn small', this.cityBox, '🎲 Drei andere Städte');
+    this.rerollBtn.onclick = () => B.setSetup({ ci: B.hide.draw() });
     this.setupView = el('div', 'bt-setupview', rc);
     this.setupEdit = el('div', 'bt-setup', rc);
-    this.modeRow = el('div', 'seg', this.setupEdit);
-    this.modeBtns = [['race', '🏁 Rennen'], ['free', '🌍 Open World']].map(([k, n]) => { const b = el('button', 'segb', this.modeRow, n); b.dataset.k = k; b.onclick = () => B.setMode(k); return b; });
     const row = (label) => { const r = el('label', 'bt-row', this.setupEdit); el('span', '', r, label); return r; };
+    this.areaSel = el('select', 'bt-sel', row('Gebiet'));
+    for (const [m, n] of AREAS) opt(this.areaSel, String(m), n);
+    this.areaSel.onchange = () => B.setSetup({ r: +this.areaSel.value });
+    this.seekSel = el('select', 'bt-sel', row('Sucher'));
+    for (const [k, n] of [[0, 'Automatisch (ab 6 Spielern zwei)'], [1, 'Einer'], [2, 'Zwei'], [3, 'Drei']]) opt(this.seekSel, String(k), n);
+    this.seekSel.onchange = () => B.setSetup({ ns: +this.seekSel.value });
     this.startSel = el('select', 'bt-sel', row('Start'));
     this.startSel.onchange = () => {
       const k = this.startSel.value;
@@ -227,9 +249,10 @@ export class BattleUI {
     const chk = (label, key) => { const r = el('label', 'chk', this.setupEdit); const i = el('input', '', r); i.type = 'checkbox'; el('span', '', r, label); i.onchange = () => B.setSetup({ [key]: i.checked ? 1 : 0 }); return i; };
     this.trChk = chk('Verkehr (KI-Autos als Hindernisse)', 'tr');
     this.colChk = chk('Zusammenstöße zwischen Spielern', 'col');
+    this.joinChk = chk('Wer gefunden wurde, sucht mit', 'jo');
     this.routeInfo = el('div', 'bt-routeinfo', rc);
     this.startBtn = el('button', 'btn big primary', rc, '🏁 Rennen starten');
-    this.startBtn.onclick = () => (B.room && B.room.set.mode === 'free' ? B.startFree() : B.startRace());
+    this.startBtn.onclick = () => { const m = B.room && B.room.set.mode; if (m === 'hide') B.hide.start(); else if (m === 'free') B.startFree(); else B.startRace(); };
     this.standEl = el('div', 'bt-stand', rc);
     this._buildChat(cols, 'lobby');
   }
@@ -304,6 +327,52 @@ export class BattleUI {
     this.findList = el('div', 'bt-finds', dc);
     this._buildChat(cols, 'free');
   }
+
+  // ------------------------------------------------------------ Versteckspiel (Esc im Spiel; für den Sucher zugleich der Sichtschutz)
+  _buildHide() {
+    const B = this.B, v = this.views.hide;
+    this.hideCover = el('div', 'bt-coverbox', v);
+    el('h2', '', this.hideCover, '🙈 Augen zu!');
+    this.hideClock = el('div', 'bt-coverclock', this.hideCover);
+    this.hideText = el('div', 'bt-covertext', this.hideCover);
+    const cols = this.hideCols = el('div', 'bt-cols bt-freecols', v), c = el('div', 'bt-card', cols);
+    el('h3', '', c, '🙈 Verstecken');
+    this.hideInfo = el('div', 'bt-routeinfo', c);
+    const act = el('div', 'bt-actions two', c);
+    this.hideGo = el('button', 'btn big primary', act, '▶ Weiterfahren'); this.hideGo.onclick = () => B.resume();
+    this.hideMap = el('button', 'btn', act, '🗺 Stadtplan (M)'); this.hideMap.onclick = () => { if (!B.hide.covered) B.resume(); this.app.openWorldMap(); };
+    this.hideSet = el('button', 'btn', act, '⚙ Einstellungen'); this.hideSet.onclick = () => { B.resume(); this.app.openMenu('settings'); };
+    this.hideEnd = el('button', 'btn wide', act, 'Runde beenden (Gastgeber)'); this.hideEnd.onclick = () => B.endHide();
+    const p = el('div', 'bt-card', cols); el('h3', '', p, 'Spieler'); this.hideList = el('table', 'bt-table', p);
+    this._buildChat(cols, 'hide');
+  }
+
+  _refreshHide() {
+    const B = this.B, G = B.hide, S = G.S; if (!S) return; const cov = G.covered, L = G.lines();
+    this.hideCover.style.display = cov ? '' : 'none'; this.hideGo.style.display = this.hideSet.style.display = cov ? 'none' : ''; this.hideEnd.style.display = B.isHost ? '' : 'none';
+    if (cov) { this.hideClock.textContent = mmss((S.t2 - B.clock()) / 1000); this.hideText.textContent = `Die anderen verstecken sich gerade in ${B.room.set.sn}. Danach geht deine Suche los. Bis dahin kannst du dir den Stadtplan ansehen oder im Chat schreiben.`; }
+    this.hideInfo.textContent = `${B.room.set.sn} · Spielgebiet ${(S.r / 1000).toLocaleString('de-DE', { maximumFractionDigits: 1 })} km um die Mitte\n${L[0]} – ${L[1]}`;
+    this.hideList.replaceChildren();
+    for (const r of G.rows()) {
+      const tr = el('tr', r.me ? 'me' : '', this.hideList), td = el('td', '', tr), dot = el('span', 'bt-dot', td); dot.style.background = r.dot;
+      td.appendChild(document.createTextNode(' ' + r.n + (r.me ? ' (du)' : ''))); el('td', 'bt-val', tr, this._hideState(r));
+    }
+    this.refreshChat();
+  }
+  _hideState(r) { return r.gone && !r.x ? 'getrennt …' : r.x ? 'ausgestiegen' : r.t != null ? `gefunden ${mmss(r.t)}` : r.r === 's' ? 'sucht' : r.r === 'h' ? 'versteckt' : r.r === 'z' ? 'schaut zu' : '…'; }
+
+  // Auslosung: Name läuft durch, am Ende steht der Sucher fest
+  lot(name, color, done, sub) {
+    this.lotEl.style.display = name ? '' : 'none'; if (!name) return;
+    this.lotName.textContent = name; this.lotName.style.color = color; this.lotSub.textContent = done ? sub : ''; this.lotEl.classList.toggle('done', !!done);
+  }
+  announce(title, sub, color, ms = 3800) {
+    clearTimeout(this._annT); this.annT.textContent = title; this.annT.style.color = color || '#fff'; this.annS.textContent = sub || ''; this.annEl.style.display = '';
+    this.annEl.classList.remove('pop'); void this.annEl.offsetWidth; this.annEl.classList.add('pop'); this._annT = setTimeout(() => { this.annEl.style.display = 'none'; }, ms);
+  }
+  warn(text) { if (text === this._warn) return; this._warn = text; this.warnEl.style.display = text ? '' : 'none'; if (text) this.warnEl.textContent = text; }
+  cover(on) { this.root.classList.toggle('cover', !!on); if (on) this.refresh(true); }
+  hideClear() { this.lot(null); this.warn(null); this.cover(false); clearTimeout(this._annT); this.annEl.style.display = 'none'; this.countdown(null); }
 
   // Pfeil für die Richtung eines Freundes relativ zur eigenen Fahrtrichtung (0° = geradeaus)
   _arrow(rel) { return rel == null ? '' : '↑↗→↘↓↙←↖'[Math.round(rel / 45) % 8]; }
@@ -433,7 +502,7 @@ export class BattleUI {
     this.resTable = el('table', 'bt-table', c);
     this.resAct = el('div', 'bt-actions', c);
     this.againBtn = el('button', 'btn big primary', this.resAct, '↻ Gleiche Strecke nochmal');
-    this.againBtn.onclick = () => B.startRace();
+    this.againBtn.onclick = () => (B.room && B.room.set.mode === 'hide' ? B.newHide() : B.startRace());
     this.newBtn = el('button', 'btn', this.resAct, 'Neue Strecke wählen');
     this.newBtn.onclick = () => B.backToLobby();
     this.resWait = el('div', 'muted', c, 'Der Gastgeber wählt das nächste Rennen …');
@@ -452,6 +521,7 @@ export class BattleUI {
     if (this.view === 'connect') this._refreshConnect();
     if (this.view === 'lobby') this._refreshLobby();
     if (this.view === 'free') this._refreshFree();
+    if (this.view === 'hide') this._refreshHide();
     if (this.view === 'race') this._fillTable(this.raceTable, B.standings(), true);
     if (this.view === 'race') {
       const S = B.room && B.room.set;
@@ -503,35 +573,51 @@ export class BattleUI {
     this.readyBtn.classList.toggle('primary', !!(me && me.p.rd));
     // Strecke
     const ph = R ? R.ph : 'lobby';
-    const free = !!(S && S.mode === 'free');
+    const free = !!(S && S.mode === 'free'), hide = !!(S && S.mode === 'hide');
     this.phaseEl.textContent = !R ? 'Warte auf den Gastgeber …'
-      : ph === 'lobby' ? (B.isHost ? (free ? 'Du bist Gastgeber: Startort wählen und die Open World starten.' : 'Du bist Gastgeber: Strecke wählen und starten.') : (free ? 'Der Gastgeber richtet die Open World ein …' : 'Der Gastgeber wählt die Strecke …'))
-        : ph === 'res' ? 'Ergebnis' : ph === 'free' ? 'Die Open World läuft – du bist dabei (Esc im Spiel öffnet das Menü).' : R.grid.includes(B.u) ? PH_TEXT[ph] : `${PH_TEXT[ph]} – du fährst beim nächsten Rennen mit.`;
+      : ph === 'lobby' ? (hide ? (B.isHost ? 'Du bist Gastgeber: Spielregeln wählen, gemeinsam abstimmen und starten.' : 'Stimme ab, in welcher Stadt ihr spielt. Der Gastgeber startet.') : B.isHost ? (free ? 'Du bist Gastgeber: Startort wählen und die Open World starten.' : 'Du bist Gastgeber: Strecke wählen und starten.') : (free ? 'Der Gastgeber richtet die Open World ein …' : 'Der Gastgeber wählt die Strecke …'))
+        : ph === 'res' ? 'Ergebnis' : ph === 'free' ? 'Die Open World läuft – du bist dabei (Esc im Spiel öffnet das Menü).' : ph === 'hide' ? 'Die Runde Verstecken läuft.' : R.grid.includes(B.u) ? PH_TEXT[ph] : `${PH_TEXT[ph]} – du fährst beim nächsten Rennen mit.`;
     const host = B.isHost && ph === 'lobby';
-    this.setupEdit.style.display = host ? '' : 'none';
+    this.setupEdit.style.display = this.modeRow.style.display = host ? '' : 'none';
     this.setupView.style.display = host ? 'none' : '';
+    this._fillCities(S, hide && ph === 'lobby', host);
     if (S) {
       if (host) this._fillSetup(S);
+      else if (hide) this.setupView.textContent = `${(AREAS.find(x => x[0] === S.r) || AREAS[1])[1]}\nUhrzeit: ${(TIMES.find(t => t[0] === S.h) || [0, S.h + ' Uhr'])[1]} · ${(WEATHER.find(w => w[0] === S.w) || ['', ''])[1]}`;
       else this.setupView.textContent = `${free ? 'Open World ab' : 'Start'}: ${S.sn || '?'}\n${free ? '' : `Ziel: ${S.dk && S.dk.startsWith('rand:') ? (S.d ? 'Zufallsziel' : 'Zufällig') : S.dn || '?'}\n`}Uhrzeit: ${(TIMES.find(t => t[0] === S.h) || [0, S.h + ' Uhr'])[1]} · ${(WEATHER.find(w => w[0] === S.w) || [0, ''])[1]} · Verkehr ${S.tr ? 'an' : 'aus'} · Zusammenstöße ${S.col ? 'an' : 'aus'}`;
-      this.routeInfo.textContent = free ? 'Alle fahren frei durch die Welt, sehen sich gegenseitig, springen zu Freunden und entdecken gemeinsam neue Orte.' : S.calc ? 'Strecke wird berechnet …' : S.err ? '⚠ ' + S.err : S.len ? `Strecke: ${fmtDist(S.len)} auf der Straße (Luftlinie ${fmtDist(S.d && S.s ? airDist(S.s, S.d) : 0)}) · Navi-Fahrzeit ca. ${fmtDur(S.dur)}` : '';
+      this.routeInfo.textContent = hide ? `Der Sucher wird ausgelost. Alle anderen haben 5 Minuten, sich zu verstecken, danach wird gesucht, bis alle gefunden sind – die Verstecker dürfen dabei weiterfahren. Alle 5 Minuten werden einmal zufällig alle kurz angezeigt (Verstecker rot, Sucher blau). Nach 30 Minuten wird das Spielgebiet immer kleiner.${S.jo ? ' Wer gefunden wurde, sucht mit.' : ''}` : free ? 'Alle fahren frei durch die Welt, sehen sich gegenseitig, springen zu Freunden und entdecken gemeinsam neue Orte.' : S.calc ? 'Strecke wird berechnet …' : S.err ? '⚠ ' + S.err : S.len ? `Strecke: ${fmtDist(S.len)} auf der Straße (Luftlinie ${fmtDist(S.d && S.s ? airDist(S.s, S.d) : 0)}) · Navi-Fahrzeit ca. ${fmtDur(S.dur)}` : '';
       const offs = B.peers.filter(p => Array.isArray(p.p.off)).map(p => p.p);
-      if (host && offs.length && !OFFLINE) this.routeInfo.textContent += ` · Achtung: ${offs.map(q => q.n).join(', ')} spielt mit der Offline-Fassung – ${free ? 'der Startort muss' : 'Start und Ziel müssen'} im Kartenausschnitt Hamburg liegen.`;
+      if (host && offs.length && !OFFLINE && !hide) this.routeInfo.textContent += ` · Achtung: ${offs.map(q => q.n).join(', ')} spielt mit der Offline-Fassung – ${free ? 'der Startort muss' : 'Start und Ziel müssen'} im Kartenausschnitt Hamburg liegen.`;
     }
     const n = B.peers.length, ready = B.peers.filter(p => p.p.rd).length;
     this.startBtn.style.display = host ? '' : 'none';
-    this.startBtn.disabled = free ? !S.s : !S || !S.len || !!S.calc;
-    this.startBtn.textContent = free ? `🌍 Open World starten (${n} Fahrer)` : `🏁 Rennen starten (${n} Fahrer${n > 1 ? `, ${ready} bereit` : ''})`;
+    this.startBtn.disabled = hide ? n < 2 || !S.ci.length : free ? !S.s : !S || !S.len || !!S.calc;
+    this.startBtn.textContent = hide ? (n < 2 ? '🙈 Verstecken: mindestens 2 Spieler' : `🙈 Verstecken starten (${n} Spieler)`) : free ? `🌍 Open World starten (${n} Fahrer)` : `🏁 Rennen starten (${n} Fahrer${n > 1 ? `, ${ready} bereit` : ''})`;
     // Laufendes Rennen (für Zuschauer)
     if (R && (ph === 'go' || ph === 'grid')) this._fillTable(this.standEl, B.standings(), true, true);
     else this.standEl.replaceChildren();
     this.refreshChat();
   }
 
+  // Städte zur Wahl mit den Farben derer, die dafür gestimmt haben
+  _fillCities(S, on, host) {
+    this.cityBox.style.display = on ? '' : 'none'; this.rerollBtn.style.display = host ? '' : 'none'; if (!on) return;
+    const V = this.B.hide.votes(), me = this.B.me(), top = Math.max(1, ...V.map(v => v.length));
+    this.cityBtns.forEach((q, i) => {
+      const c = S.ci[i]; q.b.style.display = c ? '' : 'none'; if (!c) return;
+      q.n.textContent = c[0]; q.l.textContent = c[1]; q.b.classList.toggle('on', !!(me && me.p.vt === c[0])); q.b.classList.toggle('top', V[i].length === top);
+      q.v.replaceChildren(); for (const p of V[i]) { const d = el('span', 'bt-dot', q.v); d.style.background = p.p.c; d.title = String(p.p.n || ''); }
+    });
+  }
+
   _fillSetup(S) {
-    const free = S.mode === 'free';
-    for (const b of this.modeBtns) b.classList.toggle('on', b.dataset.k === (free ? 'free' : 'race'));
-    this.destSel.parentNode.style.display = free ? 'none' : '';
-    if (free) this.searchBox.style.display = 'none';
+    const free = S.mode === 'free', hide = S.mode === 'hide', vis = (e, on) => { e.parentNode.style.display = on ? '' : 'none'; };
+    for (const b of this.modeBtns) b.classList.toggle('on', b.dataset.k === S.mode);
+    vis(this.startSel, !hide); vis(this.destSel, !free && !hide); vis(this.areaSel, hide); vis(this.seekSel, hide); vis(this.joinChk, hide);
+    if (document.activeElement !== this.areaSel) this.areaSel.value = String((AREAS.find(x => x[0] === S.r) || AREAS[1])[0]);
+    if (document.activeElement !== this.seekSel) this.seekSel.value = String(S.ns || 0);
+    this.joinChk.checked = S.jo !== 0;
+    if (free || hide) this.searchBox.style.display = 'none';
     const sp = startPlaces();
     if (!this.startSel.options.length) {
       sp.forEach((p, i) => opt(this.startSel, String(i), p.name));
@@ -575,15 +661,28 @@ export class BattleUI {
   }
 
   _refreshResults() {
-    const B = this.B, R = B.room;
+    const B = this.B, R = B.room; this.resAct.style.display = B.isHost ? '' : 'none'; this.resWait.style.display = B.isHost ? 'none' : '';
+    const hide = !!(R && R.set.mode === 'hide'); this.againBtn.textContent = hide ? '🎲 Neue Runde (neue Städte)' : '↻ Gleiche Strecke nochmal'; this.newBtn.textContent = hide ? 'Zur Lobby' : 'Neue Strecke wählen'; this.resWait.textContent = hide ? 'Der Gastgeber startet die nächste Runde …' : 'Der Gastgeber wählt das nächste Rennen …';
+    if (hide) { this._hideResults(); return; }
     const rows = (R && R.res.length ? R.res : []).map(r => ({ u: r[0], n: r[1], c: r[2], car: r[3], fin: r[4], me: r[0] === B.u }));
     this._fillTable(this.resTable, rows, false);
     const win = rows[0] && rows[0].fin > 0 ? rows[0] : null;
     this.resTitle.textContent = win ? `🏆 ${win.n} gewinnt!` : 'Ergebnis';
     const S = R && R.set;
     this.resInfo.textContent = S ? `${S.sn} → ${S.dn || 'Ziel'} · ${fmtDist(S.len)}` : '';
-    this.resAct.style.display = B.isHost ? '' : 'none';
-    this.resWait.style.display = B.isHost ? 'none' : '';
+  }
+
+  _hideResults() {
+    const B = this.B, rows = B.hide.results(), win = rows.find(r => r.hid && r.by !== 'ausgestiegen');
+    this.resTitle.textContent = win ? `🏆 ${win.n} ${win.t == null ? 'wurde nicht gefunden!' : 'hat sich am längsten versteckt!'}` : 'Ergebnis';
+    this.resInfo.textContent = `Verstecken in ${B.room.set.sn}`;
+    this.resTable.replaceChildren(); let i = 0;
+    for (const r of rows) {
+      const tr = el('tr', r.me ? 'me' : '', this.resTable); el('td', 'bt-rank', tr, r.hid ? ++i + '.' : '🔎');
+      const td = el('td', '', tr), dot = el('span', 'bt-dot', td); dot.style.background = r.c; td.appendChild(document.createTextNode(' ' + r.n + (r.me ? ' (du)' : '')));
+      const nf = r.k ? `${r.k} gefunden` : '';
+      el('td', 'bt-val', tr, !r.hid ? 'Sucher' + (nf ? ' · ' + nf : '') : r.t == null ? 'nicht gefunden' : `${mmss(r.t)} · ${r.by}${nf ? ' · ' + nf : ''}`);
+    }
   }
 
   refreshChat() {
@@ -619,6 +718,11 @@ export class BattleUI {
     const show = B.active && R.phase !== 'idle' && a.started && !this.isOpen && a.settings.hud;
     this.hudEl.style.display = show ? '' : 'none';
     if (!show) return;
+    if (R.phase === 'hide') {
+      if (!B.hide.S) return; const [t, p] = B.hide.lines(); this.hTime.textContent = t; this.hPos.textContent = p; this.hBoard.replaceChildren();
+      for (const r of B.hide.rows().slice(0, 12)) { const d = el('div', 'bt-brow' + (r.me ? ' me' : ''), this.hBoard); const dot = el('span', 'bt-dot', d); dot.style.background = r.dot; el('span', 'bt-bname', d, r.me ? 'Du' : r.n); el('span', 'bt-val', d, this._hideState(r)); }
+      return;
+    }
     if (R.phase === 'free') {
       const st = B.discoverStats();
       this.hTime.textContent = '🌍 Open World';

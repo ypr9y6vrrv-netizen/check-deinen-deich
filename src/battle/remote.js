@@ -5,6 +5,7 @@ import { buildCar } from '../vehicles/models.js';
 import { carById } from '../vehicles/specs.js';
 import { cleanColor, cleanText } from './protocol.js';
 
+const WHITE = new THREE.Color('#ffffff');
 const DELAY = 150;        // ms Wiedergabeverzögerung gegen Netzschwankungen
 const STALE = 4000;       // ms ohne Daten → ausblenden
 const lerpAng = (a, b, t) => { let d = b - a; d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI; return a + d * t; };
@@ -144,10 +145,13 @@ export class RemoteCars {
       if (e.M.setWheelBlur) e.M.setWheelBlur(clamp((Math.abs(v) / (e.spec.tire.r || 0.35) - 18) / 34, 0, 1));
       // Namensschild über dem Dach, mit der Entfernung wachsend (bleibt lesbar)
       const dist = Math.hypot(g.position.x - cam.x, g.position.y - cam.y, g.position.z - cam.z);
-      const k = clamp(dist / 22, 0.75, 10);
+      // tagOf (Versteckspiel): undefined = normal, null = kein Schild, sonst { c, far }: gefärbt, bei far über jede Entfernung
+      const q = this.tagOf ? this.tagOf(e.u) : undefined, far = q && q.far, k = clamp(dist / 22, 0.75, far ? 400 : 10);
       e.tag.position.set(g.position.x, y + e.spec.dims.H + 0.8 + k * 0.4, g.position.z);
       e.tag.scale.set(4.6 * k * 0.55, k * 0.55, 1);
-      e.tag.visible = dist < 1500;
+      if (far) { const n = Math.min(1, app.camera.far * 0.6 / dist); e.tag.position.sub(cam).multiplyScalar(n).add(cam); e.tag.scale.multiplyScalar(n); }   // auf der Sichtlinie vor die Sichtgrenze holen
+      e.tag.visible = q !== null && (far || dist < 1500);
+      if (e.tagC !== (q ? q.c : '')) { e.tagC = q ? q.c : ''; e.tag.material.color.set(q ? q.c : '#ffffff').lerp(WHITE, q ? 0.3 : 0); }
     }
   }
 

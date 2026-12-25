@@ -15,7 +15,7 @@ export class HUD {
     this.visible = true;
     // Ort/Straße
     this.loc = el('div', 'hud-loc', root);
-    this.locShield = el('span', 'shield', this.loc);
+    this.locShield = el('span', 'shield', this.loc); this.locShield.style.display = 'none';
     this.locRoad = el('span', 'road', this.loc);
     this.locPlace = el('div', 'place', this.loc);
     this.locCoord = el('div', 'coord', this.loc);
@@ -324,6 +324,12 @@ export class HUD {
         c.fillRect(x - 2.5, y - 2.5, 5, 5);
       }
     }
+    // Versteckspiel: Rand des Spielgebiets, außerhalb abgedunkelt
+    if (info.zone) {
+      const Z = info.zone, [zx, zy] = X(Z.x, Z.z), zr = Z.r * k, col = Z.f > 0 ? '#ff4fb0' : '#8d8bff';
+      c.beginPath(); c.rect(0, 0, S, S); c.arc(zx, zy, zr, 0, Math.PI * 2, true); c.fillStyle = 'rgba(120,20,60,0.42)'; c.fill();
+      c.beginPath(); c.arc(zx, zy, zr, 0, Math.PI * 2); c.lineWidth = 6; c.strokeStyle = col; c.stroke();
+    }
     // Mitspieler im Battle (außerhalb des Kartenkreises am Rand)
     if (info.battle) {
       for (const m of info.battle) {
@@ -332,6 +338,10 @@ export class HUD {
         if (edge) { x = R + dx / d * (R - 16); y = R + dy / d * (R - 16); }
         c.beginPath(); c.arc(x, y, edge ? 8 : 11, 0, Math.PI * 2);
         c.fillStyle = m.c; c.fill(); c.lineWidth = 3; c.strokeStyle = '#fff'; c.stroke();
+        if (m.far && edge) {   // angezeigter Spieler außerhalb der Karte: Entfernung danebenschreiben
+          c.font = '700 26px "Rajdhani", "Segoe UI", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineWidth = 5; c.strokeStyle = 'rgba(0,0,0,0.8)'; c.fillStyle = '#fff';
+          const t = fmtDist(d / k), tx = R + dx / d * (R - 58), ty = R + dy / d * (R - 46); c.strokeText(t, tx, ty); c.fillText(t, tx, ty);
+        }
       }
     }
     // Spieler

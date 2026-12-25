@@ -661,9 +661,10 @@ class App {
     this.beat.onmessage = () => {
       if (!document.hidden || !this.battle.link) { this._background(false); return; }
       const now = performance.now(), dt = Math.min(0.25, (now - this.last) / 1000), W = this.world, car = this.car, running = this.started && !this.pending && !this.freeze; if (dt < 0.05) return; this.last = now; this.frame++;
+      this.battle.link.flush(); if (!this.battle.link) return;
       if (this.time.scale && !this.paused) this.time.hour = (this.time.hour + dt * this.time.scale / 3600) % 24;
       if (running) { W.update({ x: car.x, z: car.z }, { x: 0, z: 0 }); this.battle.traffic.before(dt); if (this.battle.traffic.on) { this._updateCache(false); this._simulate(dt, { ...this._playerBox(), speed: 0 }); } }
-      this.battle.update(dt);
+      this.battle.update(dt); if (this.battle.link) this.battle.link.flush();
     };
   }
 

@@ -402,11 +402,17 @@ export class Water {
   // … an einer Stelle (m)
   half(x, z) { const { D, pad, w, g } = this, i = Math.max(0, Math.min(D - 2, Math.floor(x / g) + pad)), j = Math.max(0, Math.min(D - 2, Math.floor(z / g) + pad)), q = j * D + i; return Math.max(w[q], w[q + 1], w[q + D], w[q + D + 1]) / 20; }
 
-  // Kaimauer statt Böschung? Hafenbecken und Kanäle in der Stadt, Flüsse und Seen nur zwischen dichter Bebauung
+  // Kaimauer statt Böschung? Hafenbecken und Kanäle in der Stadt, Flüsse und Seen nur zwischen dichter Bebauung.
+  // Es entscheidet die Mehrheit im Umkreis von 38 m am Ufer: keine kurzen Böschungen zwischen zwei Mauern und umgekehrt
   wall(x, z) {
-    if (this.far || !this.plots) return false; const Q = 192, i = Math.max(0, Math.min(Q - 1, Math.floor(x / this.S * Q))), j = Math.max(0, Math.min(Q - 1, Math.floor(z / this.S * Q))), W = this.walls || (this.walls = new Uint8Array(Q * Q)), k = j * Q + i;
-    if (!W[k]) { const cx = (i + 0.5) / Q * this.S, cz = (j + 0.5) / Q * this.S, c = this.plots.coverAt(cx, cz), u = this.plots.urbanAt(cx, cz), a = this.kindAt(cx, cz); W[k] = (a === 4 ? c > 0.05 || u > 0.42 : a < 6 ? c > 0.2 && u > 0.6 : c > 0.34 && u > 0.8) ? 2 : 1; }
-    return W[k] === 2;
+    if (this.far || !this.plots) return false; const Q = 192, u = this.S / Q, i = Math.max(0, Math.min(Q - 1, Math.floor(x / u))), j = Math.max(0, Math.min(Q - 1, Math.floor(z / u))), W = this.walls || (this.walls = new Uint8Array(Q * Q)), k = j * Q + i; if (W[k]) return W[k] === 2;
+    if (Math.abs(this.at((i + 0.5) * u, (j + 0.5) * u)) > 28) { W[k] = 1; return false; }
+    const raw = this.raw || (this.raw = new Uint8Array(Q * Q)), one = (i, j) => {
+      const q = j * Q + i; if (raw[q]) return raw[q]; const cx = (i + 0.5) * u, cz = (j + 0.5) * u; if (Math.abs(this.at(cx, cz)) > 11) return raw[q] = 3;
+      const c = this.plots.coverAt(cx, cz), d = this.plots.urbanAt(cx, cz), a = this.kindAt(cx, cz); return raw[q] = (a === 4 ? c > 0.05 || d > 0.42 : a < 6 ? c > 0.2 && d > 0.6 : c > 0.34 && d > 0.8) ? 2 : 1;
+    };
+    let yes = 0, no = 0; for (let b = -5; b <= 5; b++) for (let a = -5; a <= 5; a++) { if (a * a + b * b > 26 || i + a < 0 || j + b < 0 || i + a >= Q || j + b >= Q) continue; const r = one(i + a, j + b); if (r === 2) yes++; else if (r === 1) no++; }
+    W[k] = yes > no ? 2 : 1; return W[k] === 2;
   }
   kindAt(x, z) { const { D, pad, kd, g } = this, i = Math.max(1, Math.min(D - 2, Math.round(x / g) + pad)), j = Math.max(1, Math.min(D - 2, Math.round(z / g) + pad)), q = j * D + i; if (kd[q]) return kd[q]; for (const d of NB8(D)) if (kd[q + d]) return kd[q + d]; return Math.round(this.W.wet(this.W.kind, x, z)) || 1; }
 
@@ -473,6 +479,7 @@ export class Water {
       }
       this.land.set(k, own);
     }
+    if (soil && st) this._ends(st, R);
     this.mesh = idx.length ? { position: new Float32Array(pos), color: new Uint8Array(col), flow: new Int8Array(flow), index: pos.length / 3 > 65535 ? new Uint32Array(idx) : new Uint16Array(idx) } : null;
     if (!far) this._chart(t); return this.mesh;
   }
@@ -488,23 +495,39 @@ export class Water {
       if (q.v) return q.v; const s = q.r / q.wl, foot = Math.max(q.wl + 0.5, Math.min(q.w + 0.6, q.wl + (q.kind === 5 ? 4.2 : 1.7))), v = (o, y, sl) => { if (!far) sl *= 0.6; const e = Math.hypot(sl, 1); return soil.v(q.x + q.nx * o, y, q.z + q.nz * o, q.nx * sl / e, 1 / e, q.nz * sl / e, 0, 0, 1, 1, 1); };   // flachere Normalen: bewachsene Böschung statt nackter Erde
       return q.v = far ? [v(0, q.h, s * 0.5), v(q.wl, q.y - 0.4, s)] : [v(0, q.h, s * 0.45), v(q.wl * 0.45, q.y + q.r * 0.63, s), v(q.wl, q.y, s), v(foot, q.y - Math.max(0.3, (foot - q.wl) * q.su), q.su)];
     };
-    let d = 0, last = -1; for (let i = l.closed ? 0 : 1, a = l.closed ? m - 1 : 0; i < m; a = i++) {
+    let d = 0, last = -1, first = -1; for (let i = l.closed ? 0 : 1, a = l.closed ? m - 1 : 0; i < m; a = i++) {
       const A = Q[a], B = Q[i], len = Math.hypot(B.x - A.x, B.z - A.z), wall = st && this.wall((A.x + B.x) / 2, (A.z + B.z) / 2);
       if (wall) this._quay(A, B, d, len, st, R); else { const u = row(A), v = row(B); for (let k = 0; k + 1 < u.length; k++) soil.quad(u[k], v[k], v[k + 1], u[k + 1]); }
-      if (last >= 0 && last !== +wall) this._cheek(A, B, soil, !wall); last = +wall; d += len;
+      if (st && last >= 0 && last !== +wall) this._cheek(A, B.x - A.x, B.z - A.z, st, !wall, R); if (first < 0) first = +!!wall; last = +!!wall; d += len;
     }
+    if (st && !l.closed && m > 1) { const E = this.open || (this.open = new Map()), put = (q, x, z, wall, start) => { const k = Math.round(q.x * 50) + ',' + Math.round(q.z * 50); if (!E.has(k)) E.set(k, []); E.get(k).push({ q, x, z, wall, start }); }; put(Q[0], Q[1].x - Q[0].x, Q[1].z - Q[0].z, first, true); put(Q[m - 1], Q[m - 1].x - Q[m - 2].x, Q[m - 1].z - Q[m - 2].z, last, false); }
   }
-  // Seitenwange zwischen Mauer und Böschung
-  _cheek(q, b, soil, ahead) {
-    const l = Math.hypot(b.x - q.x, b.z - q.z) || 1, s = ahead ? -1 : 1, nx = (b.x - q.x) / l * s, nz = (b.z - q.z) / l * s, v = (o, y) => soil.v(q.x + q.nx * o, y, q.z + q.nz * o, nx, 0, nz, 0, 0, 1, 1, 1);
-    const a = v(0, q.h), c = v(q.wl, q.y), d = v(q.wl + 1.2, q.y - 0.9), e = v(0, q.y - 0.9); soil.tri(a, c, e); soil.tri(c, d, e);
+  // Wo zwei Maschen aneinanderstoßen, wechselt das Ufer ebenfalls zwischen Mauer und Böschung; am Rand der Kachel ist die andere Seite unbekannt
+  _ends(st, R) {
+    for (const E of this.open ? this.open.values() : []) {
+      if (E.length === 1) { const e = E[0], q = e.q; if (!e.wall && Math.min(q.x, q.z, this.S - q.x, this.S - q.z) < 0.05 && this.W.town(q.x, q.z) > 0.25) this._cheek(q, e.x, e.z, st, e.start, R); continue; }
+      const a = E.find(e => !e.start), b = E.find(e => e.start); if (a && b && a.wall !== b.wall) this._cheek(b.q, b.x, b.z, st, !b.wall, R);
+    }
+    this.open = null;
+  }
+  // Flügelmauer am Übergang von der Mauer zur Böschung. ahead: Die Böschung liegt in Richtung (tx, tz)
+  _cheek(q, tx, tz, st, ahead, R) {
+    const l = Math.hypot(tx, tz) || 1, s = ahead ? -1 : 1, nx = tx / l * s, nz = tz / l * s, X = q.x + nx * 0.3, Z = q.z + nz * 0.3, { mat, C } = this._stone(q.x, q.z, R), T = [0.72, 0.7, 0.66];
+    const v = (o, y, X, Z, a, b, c, k) => st.v(X + q.nx * o, y, Z + q.nz * o, a, b, c, o, b ? 0 : y, k[0], k[1], k[2]), end = q.wl + 0.35, low = q.y - 1, y0 = q.h + 0.12, y1 = q.y + 0.22; st.mat = mat;
+    { const a = v(0, y0, X, Z, nx, 0, nz, C), b = v(end, y1, X, Z, nx, 0, nz, C), c = v(end, low, X, Z, nx, 0, nz, C), d = v(0, low, X, Z, nx, 0, nz, C); st.quad(a, b, c, d); }
+    { const a = v(end, y1, X, Z, q.nx, 0, q.nz, C), b = v(end, y1, q.x, q.z, q.nx, 0, q.nz, C), c = v(end, low, q.x, q.z, q.nx, 0, q.nz, C), d = v(end, low, X, Z, q.nx, 0, q.nz, C); st.quad(a, b, c, d); }
+    st.mat = M.CONCRETE; const k = 1 / Math.hypot(y0 - y1, end), ux = q.nx * (y0 - y1) * k, uz = q.nz * (y0 - y1) * k, a = v(-0.42, y0, X, Z, ux, end * k, uz, T), b = v(end, y1, X, Z, ux, end * k, uz, T), c = v(end, y1, q.x, q.z, ux, end * k, uz, T), d = v(-0.42, y0, q.x, q.z, ux, end * k, uz, T); st.quad(a, b, c, d);
+  }
+  // Baustoff der Mauern in dieser Gegend: Ziegel, Naturstein oder Beton
+  _stone(x, z, R) {
+    const s = Math.floor((x + this.W.tx * this.S) / 130) * 31 + Math.floor((z + this.W.ty * this.S) / 130), pick = Math.abs(Math.sin(s * 12.9898) * 43758.5453) % 1, brick = pick < (R.brickShare || 0.12) * 1.2, stone = !brick && pick > 0.62;
+    return { mat: brick ? M.BRICK : stone ? M.SLABS : M.CONCRETE, C: brick ? [0.62, 0.5, 0.44] : stone ? [0.56, 0.54, 0.5] : [0.6, 0.59, 0.56] };
   }
   _quay(A, B, d, len, st, R) {
-    if (len < 0.01) return; const s = Math.floor((A.x + this.W.tx * this.S) / 130) * 31 + Math.floor((A.z + this.W.ty * this.S) / 130), pick = Math.abs(Math.sin(s * 12.9898) * 43758.5453) % 1, brick = pick < (R.brickShare || 0.12) * 1.2, stone = !brick && pick > 0.62;
-    const C = brick ? [0.62, 0.5, 0.44] : stone ? [0.56, 0.54, 0.5] : [0.6, 0.59, 0.56], T = [0.72, 0.7, 0.66], nx = (A.nx + B.nx) / 2, nz = (A.nz + B.nz) / 2, k = Math.hypot(nx, nz) || 1, ux = nx / k, uz = nz / k;
+    if (len < 0.01) return; const { mat, C } = this._stone(A.x, A.z, R), T = [0.72, 0.7, 0.66], nx = (A.nx + B.nx) / 2, nz = (A.nz + B.nz) / 2, k = Math.hypot(nx, nz) || 1, ux = nx / k, uz = nz / k;
     const face = (oa, ya, ob, yb, X, Y, Z, c, f0, f1) => { const v = (q, o, y, u) => st.v(q.x + q.nx * o, y, q.z + q.nz * o, X, Y, Z, u, Y ? o : y, c[0] * (y < q.y + 0.35 ? 0.62 : 1), c[1] * (y < q.y + 0.35 ? 0.66 : 1), c[2] * (y < q.y + 0.35 ? 0.6 : 1)); const a = v(A, oa, ya(A), d), b = v(B, oa, ya(B), d + len), e = v(B, ob, yb(B), d + len), h = v(A, ob, yb(A), d); st.quad(a, b, e, h); };
     // Mauer: unten dunkel und algig bis kurz über das Wasser, oben mit Deckstein
-    st.mat = brick ? M.BRICK : stone ? M.SLABS : M.CONCRETE; const tide = (q) => Math.min(q.h - 0.05, q.y + 0.34), foot = (q) => q.y - 1.7, top = (q) => q.h + 0.12;
+    st.mat = mat; const tide = (q) => Math.min(q.h - 0.05, q.y + 0.34), foot = (q) => q.y - 1.7, top = (q) => q.h + 0.12;
     face(0, foot, 0, tide, ux, 0, uz, C); face(0, (q) => Math.min(q.h - 0.02, q.y + 0.36), 0, (q) => q.h, ux, 0, uz, C);
     st.mat = M.CONCRETE; face(0.07, (q) => q.h - 0.16, 0.07, top, ux, 0, uz, T); face(0.07, top, -0.42, top, 0, 1, 0, T); face(-0.42, top, -0.42, (q) => q.h - 0.25, -ux, 0, -uz, T);
   }

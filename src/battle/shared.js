@@ -20,7 +20,7 @@ export class Shared {
   }
   _reset() {
     this.cars = new Map(); this.trains = new Map(); this.heard = new Map(); this.src = null; this.since = 0; this.pickT = 0; this.sendT = 0; this.seq = 0; this.foci = [];
-    this.off = []; this.play = 0; this.delay = 200; this.last = null; this.hits = []; this.hitT = 0; this.seen = performance.now(); this.built = false;
+    this.off = []; this.play = 0; this.delay = 200; this.last = null; this.hits = []; this.hitT = 0; this.seen = performance.now(); this.built = false; this.tick = 0;
   }
   get on() { return this.mode !== 'off'; }
 
@@ -72,7 +72,9 @@ export class Shared {
   // ------------------------------------------------------------ je Bild, vor Verkehr und Bahn
   before(dt) {
     if (!this._running()) { this.stop(); return; }
-    const a = this.app, W = a.world, now = performance.now();
+    const a = this.app, W = a.world, now = performance.now(), gap = this.tick ? now - this.tick : 0; this.tick = now;
+    // Stand dieser Rechner selbst kurz still (Laden, Fenster gewechselt), liegen die Nachrichten noch ungelesen bereit: Niemand ist deshalb weg
+    if (gap > 700) { const g = gap - 100; this.seen += g; this.since += g; for (const h of this.heard.values()) h.t += g; for (const e of this.battle.remote.cars.values()) e.recv += g; }
     if (this.mode === 'off') { this._reset(); this.mode = 'wait'; this.since = now; a.traffic.puppets = a.transit.puppets = () => {}; a.traffic.vehicles = []; a.transit.clear(); }
     if (this.pub !== W.band) { this.pub = W.band; this.battle.setPresence({ b: W.band }); }
     if ((this.pickT -= dt) <= 0) { this.pickT = 0.2; this._pick(now); const L = this.battle.link; if (L.listen && this.same.length > 1) L.listen(); }   // claude.ai: Datenraum betreten

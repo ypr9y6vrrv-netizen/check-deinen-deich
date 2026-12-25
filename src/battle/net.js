@@ -60,15 +60,17 @@ export async function serverInfo() {
 }
 
 class Base {
-  constructor() { this.onChange = null; this.onStatus = null; this.onData = null; this.rtt = 0; this._pend = false; this.fast = false; }
+  constructor() { this.onChange = null; this.onStatus = null; this.onData = null; this.rtt = 0; this._pend = this._asked = false; this.fast = false; }
   now() { return Date.now(); }
   send() { return false; }
   cast(kind, data) { return this.send(kind, data, null); }   // an alle
   _changed() {
-    if (this._pend) return;
-    this._pend = true;
-    raf(() => { this._pend = false; if (this.onChange) this.onChange(); });
+    this._pend = true; if (this._asked) return;
+    this._asked = true; raf(() => { this._asked = false; this._tell(); });
   }
+  _tell() { if (!this._pend) return; this._pend = false; if (this.onChange) this.onChange(); }
+  // Bei verdecktem Fenster gibt es keine Bilder, und Zeitgeber laufen nur noch selten: Der Taktgeber (main.js) erledigt hier alles Ausstehende
+  flush() { this._tell(); }
   _status(s, text) { this.state = s; if (this.onStatus) this.onStatus(s, text || ''); }
 }
 
@@ -188,8 +190,10 @@ export class ServerLink extends Base {
     const me = this.map.get(this.selfId);
     if (me) me.p = n;
     this.out = { ...(this.out || {}), ...patch };
-    if (!this.outT) this.outT = setTimeout(() => { this.outT = null; const o = this.out; this.out = null; if (o) this._send({ t: 'p', p: o }); }, 50);
+    if (!this.outT) this.outT = setTimeout(() => { this.outT = null; this._push(); }, 50);
   }
+  _push() { const o = this.out; this.out = null; if (o) this._send({ t: 'p', p: o }); }
+  flush() { this._tell(); this._push(); }
 
   peers() { return [...this.map.values()].map(x => ({ id: x.id, order: x.order, me: x.id === this.selfId, p: x.p })); }
 
@@ -260,6 +264,7 @@ export class ArtifactLink extends Base {
   }
 
   setPresence(patch) { if (this.r) this.r.presence(patch).catch(() => {}); }
+  flush() { this._pend = true; this._tell(); this._read(); }
 
   // Zweiter Raum für Verkehrsdaten; er wird erst betreten, wenn mindestens zwei Spieler da sind
   async listen() {

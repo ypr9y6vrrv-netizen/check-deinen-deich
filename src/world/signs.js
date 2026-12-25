@@ -23,7 +23,7 @@ const lines2 = (t) => { const p = t.split(' '); if (p.length < 2) return [t]; le
 const rnd = (s, k) => { const v = Math.sin((s || 0) * 12.9898 + k * 78.233 + 4.1) * 43758.5453; return v - Math.floor(v); };
 
 // Kraftstoffpreise (erfunden, je Tankstelle fest): [Sorte, Preis, Hochzahl]
-function prices(s, land) {
+export function prices(s, land) {
   const a = rnd(s, 1), b = rnd(s, 2);
   if (land === 'us') return [['Regular', (2.89 + a * 0.7).toFixed(2), '9'], ['Plus', (3.39 + a * 0.7).toFixed(2), '9'], ['Premium', (3.79 + a * 0.8).toFixed(2), '9'], ['Diesel', (3.59 + b * 0.6).toFixed(2), '9']];
   if (land === 'uk') return [['Unleaded', (131 + Math.round(a * 9)).toString(), '.9'], ['Super', (144 + Math.round(a * 11)).toString(), '.9'], ['Diesel', (138 + Math.round(b * 9)).toString(), '.9']];

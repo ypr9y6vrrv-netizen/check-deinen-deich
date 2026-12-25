@@ -6,6 +6,18 @@ import { buildTile } from './build.js';
 import { setPack } from '../offline.js';
 import { handleRouteMessage } from '../navi/router.js';
 
+// Nächste Tankstellen aus den Kartenpunkten: Ring für Ring, einer über den ersten Treffer hinaus (der Nächste kann in der Nachbarkachel liegen)
+async function findFuel(x, y) {
+  const cx = Math.floor(x / TILE_M), cy = Math.floor(y / TILE_M), out = []; let last = 6;
+  for (let r = 0; r <= last; r++) {
+    const ring = []; for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) if (Math.max(Math.abs(i), Math.abs(j)) === r) ring.push([cx + i, cy + j]);
+    const L = await Promise.all(ring.map(([i, j]) => getTileData(i, j).then(T => ({ T, i, j }), () => null)));
+    for (const q of L) if (q && q.T) for (const p of q.T.pois) if (p.cls === 'fuel' && p.sub === 'fuel') out.push({ x: (q.i + p.u / q.T.extent) * TILE_M, y: (q.j + p.v / q.T.extent) * TILE_M, name: p.name });
+    if (out.length && last > r + 1) last = r + 1;
+  }
+  return out;
+}
+
 const cancelled = new Set();
 let queue = Promise.resolve();
 let active = 0;
@@ -19,6 +31,8 @@ self.onmessage = (ev) => {
     self.postMessage({ type: 'ready' });
   } else if (m.type === 'route') {
     handleRouteMessage(m, (msg, transfer) => self.postMessage(msg, transfer || []));
+  } else if (m.type === 'fuel') {
+    findFuel(m.x, m.y).then(list => self.postMessage({ type: 'fuel', id: m.id, list }), () => self.postMessage({ type: 'fuel', id: m.id, list: [] }));
   } else if (m.type === 'cancel') {
     cancelled.add(m.id);
   } else if (m.type === 'build') {

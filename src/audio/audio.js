@@ -8,6 +8,13 @@ const SIGNALS = {
   found: [[1047, 0, 0.13, 0.24], [1319, 0.1, 0.13, 0.24], [1568, 0.2, 0.4, 0.24]],
   radar: [[1400, 0, 0.5, 0.22], [1400, 0.6, 0.5, 0.14], [1400, 1.2, 0.5, 0.08]],
   zone: [[196, 0, 0.8, 0.2, 'sawtooth'], [175, 0.7, 1.1, 0.2, 'sawtooth']],
+  // realistischer Modus: Verdienst, Kasse, Hinweis, Blitz, Verfolgung, angehalten
+  geld: [[1319, 0, 0.07, 0.13], [1976, 0.07, 0.22, 0.13]],
+  kasse: [[988, 0, 0.08, 0.14], [1319, 0.08, 0.08, 0.14], [1760, 0.17, 0.3, 0.15]],
+  mahn: [[660, 0, 0.12, 0.14, 'triangle'], [495, 0.14, 0.24, 0.14, 'triangle']],
+  blitz: [[3200, 0, 0.05, 0.1, 'square'], [180, 0.02, 0.12, 0.2, 'triangle']],
+  alarm: [[740, 0, 0.16, 0.18, 'sawtooth'], [988, 0.18, 0.16, 0.18, 'sawtooth'], [740, 0.36, 0.16, 0.18, 'sawtooth'], [988, 0.54, 0.3, 0.18, 'sawtooth']],
+  kelle: [[523, 0, 0.2, 0.2, 'triangle'], [392, 0.22, 0.5, 0.2, 'triangle']],
 };
 
 // Obertonspektren je Motorbauart (relative Amplituden der Harmonischen der Zündfrequenz)
@@ -130,6 +137,11 @@ export class CarAudio {
     this.hornO = [ctx.createOscillator(), ctx.createOscillator()];
     for (const o of this.hornO) { o.type = 'square'; o.connect(this.hornF); o.start(); }
     this.hornF.connect(this.hornG); this.hornG.connect(this.bus);
+    // Martinshorn (zwei Töne im Wechsel) und Zapfsäule
+    this.sirG = ctx.createGain(); this.sirG.gain.value = 0; this.sirF = ctx.createBiquadFilter(); this.sirF.type = 'lowpass'; this.sirF.frequency.value = 2300; this.sirF.connect(this.sirG); this.sirG.connect(this.bus);
+    this.sirO = [1, 1.006].map(k => { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = 435 * k; o.connect(this.sirF); o.start(); return o; });
+    this.pumpG = ctx.createGain(); this.pumpG.gain.value = 0; const pf = ctx.createBiquadFilter(); pf.type = 'bandpass'; pf.frequency.value = 310; pf.Q.value = 2.5; this._noiseSrc().connect(pf); pf.connect(this.pumpG);
+    const po = ctx.createOscillator(); po.type = 'triangle'; po.frequency.value = 98; const pg = ctx.createGain(); pg.gain.value = 0.22; po.connect(pg); pg.connect(this.pumpG); po.start(); this.pumpG.connect(this.bus);
   }
 
   setCar(spec) {
@@ -283,6 +295,11 @@ export class CarAudio {
   }
 
   horn(on) { if (this.ctx) this.hornG.gain.setTargetAtTime(on ? 0.16 : 0, this.ctx.currentTime, 0.015); }
+  // Martinshorn: g Lautstärke nach Entfernung (0 aus), k Tonhöhe durch die Annäherung
+  siren(g, k = 1) {
+    if (!this.ctx || !this.sirG) return; const t = this.ctx.currentTime; this.sirG.gain.setTargetAtTime(g * 0.13, t, 0.08); if (g <= 0) return; const f = (t % 1.5 < 0.75 ? 435 : 580) * k; this.sirO.forEach((o, i) => o.frequency.setTargetAtTime(f * (i ? 1.006 : 1), t, 0.008)); this.sirF.frequency.setTargetAtTime(700 + 2600 * g, t, 0.1);
+  }
+  pump(on) { if (this.ctx && this.pumpG && on !== this._pumpOn) { this._pumpOn = on; this.pumpG.gain.setTargetAtTime(on ? 0.3 : 0, this.ctx.currentTime, 0.12); } }
 
   // Jeden Frame: Zustand der Physik übernehmen
   update(dt, v, env) {
@@ -298,7 +315,7 @@ export class CarAudio {
       eng.o1.frequency.setTargetAtTime(f, now, k);
       eng.o2.frequency.setTargetAtTime(f * 1.5, now, k);
       eng.o3.frequency.setTargetAtTime(f * 3.02, now, k);
-      const g = 0.04 + Math.min(0.5, sp / 60) * (0.35 + 0.65 * Math.max(thr, v.brake * 0.5));
+      const g = env.dead ? 0 : 0.04 + Math.min(0.5, sp / 60) * (0.35 + 0.65 * Math.max(thr, v.brake * 0.5));
       eng.out.gain.setTargetAtTime(g, now, 0.05);
     } else {
       const cyl = e.cylinders || 8;
@@ -321,7 +338,7 @@ export class CarAudio {
       let g = (0.16 + 0.22 * nr) * (0.45 + 0.55 * load);
       if (thr < 0.05) g *= 0.7;
       if (v.limiterHit) { this.limPhase += dt * 22; g *= (Math.sin(this.limPhase * Math.PI * 2) > 0 ? 1 : 0.25); }
-      if (v.shiftT > 0) g *= 0.55;
+      if (v.shiftT > 0) g *= 0.55; if (env.dead) g = 0;   // leerer Tank: Motor aus
       eng.out.gain.setTargetAtTime(g, now, 0.015);
       if (eng.jake) {
         eng.jake.frequency.setTargetAtTime(fire, now, k);

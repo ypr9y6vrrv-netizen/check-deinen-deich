@@ -208,6 +208,7 @@ export class Vehicle {
     const vmax = (SX ? SX.vmax : s.vmax) / 3.6;
     if (this.u > vmax && this.gear > 0) Te = Math.min(Te, 0);
     if (this.u < -9 && this.gear < 0) Te = Math.min(Te, 0);
+    this.engT = clutch ? Te - Math.max(0, TeK) : 0;   // Moment des Motors ohne MGU-K: nur zum Ablesen (Verbrauch im realistischen Modus)
     if (clutch === 0) {
       // Freies Hochdrehen
       const net = this._engineTorque(this.rpm, this.shiftT > 0 ? 0 : throttle);

@@ -1,5 +1,6 @@
 // Head-up-Display: Drehzahlmesser, Tacho, Gang, Ladedruck, Assistenzsysteme, Minikarte, Ort/Straße, Uhr, Navi
 import { drawManeuver, fmtDist, fmtDur } from '../navi/icons.js';
+import { RealHud, drawMarks } from './realhud.js';
 const WEEKDAYS = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
 const LAMP_TIPS = { tc: 'Traktionskontrolle – Taste J', esc: 'ESP (Schleuderschutz) – Taste X', abs: 'ABS – Taste I', lights: 'Licht: Automatik/an/aus – Taste L', mode: 'Getriebe Automatik/manuell – Taste G', limit: 'Geschwindigkeitsbegrenzer – Taste V' };
 
@@ -77,6 +78,7 @@ export class HUD {
     this.nvX.tabIndex = -1;
     this.nvX.addEventListener('mousedown', (e) => e.preventDefault());
     this.nvX.onclick = () => { this.nvX.blur(); if (this.onNaviClear) this.onNaviClear(); };
+    this.real = new RealHud(root);   // realistischer Modus
     // Meldungen
     this.toasts = el('div', 'hud-toasts', root);
     // Kamera-/Hilfe-Hinweis
@@ -105,7 +107,7 @@ export class HUD {
     if (!this.visible) return;
     const spec = car.spec;
     if (spec !== this.lastSpec) { this.lastSpec = spec; this.carName.textContent = spec.maker + ' ' + spec.name; }
-    this._drawTacho(car, info);
+    this._drawTacho(car, info); this.real.update(info.real, info.pad);
     if (this.frame % 2 === 0) this._drawMini(car, info);
     if (this.frame % 3 === 0) { this._updateNavi(info.navi, info); this._updateF1(info.f1); }
     if (this.frame % 10 === 0) {
@@ -324,6 +326,7 @@ export class HUD {
         c.fillRect(x - 2.5, y - 2.5, 5, 5);
       }
     }
+    if (info.marks) drawMarks(c, info.marks, X, S, R);   // realistischer Modus: Tankstellen, Blitzer, Streifenwagen
     // Versteckspiel: Rand des Spielgebiets, außerhalb abgedunkelt
     if (info.zone) {
       const Z = info.zone, [zx, zy] = X(Z.x, Z.z), zr = Z.r * k, col = Z.f > 0 ? '#ff4fb0' : '#8d8bff';

@@ -83,6 +83,8 @@ export class Signals {
   }
 
   state(node, dx, dz) { const s = nodeSignal(node); return s ? signalState(s, dx, dz, this.t) : -1; }
+  // Seit wie vielen Sekunden zeigt die Zufahrt Rot? (−1: kein Rot)
+  redFor(node, dx, dz) { const s = nodeSignal(node); if (!s || signalState(s, dx, dz, this.t) !== 2) return -1; let q = 0; while (q < CYCLE && signalState(s, dx, dz, this.t - q) === 2) q += 0.25; return q - 0.25; }
 
   // Ampelstandorte in der Nähe einsammeln
   _collect(px, pz, lht) {

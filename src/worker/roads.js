@@ -325,7 +325,7 @@ export function packEdges(edges) {
     out.push({
       pts, keyA: e.keyA, keyB: e.keyB, clipA: e.clipA, clipB: e.clipB,
       cls: p.cls, rank: p.rank, oneway: p.oneway, ramp: p.ramp, lanes: p.lanes, laneW: p.laneW, groupOff: p.groupOff,
-      width: p.width, speed: p.speed, traffic: p.traffic, slot: p.slot, brunnel: e.brunnel, urban: e.urb || 0, sw: e.sw || null, swk: e.swk || null, bays: e.bays || null, xl: e.xl || null, xr: e.xr || null, tro: e.tro || null,
+      width: p.width, speed: p.speed, lim: e.lim, traffic: p.traffic, slot: p.slot, brunnel: e.brunnel, urban: e.urb || 0, sw: e.sw || null, swk: e.swk || null, bays: e.bays || null, xl: e.xl || null, xr: e.xr || null, tro: e.tro || null,
       stopA: e.stopA || e.trimA || 0, stopB: e.stopB || e.trimB || 0, ctlA: e.ctlA || 0, ctlB: e.ctlB || 0, postA: e.postA, postB: e.postB,   // Haltelinie vor dem Knoten (m), Regelung, Ampelmast [x, y, z, Fahrtrichtung, zur Seite, Abstand von der Achse, ±1 übliche/andere Seite]; 0: kein Platz
       bt: e.info && e.info.chain && e.info.chain.style ? e.info.chain.style.type : '',
     });

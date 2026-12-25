@@ -137,7 +137,14 @@ export class Navi {
     });
   }
 
+  // Tankstellen rund um einen Punkt (Mercator-Meter) aus den Kartenkacheln, Ring für Ring → [{ x, y, name }]
+  async fuelNear(x, y) {
+    await this.app.worldReady; if (!this.app.worldOk || !this._ensureWorker()) return []; const id = 'fuel' + (this.fuelSeq = (this.fuelSeq || 0) + 1), F = this.fuels || (this.fuels = new Map());
+    return new Promise((resolve) => { const t = setTimeout(() => { F.delete(id); resolve([]); }, 40000); F.set(id, (L) => { clearTimeout(t); F.delete(id); resolve(L); }); this.worker.postMessage({ type: 'fuel', id, x, y }); });
+  }
+
   _onMsg(m) {
+    if (m.type === 'fuel') { const f = this.fuels && this.fuels.get(m.id); if (f) f(m.list || []); return; }
     if (m.type === 'ready') return;
     const pr = this.probes && this.probes.get(m.id);
     if (pr) {

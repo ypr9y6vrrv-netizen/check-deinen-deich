@@ -6,6 +6,7 @@ import { KERB, PARK_W } from '../shared/roadclasses.js';
 import { box } from './buildings.js';
 import { RectGrid } from './plots.js';
 import { MARK_COLORS } from './roadlayout.js';
+import { landOf, signText } from '../shared/limits.js';
 
 const POST = [0.6, 0.62, 0.64], WHITE = [0.92, 0.93, 0.92], BLACK = [0.09, 0.09, 0.1], ORANGE = [0.95, 0.5, 0.1], YEL = '#f7ba0b';
 
@@ -40,9 +41,9 @@ const cap = (s) => /^(city|town|village|suburb|hamlet)$/.test(s);
 
 // c: { T, k, size, edges, nodes (Kreuzungen), plots, wide (RoadIndex), rails, hAt, dt (Hausdetails), marks, signs, R (regionOf), lht, places, detail }
 export function buildRoadSigns(c) {
-  const { T, k, size, edges, nodes, plots, wide, rails, hAt, dt, marks, signs, R, lht, places } = c, side = lht ? -1 : 1, names = nameIndex(T, k), eu = R.eu || R.de;
+  const { T, k, size, edges, nodes, plots, wide, rails, hAt, dt, marks, signs, R, lht, places } = c, side = lht ? -1 : 1, names = nameIndex(T, k), eu = R.eu || R.de, land = landOf(R);
   const things = new RectGrid(4); for (const [A, n] of [[c.lamps, 4], [c.trees, 5]]) for (let i = 0; A && i < A.length; i += n) things.add(A[i] - 0.9, A[i + 2] - 0.9, A[i] + 0.9, A[i + 2] + 0.9, [A[i], A[i + 2]]);   // Laternen und Straßenbäume
-  const n0 = signs.length, room = () => signs.length - n0 < 900;
+  let quota = signs.length + 900; const room = () => signs.length < quota;
   // frei von Fahrbahnen, Gleisen und Häusern?
   const free = (x, z, h, own = 0.25) => {
     if (x < 0.3 || z < 0.3 || x > size - 0.3 || z > size - 0.3) return false; let ok = true;
@@ -84,7 +85,7 @@ export function buildRoadSigns(c) {
         const d = Math.min(e.len * 0.7, stop + 16 + h * 8), a = arm(q, d), p0 = along(e, a[1]); if (apart(prio, p0.x, p0.z, p0.tx * a[2], p0.tz * a[2], 120)) { const p = put(...a, side, 1, '306', 0.6, 0.6, 2.35), nm = p && names.at(p0.x, p0.z, p0.tx, p0.tz, pr.cls), num = nm && nm.ref && nm.ref.split(';')[0].trim(); if (num && /^B ?\d{1,3}[a-z]?$/.test(num)) plate(p, 1, num, 0.62, 0.34, 1.95, { bg: YEL, fg: '#141414' }); }
       }
       // Tempo-30-Zone: Einfahrt in die Wohnstraße
-      if (pr.rank === 4 && J.maxRank >= 5 && outbound(q) && J.urban > 0.36 && e.len > 45 && !R.na) put(...arm(q, stop + 4), -side, -1, eu ? (R.uk ? 'zone-20' : 'zone-30') : '274-30', 0.62, eu ? 0.78 : 0.62, 1.95);
+      if (pr.rank === 4 && J.maxRank >= 5 && outbound(q) && e.lim && e.lim <= 40 && e.len > 45 && !R.na) put(...arm(q, stop + 4), -side, -1, eu ? (R.uk ? 'zone-20' : 'zone-30') : '274-30', 0.62, eu ? 0.78 : 0.62, 1.95);
       // Falsche Richtung: Einfahrt verboten
       if (pr.oneway && inbound(q) && pr.rank >= 4 && (pr.ramp || J.urban > 0.3)) for (const sd of pr.ramp ? [-1, 1] : [-side]) put(...arm(q, stop + 3), sd, -1, '267', 0.62);
       if (pr.oneway && outbound(q) && !pr.ramp && pr.rank >= 4 && pr.rank <= 7 && J.urban > 0.3 && h < 0.6 && eu && !R.uk) put(...arm(q, stop + 3), -side, -1, '220', 0.82, 0.3, 2.15);
@@ -103,6 +104,16 @@ export function buildRoadSigns(c) {
         const y = (a.e.walk || b.e.walk) ? J.h + J.lift + KERB : Math.max(J.h - 1, Math.min(J.h + 0.4, hAt(x, z))); stand(x, z, a.dx, a.dz, y, 2.95); left--;
         [[a, nm[i], 2.72], [b, nm[j], 2.46]].forEach(([q, t, h]) => { t = short(t); const wd = Math.max(0.62, Math.min(1.75, 0.2 + t.length * 0.085)); signs.push({ x: x + q.dx * (wd / 2 + 0.04), y: y + h, z: z + q.dz * (wd / 2 + 0.04), nx: -q.dz, nz: q.dx, w: wd, h: 0.21, t, k: 'N', two: 1 }); });
       }
+    }
+  }
+
+  // Tempo: Schild an jeder Stelle, an der sich das Limit einer durchgehenden Straße ändert (0: Ende der Begrenzung)
+  quota = Math.max(quota, signs.length + 120);
+  for (const e of edges) {
+    const pr = e.prof; if (pr.rank < 5 || pr.ramp || e.brunnel || e.inner || e.lim === undefined || e.len < 24 || pr.cls === 'raceway') continue;
+    for (const dir of pr.oneway ? [pr.oneway] : [1, -1]) {
+      const from = dir > 0 ? e.limA : e.limB; if (!from || from.lim === e.lim) continue; const big = pr.rank >= 8 && pr.oneway, t = e.lim ? '274-' + signText(e.lim, land) : '282', d0 = ((dir > 0 ? e.stopA : e.stopB) || 2) + 6;
+      for (const sd of big ? [side, -side] : [side]) for (const d of [d0, d0 + 7, d0 + 15, d0 + 26]) if (d < e.len - 6 && put(e, dir > 0 ? d : e.len - d, dir, sd, 1, t, big ? 0.95 : 0.68, land === 'us' ? (big ? 1.2 : 0.86) : big ? 0.95 : 0.68, big ? 2.2 : 2.05)) break;
     }
   }
 
@@ -138,7 +149,7 @@ export function buildRoadSigns(c) {
     if (mw && !R.na) for (const b of [1, 2, 3]) { const a = up(key, cls, b * 100); if (a) put(a[0], a[1], a[2], side, 1, 'bake-' + b, 0.36, 1.1, 0.35); }
     // Ausfahrttafel an der Spitze und Tempo auf der Rampe
     const r = rampOut.e, rd = rampOut.atStart ? 1 : -1, tip = [30, 45, 60].find(d => d < r.len * 0.8); if (tip) put(r, rampOut.atStart ? tip : r.len - tip, rd, -side, 1, 'ausfahrt', 1.5, 0.8, 1.2);
-    if (r.len > 130) for (const sd of [-1, 1]) put(r, rampOut.atStart ? 85 : r.len - 85, rd, sd, 1, R.na ? '274-35' : r.len > 420 ? '274-80' : '274-60', 0.75);
+    if (r.len > 130) for (const sd of [-1, 1]) put(r, rampOut.atStart ? 85 : r.len - 85, rd, sd, 1, '274-' + signText(r.lim || 80, land), 0.75);
   }
 
   // ---------------------------------------------------------------- Ortstafeln
@@ -171,6 +182,7 @@ export function buildRoadSigns(c) {
       }
     }
   }
+  return { spot, along, side };   // Platzsuche am Straßenrand (auch für die Blitzer)
 }
 
 // Pfosten nur aus Seitenflächen (top: mit Deckel)

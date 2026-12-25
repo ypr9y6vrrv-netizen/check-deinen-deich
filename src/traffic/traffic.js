@@ -62,11 +62,12 @@ export class Traffic {
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(max * 6), 3)); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(max * 6), 3)); g.setDrawRange(0, 0);
       const m = hdrGlow(new THREE.PointsMaterial({ size, map: glow, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, toneMapped: false })), p = new THREE.Points(g, m); p.frustumCulled = false; this.group.add(p); return p;
     };
-    this.maxPts = max; this.headPts = mkPts(2.6); this.tailPts = mkPts(1.6);
+    this.maxPts = max; this.headPts = mkPts(2.6); this.tailPts = mkPts(1.6); this.bluePts = mkPts(3.4); this.bluePts.material.opacity = 0.9;
     this._m4 = new THREE.Matrix4(); this._mS = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._e = new THREE.Euler(0, 0, 0, 'YXZ'); this._p = new THREE.Vector3(); this._s = new THREE.Vector3(1, 1, 1); this._dir = new THREE.Vector3(); this._sc = new THREE.Vector3();
     this._a = {}; this._b = {}; this._c = {};
     // Online: others = Autos der Mitspieler, um die herum dieser Rechner mitrechnet; puppets = Fahrzeuge kommen vom Gastgeber (battle/shared.js)
     this.others = []; this.puppets = null; this.turn = 0; this.crowd = 1;
+    this.extra = [];   // Streifenwagen der Verfolgung (real/police.js): fahren selbst, werden hier nur gezeichnet und auf Zusammenstöße geprüft
     const gone = (t) => { for (const v of this.vehicles) if (v.e && v.e.tile === t) v.dead = true; }; world.on('tileRemoved', gone); world.on('netRemoved', gone);
   }
 
@@ -187,9 +188,9 @@ export class Traffic {
   }
 
   _desired(e, truck, bus) {
-    let v = e.speed / 3.6; const urban = e.urban > 0.5;
-    if (urban && e.cls !== 'motorway' && e.cls !== 'trunk') v = Math.min(v, 50 / 3.6);
-    if (e.cls === 'motorway' && !e.ramp && e.speed >= 130) v = truck ? 85 / 3.6 : (115 + Math.random() * 60) / 3.6;   // ohne Tempolimit: breite Verteilung
+    let v = e.speed / 3.6; const lim = e.limit || 0;   // Limit wie ausgeschildert (shared/limits.js), 0: keins
+    if (lim) v = Math.min(v, lim / 3.6);
+    if (e.cls === 'motorway' && !e.ramp && e.speed >= 130) v = truck ? 85 / 3.6 : lim ? (lim - 8 + Math.random() * 20) / 3.6 : (115 + Math.random() * 60) / 3.6;   // ohne Tempolimit: breite Verteilung
     if (truck) v = Math.min(v, bus ? 80 / 3.6 : 85 / 3.6);
     return v * (0.9 + Math.random() * 0.2);
   }
@@ -323,15 +324,16 @@ export class Traffic {
   }
 
   update(dt, player, tc, origin, nightF) {
-    if (!this.enabled) { if (this.vehicles.length || this._shown) { this.clear(); this._render(origin, nightF, player); this._shown = false; } return; }
-    this._shown = true; const px = player.x, pz = player.z; this.t += dt; this.foci = [player, ...this.others];
-    this.buildT = (this.buildT || 0) - dt; if (this.buildT <= 0) { this.buildT = 0.5; if (this.build < 2) this.build++; }   // neue Fahrzeugtypen über die Zeit verteilen
+    this.t += dt; this.buildT = (this.buildT || 0) - dt; if (this.buildT <= 0) { this.buildT = 0.5; if (this.build < 2) this.build++; }   // neue Fahrzeugtypen über die Zeit verteilen
+    if (!this.enabled) { if (this.vehicles.length || this._shown || this.extra.length) { this.clear(); this._hits(player); this._render(origin, nightF, player); this._shown = this.extra.length > 0; } return; }
+    this._shown = true; this.foci = [player, ...this.others];
     if (this.puppets) { this.puppets(dt); this._hits(player); this._render(origin, nightF, player); return; }
     // Einsetzen
     this.spawnTimer -= dt; if (this.spawnTimer <= 0) { this.spawnTimer = 0.25 / this.foci.length; this._fill(player, tc); }
     // Raster für Nachbarn, Listen je Kante, Anmeldung an den Kreuzungen
     const H = this.hash, stamp = ++this.stamp; H.clear(); const put = (o) => { const k = Math.floor(o.x / CELL) * HASH + Math.floor(o.z / CELL), a = H.get(k); if (a) a.push(o); else H.set(k, [o]); };
-    const PL = this.foci.map(f => ({ x: f.x, z: f.z, hx: f.hx, hz: f.hz, v: f.speed, len: f.len, w: f.w, isPlayer: true })); PL.forEach(put);
+    const PL = this.foci.map(f => ({ x: f.x, z: f.z, hx: f.hx, hz: f.hz, v: f.speed, len: f.len, w: f.w, isPlayer: true })); for (const c of this.extra) { PL.push({ x: c.x, z: c.z, hx: c.hx, hz: c.hz, v: c.v, len: c.len, w: c.w, isPlayer: true, siren: c.blue }); } PL.forEach(put);
+    this._makeWay(dt);
     // Anhänger des Spielers als Kette kurzer Hindernisse, so zählen sie auch quer auf der Kreuzung
     for (const T of player.trail || []) { const n = Math.ceil(T.len / 2.8), l = T.len / n; for (let i = 0; i < n; i++) { const q = (i + 0.5) * l - T.len / 2; put({ x: T.x + T.hx * q, z: T.z + T.hz * q, hx: T.hx, hz: T.hz, v: player.speed, len: l, w: T.w, isPlayer: true }); } }
     const reg = (n, r) => { if (n._st !== stamp) { n._st = stamp; n._l = []; } n._l.push(r); };
@@ -356,7 +358,7 @@ export class Traffic {
       }
       if (v.dead) continue;
       // Querversatz weich nachführen (Spurwechsel, Bus zum Bordstein)
-      if (!v.cv) { const dl = this._laneOff(v.e, v.lane) + (v.kerb ? 0.35 * this._side(v.e) : 0) - v.lat; if (Math.abs(dl) > 0.7 && v.e.lanes > 1) v.sig = dl > 0 ? 1 : -1; v.lat += Math.sign(dl) * Math.min(Math.abs(dl), dt * Math.min(Math.abs(dl) > 4 ? 6 : 1.4, v.v * 0.35)); }
+      if (!v.cv) { const dl = this._laneOff(v.e, v.lane) + (v.kerb ? 0.35 : v.way > 0 ? 0.95 : 0) * this._side(v.e) - v.lat; if (Math.abs(dl) > 0.7 && v.e.lanes > 1) v.sig = dl > 0 ? 1 : -1; v.lat += Math.sign(dl) * Math.min(Math.abs(dl), dt * Math.min(Math.abs(dl) > 4 ? 6 : 1.4, v.v * 0.35)); }
       this._pose(v); v.nick += (clamp(-v.a * 0.0016, -0.004, 0.012) * (v.v > 0.3 ? 1 : 0) - v.nick) * Math.min(1, dt * 6);
     }
     this._hits(player);
@@ -367,7 +369,13 @@ export class Traffic {
   // Zusammenstöße mit dem eigenen Auto
   _hits(player) {
     this.collisions = [];
-    for (const B of boxes(player)) for (const v of this.vehicles) { if (v.dead || Math.abs(v.x - B.x) > 28 || Math.abs(v.z - B.z) > 28) continue; const hit = this._collide(v, B); if (hit) this.collisions.push(hit); }
+    for (const B of boxes(player)) for (const L of [this.vehicles, this.extra]) for (const v of L) { if (v.dead || Math.abs(v.x - B.x) > 28 || Math.abs(v.z - B.z) > 28) continue; const hit = this._collide(v, B); if (hit) this.collisions.push(hit); }
+  }
+
+  // Platz machen: Fahrzeuge vor einem Streifenwagen mit Blaulicht fahren langsam an den Rand
+  _makeWay(dt) {
+    for (const v of this.vehicles) if (v.way > 0) v.way -= dt;
+    for (const c of this.extra) if (c.blue && c.v > 4) for (const v of this.vehicles) { const dx = v.x - c.x, dz = v.z - c.z, al = dx * c.hx + dz * c.hz; if (al > 0 && al < 40 + c.v * 1.4 && Math.abs(-dx * c.hz + dz * c.hx) < 7 && v.hx * c.hx + v.hz * c.hz > 0.5) v.way = 1.6; }
   }
 
   // Beschleunigung aus Vorderfahrzeug, Tempolimit, Kurven, Kreuzung, Haltestelle, Bahnübergang; Blinker und Spurwechsel
@@ -388,7 +396,7 @@ export class Traffic {
     }
     if (block && v.v < 0.5) { v.jam = (v.jam || 0) + dt; if (v.jam > 3.5) { v.jam = 0; v.free = 5; } } else v.jam = 0;
     // Kurven: Tempo je Punkt der Strecke, Abbiegen, laufender Bogen
-    let vLim = v.v0; const d = v.dir > 0 ? v.s : e.len - v.s, look = Math.min(75, rest);
+    let vLim = v.way > 0 ? Math.min(v.v0, e.rank >= 8 ? 20 : 6) : v.v0; const d = v.dir > 0 ? v.s : e.len - v.s, look = Math.min(75, rest);
     for (let q = 0; q <= look; q += 15) { const vm = e.vmaxAt(v.dir > 0 ? d + q : d - q); vLim = Math.min(vLim, Math.sqrt(vm * vm + 5 * q)); }
     if (v.cv) vLim = Math.min(vLim, v.cv.vt); else if (v.plan && v.plan.vt < 90) vLim = Math.min(vLim, Math.sqrt(v.plan.vt * v.plan.vt + 4.4 * Math.max(0, rest - v.plan.cA)));
     { let base = rest; for (const n of v.route) { if (base > 160) break; if (n.v0 < v.v0) vLim = Math.min(vLim, Math.sqrt(n.v0 * n.v0 + 3.2 * base)); if (n.vt < 90) vLim = Math.min(vLim, Math.sqrt(n.vt * n.vt + 4.2 * Math.max(0, base - n.leg))); const vm = n.e.vmaxAt(n.e.len / 2); vLim = Math.min(vLim, Math.sqrt(vm * vm + 4.4 * base)); base += n.e.len; } if (!v.next && rest < 60) vLim = Math.min(vLim, Math.sqrt(4 + 4.4 * rest)); }
@@ -452,10 +460,10 @@ export class Traffic {
   }
 
   _render(origin, nightF, player) {
-    for (const S of this.sets.values()) S.begin(); const C = this.shadows, L = this.pool; if (C) C.n = 0; if (L) L.n = 0;
+    for (const S of this.sets.values()) S.begin(); const C = this.shadows, L = this.pool; if (C) C.n = 0; if (L) L.n = 0; const bp = this.bluePts.geometry.attributes; let nb = 0;
     const cam = this.camera; let px = player ? player.x : origin.x, pz = player ? player.z : origin.z; const m4 = this._m4, q = this._q, E = this._e, p = this._p, s = this._s, dark = nightF > 0.05, hp = this.headPts.geometry.attributes, tp = this.tailPts.geometry.attributes; let np = 0;
     if (cam) { cam.getWorldDirection(this._dir); const cx = cam.position.x + origin.x, cz = cam.position.z + origin.z; if (!player || Math.hypot(cx - px, cz - pz) < 600) { px = cx; pz = cz; } } const fx = this._dir.x, fz = this._dir.z, blink = (v) => (this.t * 1.45 + v.ph) % 1 < 0.52 ? 1 : 0;
-    for (const v of this.vehicles) {
+    for (const list of [this.vehicles, this.extra]) for (const v of list) {
       const dx = v.x - px, dz = v.z - pz, dist = Math.hypot(dx, dz), T = v.type, hidden = cam && dist > 14 && dx * fx + dz * fz < -0.25 * dist - v.len, lod = dist < this.lodNear ? 0 : dist < this.lodFar ? 1 : 2; if ((hidden && dist > 60) || dist > 1500) continue;
       const brake = v.a < -0.9 || (v.v < 0.15 && v.dwell <= 0), b = v.sig || v.crashed > 0 ? blink(v) : 0, l0 = (dark ? 1 : v.drl) + (v.blue && (this.t * 2.3 + v.ph) % 1 < 0.4 ? 2 : 0), l1 = brake ? 1 : dark ? 0.32 : 0, l2 = (v.sig > 0 || v.crashed > 0) * b, l3 = (v.sig < 0 || v.crashed > 0) * b;
       for (let i = 0; i < T.parts.length; i++) {
@@ -463,12 +471,16 @@ export class Traffic {
         if (!hidden) v.set.add(i, lod, m4, i ? v.color2 : v.color, l0, l1, l2, l3); if (lod === 0) v.set.shadow(i, this._mS.copy(m4));
         if (C && dist < 110 && !hidden) { const zc = (U.z0 + U.z1) / 2; p.set(a.x - a.hx * zc - origin.x, a.y - a.sl * zc, a.z - a.hz * zc - origin.z); C.add(this._mS.compose(p, q, this._sc.set(U.W, 1, U.z1 - U.z0))); }
       }
+      if (v.blue && !hidden && nb < 40) {   // Blaulicht: zwei Leuchtpunkte auf dem Dach blitzen abwechselnd
+        const a = v.parts[0], ph = (this.t * 2.3 + v.ph) % 1; for (const g of [1, -1]) { const on = (g > 0 ? ph : (ph + 0.5) % 1) < 0.3 ? 1 : 0, j = nb++ * 3; bp.position.array[j] = a.x - a.hz * 0.42 * g - origin.x; bp.position.array[j + 1] = a.y + (T.H || 1.5) + 0.12; bp.position.array[j + 2] = a.z + a.hx * 0.42 * g - origin.z; bp.color.array[j] = 0.1 * on; bp.color.array[j + 1] = 0.3 * on; bp.color.array[j + 2] = 1.6 * on; }
+      }
       if (dark && !hidden && np < this.maxPts) {
         const a = v.parts[0], o = v.parts[T.parts.length - 1], hw = T.W * 0.32, ny = a.y - a.sl * T.parts[0].z0, ey = o.y - o.sl * T.parts[T.parts.length - 1].z1, k = np * 6;
         for (const g of [1, -1]) { const j = k + (g < 0 ? 3 : 0); hp.position.array[j] = v.nx - a.hz * hw * g - origin.x; hp.position.array[j + 1] = ny + T.headY; hp.position.array[j + 2] = v.nz + a.hx * hw * g - origin.z; tp.position.array[j] = v.ex - o.hz * hw * g - origin.x; tp.position.array[j + 1] = ey + T.tailY; tp.position.array[j + 2] = v.ez + o.hx * hw * g - origin.z; const t = brake ? 1 : 0.42; tp.color.array[j] = t; tp.color.array[j + 1] = 0.12 * t; tp.color.array[j + 2] = 0.08 * t; hp.color.array[j] = 1; hp.color.array[j + 1] = 0.95; hp.color.array[j + 2] = 0.85; }
         np++; if (L && dist < 260) { E.set(Math.atan(a.sl), Math.atan2(-a.hx, -a.hz), 0, 'YXZ'); q.setFromEuler(E); p.set(v.nx - origin.x, ny, v.nz - origin.z); L.add(m4.compose(p, q, s)); }
       }
     }
+    this.bluePts.geometry.setDrawRange(0, nb); this.bluePts.visible = nb > 0; if (nb) { bp.position.needsUpdate = true; bp.color.needsUpdate = true; }
     for (const S of this.sets.values()) S.flush(); if (C) C.flush(); if (L) { L.mat.opacity = Math.min(1, nightF * 1.2) * 0.34; L.flush(); }
     for (const P of [this.headPts, this.tailPts]) { P.geometry.setDrawRange(0, np * 2); P.visible = np > 0; if (np) { P.geometry.attributes.position.needsUpdate = true; P.geometry.attributes.color.needsUpdate = true; } P.material.opacity = Math.min(1, nightF * 1.3); }
   }

@@ -32,6 +32,8 @@ import { buildPortals } from './portals.js';
 import { buildRoadSigns } from './roadsigns.js';
 import { cellIndex, quadHeight } from '../shared/grid.js';
 import { railSystem } from '../transit/cities.js';
+import { planLimits, landOf } from '../shared/limits.js';
+import { placeRadar } from './radar.js';
 
 export async function buildTile(req) {
   const { x, y, s, opts } = req;
@@ -77,8 +79,9 @@ export async function buildTile(req) {
   const portals = [], R = far ? null : buildRoadMeshes(edges, {
     portals, ends: coll2, lht, terrainFn: dem, rnd, hAt, cs: terr.cs, marks: markRegion(center.lon, center.lat), tile: { tx: x, ty: y, E, k }, plots, R: region, wx0: mx0 * s, wz0: my0 * s, rail: tprep ? railAt([...tprep.edges, ...tprep.yards]) : null, bare: !!opts.net,
   });
-  let nWalk = 0, jets = [], drape = null;
+  let nWalk = 0, jets = [], drape = null, cams = [];
   if (R) {
+    planLimits(edges, landOf(region));   // zulässiges Tempo: Schilder, Verkehr, Blitzer
     nWalk = R.walks.l.length;
     drape = new Drape(hAt, terr.cs, R.skin, E * k);
     if (!opts.net) buildPaths(R.pave, T, k, { basins, tracks: tprep ? tprep.edges.filter(e => e.zone) : null, hAt, wide: R.wide, tubes: R.tubes, plots, walks: R.walks, front: R.front, skin: R.skin, drape, size: E * k, R: region });
@@ -126,7 +129,8 @@ export async function buildTile(req) {
     places3d = tolerant('Plätze', () => buildPlaces({ T, k, size: E * k, edges, plots, plan, near: roadsNear, wide: R.wide, hAt, drape, dem, R: region, lht, pave: R.pave, marks: R.marks, lights: R.lights, dt: bld.dt, mb: bld.mb, coll: bld.coll, parked: R.parked, lamps: R.lamps, trees: R.streetTrees, walks: R.walks, paved: R.paved, front: R.front }));
     if (withTransit) tolerant('Eingänge', () => buildEntrances({ T, k, size: E * k, hs: halls.struct, gl: halls.glass, signs, coll: bld.coll, plots, near: roadsNear, blocked: blockedBy(R.wide, stations.rails), hAt, land: region.de ? 'de' : region.fr ? 'fr' : region.eu ? 'eu' : '' }));
     const towns = await townsAround(x, y, E, k, places);
-    tolerant('Schilder', () => buildRoadSigns({ T, k, size: E * k, edges, nodes: R.nodes, plots, wide: R.wide, rails: stations.rails, hAt, dt: bld.dt, marks: R.marks, signs, lamps: R.lamps, trees: R.streetTrees, R: region, lht, places: towns, detail: opts.detail !== false }));
+    const posts = tolerant('Schilder', () => buildRoadSigns({ T, k, size: E * k, edges, nodes: R.nodes, plots, wide: R.wide, rails: stations.rails, hAt, dt: bld.dt, marks: R.marks, signs, lamps: R.lamps, trees: R.streetTrees, R: region, lht, places: towns, detail: opts.detail !== false }));
+    if (posts) cams = tolerant('Blitzer', () => placeRadar(posts, { edges, nodes: R.nodes, signs, wx0: mx0 * s, wz0: my0 * s }), []);
     tolerant('Gärten', () => buildYards(bld.dt, R.pave, { plots, borders: R.borders, edges, occ: R.occ, paths: R.walks.l.slice(nWalk), hAt, drape, R: region, size: E * k, detail: opts.detail !== false }));
   }
 
@@ -197,6 +201,7 @@ export async function buildTile(req) {
     buildings: bld.mb.faced().out(true, true), bldDetail: far ? null : bld.dt.faced().out(true, true),
     coll: far || !bld.coll.off.length ? null : { pts: new Float32Array(bld.coll.pts), off: new Uint32Array(bld.coll.off), h: new Float32Array(bld.coll.h) },
     lots, lotIdx, banks, bankIdx, cuts, cutIdx, parkIdx, signs: places3d ? [...bld.signs, ...places3d.signs, ...signs] : null, land: region.de ? 'de' : region.na ? 'us' : region.uk ? 'uk' : region.jp ? 'jp' : region.eu ? 'eu' : '',
+    fuel: places3d ? places3d.fuel : null, cams: cams.length ? new Float32Array(cams) : null,
     veg, grass, places: far ? [] : places, names: far ? [] : names,
     edges: far ? null : packEdges(edges),
     transit, jets: jets.length ? new Float32Array(jets) : null, halls: { struct: halls.struct.faced().out(true, false), glass: halls.glass.faced().out(true, false) },

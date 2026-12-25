@@ -27,6 +27,7 @@ import { OsmExtra } from './world/osmextra.js';
 import { Navi } from './navi/navi.js';
 import { SaveGame } from './save/savegame.js';
 import { Battle } from './battle/battle.js';
+import { RealMode } from './real/real.js';
 import { PRESETS } from './ui/places.js';
 import { applyDisplay } from './ui/display.js';
 import { OFFLINE, inRegion } from './offline.js';
@@ -150,6 +151,7 @@ class App {
     this.input.menuOpen = () => this.menu.isOpen || this.menu.mapOpen();
     this.pad = new PadNav(this.input, () => this.menu.mapOpen() ? this.menu.mapModal : this.menu.isOpen ? this.menu.root : null);
     this.battle = new Battle(this);
+    this.real = new RealMode(this);   // Tank, Geld, Verkehrsregeln, Blitzer, Polizei
     this.quick = new QuickPanel(this);
     this._bindInput();
     this.applySettings({}, true);
@@ -288,13 +290,15 @@ class App {
       if (this.battle.active) { this.toast('Im Battle-Modus wird nicht gespeichert'); return; } const err = this.save.quick(); this.toast(err || 'Spielstand gespeichert (Schnellspeicherung)'); if (this.menu.isOpen && this.menu.tab === 'save') this.menu.show('save'); });
     I.on('map', navOk(() => { this.openWorldMap(); }));
     I.on('lights', () => { this.lightsMode = this.lightsMode === 'auto' ? 'on' : this.lightsMode === 'on' ? 'off' : 'auto'; this.toast('Licht: ' + { auto: 'Automatik', on: 'an', off: 'aus' }[this.lightsMode]); });
-    I.on('reset', () => { if (!this.battle.hold) this.resetToRoad(); });
+    I.on('reset', () => { if (!this.battle.hold && !this.real.hold) this.resetToRoad(); });
+    I.on('action', () => this.real.action()); this.hud.real.onAction = () => this.real.action();
     I.on('fullscreen', () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); });
     I.on('gearbox', () => { this.applySettings({ gearbox: this.settings.gearbox === 'auto' ? 'manual' : 'auto' }); this.toast('Getriebe: ' + (this.settings.gearbox === 'auto' ? 'Automatik' : 'manuell (E/Q)')); });
     I.on('mute', () => { this.audio.setMuted(!this.audio.muted); this.toast(this.audio.muted ? 'Ton aus' : 'Ton an'); });
     I.on('esc', () => { this.applySettings({ esc: !this.settings.esc }); this.toast('ESP ' + (this.settings.esc ? 'an' : 'aus')); });
     I.on('abs', () => { this.applySettings({ abs: !this.settings.abs }); this.toast('ABS ' + (this.settings.abs ? 'an' : 'aus – Räder können blockieren')); });
     I.on('limit', () => {
+      if (this.real.toggleFollow()) return;
       if (this.limitKmh) { this.limitKmh = 0; this.toast('Geschwindigkeitsbegrenzer aus'); return; }
       const v = Math.max(30, Math.round(this.car.u * 3.6 / 10) * 10);
       this.limitKmh = v; this.toast('Geschwindigkeitsbegrenzer: ' + v + ' km/h (V = aus)');
@@ -335,6 +339,7 @@ class App {
   // Geheimmodus (Codes in input.js): RB22 bis 600 bzw. 800 km/h, Energie unbegrenzt – nicht gespeichert.
   // Derselbe Code nochmal schaltet aus, der andere wechselt die Stufe.
   toggleSecret(level = 600) {
+    if (this.real.live) { this.toast('Im realistischen Modus nicht verfügbar'); return; }
     // Im Rennen gesperrt (fair bleibt), in der Open World (online) erlaubt
     if (this.battle.active && this.battle.race.phase !== 'free') { this.toast('Im Rennen nicht verfügbar'); return; }
     if (!this.car.spec.secret) { this.toast('🤫 Diesen Modus gibt es nur im Red Bull RB22'); return; }
@@ -432,6 +437,7 @@ class App {
   }
 
   async teleport(place) {
+    this.real.leave();
     this.lastPlace = place;
     this.pending = { ...place, t0: performance.now() };
     if (place.car && place.car !== this.carId) this.toast('Tipp: Für diese Strecke passt der ' + carById(place.car).name + ' (Menü → Fahrzeug).');
@@ -455,6 +461,7 @@ class App {
   }
 
   _reloadRegion(msg, band) {
+    this.real.moved();
     const ll = this.world.toLonLat(this.car.x, this.car.z);
     const ox = this.car.x, oz = this.car.z;
     this.world.reset(ll.lon, ll.lat, band ?? this.battle.bandNear(ll.lat, ll.lon) ?? bandOf(ll.lat));
@@ -503,7 +510,7 @@ class App {
     const theta = Math.atan2(-tz, tx);
     this.car.reset(px, pz, smp.y, theta);
     this._syncModel(0);
-    this.rig.snap();
+    this.rig.snap(); this.real.moved(false);
     return true;
   }
 
@@ -712,7 +719,7 @@ class App {
       }
     }
     const opts = { autoGear: this.settings.gearbox === 'auto' || car.ev, tc: this.settings.tc, esc: this.settings.esc, abs: this.settings.abs, limitKmh: this.limitKmh || 0, rails: this.settings.rails, collide: this.settings.collide, ers: this.settings.ers !== false, secret: this.secret && (!this.battle.active || this.battle.race.phase === 'free') ? this.secret : 0 };
-    const inp = this.input.poll(dt);
+    const inp = this.input.poll(dt); this.real.input(inp, opts);
     const running = this.started && !this.pending && !this.freeze, active = running && !this.paused, shared = this.battle.traffic;
     shared.before(dt);
     if (active) {
@@ -720,7 +727,7 @@ class App {
       this.acc += dt;
       let n = 0;
       const shiftUp = inp.shiftUp, shiftDown = inp.shiftDown;
-      if (this.battle.hold) { car.u = 0; car.v = 0; car.yawRate = 0; this.acc = 0; }   // Startaufstellung/Countdown: Auto steht
+      if (this.battle.hold || this.real.hold) { car.u = 0; car.v = 0; car.yawRate = 0; this.acc = 0; }   // Startaufstellung/Countdown, Polizeikontrolle: Auto steht
       while (this.acc >= PHYS_DT && n < 12) {
         const pv = this._prev || (this._prev = {});
         pv.x = car.x; pv.y = car.y; pv.z = car.z; pv.theta = car.theta; pv.pitch = car.pitch; pv.roll = car.roll; pv.ok = true;
@@ -736,14 +743,14 @@ class App {
       this._updateCache(false);
       // Verkehr
       const tC = performance.now(); P.phys = P.phys * 0.9 + (tC - tB) * 0.1;
-      this._simulate(dt, this._playerBox());
+      this.real.update(dt); this._simulate(dt, this._playerBox());
       P.traffic = P.traffic * 0.9 + (performance.now() - tC) * 0.1;
       this._trafficCollisions();
       this.odo += Math.abs(car.u) * dt;
       this.navi.update(dt);
       this.save.update(dt);
       this.audio.horn(inp.horn && !car.ers);   // Formel 1: keine Hupe – H schaltet dort das ERS
-      this.audio.update(dt, car, { tunnel: this.tunnelF > 0.5, rain: this.env.fogInfo.rain, wetRoad: this.env.fogInfo.wet });
+      this.audio.update(dt, car, { dead: this.real.live && this.real.empty, tunnel: this.tunnelF > 0.5, rain: this.env.fogInfo.rain, wetRoad: this.env.fogInfo.wet });
       // Ursprung nachführen (Gleitkommagenauigkeit)
       if (Math.abs(car.x - W.origin.x) > 1500 || Math.abs(car.z - W.origin.z) > 1500) {
         const ox = W.origin.x, oz = W.origin.z;
@@ -762,7 +769,7 @@ class App {
     }
     // Darstellung
     if (this.started) {
-      this.signs.update(car.x, car.z, W.origin, this.camera);
+      this.signs.update(car.x, car.z, W.origin, this.camera); this.real.radar.update(dt, active, this.real.live);
       // Zwischen zwei Physikschritten interpolieren (gleichmäßige Bewegung bei jeder Bildrate)
       const pv = this._prev, live = active && pv && pv.ok && Math.hypot(car.x - pv.x, car.z - pv.z) < 5;
       let sx, sy, sz, st, sp, sr;
@@ -827,7 +834,7 @@ class App {
         hour: this.time.hour, weekday: this._weekday(), dateText: this.timeInfo().dateText, timeScale: this.time.scale,
         trafficOn: this.traffic.enabled, trafficCount: this.traffic.vehicles.length, fps: this.fps, res: Math.round((this.resScale || 1) * 100), world: W, traffic: this.traffic,
         surfaceText: car.surface === 'grass' ? 'Gelände' : car.surface === 'gravel' ? 'Schotter' : '',
-        navi: this.navi.hudInfo(this.time.hour, this.time.scale), naviMap: this.navi.mapData(), naviLock: this.naviLocked(), battle: this.battle.hudMarkers(), zone: this.battle.hudZone(),
+        navi: this.navi.hudInfo(this.time.hour, this.time.scale), naviMap: this.navi.mapData(), naviLock: this.naviLocked(), battle: this.battle.hudMarkers(), zone: this.battle.hudZone(), real: this.real.hudInfo(), marks: this.real.marks(), pad: this.input.padIndex >= 0,
         f1: car.ers ? { soc: car.soc / (car.ers.mj * 1e6), p: car.ersP, ovr: car.overtake, aero: car.aeroOpen, off: this.settings.ers === false, secret: car.secretOn && this.settings.ers !== false ? (car.SX ? car.SX.vmax : 600) : 0 } : null,
       });
     }
@@ -913,12 +920,13 @@ class App {
       const tvx = v.hx * v.v, tvz = v.hz * v.v;
       const vn = (pvx - tvx) * hit.nx + (pvz - tvz) * hit.nz;
       if (vn < 0) {
+        this.real.crash(this.parked.hits.includes(hit) ? 'parked' : 'traffic', -(pvx * hit.nx + pvz * hit.nz), -vn, v);
         const j = -(1 + 0.25) * vn / (1 / m1 + 1 / m2);
         car._setWorldVel(pvx + hit.nx * j / m1, pvz + hit.nz * j / m1);
         car.yawRate += (Math.random() - 0.5) * Math.min(2, -vn * 0.08);
         const dvT = j / m2;
         v.v = Math.max(0, v.v - dvT * Math.max(0, -(v.hx * hit.nx + v.hz * hit.nz)) - dvT * 0.3);
-        v.crashed = 5; if (v.push) v.push(-hit.nx * dvT, -hit.nz * dvT);
+        if (!v.chase) v.crashed = 5; if (v.push) v.push(-hit.nx * dvT, -hit.nz * dvT);
         if (-vn > 1.5) { this.audio.event({ type: 'crash', v: -vn }); this.rig.shake = Math.max(this.rig.shake, -vn * 0.02); car.crash = Math.max(car.crash, -vn); }
       }
     }

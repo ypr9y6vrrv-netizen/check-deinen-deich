@@ -10,6 +10,7 @@ import { WEATHER_CHOICES } from '../env/weather.js';
 import { fmtDist, fmtDur } from '../navi/icons.js';
 import { mercToLonLat } from '../shared/geo.js';
 import { SavePane } from '../save/savepane.js';
+import { RealPane, tankText } from '../real/panel.js';
 
 const el = (tag, cls, parent, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; if (parent) parent.appendChild(e); return e; };
 const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -22,7 +23,7 @@ const DRIVE = { AWD: 'Allrad', RWD: 'Hinterrad', FWD: 'Vorderrad' };
 const KIND = { ice: 'Verbrenner', hybrid: 'Hybrid', ev: 'Elektro', diesel: 'Diesel' };
 
 const TABS = [
-  ['car', 'Fahrzeug'], ['place', 'Ort'], ['navi', 'Navi'], ['save', 'Spielstand'], ['time', 'Zeit & Verkehr'], ['settings', 'Einstellungen'], ['keys', 'Steuerung'],
+  ['car', 'Fahrzeug'], ['real', 'Realistisch'], ['place', 'Ort'], ['navi', 'Navi'], ['save', 'Spielstand'], ['time', 'Zeit & Verkehr'], ['settings', 'Einstellungen'], ['keys', 'Steuerung'],
 ];
 
 export class Menu {
@@ -71,6 +72,7 @@ export class Menu {
     if (id === 'place') this._refreshPlace();
     if (id === 'navi') this._refreshNavi();
     if (id === 'save') this.savePane.refresh();
+    if (id === 'real' && this.app.real) { if (!this.realPane) this.realPane = new RealPane(this.app, this.panes.real); this.realPane.refresh(); }   // erst beim Öffnen gebaut
     if (id === 'car') this._renderCarDetail(this.selCar);
   }
 
@@ -78,7 +80,7 @@ export class Menu {
   // Ort, Spielstand sowie Zeit und Wetter gehören dem Raum (der Gastgeber stellt sie ein).
   onlineTabs() {
     const B = this.app.battle;
-    return B && B.active && B.race && B.roaming ? ['car', 'navi', 'settings', 'keys'] : ['navi', 'settings', 'keys'];
+    return B && B.active && B.race && B.roaming ? (B.race.phase === 'free' ? ['car', 'real', 'navi', 'settings', 'keys'] : ['car', 'navi', 'settings', 'keys']) : ['navi', 'settings', 'keys'];
   }
 
   setOnline(on) {
@@ -208,6 +210,7 @@ export class Menu {
         e.electric ? ['Elektrisch', e.electric] : null,
         e.battery ? ['Batterie', e.battery] : null,
         e.fuel ? ['Kraftstoff', e.fuel] : null,
+        [e.kind === 'ev' ? 'Batterie im Spiel' : 'Tankinhalt', tankText(c.id)],
         c.ers ? ['Energiespeicher', `${fmt(c.ers.mj, 1)} MJ nutzbar · MGU-K voll bis 290 km/h, darüber abnehmend`] : null,
         c.ers ? ['Überholmodus', `350 kW bis 337 km/h (Leertaste, kostet Batterie)`] : null,
       ]],
@@ -769,13 +772,14 @@ export class Menu {
       ['E / Shift', 'Hochschalten (manuell)'], ['Q / Strg', 'Herunterschalten (manuell)'], ['G', 'Automatik / manuell'],
       ['C, 1–5', 'Kamera wechseln'], ['Maus ziehen / Mausrad', 'Umschauen / Zoom'], ['B', 'Nach hinten schauen'],
       ['T', 'Verkehr an / aus'], ['M', 'Weltkarte – überallhin teleportieren'], ['R', 'Zurück auf die Straße'],
+      ['Enter', 'Realistischer Modus: tanken, bezahlen, Pannenhilfe, Weg zur Tankstelle'],
       ['Tab', 'Navi: Ziel eingeben, Route, Wegbeschreibung'], ['^', 'Navi-Ansage wiederholen'], ['Entf', 'Navi-Ziel löschen'], ['Strg + S', 'Schnellspeichern (Spielstand)'],
-      ['L', 'Licht'], ['H', 'Hupe (Formel 1: ERS an/aus)'], ['J', 'Traktionskontrolle (TC) an/aus'], ['X', 'ESP an/aus'], ['I', 'ABS an/aus'], ['V', 'Geschwindigkeitsbegrenzer (LIM) setzen/aus'], ['G', 'Getriebe Automatik/manuell'], ['Z', 'Schnellmenü Zeit & Verkehr'], ['N', 'Zeitraffer umschalten'],
+      ['L', 'Licht'], ['H', 'Hupe (Formel 1: ERS an/aus)'], ['J', 'Traktionskontrolle (TC) an/aus'], ['X', 'ESP an/aus'], ['I', 'ABS an/aus'], ['V', 'Geschwindigkeitsbegrenzer (LIM) setzen/aus (realistischer Modus: folgt den Schildern)'], ['G', 'Getriebe Automatik/manuell'], ['Z', 'Schnellmenü Zeit & Verkehr'], ['N', 'Zeitraffer umschalten'],
       ['U', 'km/h ↔ mph'], ['K', 'Ton aus/an'], ['O', 'HUD ein/aus'], ['F', 'Vollbild'], ['Esc / P', 'Menü (Pause)'],
     ];
     const t = el('table', 'keys', p);
     for (const [k, d] of rows) t.innerHTML += `<tr><td><kbd>${esc(k)}</kbd></td><td>${esc(d)}</td></tr>`;
-    el('p', 'note', p, 'Gamepad: RT Gas · LT Bremse · linker Stick lenken · A Handbremse · RB/LB schalten · Y Kamera · B zurücksetzen · Start Menü · Select Karte · rechter Stick umschauen. Menüs: linker Stick oder Steuerkreuz wählt · A bestätigt · B zurück.');
+    el('p', 'note', p, 'Gamepad: RT Gas · LT Bremse · linker Stick lenken · A Handbremse · RB/LB schalten · Y Kamera · B zurücksetzen · Start Menü · Select Karte · rechter Stick umschauen · Steuerkreuz links/rechts tanken und bezahlen (realistischer Modus). Menüs: linker Stick oder Steuerkreuz wählt · A bestätigt · B zurück.');
   }
 }
 

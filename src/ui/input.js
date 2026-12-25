@@ -13,6 +13,7 @@ const ACTIONS = {
   KeyF: 'fullscreen', KeyG: 'gearbox', KeyK: 'mute', KeyJ: 'tc', KeyU: 'units', KeyO: 'hud', KeyN: 'timeFast', KeyB: 'look', KeyZ: 'quick', KeyX: 'esc', KeyI: 'abs', KeyV: 'limit', KeyY: 'quick',
   Digit1: 'cam1', Digit2: 'cam2', Digit3: 'cam3', Digit4: 'cam4', Digit5: 'cam5', Tab: 'navi', Backquote: 'naviRepeat',
   Delete: 'naviClear', Backspace: 'naviClear',
+  Enter: 'action', NumpadEnter: 'action',   // realistischer Modus: tanken, bezahlen, Pannenhilfe, Weg zur Tankstelle
   KeyH: 'ersToggle',   // Formel 1: ERS an/aus (sonst Hupe, die läuft über den Tastenzustand)
 };
 
@@ -127,6 +128,7 @@ export class Input {
       if (edge(8)) this._emit('map');
       if (edge(12)) this._emit('lights');
       if (edge(13)) this._emit('traffic');
+      if (edge(14) || edge(15)) this._emit('action');
       if (pressed(2)) s.lookBack = true;
       // rechter Stick: Kamera umsehen
       const rx = p.axes[2] || 0, ry = p.axes[3] || 0;

@@ -83,10 +83,10 @@ export function planPlaces(T, plots, R = {}) {
 }
 
 // c: { T, k, size, edges, rails (Gleiskanten), plots, plan, near (RoadNear), wide (RoadIndex, weiter Umkreis), hAt, R (regionOf), lht,
-//      pave, marks, lights, dt, mb (Häuser), coll ({pts, off, h}), parked, lamps, trees, walks, paved, front (Vorplätze der Häuser), drape }  →  { lots, signs }
+//      pave, marks, lights, dt, mb (Häuser), coll ({pts, off, h}), parked, lamps, trees, walks, paved, front (Vorplätze der Häuser), drape }  →  { lots, signs, fuel }
 export function buildPlaces(c) {
   const { T, k, size, edges, plots, plan, near, wide, hAt, drape, dem, R, lht, pave, marks, lights, dt, coll, parked, lamps, trees, walks, paved, front } = c;
-  const lots = [], signs = [], WHITE = MARK_COLORS.WHITE;
+  const lots = [], signs = [], fuel = [], WHITE = MARK_COLORS.WHITE;   // fuel: Tankstellen mit ihren Zapfsäulen (zum Tanken)
   const house = (x, z) => { const b = plots.at(x, z); return !!b && b.minH < 2.6 && (!b.skip || b.hall); };
   const own = (x, z, m = 1) => x > m && z > m && x < size - m && z < size - m;
   // Gleise und Wasser
@@ -167,7 +167,7 @@ export function buildPlaces(c) {
         for (const u of [-1, -0.5, 0, 0.5, 1]) for (const v of [-1.25, 0, 1.25]) { const p = P(q, u * hl, v * hw); if (!free(p[0], p[1], 4, 0.6)) ok = false; }
         if (ok) { F = q; break; }
       }
-      if (!F) continue;
+      if (!F) { fuel.push({ x: f.x, z: f.z, y: hAt(f.x, f.z), name: f.name, s: f.seed, p: [] }); continue; }   // kein Platz für Dach und Säulen: getankt wird am Punkt der Karte
     }
     const [, c1, c2, fg] = f.br, main = H(c1), sec = H(c2); hl = Math.min(hl, 26); hw = Math.min(hw, 13);
     const ok = (x, z) => own(x, z, -14) && !house(x, z) && !rail(x, z) && !road(x, z, 4, 0.1) && !water(x, z);
@@ -177,6 +177,7 @@ export function buildPlaces(c) {
     const yd = y + 4.7;
     box(dt, F.x, F.z, F.ux, F.uz, hl + 0.05, hw + 0.05, yd, yd + 0.22, M.PLAIN, sec); box(dt, F.x, F.z, F.ux, F.uz, hl + 0.12, hw + 0.12, yd + 0.22, yd + 0.85, M.PLAIN, main, M.FLATROOF, [0.66, 0.66, 0.65]);
     { dt.mat = M.PLAIN; const q = [P(F, -hl, -hw), P(F, hl, -hw), P(F, hl, hw), P(F, -hl, hw)], n = dt.count; for (const p of q) dt.v(p[0], yd + 0.02, p[1], 0, -1, 0, p[0], p[1], 0.9, 0.9, 0.89); dt.i.push(n, n + 2, n + 1, n, n + 3, n + 2); }
+    const site = { x: F.x, z: F.z, y, name: f.name, s: f.seed, p: [] }; fuel.push(site);
     // Säuleninseln quer zum Dach, Zapfsäulen, Stützen, Leuchten
     const ni = Math.max(1, Math.round((hl * 2 - 2) / 7.4)), st = hl * 2 / ni, hb = Math.max(1.1, Math.min(hw - 0.9, 2.7)), S = { x: 0, z: 0, ux: -F.uz, uz: F.ux };
     for (let i = 0; i < ni; i++) {
@@ -185,7 +186,7 @@ export function buildPlaces(c) {
       const posts = hw > 6 ? [-hw * 0.55, hw * 0.55] : [0];
       for (const b of posts) { const q = P(F, a, b); if (!road(q[0], q[1], 2, -1.2)) { box(dt, q[0], q[1], F.ux, F.uz, 0.17, 0.17, y - 0.3, yd, M.METAL, [0.86, 0.87, 0.88]); } }
       if (on) continue;
-      S.x = p[0]; S.z = p[1]; box(dt, p[0], p[1], S.ux, S.uz, hb, 0.55, y - 0.2, y + 0.17, M.CONCRETE, [0.8, 0.79, 0.76]); rect(S, -hb, hb, -0.5, 0.5, y - 0.5, y + 1.9);
+      site.p.push(p[0], p[1]); S.x = p[0]; S.z = p[1]; box(dt, p[0], p[1], S.ux, S.uz, hb, 0.55, y - 0.2, y + 0.17, M.CONCRETE, [0.8, 0.79, 0.76]); rect(S, -hb, hb, -0.5, 0.5, y - 0.5, y + 1.9);
       for (const b of hb > 1.7 ? [-hb * 0.58, hb * 0.58] : [0.62]) pump(P(S, b, 0), S, y + 0.17, main);
       { const q = P(S, hb - 0.25, 0); box(dt, q[0], q[1], S.ux, S.uz, 0.09, 0.09, y, y + 1, M.METAL, [0.93, 0.8, 0.12]); const w = P(S, -hb + 0.25, 0); box(dt, w[0], w[1], S.ux, S.uz, 0.09, 0.09, y, y + 1, M.METAL, [0.93, 0.8, 0.12]); }
       // tankende Autos
@@ -462,5 +463,5 @@ export function buildPlaces(c) {
       sign({ x: best.x + best.nx * 0.13, y, z: best.z + best.nz * 0.13, nx: best.nx, nz: best.nz, w: width, h: l.w === 2 ? 0.62 : 0.5, t: l.t, bg: st[0], fg: st[1], k: 'T' });
     }
   }
-  return { lots, signs };
+  return { lots, signs, fuel };
 }

@@ -740,6 +740,8 @@ class App {
       if (this.acc > PHYS_DT * 12) this.acc = 0;
       // Absturz ins Bodenlose verhindern
       if (car.y < -500 || !isFinite(car.x)) this.resetToRoad();
+      // Ins tiefe Wasser gefahren: nach einem Moment zurück auf die Straße
+      if (car.wade > 1 && !this.battle.hold && !this.real.hold) { if ((this._sunk = (this._sunk || 0) + dt) > 1) { this._sunk = 0; this.resetToRoad(true); this.toast('Im Wasser gelandet – zurück auf der Straße'); } } else this._sunk = 0;
       this._updateCache(false);
       // Verkehr
       const tC = performance.now(); P.phys = P.phys * 0.9 + (tC - tB) * 0.1;
@@ -810,8 +812,9 @@ class App {
     this.rain.update(dt, {
       rain: this.started ? fi.rain : 0, wet: fi.wet, wind: this.env.wx.cur.wind, camera: this.camera, camVel: this._camVel,
       ambient: fi.ambient, sunCol: fi.sunCol, inTunnel: this.tunnelF > 0.5,
-      car: this.started ? { x: focus.x, y: focus.y, z: focus.z, fx: car.fx, fz: car.fz, vx: car.vx, vz: car.vz, u: car.u, pitch: car.pitch || 0, rearOff: car.spec.dims.L * 0.33, width: car.spec.dims.W } : null,
+      car: this.started ? { x: focus.x, y: focus.y, z: focus.z, fx: car.fx, fz: car.fz, vx: car.vx, vz: car.vz, u: car.u, pitch: car.pitch || 0, rearOff: car.spec.dims.L * 0.33, width: car.spec.dims.W, wade: car.wade } : null,
     });
+    W.sea.update(dt, this.started ? fi.rain : 0);
     { const u = W.mats.jets.uniforms; u.uTime.value = this.rain.time % 3600; u.uScale.value = this.rain.sprayU.uScale.value; u.uColor.value.copy(fi.ambient).multiplyScalar(1.15).add(this._jetSun.copy(fi.sunCol).multiplyScalar(0.12 * fi.sunVis)); }
     W.setNight(envInfo.night, this.time.hour);
     if (this.started) {

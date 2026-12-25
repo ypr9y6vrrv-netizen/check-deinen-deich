@@ -27,6 +27,9 @@ export class CameraRig {
     this.first = true;
   }
 
+  // Höhe, über der die Kamera bleiben muss: Boden oder Wasserspiegel
+  _dry(world, x, z, h) { const w = world.waterAt ? world.waterAt(x, z, this._w || (this._w = {})) : null; return w ? Math.max(h, w.level) : h; }
+
   next() { this.mode = (this.mode + 1) % CAM_MODES.length; this.first = true; this.cine = null; return CAM_MODES[this.mode]; }
   set(i) { this.mode = i % CAM_MODES.length; this.first = true; this.cine = null; return CAM_MODES[this.mode]; }
   get name() { return CAM_MODES[this.mode].name; }
@@ -78,7 +81,7 @@ export class CameraRig {
       const g = world.groundAt(cx + origin.x, cz + origin.z, py + 2, this._g || (this._g = {}));
       if (g.known) {
         if (inTunnel) cy = Math.min(cy, py + (truck ? 4.35 : 3.2));
-        else cy = Math.max(cy, g.h + 0.8);
+        else cy = Math.max(cy, this._dry(world, cx + origin.x, cz + origin.z, g.h) + 0.8);
       }
       const t = this.first ? 1 : 1 - Math.exp(-dt * 12);
       this.pos.lerp(this._v.set(cx, cy, cz), t);
@@ -110,7 +113,7 @@ export class CameraRig {
         const side = (Math.random() < 0.5 ? -1 : 1) * (6 + Math.random() * 8);
         const cx = px + fx * ahead - fz * side, cz = pz + fz * ahead + fx * side;
         const g = world.groundAt(cx + origin.x, cz + origin.z, py + 5, {});
-        this.cine = { x: cx, z: cz, y: (g.known ? g.h : py) + 1.6 + Math.random() * 3 };
+        this.cine = { x: cx, z: cz, y: (g.known ? this._dry(world, cx + origin.x, cz + origin.z, g.h) : py) + 1.6 + Math.random() * 3 };
       }
       cam.position.set(this.cine.x, this.cine.y, this.cine.z);
       cam.lookAt(px, py + 0.8, pz);

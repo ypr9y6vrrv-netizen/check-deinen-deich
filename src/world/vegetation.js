@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { VT, VT_COUNT, VT_ASPECT, GRASS_S } from '../shared/veg.js';
 import { junctionHeight } from '../shared/junction.js';
 import { M } from '../shared/surf.js';
+import { waterIn } from './water.js';
 import { hash32 } from '../shared/geo.js';
 import { WET } from '../env/wet.js';
 
@@ -14,6 +15,7 @@ export const SNOW_LINE = { value: 2600 };
 const DITHER = 'fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))';
 const CELL = 64;      // Raster des Nahbereich-Index (m)
 const GC = 8;         // Kantenlänge eines Gras-Chunks (m)
+const _wat = { level: 0, depth: 0, dist: 0 };   // Zwischenwert für waterIn
 
 const LEAF = [92, 116, 54], DARKC = [57, 78, 44], PINEC = [74, 96, 58], BIRCHC = [122, 144, 70], OAKC = [82, 102, 50], FRUITC = [98, 122, 60], BUSHC = [86, 110, 54], POPC = [86, 114, 56];
 const BARK = [126, 109, 92], BARK2 = [140, 114, 88], PBARK = [148, 116, 94], WBARK = [214, 210, 200];
@@ -648,15 +650,13 @@ export class Vegetation {
     const lay = (id, m) => `texture(uSurf, vec3(vDet / ${m.toFixed(2)}, ${id}.0)).rgb * ${(1 / surf.userData.mean[id]).toFixed(3)}`;
     mat.onBeforeCompile = (sh) => {
       if (near) sh.uniforms.uSurf = { value: surf };
-      sh.uniforms.uDetail = { value: tex }; sh.uniforms.uDetOff = off; sh.uniforms.uTime = this.U.uTime; sh.uniforms.uWet = WET; sh.uniforms.uSnow = SNOW_LINE;
+      sh.uniforms.uDetail = { value: tex }; sh.uniforms.uDetOff = off; sh.uniforms.uWet = WET; sh.uniforms.uSnow = SNOW_LINE;
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec2 vDet;\nvarying vec3 vWPos;\nuniform vec2 uDetOff;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvDet = vWPos.xz + uDetOff;');
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vDet;\nvarying vec3 vWPos;\nuniform sampler2D uDetail;\nuniform float uTime;\nuniform float uWet;\nuniform float uSnow;' + (near ? '\nprecision highp sampler2DArray;\nuniform sampler2DArray uSurf;' : ''))
+        .replace('#include <common>', '#include <common>\nvarying vec2 vDet;\nvarying vec3 vWPos;\nuniform sampler2D uDetail;\nuniform float uWet;\nuniform float uSnow;' + (near ? '\nprecision highp sampler2DArray;\nuniform sampler2DArray uSurf;' : ''))
         .replace('#include <map_fragment>', `#include <map_fragment>
-// Wasserflächen (im Bodenbild in fester Farbe gemalt) erkennen: spiegelnd, bewegte Wellen
-float wM = 1.0 - smoothstep(0.02, 0.06, distance(diffuseColor.rgb, vec3(0.0452, 0.1441, 0.2384)));
 {
   float hLum = dot(diffuseColor.rgb, vec3(0.3333));   // Helligkeit des Bodenbilds: unterscheidet Asphalt, Pflaster und Platten
   float dNear = 1.0 - smoothstep(25.0, 170.0, length(vViewPosition));
@@ -665,15 +665,15 @@ float wM = 1.0 - smoothstep(0.02, 0.06, distance(diffuseColor.rgb, vec3(0.0452, 
   float dMac = texture2D(uDetail, vDet * 0.015625 + 0.37).b;
   float dVeg = clamp((diffuseColor.g - diffuseColor.b) * 6.0, 0.0, 1.0);
   float det = ((dFine - 0.5) * 0.55 * dNear + (dMid - 0.5) * 0.22 + (dMac - 0.5) * 0.32) * mix(0.3, 1.0, dVeg);
-  diffuseColor.rgb *= 1.0 + det * (1.0 - wM);
+  diffuseColor.rgb *= 1.0 + det;
   // Wiesen und Felder: großflächig wechselnde Farbtöne (sattgrün, gelblich, oliv) statt einer einheitlichen Fläche
   float hv = (texture2D(uDetail, vDet * 0.0025 + 0.53).g - 0.5) * 1.3 + (texture2D(uDetail, vDet * 0.011 + 0.17).r - 0.5) * 0.8;
   vec3 tintV = hv > 0.0 ? vec3(1.13, 1.03, 0.80) : vec3(0.84, 0.96, 0.88);
-  diffuseColor.rgb *= mix(vec3(1.0), tintV, min(1.0, abs(hv) * 2.2) * 0.75 * dVeg * (1.0 - wM));
+  diffuseColor.rgb *= mix(vec3(1.0), tintV, min(1.0, abs(hv) * 2.2) * 0.75 * dVeg);
   // kleinere Flecken (≈ 25 m): mal dichter und dunkler, mal lichter
-  diffuseColor.rgb *= 1.0 + (texture2D(uDetail, vDet * 0.04 + 0.29).g - 0.5) * 0.34 * dVeg * (1.0 - wM);
+  diffuseColor.rgb *= 1.0 + (texture2D(uDetail, vDet * 0.04 + 0.29).g - 0.5) * 0.34 * dVeg;
 ${near ? `  float dK = 1.0 - smoothstep(14.0, 70.0, length(vViewPosition));
-  if (dK > 0.0 && wM < 0.5) {
+  if (dK > 0.0) {
     float mxC = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), mnC = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
     float hard = 1.0 - smoothstep(0.16, 0.42, (mxC - mnC) / max(mxC, 1e-3));   // graue Flächen: Pflaster, Asphalt, Beton
     vec3 dt = mix(mix(${lay(M.SOIL, 4)}, ${lay(M.GRASS, 3.2)}, dVeg), mix(mix(${lay(M.ASPHALT, 2.56)}, ${lay(M.PAVERS, 1.6)}, smoothstep(0.125, 0.15, hLum)), ${lay(M.SLABS, 2.4)}, smoothstep(0.2, 0.225, hLum)), hard);
@@ -684,40 +684,23 @@ ${near ? `  float dK = 1.0 - smoothstep(14.0, 70.0, length(vViewPosition));
   float up = dot(normalize(vNormal), (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
   if (abs(gN.y) < 0.15) up = max(abs(gN.y), up - 0.2);   // Schürzen am Kachelrand: Erde statt Fels
   float rockN = texture2D(uDetail, vDet * 0.05 + 0.71).r;
-  float soil = (1.0 - smoothstep(0.78, 0.9, up + (rockN - 0.5) * 0.08)) * dVeg * (1.0 - wM);
+  float soil = (1.0 - smoothstep(0.78, 0.9, up + (rockN - 0.5) * 0.08)) * dVeg;
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.25, 0.18) * (0.85 + 0.3 * dMid), soil * 0.55);
-  float rock = (1.0 - smoothstep(0.55, 0.72, up + (rockN - 0.5) * 0.12)) * (1.0 - wM);
+  float rock = 1.0 - smoothstep(0.55, 0.72, up + (rockN - 0.5) * 0.12);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.33, 0.32, 0.30) * (0.75 + 0.5 * rockN), rock * 0.85);
   // Schnee oberhalb der Schneegrenze (auf flacheren Stellen; steile Felsen bleiben dunkel)
   float snowH = smoothstep(uSnow, uSnow + 260.0, vWPos.y + (dMac - 0.5) * 220.0 + (dMid - 0.5) * 60.0);
-  float snow = snowH * smoothstep(0.5, 0.75, up) * (1.0 - wM);
+  float snow = snowH * smoothstep(0.5, 0.75, up);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.89, 0.93) * (0.94 + 0.08 * dFine), snow);
-  float wTone = texture2D(uDetail, vDet * 0.004 + 0.11).b;
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.010, 0.030, 0.040) * (0.8 + 0.4 * wTone), wM);
-  diffuseColor.rgb *= 1.0 - uWet * 0.22 * (1.0 - wM);
-  if (!gl_FrontFacing && abs(gN.y) > 0.15) { diffuseColor.rgb = vec3(0.075, 0.058, 0.043) * (0.8 + 0.5 * dMid); wM = 0.0; }   // von unten gesehen: Erdreich
+  diffuseColor.rgb *= 1.0 - uWet * 0.22;
+  if (!gl_FrontFacing && abs(gN.y) > 0.15) { diffuseColor.rgb = vec3(0.075, 0.058, 0.043) * (0.8 + 0.5 * dMid); }   // von unten gesehen: Erdreich
 }`)
         .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
 if (!gl_FrontFacing && abs(normalize(cross(dFdx(vWPos), dFdy(vWPos))).y) <= 0.15) normal = -normal;   // Schürzen: beide Seiten gleich hell`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-roughnessFactor = mix(roughnessFactor, 0.06, wM);
-roughnessFactor = mix(roughnessFactor, 0.55, uWet * (1.0 - wM));`)
-        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-if (wM > 0.01) {
-  float wd = length(vViewPosition);
-  float amp = mix(2.2, 0.6, smoothstep(30.0, 600.0, wd));
-  vec2 u1 = vDet * 0.09 + vec2(uTime * 0.021, uTime * 0.013);
-  vec2 u2 = vDet * 0.037 + vec2(-uTime * 0.011, uTime * 0.017);
-  vec2 u3 = vDet * 0.21 + vec2(uTime * 0.035, -uTime * 0.02);
-  float e = 1.0 / 256.0;
-  float h0 = texture2D(uDetail, u1).r + texture2D(uDetail, u2).g + 0.5 * texture2D(uDetail, u3).r;
-  float hx = texture2D(uDetail, u1 + vec2(e, 0.0)).r + texture2D(uDetail, u2 + vec2(e, 0.0)).g + 0.5 * texture2D(uDetail, u3 + vec2(e, 0.0)).r;
-  float hz = texture2D(uDetail, u1 + vec2(0.0, e)).r + texture2D(uDetail, u2 + vec2(0.0, e)).g + 0.5 * texture2D(uDetail, u3 + vec2(0.0, e)).r;
-  vec3 nW = normalize(vec3(-(hx - h0) * amp, 1.0, -(hz - h0) * amp));
-  normal = normalize(mix(normal, normalize((viewMatrix * vec4(nW, 0.0)).xyz), wM));
-}`);
+roughnessFactor = mix(roughnessFactor, 0.55, uWet);`);
     };
-    mat.customProgramCacheKey = () => 'terrain-detail-water-wet-slope-snow-3' + near;
+    mat.customProgramCacheKey = () => 'terrain-detail-wet-slope-snow-4' + near;
   }
 
   // Kachel eingebaut: Billboards für alle Bäume/Büsche, Index für den Nahbereich
@@ -897,6 +880,20 @@ if (wM > 0.01) {
     return false;
   }
 
+  // Liegt die Uferlinie in diesem Feld?
+  _shoreNear(t, lx, lz) { const c = t.chart, M = c.n - 1, i = Math.max(0, Math.min(M, Math.round(lx / t.size * M))), j = Math.max(0, Math.min(M, Math.round(lz / t.size * M))); return Math.abs(c.data[(j * c.n + i) * 2] - 128) < 85; }
+  // Schilf und hohe Stauden am Wasserrand, in Beständen statt überall
+  _reeds(t, cx, cz, x0, z0, arr) {
+    const n = 15, sp = GC / n, S = GRASS_S; for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const h1 = hash32(cx * 41 + i, cz * 19 + j, 71), h2 = hash32(cx * 23 + i, cz * 11 + j, 72), h3 = hash32(i + cx * 97, j + cz * 89, 73), x = x0 + (i + h1) * sp, z = z0 + (j + h2) * sp, lx = x - t.ox, lz = z - t.oz; if (lx < 0 || lz < 0 || lx >= t.size || lz >= t.size) continue;
+      const w = waterIn(t, lx, lz, _wat); if (!w || w.depth > 0.32 || w.depth < -0.4) continue; const bed = hash32(Math.floor(x / 9), Math.floor(z / 9), 74) * 0.6 + hash32(Math.floor(x / 23), Math.floor(z / 23), 75) * 0.4; if (bed < 0.5 || h3 > (bed - 0.42) * 2.4) continue;
+      // Schmale Bäche wachsen nicht zu: dort nur vereinzelt und nur auf der Böschung
+      const c = t.chart, M = c.n - 1, gi = lx / t.size * M, gj = lz / t.size * M, r = 2.6 / t.size * M, deep = (a, b) => c.data[(Math.max(0, Math.min(M, Math.round(gj + b))) * c.n + Math.max(0, Math.min(M, Math.round(gi + a)))) * 2]; if (Math.max(deep(0, 0), deep(r, 0), deep(-r, 0), deep(0, r), deep(0, -r)) < 156 && (w.depth > -0.02 || h3 > 0.3)) continue;
+      if (t.grass && !t.grass[Math.min(S - 1, Math.floor(lz / t.size * S)) * S + Math.min(S - 1, Math.floor(lx / t.size * S))]) continue; if (this._onRoad(t, x, z)) continue;
+      arr.push(x - x0, w.level - w.depth - 0.06, z - z0, 1.7 + h2 * 1.3, h1 * 6.283, h3 < 0.12 ? 3 : h2 < 0.5 ? 0 : 1, h3, 1);
+    }
+  }
+
   _chunk(cx, cz) {
     const key = cx * 1e8 + cz;
     let c = this.grassCache.get(key);
@@ -914,13 +911,15 @@ if (wM > 0.01) {
       const d = t.grass[Math.min(S - 1, Math.floor((z - t.oz) * ppm)) * S + Math.min(S - 1, Math.floor((x - t.ox) * ppm))];
       if (d === 0 || h3 * 255 >= d) continue;
       if (this._onRoad(t, x, z)) continue;
-      const y = W.terrainAt(x, z);
+      let y = W.terrainAt(x, z);
       if (y == null) continue;
+      const wa = t.chart ? waterIn(t, x - t.ox, z - t.oz, _wat) : null; if (wa) { if (wa.depth > -0.04) continue; y = Math.min(y, wa.level - wa.depth); }   // auf der Böschung bis ans Wasser
       const h4 = hash32(i * 7 + cx, j * 11 + cz, 42);
       const dry = t.biome !== 'temperate' && t.biome !== 'arctic';
       const variant = dry ? (h4 < 0.6 ? 3 : 0) : (d > 200 && h4 < 0.08 ? 2 : h4 < 0.55 ? 0 : h4 < 0.985 ? 1 : 3);
-      arr.push(x - x0, y - 0.05, z - z0, 0.75 + h2 * 0.6, h1 * 6.283, variant, h4);
+      arr.push(x - x0, y - 0.05, z - z0, 0.75 + h2 * 0.6, h1 * 6.283, variant, h4, 0);
     }
+    if (t0.chart && this._shoreNear(t0, x0 + GC / 2 - t0.ox, z0 + GC / 2 - t0.oz)) this._reeds(t0, cx, cz, x0, z0, arr);
     c = new Float32Array(arr);
     this.grassCache.set(key, c);
     return c;
@@ -933,7 +932,7 @@ if (wM > 0.01) {
     this.grassRetry -= dt;
     if (key !== this.grassKey || (this.grassMissing && this.grassRetry <= 0)) {
       this.grassKey = key; this.grassMissing = false; this.grassRetry = 0.5;
-      const cap = Math.ceil(Math.PI * (R + GC) * (R + GC) * 1.15);
+      const cap = Math.ceil(Math.PI * (R + GC) * (R + GC) * 1.4);
       const m = this._grassMesh(cap);
       m.visible = true;
       const bo = this.grassO = { x: origin.x, z: origin.z };
@@ -946,8 +945,8 @@ if (wM > 0.01) {
         const c = this._chunk(cx + dx, cz + dz);
         if (!c) { this.grassMissing = true; continue; }
         const bx = (cx + dx) * GC - bo.x, bz = (cz + dz) * GC - bo.z;
-        for (let q = 0; q < c.length && k < cap; q += 7) {
-          const s = c[q + 3], a = c[q + 4], co = Math.cos(a), si = Math.sin(a), w = s * 1.15, h = s * (c[q + 5] === 3 ? 0.85 : 0.6), o = k * 16;
+        for (let q = 0; q < c.length && k < cap; q += 8) {
+          const reed = c[q + 7], s = c[q + 3], a = c[q + 4], co = Math.cos(a), si = Math.sin(a), w = reed ? s * 0.5 : s * 1.15, h = s * (reed ? 0.72 : c[q + 5] === 3 ? 0.85 : 0.6), o = k * 16;
           e[o] = co * w; e[o + 1] = 0; e[o + 2] = -si * w; e[o + 3] = 0;
           e[o + 4] = 0; e[o + 5] = h; e[o + 6] = 0; e[o + 7] = 0;
           e[o + 8] = si * w; e[o + 9] = 0; e[o + 10] = co * w; e[o + 11] = 0;

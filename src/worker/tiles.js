@@ -30,8 +30,9 @@ const isPassage = (f) => {
 const railProfile = (p, lrt) => { const k = railKind(p); return { lrt: k === 1 && lrt, cls: 'rail', kind: k, rank: p.service ? 5 : 8 - k, width: [4.2, 4, 3.6, 2.9][k], ramp: false, oneway: 0 }; };
 const cache = new Map();
 const MAX = 90;
-// Nur Verkehrsnetz, Wasser und Ortsnamen: reicht für die Höhen von Brücken und Rampen, die aus Nachbarkacheln herüberreichen, und für Ortstafeln
-const NET_ONLY = new Set(['transportation', 'water', 'place']);
+// Nur Verkehrsnetz, Gewässer und Ortsnamen: reicht für die Höhen von Brücken und Rampen, die aus Nachbarkacheln herüberreichen, für den
+// Wasserspiegel und für Ortstafeln
+const NET_ONLY = new Set(['transportation', 'water', 'waterway', 'place']);
 const netCache = new Map();
 const NET_MAX = 70;
 

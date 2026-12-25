@@ -952,7 +952,7 @@ function steepRails(net, at, H) {
 export async function buildNetwork(T, tx, ty, s, opts = {}) {
   const E = T.extent, k = TILE_M / E * s, S = TILE_M * s;
   const mx0 = tx * TILE_M, my0 = ty * TILE_M;
-  const terrainAt = (x, z) => demHeight(mx0 + x / s, my0 + z / s);
+  const W = opts.water || null, terrainAt = W ? (x, z) => Math.max(demHeight(mx0 + x / s, my0 + z / s), W.floor(x, z)) : (x, z) => demHeight(mx0 + x / s, my0 + z / s);   // am Ufer nie unter dem Wasserspiegel
   const M = opts.margin ?? MARGIN, mu = M / k;
   const tiles = [{ T, tx, ty, ox: 0, oz: 0, R: [0, 0, E, E], own: true }];
   let stations = null;

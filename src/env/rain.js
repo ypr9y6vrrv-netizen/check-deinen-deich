@@ -115,7 +115,7 @@ export class RainFX {
     scene.add(this.splash);
     // Gischt hinter dem Auto (Partikel)
     this.np = 220;
-    this.sp = { pos: new Float32Array(this.np * 3), vel: new Float32Array(this.np * 3), life: new Float32Array(this.np), size: new Float32Array(this.np), alpha: new Float32Array(this.np) };
+    this.sp = { pos: new Float32Array(this.np * 3), vel: new Float32Array(this.np * 3), life: new Float32Array(this.np), grav: new Float32Array(this.np), size: new Float32Array(this.np), alpha: new Float32Array(this.np) };
     const pg = new THREE.BufferGeometry();
     pg.setAttribute('position', new THREE.BufferAttribute(this.sp.pos, 3).setUsage(THREE.DynamicDrawUsage));
     pg.setAttribute('aSize', new THREE.BufferAttribute(this.sp.size, 1).setUsage(THREE.DynamicDrawUsage));
@@ -181,18 +181,28 @@ export class RainFX {
         S.vel[i * 3] = car.vx * vk + (Math.random() - 0.5) * 2 + rx * side * 1.5;
         S.vel[i * 3 + 1] = 0.8 + Math.random() * 1.8;
         S.vel[i * 3 + 2] = car.vz * vk + (Math.random() - 0.5) * 2 + rz * side * 1.5;
-        S.life[i] = 1;
+        S.life[i] = 1; S.grav[i] = 1.5;
+      }
+    }
+    // Fahrt durchs Wasser: Fontänen an den Rädern
+    if (car && car.wade > 0.03 && speed > 1.2) {
+      this.wadeAcc = Math.min(12, (this.wadeAcc || 0) + dt * Math.min(170, 20 + speed * 12) * Math.min(1, car.wade * 4));
+      while (this.wadeAcc >= 1) {
+        this.wadeAcc -= 1; const i = this.next; this.next = (this.next + 1) % this.np; const side = Math.random() < 0.5 ? -1 : 1, f = Math.random() < 0.7 ? 1 : -1, rx = -car.fz, rz = car.fx, v = Math.min(9, speed);
+        S.pos[i * 3] = car.x + car.fx * car.rearOff * 0.85 * f + rx * side * car.width * 0.5; S.pos[i * 3 + 1] = car.y + car.wade + 0.05; S.pos[i * 3 + 2] = car.z + car.fz * car.rearOff * 0.85 * f + rz * side * car.width * 0.5;
+        S.vel[i * 3] = car.vx * 0.5 + rx * side * (0.6 + Math.random() * v * 0.45) + (Math.random() - 0.5); S.vel[i * 3 + 1] = 1 + Math.random() * v * 0.62; S.vel[i * 3 + 2] = car.vz * 0.5 + rz * side * (0.6 + Math.random() * v * 0.45) + (Math.random() - 0.5);
+        S.life[i] = 1; S.grav[i] = 9;
       }
     }
     for (let i = 0; i < this.np; i++) {
       if (S.life[i] <= 0) { S.alpha[i] = 0; continue; }
       S.life[i] -= dt / 0.9;
       const k = Math.exp(-dt * 2.2);
-      S.vel[i * 3] *= k; S.vel[i * 3 + 2] *= k; S.vel[i * 3 + 1] -= dt * 1.5;
+      S.vel[i * 3] *= k; S.vel[i * 3 + 2] *= k; S.vel[i * 3 + 1] -= dt * S.grav[i];
       S.pos[i * 3] += S.vel[i * 3] * dt; S.pos[i * 3 + 1] += S.vel[i * 3 + 1] * dt; S.pos[i * 3 + 2] += S.vel[i * 3 + 2] * dt;
       const l = Math.max(0, S.life[i]);
-      S.size[i] = 0.5 + (1 - l) * 2.4;
-      S.alpha[i] = l * l * 0.28;
+      const wet = S.grav[i] > 5; S.size[i] = wet ? 0.35 + (1 - l) * 1.1 : 0.5 + (1 - l) * 2.4;
+      S.alpha[i] = l * l * (wet ? 0.6 : 0.28);
     }
     this.spray.geometry.attributes.position.needsUpdate = true;
     this.spray.geometry.attributes.aSize.needsUpdate = true;

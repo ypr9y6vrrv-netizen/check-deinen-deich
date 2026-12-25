@@ -559,7 +559,7 @@ export function buildPaths(mb, T, k, c) {
       end();
     }
   };
-  const water = waterTest(T, k, size), wet = (x, z) => water(x, z) || (c.basins.length && inBasin(c.basins, x, z, 0.8));
+  const W = c.water, water = W ? null : waterTest(T, k, size), wet = (x, z) => (W ? W.at(x, z) < 0.2 : water(x, z)) || (c.basins.length && inBasin(c.basins, x, z, 0.8));
   // Freier Punkt? Nicht auf Fahrbahn, Straßen-Gehweg, im Wasser oder unter einem Haus. room: nötige Höhe unter einer Brücke
   // (der Belag läuft auch unter niedrigen Brücken durch, Fußgänger nicht)
   // side: gleich daneben verläuft ein Straßen-Gehweg in derselben Richtung → [Richtung x, z, Abstand] dorthin

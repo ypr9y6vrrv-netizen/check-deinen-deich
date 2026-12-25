@@ -24,6 +24,8 @@ import { findStations, buildStations, RailGrid } from './station.js';
 import { buildEntrances, platformSegs } from './platforms.js';
 import { MeshBuf, transferables } from './meshbuf.js';
 import { railAt } from './verge.js';
+import { waterLevels, Water } from './water.js';
+import { buildShore } from './shore.js';
 import { RoadIndex } from './overlap.js';
 import { setBack } from './setback.js';
 import { tolerant } from './tolerant.js';
@@ -54,7 +56,8 @@ export async function buildTile(req) {
   // Brücken/Tunnel, Laternen, Bäume, Straßengraph. Spart Rechenzeit, Speicher und Zeichenaufrufe.
   const far = !!opts.far;
   // Straßen- und Gleisnetz mit Höhen (rechnet ein Stück in die Nachbarkacheln hinein, damit nichts an der Grenze springt)
-  const net = far ? { roads: [], rails: [] } : await buildNetwork(T, x, y, s, { lht });
+  const levels = await waterLevels(T, x, y, s, far);   // Wasserspiegel (null: kein Gewässer in der Nähe)
+  const net = far ? { roads: [], rails: [] } : await buildNetwork(T, x, y, s, { lht, water: levels });
   if (req.cancelled && req.cancelled()) return null;
 
   if (!far) T = setBack(T, k, net.roads);   // Hausecken von der Fahrbahn rücken
@@ -74,7 +77,8 @@ export async function buildTile(req) {
   if (tprep) tprep.segs.push(...platformSegs(stations, dem));
   const basins = findBasins(T, k, E * k, far ? null : plots), segs = [...(tprep ? tprep.segs : []), ...(tprep ? railSegs(net.rim.rails) : []), ...basinSegs(basins, dem, edges)];
   if (!far) planWalks(edges, plots, region, mx0 * s, my0 * s);
-  const terr = buildTerrain(x, y, s, opts.terrainN || 96, edges, segs.length ? segs : null, net.rim && net.rim.roads);
+  let water = levels && !opts.net ? new Water(levels, { N: opts.terrainN || 96, roads: edges, rim: net.rim ? net.rim.roads : [], rails: net.rails, rimRails: net.rim ? net.rim.rails : [], plots, far }) : null;
+  const terr = buildTerrain(x, y, s, opts.terrainN || 96, edges, segs.length ? segs : null, net.rim && net.rim.roads, water);
   const hAt = (lx, lz) => gridHeight(terr, lx, lz);
   const portals = [], R = far ? null : buildRoadMeshes(edges, {
     portals, ends: coll2, lht, terrainFn: dem, rnd, hAt, cs: terr.cs, marks: markRegion(center.lon, center.lat), tile: { tx: x, ty: y, E, k }, plots, R: region, wx0: mx0 * s, wz0: my0 * s, rail: tprep ? railAt([...tprep.edges, ...tprep.yards]) : null, bare: !!opts.net,
@@ -84,7 +88,7 @@ export async function buildTile(req) {
     planLimits(edges, landOf(region));   // zulässiges Tempo: Schilder, Verkehr, Blitzer
     nWalk = R.walks.l.length;
     drape = new Drape(hAt, terr.cs, R.skin, E * k);
-    if (!opts.net) buildPaths(R.pave, T, k, { basins, tracks: tprep ? tprep.edges.filter(e => e.zone) : null, hAt, wide: R.wide, tubes: R.tubes, plots, walks: R.walks, front: R.front, skin: R.skin, drape, size: E * k, R: region });
+    if (!opts.net) buildPaths(R.pave, T, k, { basins, water, tracks: tprep ? tprep.edges.filter(e => e.zone) : null, hAt, wide: R.wide, tubes: R.tubes, plots, walks: R.walks, front: R.front, skin: R.skin, drape, size: E * k, R: region });
   }
 
   // Straßen der Nachbarkacheln dicht hinter der Grenze
@@ -134,9 +138,13 @@ export async function buildTile(req) {
     tolerant('Gärten', () => buildYards(bld.dt, R.pave, { plots, borders: R.borders, edges, occ: R.occ, paths: R.walks.l.slice(nWalk), hAt, drape, R: region, size: E * k, detail: opts.detail !== false }));
   }
 
+  // Gewässer: Wasserfläche, Böschungen, Kaimauern
+  const shore = R ? R.soil : new MeshBuf(); if (water && !tolerant('Gewässer', () => { water.build(terr, shore, R ? halls.struct : null, region); return true; }, false)) water = null;
+  if (R && water && water.mesh) tolerant('Stege', () => buildShore({ T, k, size: E * k, water, hAt, st: halls.struct, wide: R.wide, rails: stations.rails, walks: R.walks, lots: places3d && places3d.lots, lite: opts.detail === false }));
+
   // Bodentextur
   const texSize = opts.texSize || 1024;
-  const groundCanvas = paintGround(T, texSize, E, k, biome, x, y, withTransit, plots, edges);
+  const groundCanvas = paintGround(T, texSize, E, k, biome, x, y, withTransit, plots, edges, water && !far ? water.bed() : null);
   const ground = groundCanvas.transferToImageBitmap();
 
   // Vegetation (Wälder, Einzelbäume, Büsche, Obstwiesen, Straßenbäume) und Graskarte
@@ -155,7 +163,7 @@ export async function buildTile(req) {
     }
     const v = tolerant('Bewuchs', () => buildVegetation(T, E, k, {
       tileM: TILE_M * s, biome, lat: center.lat, wx0: mx0 * s, wz0: my0 * s, hAt, rnd,
-      maxTrees: opts.maxTrees || 16000, streetTrees: R.streetTrees, shallowTunnels, edges, plots, paved: R.paved, cuts: tro && tro.cuts,
+      maxTrees: opts.maxTrees || 16000, streetTrees: R.streetTrees, shallowTunnels, edges, plots, paved: R.paved, cuts: tro && tro.cuts, water,
     }));
     if (v) { veg = v.veg; grass = v.grass; }
   }
@@ -193,8 +201,9 @@ export async function buildTile(req) {
 
   const result = {
     x, y, s, lht, biome, urban, buildingCount: plots.count,
-    terrain: terrainMesh(terr, edges, R && R.soil, tro && tro.cuts), heights: terr.heights, N: terr.N, cs: terr.cs, size: terr.size,
-    under: far ? null : underground(terr, tprep ? [...edges, ...tprep.edges] : edges),
+    terrain: terrainMesh(terr, edges, shore, tro && tro.cuts, water), heights: terr.heights, N: terr.N, cs: terr.cs, size: terr.size,
+    under: far ? null : underground(terr, tprep ? [...edges, ...tprep.edges] : edges, water),
+    water: water && water.mesh, chart: water && water.chart && water.mesh ? { data: water.chart, n: water.R + 1, lev: water.lev } : null,
     ground,
     road: R && R.road.faced().out(true, true), marks: R && R.marks.faced().out(true, false), struct: R && R.struct.faced().out(true, false), lights: R && R.lights.out(true, false), pave: R && R.pave.faced().out(true, true),
     lamps: R ? new Float32Array(R.lamps) : null, junctions: R && R.junctions, walks: R && R.walks.pack(R.wide, inDam), parked,
@@ -208,8 +217,8 @@ export async function buildTile(req) {
     far,
   };
   // Große Netze in Blöcke teilen (Kleinteile feiner: Sie werden nur in der Nähe gezeichnet)
-  const { terrain, under, road, marks, struct, lights, pave, buildings, bldDetail, halls: H } = result;
-  for (const d of [terrain, under, road, marks, struct, lights, pave, buildings, H.struct, transit && transit.track, transit && transit.struct]) intoBlocks(d);
+  const { terrain, under, water: sea, road, marks, struct, lights, pave, buildings, bldDetail, halls: H } = result;
+  for (const d of [terrain, under, sea, road, marks, struct, lights, pave, buildings, H.struct, transit && transit.track, transit && transit.struct]) intoBlocks(d);
   intoBlocks(H.glass, 1e9); intoBlocks(bldDetail, 3000); if (transit) intoBlocks(transit.detail, 3000);
   return { result, transfer: transferables(result) };
 }

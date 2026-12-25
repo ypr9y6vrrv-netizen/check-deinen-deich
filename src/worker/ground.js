@@ -141,7 +141,7 @@ function rounded(part, k, E, prof) {
   return fillet(P, o, at).flatMap(q => [q[0] / k, q[1] / k]);
 }
 
-export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false, plots = null, edges = []) {
+export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false, plots = null, edges = [], bed = null) {
   const cv = new OffscreenCanvas(size, size);
   const ctx = cv.getContext('2d');
   const sc = size / E;
@@ -201,24 +201,19 @@ export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false,
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   ctx.setTransform(sc, 0, 0, sc, 0, 0);
 
-  // Wasser
-  if (L.water) {
-    for (const f of L.water.features) {
-      const polys = polysOf(f); if (!polys || f.basin) continue;   // Brunnen und Becken: basins.js
-      if (f.props.brunnel === 'tunnel') continue;
-      pathPolys(ctx, polys);
-      ctx.fillStyle = '#3c6a86'; ctx.fill('evenodd');
-      ctx.strokeStyle = 'rgba(200,190,160,0.5)'; ctx.lineWidth = 1.5 * mU; ctx.stroke();
+  // Gewässer: Boden unter dem Wasser (das Wasser selbst ist eine eigene Fläche, water.js)
+  if (bed) {
+    const c = new OffscreenCanvas(bed.n, bed.n), q = c.getContext('2d'), im = q.createImageData(bed.n, bed.n), u = E / (bed.n - 1); im.data.set(bed.data); q.putImageData(im, 0, 0);
+    ctx.imageSmoothingEnabled = true; ctx.drawImage(c, -u / 2, -u / 2, bed.n * u, bed.n * u);
+  } else {   // ferne Kacheln. Erst alle Ränder, dann alle Flächen: Geteilte Flüsse bekommen keine Naht
+    const wet = (L.water ? L.water.features : []).filter(f => !f.basin && f.props.brunnel !== 'tunnel').map(f => [f, polysOf(f)]).filter(q => q[1]), ways = (L.waterway ? L.waterway.features : []).filter(f => f.type === 2 && f.geom && f.props.brunnel !== 'tunnel');
+    const wide = (c) => c === 'river' ? 9 : c === 'canal' ? 7 : c === 'stream' ? 4.4 : 3; ctx.lineCap = ctx.lineJoin = 'round';
+    for (const [w, col, sand, wide1] of [[7, 'rgba(94,98,58,0.4)', 'rgba(203,187,146,0.55)', 26], [3.2, 'rgba(92,84,58,0.6)', '#c9b78c', 15]]) {
+      for (const [f, polys] of wet) { const sea = f.props.class === 'ocean'; pathPolys(ctx, polys); ctx.strokeStyle = sea ? sand : col; ctx.lineWidth = (sea ? wide1 : w) * mU; ctx.stroke(); }
+      for (const f of ways) { pathLines(ctx, f.geom); ctx.strokeStyle = col; ctx.lineWidth = (wide(f.props.class) + w * 0.4) * mU; ctx.stroke(); }
     }
-  }
-  if (L.waterway) {
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    for (const f of L.waterway.features) {
-      if (f.type !== 2 || f.props.brunnel === 'tunnel') continue;
-      const c = f.props.class;
-      const w = c === 'river' ? 14 : c === 'canal' ? 10 : c === 'stream' ? 3 : 1.6;
-      pathLines(ctx, f.geom); ctx.strokeStyle = '#3c6a86'; ctx.lineWidth = w * mU; ctx.stroke();
-    }
+    for (const [f, polys] of wet) { pathPolys(ctx, polys); ctx.fillStyle = f.props.class === 'ocean' ? '#a8976f' : '#57513c'; ctx.fill('evenodd'); }
+    for (const f of ways) { pathLines(ctx, f.geom); ctx.strokeStyle = '#57513c'; ctx.lineWidth = (wide(f.props.class) - 1.4) * mU; ctx.stroke(); }
   }
   // Dichte Stadt: zwischen Gehweg und Hauswand ist alles gepflastert
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';

@@ -46,7 +46,8 @@ export function tunnelPortals(edges) {
 }
 
 // rim: Straßenstücke gleich hinter der Kachelgrenze (net.js), damit die Randpunkte in beiden Kacheln gleich hoch liegen
-export function buildTerrain(tx, ty, s, N, own, extraSegs, rim = null) {
+// water: Gewässer (water.js), das Gelände richtet sich am Ufer nach ihrem Spiegel
+export function buildTerrain(tx, ty, s, N, own, extraSegs, rim = null, water = null) {
   const edges = rim && rim.length ? own.concat(rim) : own;
   const size = TILE_M * s;
   const cs = size / N;
@@ -63,6 +64,7 @@ export function buildTerrain(tx, ty, s, N, own, extraSegs, rim = null) {
     const hw = e.prof.width / 2, n = e.x.length;
     for (let i = 0; i < n - 1; i++) {
       if (e.hT[i] - e.h[i] > tubeCover(e) + 3 && e.hT[i + 1] - e.h[i + 1] > tubeCover(e) + 3) continue;   // tief genug
+      if (water && water.at(e.x[i], e.z[i]) < -0.5 && water.at(e.x[i + 1], e.z[i + 1]) < -0.5) continue;   // unter dem Wasser
       tgrid.add({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i] + tubeCover(e), hb: e.h[i + 1] + tubeCover(e), hw,
         openA: i === 0 && e._openA, openB: i === n - 2 && e._openB }, hw + tFull + tFade);
     }
@@ -83,11 +85,11 @@ export function buildTerrain(tx, ty, s, N, own, extraSegs, rim = null) {
   // Gleise (Einschnitte und Dämme, Tunnelrampen) wie Straßen
   if (extraSegs) for (const sg of extraSegs) grid.add(sg, sg.hw + fade + (sg.area ? cs * 1.1 : 0));
   const V = N + 1;
-  const heights = new Float32Array(V * V);
+  const heights = new Float32Array(V * V), raw = (i, j) => demHeight(mx0 + i * cs * mPerLocal, my0 + j * cs * mPerLocal);
   for (let j = 0; j < V; j++) {
     for (let i = 0; i < V; i++) {
       const x = i * cs, z = j * cs;
-      let h = demHeight(mx0 + x * mPerLocal, my0 + z * mPerLocal);
+      let h = demHeight(mx0 + x * mPerLocal, my0 + z * mPerLocal); if (water) h = water.shape(i, j, h, raw);
       const cand = grid.query(x, z);
       let sideW = 0;   // Gewicht einer Straße, neben der der Punkt liegt (nicht hinter ihrem Ende)
       if (cand) {
@@ -198,10 +200,10 @@ export function gridHeight(t, x, z) {
 
 // Erdreich: grobe Fläche, die überall unter Gelände, Fahrbahnen, Gleisen und Röhren bleibt. Durch eine Lücke im Boden sieht man dann Erde
 // und nicht den Himmel
-export function underground(t, ways, n = 24) {
+export function underground(t, ways, water = null, n = 24) {
   const { heights, N, cs, size } = t, V = n + 1, q = size / n, y = new Float32Array(V * V).fill(Infinity), cell = (v) => Math.max(0, Math.min(n - 1, Math.floor(v / q)));
   const put = (x, z, h) => { const k = cell(z) * V + cell(x); if (h < y[k]) y[k] = h; if (h < y[k + 1]) y[k + 1] = h; if (h < y[k + V]) y[k + V] = h; if (h < y[k + V + 1]) y[k + V + 1] = h; };
-  for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) put(i * cs, j * cs, heights[j * (N + 1) + i] - 3);
+  for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) { const k = j * (N + 1) + i, l = water ? water.lev[k] : NaN; put(i * cs, j * cs, Math.min(heights[k] - 3, l === l ? l - 2.6 : Infinity)); }
   for (const e of ways) if (e.h) for (let i = 0; i + 1 < e.x.length; i++) {
     const dx = e.x[i + 1] - e.x[i], dz = e.z[i + 1] - e.z[i], m = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 15)); for (let k = 0; k <= m; k++) { const f = k / m, x = e.x[i] + dx * f, z = e.z[i] + dz * f, h = e.h[i] + (e.h[i + 1] - e.h[i]) * f - 4; put(x - 14, z, h); put(x + 14, z, h); put(x, z - 14, h); put(x, z + 14, h); }
   }
@@ -212,7 +214,8 @@ export function underground(t, ways, n = 24) {
 
 // soil: zusätzliche Böschungsflächen (MeshBuf) mit demselben Boden
 // cuts: Vierecke, in denen das Gelände ausgeschnitten wird (Einschnitte)
-export function terrainMesh(t, edges, soil = null, cuts = null) {
+// water: Wo Wasser ist, fehlt das Gelände; an der Uferlinie ist es zugeschnitten
+export function terrainMesh(t, edges, soil = null, cuts = null, water = null) {
   const { heights, N, cs, size } = t;
   const V = N + 1;
   const skirtCount = 4 * V;
@@ -237,29 +240,24 @@ export function terrainMesh(t, edges, soil = null, cuts = null) {
   const bgrid = boxes.length > 24 ? new SegGrid(size, 40) : null; if (bgrid) for (const B of boxes) bgrid.add({ ax: B.x0, az: B.z0, bx: B.x1, bz: B.z1, B }, 0);
   const idx = [], ex = [], exIdx = [];
   const vert = k => [pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2], nor[k * 3] / 127, nor[k * 3 + 1] / 127, nor[k * 3 + 2] / 127, uv[k * 2], uv[k * 2 + 1]];
-  const tri = (a, b, c) => {
-    if (boxes.length) {
-      const x0 = Math.min(pos[a * 3], pos[b * 3], pos[c * 3]), x1 = Math.max(pos[a * 3], pos[b * 3], pos[c * 3]);
-      const z0 = Math.min(pos[a * 3 + 2], pos[b * 3 + 2], pos[c * 3 + 2]), z1 = Math.max(pos[a * 3 + 2], pos[b * 3 + 2], pos[c * 3 + 2]);
-      const y0 = Math.min(pos[a * 3 + 1], pos[b * 3 + 1], pos[c * 3 + 1]);
-      const pool = bgrid ? nearBoxes(bgrid, x0, z0, x1, z1) : boxes, near = pool.filter(B => B.x1 > x0 && B.x0 < x1 && B.z1 > z0 && B.z0 < z1 && (B.top === undefined || y0 < B.top));
-      if (near.length) {
-        const pieces = cutTriangle([vert(a), vert(b), vert(c)], near);
-        if (pieces) {
-          for (const poly of pieces) {
-            const base = ex.length;
-            for (const q of poly) ex.push(q);
-            for (let m = 1; m < poly.length - 1; m++) exIdx.push(base, base + m, base + m + 1);
-          }
-          return;
-        }
-      }
-    }
-    idx.push(a, b, c);
+  // Dreieck gegen die Schnittkörper; false: Es berührt keinen
+  const carve = (A, B, C) => {
+    const x0 = Math.min(A[0], B[0], C[0]), x1 = Math.max(A[0], B[0], C[0]), z0 = Math.min(A[2], B[2], C[2]), z1 = Math.max(A[2], B[2], C[2]), y0 = Math.min(A[1], B[1], C[1]);
+    const pool = bgrid ? nearBoxes(bgrid, x0, z0, x1, z1) : boxes, near = pool.filter(B => B.x1 > x0 && B.x0 < x1 && B.z1 > z0 && B.z0 < z1 && (B.top === undefined || y0 < B.top)); if (!near.length) return false;
+    const pieces = cutTriangle([A, B, C], near); if (!pieces) return false;
+    for (const poly of pieces) { const base = ex.length; for (const q of poly) ex.push(q); for (let m = 1; m < poly.length - 1; m++) exIdx.push(base, base + m, base + m + 1); }
+    return true;
   };
+  const tri = (a, b, c) => { if (!boxes.length || !carve(vert(a), vert(b), vert(c))) idx.push(a, b, c); };
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const a = j * V + i, b = a + 1, c = a + V, d = c + 1;
-    tri(a, c, b); tri(b, c, d);
+    const a = j * V + i, b = a + 1, c = a + V, d = c + 1, w = water ? water.cell[j * N + i] : 0; if (w === 1) continue;
+    if (!w) { tri(a, c, b); tri(b, c, d); continue; }
+    const own = water.land.get(j * N + i), A = vert(a), B = vert(b), C = vert(c), E = vert(d);
+    for (let h = 0; h < 2; h++) {
+      const T = own[h]; if (!T) continue; const seen = new Map(), at = (x, z) => { const u = x / cs - i, w = z / cs - j; return h ? E.map((v, k) => v + (C[k] - v) * (1 - u) + (B[k] - v) * (1 - w)) : A.map((v, k) => v + (B[k] - v) * u + (C[k] - v) * w); };
+      const put = (q) => { const key = T[q] * 1e5 + T[q + 1]; let v = seen.get(key); if (!v) seen.set(key, v = [at(T[q], T[q + 1]), -1]); return v; }, id = (v) => { if (v[1] < 0) { v[1] = ex.length; ex.push(v[0]); } return v[1]; };
+      for (let q = 0; q < T.length; q += 6) { const u = put(q), v = put(q + 2), w = put(q + 4); if (!boxes.length || !carve(u[0], v[0], w[0])) exIdx.push(id(u), id(v), id(w)); }
+    }
   }
   // Schürzen an den Rändern gegen Ritzen zwischen Kacheln
   const holes = [];
@@ -296,7 +294,8 @@ export function terrainMesh(t, edges, soil = null, cuts = null) {
         if (skip) continue;
       }
       // … und nicht quer durch einen Einschnitt, der über die Grenze läuft
-      const gaps = cuts ? gapsIn(cuts, pos[a * 3], pos[a * 3 + 2], pos[b * 3], pos[b * 3 + 2]) : null;
+      let gaps = cuts ? gapsIn(cuts, pos[a * 3], pos[a * 3 + 2], pos[b * 3], pos[b * 3 + 2]) : null;
+      if (water) { const w = water.gaps(pos[a * 3], pos[a * 3 + 2], pos[b * 3], pos[b * 3 + 2]); if (w.length) gaps = gaps && gaps.length ? [...gaps, ...w].sort((p, q) => p[0] - q[0]) : w; }   // … noch über dem Wasser
       if (gaps && gaps.length) {
         const A = vert(a), B = vert(b), at = (f, y) => { const p = A.map((v, i) => v + (B[i] - v) * f); p[1] -= y; return p; }; let from = 0;
         for (const [g0, g1] of [...gaps, [1, 1]]) { if (g0 > from + 1e-3) { const o = ex.length; ex.push(at(from, 0), at(g0, 0), at(g0, 6), at(from, 6)); exIdx.push(o, o + 1, o + 2, o, o + 2, o + 3); } from = Math.max(from, g1); }

@@ -41,7 +41,9 @@ float hAvg(float y0, float y1, float H) {
 }
 float hgF(float c, float g) { float g2 = g * g; return (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * c, 1e-4), 1.5); }
 void main() {
-  vec4 col = texture(tColor, vUv);
+  // Überlaufende oder ungültige Farbwerte (Sonnenblitze auf Wasser und Lack) abfangen: Der Glanz-Weichzeichner macht daraus sonst schwarze Blöcke
+  vec4 col = texelFetch(tColor, ivec2(vUv * vec2(textureSize(tColor, 0))), 0);
+  col.rgb = vec3(col.r >= 0.0 ? min(col.r, 30000.0) : 0.0, col.g >= 0.0 ? min(col.g, 30000.0) : 0.0, col.b >= 0.0 ? min(col.b, 30000.0) : 0.0);
   float depth = texture(tDepth, vUv).x;
   vec3 dir = normalize(vDir);
   float cosT = dot(dir, uSunDir);

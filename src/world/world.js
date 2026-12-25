@@ -12,6 +12,7 @@ import { OFFLINE, absPath, loadEmbeddedPack, getPack } from '../offline.js';
 import { hdrGlow } from '../env/glow.js';
 import { patchWet } from '../env/wet.js';
 import { jetsMaterial, jetsMesh } from './fountains.js';
+import { WaterFX, waterIn } from './water.js';
 
 /* global __WORKER_SOURCE__ */
 
@@ -25,6 +26,7 @@ function bufGeo(d, opts = {}) {
   if (d.normal) g.setAttribute('normal', new THREE.BufferAttribute(d.normal, d.normal.length / (d.position.length / 3), true));
   if (d.uv) g.setAttribute('uv', new THREE.BufferAttribute(d.uv, 2));
   if (d.color && !opts.noColor) g.setAttribute('color', new THREE.BufferAttribute(d.color, 4, true));
+  if (d.flow) g.setAttribute('flow', new THREE.BufferAttribute(d.flow, 4, true));   // Wasser: Strömung
   g.setIndex(new THREE.BufferAttribute(d.index, 1));
   return g;
 }
@@ -117,6 +119,7 @@ export class World {
       jets: jetsMaterial(),
       glow: hdrGlow(new THREE.PointsMaterial({ size: 9, map: makeGlowTexture(), color: new THREE.Color(1.0, 0.78, 0.48), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true, toneMapped: false }), 0.45),
     };
+    this.sea = new WaterFX(r); this.mats.sea = this.sea.material(null, 1, 2, this.settings.lite);   // Gewässer ferner Kacheln; nahe haben je Kachel ein eigenes Material
     this.setRelief(!this.settings.lite);
     this.lampGeo = makeLampGeometry();
   }
@@ -192,7 +195,7 @@ export class World {
     const m = lonLatToMerc(lon, lat);
     this.origin = { x: Math.round(m.x * this.s), z: Math.round(m.y * this.s) };
     this.root.position.set(0, 0, 0);
-    this.veg.reset(); this.veg.setOrigin(this.origin);
+    this.veg.reset(); this.veg.setOrigin(this.origin); this.sea.setOrigin(this.origin);
   }
 
   fromLonLat(lon, lat) { const m = lonLatToMerc(lon, lat); return { x: m.x * this.s, z: m.y * this.s }; }
@@ -203,7 +206,7 @@ export class World {
   rebase(x, z) {
     this.origin = { x: Math.round(x), z: Math.round(z) };
     for (const t of this.tiles.values()) if (t.group) t.group.position.set(t.ox - this.origin.x, 0, t.oz - this.origin.z);
-    this.veg.setOrigin(this.origin);
+    this.veg.setOrigin(this.origin); this.sea.setOrigin(this.origin);
   }
 
   tileKey(tx, ty) { return tx + '/' + ty; }
@@ -418,7 +421,7 @@ export class World {
     tex.needsUpdate = true;
     const tmat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0, side: THREE.DoubleSide });
     this.veg.patchTerrain(tmat);
-    addNet(g, d.terrain, tmat, { name: 'terrain' });
+    addNet(g, d.terrain, tmat, { name: 'terrain' }); if (d.water) addNet(g, d.water, this.mats.sea, { name: 'water' });
     tile.groundTex = tex; tile.groundMat = tmat;
     if (d.buildings) addNet(g, d.buildings, this.mats.building, { name: 'far-bld' });
     this._addHalls(g, d.halls, false);
@@ -459,6 +462,7 @@ export class World {
     this.veg.patchTerrain(tmat);
     addNet(g, d.terrain, tmat, { name: 'terrain', receiveShadow: true });
     if (d.under) addNet(g, d.under, this.mats.under, { name: 'under', renderOrder: 3 });   // Erdreich hinter Lücken im Boden
+    if (d.water) { tile.chart = d.chart; tile.seaTex = this.sea.chartTexture(d.chart); tile.seaMat = this.sea.material(tile.seaTex, d.size, d.chart.n, !this.relief); addNet(g, d.water, tile.seaMat, { name: 'water', receiveShadow: true, renderOrder: -5 }); }
     tile.groundTex = tex; tile.groundMat = tmat;
     if (d.road) addNet(g, d.road, this.mats.road, { receiveShadow: true, renderOrder: 1 });
     if (d.marks) addNet(g, d.marks, this.mats.marks, { name: 'marks', receiveShadow: true, renderOrder: 2 });
@@ -563,6 +567,7 @@ export class World {
     }
     if (t.groundTex) { t.groundTex.dispose(); if (t.groundTex.image && t.groundTex.image.close) t.groundTex.image.close(); t.groundTex = null; }
     if (t.groundMat) { t.groundMat.dispose(); t.groundMat = null; }
+    if (t.seaTex) { t.seaTex.dispose(); t.seaMat.dispose(); t.seaTex = t.seaMat = null; } t.chart = null;
     this._dropEdges(t);
     this.veg.removeTile(t);
     t.state = 'gone';
@@ -590,6 +595,9 @@ export class World {
     return d + (c - d) * (1 - u) + (b - d) * (1 - w);
   }
 
+  // Gewässer unter einem Punkt: { level: Spiegel, depth: Tiefe (auf der Böschung über dem Wasser negativ), dist: Abstand vom Ufer } oder null
+  waterAt(x, z, out = {}) { const t = this.tileAt(x, z); return t && t.chart ? waterIn(t, x - t.ox, z - t.oz, out) : null; }
+
   // Straßensegmente in der Nähe (inkl. Nachbarkachel am Rand)
   _segsNear(x, z, out) {
     out.length = 0;
@@ -607,7 +615,7 @@ export class World {
 
   // Fahrbahnoberfläche/Gelände unter einem Punkt
   groundAt(x, z, yRef, out = {}, prefer = null) {
-    const th = this.terrainAt(x, z);
+    let th = this.terrainAt(x, z); if (th !== null) { const w = this.waterAt(x, z, this._wa || (this._wa = {})); if (w) th = Math.min(th, w.level - Math.min(w.depth, 1.9)); }   // Böschung, Grund des Gewässers
     out.h = th; out.edge = null; out.lateral = 0; out.known = th !== null; out.seg = -1; out.t = 0; out.terrain = th; out.paved = false;
     if (th === null) return out;
     const segs = this._segsNear(x, z, this._tmpSegs || (this._tmpSegs = []));

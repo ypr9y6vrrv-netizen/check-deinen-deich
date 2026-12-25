@@ -90,7 +90,15 @@ export function buildVegetation(T, E, k, c) {
   }
   if (L.park) for (const f of L.park.features) { if (f.type === 3 && f.geom && (f.props.class === 'park' || f.props.class === 'garden')) fill(f, LC.park); }
 
-  // Aussparungen: Straßen, Bahn, Gebäude, Wasser (Gras darf bis an den Rand, Bäume nicht)
+  // Ufergehölz: Erlen, Weiden und Büsche begleiten Bäche, Flüsse und Seen
+  const NAT = { river: 9, canal: 0, stream: 7.5, ditch: 0, drain: 0 }, W = c.water; if (W && biome !== 'arctic') {
+    g.globalCompositeOperation = 'lighten'; g.lineCap = g.lineJoin = 'round';
+    if (L.water) for (const f of L.water.features) if (f.type === 3 && f.geom && f.props.brunnel !== 'tunnel' && (f.props.class === 'river' || f.props.class === 'lake' || f.props.class === 'pond')) { pathPolys(g, classifyRings(f.geom)); g.strokeStyle = 'rgb(38,92,0)'; g.lineWidth = 15 * mU; g.stroke(); }
+    if (L.waterway) for (const f of L.waterway.features) { const w = NAT[f.props.class]; if (!w || f.type !== 2 || !f.geom || f.props.brunnel === 'tunnel') continue; pathLines(g, f.geom); g.strokeStyle = f.props.class === 'stream' ? 'rgb(70,120,0)' : 'rgb(42,100,0)'; g.lineWidth = w * 2 * mU; g.stroke(); }
+    if (c.plots) { g.globalCompositeOperation = 'multiply'; g.drawImage(pavedMask(c.plots, [90, 60, 255]), 0, 0, E, E); }
+  }
+
+  // Aussparungen: Straßen, Bahn, Gebäude (Gras darf bis an den Rand, Bäume nicht). Was im Wasser stünde, fällt beim Pflanzen weg
   g.globalCompositeOperation = 'multiply';
   g.lineCap = 'round'; g.lineJoin = 'round';
   const GRASS_ONLY = 'rgb(0,0,255)', NONE = 'rgb(0,0,0)';
@@ -142,13 +150,7 @@ export function buildVegetation(T, E, k, c) {
   }
   if (L.water) for (const f of L.water.features) {
     if (f.type !== 3 || !f.geom || f.props.brunnel === 'tunnel') continue;
-    pathPolys(g, classifyRings(f.geom)); g.fillStyle = NONE; g.fill('evenodd');
-    g.strokeStyle = 'rgb(255,255,0)'; g.lineWidth = 1.5 * mU; g.stroke();
-  }
-  if (L.waterway) for (const f of L.waterway.features) {
-    if (f.type !== 2 || !f.geom || f.props.brunnel === 'tunnel') continue;
-    const cl = f.props.class, w = cl === 'river' ? 14 : cl === 'canal' ? 10 : cl === 'stream' ? 3 : 1.6;
-    line(NONE, w, f.geom);
+    pathPolys(g, classifyRings(f.geom)); g.fillStyle = W && !f.basin ? GRASS_ONLY : NONE; g.fill('evenodd');   // Gras wächst die Böschung hinunter bis ans Wasser (world/vegetation.js)
   }
   if (L.aeroway) for (const f of L.aeroway.features) {
     if (!f.geom) continue;
@@ -188,7 +190,7 @@ export function buildVegetation(T, E, k, c) {
     const lx = (i + rnd()) * st, lz = (j + rnd()) * st, r0 = rnd();
     if (lx >= TWm || lz >= TWm) continue;
     const d = at(tree, lx, lz);
-    if (d === 0 || r0 * 255 >= d) continue;
+    if (d === 0 || r0 * 255 >= d || (W && W.at(lx, lz) < 0.7)) continue;
     const wx = c.wx0 + lx, wz = c.wz0 + lz, r = rnd();
     let type, h;
     if (d >= 150) {
@@ -214,7 +216,7 @@ export function buildVegetation(T, E, k, c) {
     const lx = (i + rnd()) * st, lz = (j + rnd()) * st, r0 = rnd();
     if (lx >= TWm || lz >= TWm) continue;
     const d = at(bush, lx, lz);
-    if (d === 0 || r0 * 255 >= d) continue;
+    if (d === 0 || r0 * 255 >= d || (W && W.at(lx, lz) < 0.9)) continue;
     out.push(lx, hAt(lx, lz) - 0.15, lz, 1.1 + rnd() * rnd() * 2.6, VT.BUSH);
     count++;
   }
@@ -234,7 +236,7 @@ export function buildVegetation(T, E, k, c) {
       const x = u * ax - v * ay, y = u * ay + v * ax;
       if (!inPoly(p, x, y)) continue;
       const lx = x * k, lz = y * k;
-      if (lx < 0 || lz < 0 || lx >= TWm || lz >= TWm || at(tree, lx, lz) === 0 || rnd() < 0.06) continue;
+      if (lx < 0 || lz < 0 || lx >= TWm || lz >= TWm || at(tree, lx, lz) === 0 || rnd() < 0.06 || (W && W.at(lx, lz) < 1.5)) continue;
       out.push(lx, hAt(lx, lz) - 0.2, lz, 4.2 + rnd() * 2.2, VT.FRUIT);
     }
   }

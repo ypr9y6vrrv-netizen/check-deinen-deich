@@ -279,6 +279,10 @@ export class CarAudio {
       case 'blip':
         if (Math.random() < 0.8) { this._burst({ freq: 500, q: 0.7, dur: 0.07, gain: 0.5, type: 'lowpass' }); setTimeout(() => this.ctx && this._burst({ freq: 420, q: 0.7, dur: 0.06, gain: 0.4, type: 'lowpass' }), 70); }
         break;
+      case 'splash': {
+        const k = clamp(ev.v / 16, 0.25, 1.2); this._burst({ freq: 1500, q: 0.35, dur: 0.5 + 0.5 * k, gain: 0.55 * k, type: 'lowpass', sweep: 0.25 }); this._thump(60, 0.25, 0.4 * k);
+        break;
+      }
       case 'crash': {
         const k = clamp(ev.v / 15, 0.2, 1.2);
         this._burst({ freq: 900, q: 0.5, dur: 0.6 * k + 0.2, gain: 0.8 * k, type: 'lowpass', sweep: 0.3 });

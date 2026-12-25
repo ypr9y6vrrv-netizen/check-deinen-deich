@@ -48,7 +48,7 @@ export class Vehicle {
     this.ax = 0; this.ay = 0; this.pitch = 0; this.roll = 0; this.dynPitch = 0; this.dynRoll = 0;
     this.wheelRot = 0; this.slipF = 0; this.slipR = 0; this.spin = 0;
     this.tcActive = false; this.escActive = false; this.absActive = false; this.limiter = false; this.limiterHit = false;
-    this.events = []; this.throttle = 0; this.brake = 0; this.revTimer = 0; this.airborne = false; this.escCut = 0; this.fdPrev = 0;
+    this.events = []; this.throttle = 0; this.brake = 0; this.revTimer = 0; this.airborne = false; this.wade = 0; this.sink = 0; this.escCut = 0; this.fdPrev = 0;
     this.onRoad = null; this.surface = 'road'; this.lastThrottle = 0; this.engineBrake = 0;
     this.odometer = 0; this.crash = 0;
     // Formel 1: Ladezustand (J), MGU-K-Leistung (kW, + Abgabe / − Rückgewinnung), Überholmodus, Flügelstellung (0 Kurve … 1 Gerade)
@@ -454,8 +454,11 @@ export class Vehicle {
 
     // --- Vertikal (robust: Fahrbahn folgen, nur an echten Kanten abheben)
     const g2 = world ? world.groundAt(this.x, this.z, this.y, this._gnd, this.onRoad) : { h: 0, known: true };
+    const wat = world && world.waterAt && !g2.edge ? world.waterAt(this.x, this.z, this._wat || (this._wat = {})) : null;
     if (g2.known) {
-      const h = g2.h;
+      let h = g2.h;
+      // Im tiefen Wasser schwimmt das Auto erst und geht dann langsam unter
+      if (wat && wat.level - h > 0.65 && this.y < wat.level + 0.1) { this.sink += dt; h = Math.max(h, wat.level - 0.5 - this.sink * 0.75); } else this.sink = 0;
       if (this.airborne) {
         this.vy -= G * dt; this.y += this.vy * dt;
         if (this.y <= h) { if (this.vy < -4) this.events.push({ type: 'land', v: -this.vy }); this.y = h; this.vy = 0; this.airborne = false; }
@@ -468,6 +471,13 @@ export class Vehicle {
         // kleine Höhenversätze (Kreuzung am Hang, Bordstein) federt das Fahrwerk in ein paar Hundertstelsekunden ab
         const lim = Math.max(4, Math.abs(this.u) * 0.35) * dt, dh = h - this.y; this.y = Math.abs(dh) > 1.5 ? h : this.y + clamp(dh, -lim, lim);
       }
+    }
+    // --- Wasser: eine Handbreit tief fährt man durch (Furt, Bach), tiefer bremst es stark
+    const was = this.wade;
+    this.wade = wat ? clamp(wat.level - this.y, 0, 3) : 0;
+    if (this.wade > 0.02) {
+      const sp = Math.hypot(this.u, this.v), k = 1 - Math.min(0.5, this.wade * (0.6 + 0.16 * sp) * dt); this.u *= k; this.v *= k; this.yawRate *= k;
+      if (was <= 0.02 && sp > 3) this.events.push({ type: 'splash', v: sp });
     }
     // Dynamisches Nicken/Wanken (Optik)
     this.dynPitch += (clamp(-this.ax * 0.006, -0.05, 0.05) - this.dynPitch) * Math.min(1, dt * 6);

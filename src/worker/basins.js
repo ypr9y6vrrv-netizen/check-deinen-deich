@@ -13,6 +13,7 @@ const STONE = [[0.68, 0.66, 0.62], [0.6, 0.6, 0.59], [0.72, 0.68, 0.6]];
 export function findBasins(T, k, size, plots) {
   const L = T.layers.water, out = []; if (!L) return out;
   if (!plots) { for (const f of L.features) f.basin = false; return out; }   // Fernkachel: alles im Bodenbild
+  const L2 = T.layers.waterway ? T.layers.waterway.features : [];
   for (const f of L.features) {
     f.basin = false;
     const cl = f.props.class; if (f.type !== 3 || !f.geom || f.props.brunnel === 'tunnel' || (cl !== 'pond' && cl !== 'lake' && cl !== 'swimming_pool')) continue;
@@ -29,11 +30,19 @@ export function findBasins(T, k, size, plots) {
     let s0 = 1e9, s1 = -1e9, t0 = 1e9, t1 = -1e9; for (const [x, z] of R) { const s = x * ux + z * uz, t = -x * uz + z * ux; s0 = Math.min(s0, s); s1 = Math.max(s1, s); t0 = Math.min(t0, t); t1 = Math.max(t1, t); }
     const fill = A / ((s1 - s0) * (t1 - t0)), built = fill > 0.86 || iso > 0.8;
     if (!pool && !(square || (built && plots.urbanAt(cx, cz) > 0.5))) continue;   // Teich im Grünen bleibt ein Teich
+    if (!pool && (flows(L2, R.flat(), x0, z0, x1, z1, k) || (A > 900 && s1 - s0 > 4 * (t1 - t0) && t1 - t0 > 8))) continue;   // Gracht oder Flussstück zwischen zwei Brücken
     if (!pool && iso > 0.8 && fill < 0.86 && R.length < 40) { const Q = []; R.forEach((a, i) => { const b = R[(i + 1) % R.length]; Q.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25], [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]); }); R = Q; }   // runde Becken wirklich rund
     f.basin = true;
     out.push({ R, A, cx, cz, x0, z0, x1, z1, pool, iso, jet: !pool && A > 9 && inRing(R.flat(), cx, cz), ux, uz, len: s1 - s0, wid: t1 - t0 });
   }
   return out;
+}
+// Läuft ein Fluss, Bach oder Kanal durch die Fläche?
+function flows(L, ring, x0, z0, x1, z1, k) {
+  for (const f of L) { if (f.type !== 2 || !f.geom || f.props.brunnel === 'tunnel') continue; for (const p of f.geom) for (let i = 0; i + 3 < p.length; i += 2) {
+    const ax = p[i] * k, az = p[i + 1] * k, bx = p[i + 2] * k, bz = p[i + 3] * k; if (Math.max(ax, bx) < x0 || Math.min(ax, bx) > x1 || Math.max(az, bz) < z0 || Math.min(az, bz) > z1) continue;
+    const m = Math.ceil(Math.hypot(bx - ax, bz - az) / 3) || 1; for (let q = 0; q <= m; q++) if (inRing(ring, ax + (bx - ax) * q / m, az + (bz - az) * q / m)) return true;
+  } } return false;
 }
 // Unter einem Becken ist der Boden eben (Abschnitte für buildTerrain)
 export function basinSegs(list, dem, edges) {

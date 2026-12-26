@@ -22,7 +22,10 @@ const dauer = (R, v, a) => R > v * v / a ? R / v + v / a : 2 * Math.sqrt(R / a);
 function strecke(R, v, a, t, o) { if (R <= 0) { o.d = 0; o.v = 0; return true; } const T = dauer(R, v, a), m = Math.min(v, Math.sqrt(R * a)), ta = m / a; if (t <= 0) { o.d = 0; o.v = 0; } else if (t < ta) { o.v = a * t; o.d = a * t * t / 2; } else if (t < T - ta) { o.v = m; o.d = m * ta / 2 + m * (t - ta); } else if (t < T) { const r = T - t; o.v = a * r; o.d = R - a * r * r / 2; } else { o.d = R; o.v = 0; return true; } return false; }
 
 //                 Beschleunigung, Halt unterwegs, Halt am Ende (s), Takt (min), höchstens Schiffe
-const BETRIEB = { b18: [0.2, 70, 150, 20, 3], a42: [0.12, 150, 420, 45, 4], h30: [0.18, 45, 200, 15, 6], kat56: [0.2, 240, 700, 60, 4], a45: [0.12, 60, 170, 12, 2], a84: [0.07, 240, 540, 22, 5], d142: [0.05, 400, 900, 35, 5], r224: [0.03, 1200, 3000, 260, 4] };
+const BETRIEB = { b18: [0.2, 70, 150, 20, 3], a42: [0.12, 150, 420, 45, 4], h30: [0.18, 45, 200, 15, 6], v24: [0.25, 40, 170, 12, 6], kat56: [0.2, 240, 700, 60, 4], a45: [0.12, 60, 170, 12, 2], a84: [0.07, 240, 540, 22, 5], d142: [0.05, 400, 900, 35, 5], r224: [0.03, 1200, 3000, 260, 4] };
+// Lagunen und Kanalstädte, in denen schmale Boote statt der breiten Hafenfähren fahren: Venedig, Bangkok, Kopenhagen (Kasten: lon0, lat0, lon1, lat1)
+const KANALE = [[12.1, 45.15, 12.75, 45.65], [100.35, 13.5, 100.75, 14.15], [12.52, 55.63, 12.65, 55.73]];
+const imKanal = (p) => { const lo = p[0] / UM * 360 - 180, la = Math.atan(Math.sinh(Math.PI * (1 - 2 * p[1] / UM))) * 180 / Math.PI; return KANALE.some(b => lo > b[0] && lo < b[2] && la > b[1] && la < b[3]); };
 const WZEIT = (typ, L) => typ === 'r224' ? 300 : 14 + L * 0.9;   // Dauer einer Drehung am Anleger
 
 // Fahrplan eines Weges aus seewege.js: { L: Länge in echten Metern, cum: Meter je Punkt, T: Umlauf, n: Schiffe, lage(k, t, o, x0, x1, D) }
@@ -36,7 +39,7 @@ export function fahrplan(w) {
     return F;
   }
   // Fähre: Teilstrecken zwischen den Halten; am Ende anlegen, warten, zurücksetzen und drehen (Doppelendfähren fahren einfach zurück)
-  const typ = FAEHRE[w.c], Ls = MUSTER[typ].L, [a, hz, he, takt, nmax] = BETRIEB[typ], v = w.v, S = [0]; for (const i of w.halt) if (cum[i] - S[S.length - 1] > Ls * 1.5 && L - cum[i] > Ls * 1.5) S.push(cum[i]); S.push(L); const dop = DOPPEL.has(typ), E = [], vb = typ === 'r224' ? 1.8 : 1.1, D0 = dop ? 0 : Ls * 1.1, ende = he + (dop ? 0 : D0 * 2.2 / vb + WZEIT(typ, Ls)); let T = 0;
+  const typ = FAEHRE[w.c] === 'h30' && imKanal(p) ? 'v24' : FAEHRE[w.c], Ls = MUSTER[typ].L, [a, hz, he, takt, nmax] = BETRIEB[typ], v = w.v, S = [0]; for (const i of w.halt) if (cum[i] - S[S.length - 1] > Ls * 1.5 && L - cum[i] > Ls * 1.5) S.push(cum[i]); S.push(L); const dop = DOPPEL.has(typ), E = [], vb = typ === 'r224' ? 1.8 : 1.1, D0 = dop ? 0 : Ls * 1.1, ende = he + (dop ? 0 : D0 * 2.2 / vb + WZEIT(typ, Ls)); let T = 0;
   const legen = (i, j) => { E.push({ i, j, t0: T, t1: T += dauer(Math.abs(S[j] - S[i]), v, a) }); }; if (w.zu) for (let i = 0; i + 1 < S.length; i++) { legen(i, i + 1); T += i + 2 < S.length ? hz : he; } else { for (let i = 0; i + 1 < S.length; i++) { legen(i, i + 1); T += i + 2 < S.length ? hz : ende; } for (let i = S.length - 1; i > 0; i--) { legen(i, i - 1); T += i > 1 ? hz : ende; } }
   F.v = v; F.a = a; F.T = T; F.S = S; F.n = L > 300 ? Math.max(1, Math.min(nmax, Math.floor(T / ende / 1.15), Math.round(T / (takt * 60)))) : 1; F.typ = () => typ; F.faehre = typ;
   // x0, x1: Abstand der Bugspitze vom Wegende am Anfang und Ende; D0, D1: so weit zurück liegt die Wendestelle
@@ -64,6 +67,7 @@ export function anstrich(typ, h1, h2, farbe) {
   if (g === 'binnen') return F(H(RUMPF, h1), H(['#c9a227', '#b3261e', '#2a5ca8', '#dfe3e6'], h2), H(HAUS, (h1 * 5 + h2) % 1), [h2 > 0.6 ? 2 : 0, typ === 'v186' ? 0.2 : r(0.1, 0.5), h2, 16 + Math.floor(h2 * 7.99)]);
   if (typ === 'f135') { const [n, a, b] = H([[28, '#1c3557', '#c99b3b'], [31, '#5a1620', '#c9a86a'], [30, '#24428f', '#dfe3e8'], [29, '#174a4d', '#d9b45a']], h1); return F(a, b, '#f8f8f5', [h2 > 0.5 ? 3 : 0, 0.15, 0, n]); }
   if (typ === 'h30') { const [a, b] = H([['#0e5a46', '#e98a15'], ['#0e5a46', '#e98a15'], ['#17408f', '#f2b51c'], ['#a3171f', '#f4f4f2']], h1); return F(a, b, '#f5f6f4', [2, 0.1, 0, 27]); }
+  if (typ === 'v24') { const lo = h1 * 3 % 1; return F(...(lo < 0.7 ? ['#1b1e22', '#1f6e78', '#f1ede0'] : ['#23303f', '#d9861c', '#f6f4ea']), [0, 0.1, 0, 27]); }
   if (typ === 's30') return F(H(['#12315e', '#1c1f23', '#7a1d1d'], h1), H(['#e98a15', '#f2b51c', '#c8261f'], h2), '#f4f1e6', [0, 0.35, 0, 23]);
   const [n, a, b] = H([[25, '#14365f', '#f08a12'], [26, '#0f4d6b', '#f2f4f5'], [27, '#1d5a3a', '#f2b51c'], [24, '#8f1f22', '#f4f4f2']], h1); return F(a, b, '#f6f7f6', [typ === 'kat56' ? 3 : h2 > 0.5 ? 2 : 0, 0.12, 0, n]);
 }

@@ -90,7 +90,8 @@ export class Schiffe {
   // Liegt über dem Wasser an dieser Stelle eine Brücke, die tiefer ist als hoch Meter?
   _bruecke(x, z, y, hoch) {
     const W = this.world; for (const { e, i, J } of W._segsNear(x, z, this._sg)) { if (J || e.brunnel !== 'bridge') continue; const p = e.pts, ax = p[i * 3], az = p[i * 3 + 2], dx = p[i * 3 + 3] - ax, dz = p[i * 3 + 5] - az, l2 = dx * dx + dz * dz || 1, u = klemm(((x - ax) * dx + (z - az) * dz) / l2, 0, 1); if (Math.hypot(ax + dx * u - x, az + dz * u - z) > e.width / 2 + 3) continue; const h = p[i * 3 + 1] + (p[i * 3 + 4] - p[i * 3 + 1]) * u - 1.5 - y; if (h > 0.5 && h < hoch) return true; }
-    const t = W.tileAt(x, z); if (!t || !t.banks) return false; const h = quadHeight(t.bankIdx, t.banks, x - t.ox, z - t.oz, y + hoch); return h !== null && h - 1.5 - y > 0.5 && h - 1.5 - y < hoch;
+    const t = W.tileAt(x, z), F = t && t.stege; if (F) for (let i = 0, lx = x - t.ox, lz = z - t.oz; i < F.length; i += 4) { const h = F[i + 2] - y; if (h > 0.5 && h < hoch && Math.abs(F[i] - lx) < 9 && Math.abs(F[i + 1] - lz) < 9 && Math.hypot(F[i] - lx, F[i + 1] - lz) < F[i + 3] + 5) return true; }
+    if (!t || !t.banks) return false; const h = quadHeight(t.bankIdx, t.banks, x - t.ox, z - t.oz, y + hoch); return h !== null && h - 1.5 - y > 0.5 && h - 1.5 - y < hoch;
   }
 
   // Anfang und Ende einer Fährlinie: so weit reicht sie vom Wasser aus an Land
@@ -127,7 +128,7 @@ export class Schiffe {
   }
   _nah(x, z, hx, hz, q, r, a) { const V = r.vor, dx = x - V[a], dz = z - V[a + 1], ux = V[a + 2], uz = V[a + 3], gl = Math.abs(hx * ux + hz * uz), gx = Math.sqrt(Math.max(0, 1 - gl * gl)); return Math.abs(dx * ux + dz * uz) < (r.L + gl * q.L + gx * q.B) / 2 + 20 && Math.abs(-dx * uz + dz * ux) < ((r.dreht ? r.L : r.B) + gx * q.L + gl * q.B) / 2 + 10; }
   // Höhe über Wasser: aus dem gebauten Modell, sonst geschätzt
-  _hoehe(q) { const f = this.form.get(q.typ); return f && f.hoch ? f.hoch : q.H || Math.min(60, 5 + q.L * 0.15); }
+  _hoehe(q) { const f = this.form.get(q.typ); return f && f.hoch ? f.hoch : q.H || (/binnen|fluss|hafen/.test(MUSTER[q.typ].gruppe) ? 5 + q.L * 0.04 : Math.min(60, 5 + q.L * 0.15)); }
 
   // ---- Kais: Wasserseite suchen, Liegeplätze belegen, Kräne aufstellen
   _kai(k, id, art, c, ax, az, bx, bz, kr, t) {
@@ -161,7 +162,7 @@ export class Schiffe {
     for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) { const T = W.tileAt(cx + a * r, cz + b * r); if (da.has(T)) continue; da.add(T); const { data, n } = T.chart, g = T.size / (n - 1), i0 = Math.max(0, Math.ceil((cx - r - T.ox) / g)), i1 = Math.min(n - 1, Math.floor((cx + r - T.ox) / g)), j0 = Math.max(0, Math.ceil((cz - r - T.oz) / g)), j1 = Math.min(n - 1, Math.floor((cz + r - T.oz) / g)); for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const d = data[(j * n + i) * 2]; if (d > 128 && d <= 128 + g * 10.5) P.push([T.ox + i * g, T.oz + j * g]); } }
     const R = { fertig: true, x: cx, z: cz, D: [], fest: false }; let U = P; for (let v = 0; v < (H.box ? 3 : 1); v++) {
       const st = Math.max(1, Math.floor(U.length / 1400)), Q = U.filter((_, i) => i % st === 0); if (Q.length < 40) break; let b = null; const z = (i) => hash32(H.id * 3 + v, i, 77);
-      for (let i = 0; i < 170; i++) { const p = Q[Math.floor(z(i) * Q.length)], q = Q[Math.floor(z(i + 500) * Q.length)], l = Math.hypot(q[0] - p[0], q[1] - p[1]); if (l < 110 || l > 700) continue; const ux = (q[0] - p[0]) / l, uz = (q[1] - p[1]) / l, L = []; for (const c of Q) { const a = c[0] - p[0], e = c[1] - p[1]; if (Math.abs(-a * uz + e * ux) < 2.6) L.push(a * ux + e * uz); } L.sort((a, b2) => a - b2); let k = 0; for (let j = 1; j <= L.length; j++) if (j === L.length || L[j] - L[j - 1] > 14 + 4 * st) { const w = L[j - 1] - L[k], mi = (L[j - 1] + L[k]) / 2, wert = w - 0.3 * Math.hypot(p[0] + ux * mi - cx, p[1] + uz * mi - cz); if (w > (H.box ? 190 : 170) && (!b || wert > b.wert)) b = { wert, a: [p[0] + ux * L[k], p[1] + uz * L[k]], b: [p[0] + ux * L[j - 1], p[1] + uz * L[j - 1]], w }; k = j; } }
+      for (let i = 0; i < 170; i++) { const p = Q[Math.floor(z(i) * Q.length)], q = Q[Math.floor(z(i + 500) * Q.length)], l = Math.hypot(q[0] - p[0], q[1] - p[1]); if (l < 110 || l > 700) continue; const ux = (q[0] - p[0]) / l, uz = (q[1] - p[1]) / l, L = []; for (const c of Q) { const a = c[0] - p[0], e = c[1] - p[1]; if (Math.abs(-a * uz + e * ux) < 2.6) L.push(a * ux + e * uz); } L.sort((a, b2) => a - b2); let k = 0; for (let j = 1; j <= L.length; j++) if (j === L.length || L[j] - L[j - 1] > 14 + 4 * st) { const w = L[j - 1] - L[k], mi = (L[j - 1] + L[k]) / 2, wert = w - 0.3 * Math.hypot(p[0] + ux * mi - cx, p[1] + uz * mi - cz); if (w > (H.box ? 178 : 165) && (!b || wert > b.wert)) b = { wert, a: [p[0] + ux * L[k], p[1] + uz * L[k]], b: [p[0] + ux * L[j - 1], p[1] + uz * L[j - 1]], w }; k = j; } }
       if (!b) break; const K = this._kai('h' + H.id, 500000 + H.id * 4 + v, H.box ? 1 : 2, 4, ...b.a, ...b.b, H.box ? { u0: 0.05, u1: 0.95, n: klemm(Math.round(b.w / 130), 2, 9), w: 30, v: 4 } : null, t); if (K) { R.D.push(...K.D); R.fest = R.fest || K.fest; if (H.box && K.land && !this.sparsam) (R.kinder || (R.kinder = [])).push(['l' + 'h' + H.id + '.' + v, H.id * 4 + v + 700000, 4, ...b.a, ...b.b, K.land]); } const l = b.w || 1, ux = (b.b[0] - b.a[0]) / l, uz = (b.b[1] - b.a[1]) / l; U = U.filter(p => { const a = p[0] - b.a[0], e = p[1] - b.a[1], la = a * ux + e * uz; return la < -60 || la > l + 60 || Math.abs(-a * uz + e * ux) > 70; });
     } return R;
   }

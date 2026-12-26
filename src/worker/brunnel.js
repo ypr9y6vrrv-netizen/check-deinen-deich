@@ -33,8 +33,8 @@ function nearestOnLine(g, px, py) {
   return best;
 }
 
-// Ketten gibt es für Straßen (T.roads) und Gleise (T.railNet); NL nennt die Liste
-const partKey = (NL, tx, ty, ri, pi) => (NL === 'roads' ? '' : 's') + tx + '/' + ty + ':' + ri + ':' + pi;
+// Ketten gibt es für Straßen (T.roads), Gleise (T.railNet) und Fußwegbrücken (T.stege); NL nennt die Liste
+const partKey = (NL, tx, ty, ri, pi) => (NL === 'roads' ? '' : NL === 'stege' ? 'f' : 's') + tx + '/' + ty + ':' + ri + ':' + pi;
 
 const TOUCH2 = 2.25;   // (1,5 Kacheleinheiten)² – Teilstücke, die sich so nah kommen, gelten als verbunden
 
@@ -270,7 +270,7 @@ async function waterAlong(pos, ns, step, E, terr) {
     const lv = [];
     while (j < ns && kind[j]) { k = Math.min(k, kind[j]); lv.push(terr[j]); j++; }
     lv.sort((a, b) => a - b);
-    runs.push({ d0: i * step, d1: (j - 1) * step, kind: k, level: lv[Math.floor(lv.length / 2)] });
+    runs.push({ d0: i * step, d1: (j - 1) * step, kind: k, level: lv[Math.floor(lv.length / 2)], lo: lv[0] });
     i = j;
   }
   let main = null;
@@ -411,7 +411,7 @@ function bridgeStyle(c, maxH) {
 }
 
 async function buildChain(NL, tx, ty, T, ri, pi, s, onMembers, stack) {
-  const E = T.extent, rail = NL !== 'roads';
+  const E = T.extent, rail = NL === 'railNet', steg = NL === 'stege';
   const r = T[NL][ri];
   const g = partGlobal(r.parts[pi], tx, ty, E);
   const n = g.length / 2;
@@ -440,7 +440,7 @@ async function buildChain(NL, tx, ty, T, ri, pi, s, onMembers, stack) {
   for (const p of chain) { minx = Math.min(minx, p[0]); miny = Math.min(miny, p[1]); maxx = Math.max(maxx, p[0]); maxy = Math.max(maxy, p[1]); }
   const mPerUnit = TILE_M / E;
   await ensureDem(minx * mPerUnit, miny * mPerUnit, maxx * mPerUnit, maxy * mPerUnit);
-  const ns = Math.max(2, Math.ceil(L / STEP) + 1);
+  const ns = Math.max(2, Math.ceil(L / (steg ? (L < 60 ? 2 : 4) : STEP)) + 1);
   const step = L / (ns - 1);
   const terr = new Float32Array(ns);
   const pos = new Float64Array(ns * 2);
@@ -480,8 +480,12 @@ async function buildChain(NL, tx, ty, T, ri, pi, s, onMembers, stack) {
   }
   const prof = new Float32Array(ns);
   const G = rail ? 0.03 : 0.05;
-  let water = null, under = null;
-  if (r.brunnel === 'bridge') {
+  let water = null, under = null, hoehe = null;
+  if (steg) {
+    for (let i = 0; i < ns; i++) { const t = i / (ns - 1); prof[i] = Math.max(hA + (hB - hA) * t, Math.min(terr[i], ground[i]) + 0.3 * Math.sin(Math.PI * t)); }
+    water = await waterAlong(pos, ns, step, E, terr); under = await crossingsAlong(NL, r, chain, cum, L, E, unitM);
+    hoehe = await stegProfil({ chain, cum, L, step, prof, ground, pos, water, under, members: visited, hA, hB, an: [!!endA.branch, !!endB.branch] }, E, unitM, s, stack);
+  } else if (r.brunnel === 'bridge') {
     // Grundlinie gerade von Ende zu Ende – kein pauschaler Buckel mehr (er wirkte wie eine Rampe); nur über dem Gelände
     for (let i = 0; i < ns; i++) {
       const t = i / (ns - 1);
@@ -525,12 +529,78 @@ async function buildChain(NL, tx, ty, T, ri, pi, s, onMembers, stack) {
   }
   const c = { chain, cum, L, step, prof, terr, ground, pos, brunnel: r.brunnel, portalA: endA.portal, portalB: endB.portal, prof0: r.prof, water, under, rail, members: visited };
   c.profRoad = r.prof;
-  if (r.brunnel === 'bridge') {
+  if (steg) Object.assign(c, hoehe);
+  else if (r.brunnel === 'bridge') {
     let maxH = 0;
     for (let i = 0; i < ns; i++) maxH = Math.max(maxH, prof[i] - ground[i]);
     c.style = bridgeStyle({ ...c, prof: r.prof }, maxH);
   }
   return c;
+}
+
+// ---------------------------------------------------------------- Fußwegbrücken
+// Nächste gleichlaufende Straßen- oder Bahnbrücke je Profilpunkt: Höhe h (NaN: keine), Abstand a (m, + rechts der Kette), halbe Breite b, Straße?
+async function daneben(pos, ns, E, unitM, s, stack) {
+  const h = new Float32Array(ns).fill(NaN), a = new Float32Array(ns), b = new Float32Array(ns), str = new Uint8Array(ns), D = new Float32Array(ns).fill(Infinity), r = 24 / unitM; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i < ns * 2; i += 2) { x0 = Math.min(x0, pos[i]); x1 = Math.max(x1, pos[i]); y0 = Math.min(y0, pos[i + 1]); y1 = Math.max(y1, pos[i + 1]); }
+  for (let ty = Math.floor((y0 - r) / E); ty <= Math.floor((y1 + r) / E); ty++) for (let tx = Math.floor((x0 - r) / E); tx <= Math.floor((x1 + r) / E); tx++) {
+    let T; try { T = await getNetTile(tx, ty); } catch (e) { continue; } if (!T || T.extent !== E) continue;
+    for (const NL of ['railNet', 'roads']) for (let ri = 0; ri < T[NL].length; ri++) {
+      const q = T[NL][ri]; if (q.brunnel !== 'bridge' || !q.prof) continue;
+      for (let pi = 0; pi < q.parts.length; pi++) {
+        const g = partGlobal(q.parts[pi], tx, ty, E); let u0 = Infinity, v0 = Infinity, u1 = -Infinity, v1 = -Infinity; for (let i = 0; i < g.length; i += 2) { u0 = Math.min(u0, g[i]); u1 = Math.max(u1, g[i]); v0 = Math.min(v0, g[i + 1]); v1 = Math.max(v1, g[i + 1]); }
+        if (u0 > x1 + r || u1 < x0 - r || v0 > y1 + r || v1 < y0 - r) continue; let O = null;
+        for (let i = 0; i < ns; i++) {
+          const px = pos[i * 2], py = pos[i * 2 + 1], n = nearestOnLine(g, px, py), d = Math.sqrt(n.d2); if (n.seg < 0 || d > r || d >= D[i]) continue; const o = n.seg * 2, sx = g[o + 2] - g[o], sy = g[o + 3] - g[o + 1], sl = Math.hypot(sx, sy) || 1, i0 = Math.max(0, i - 1) * 2, i1 = Math.min(ns - 1, i + 1) * 2, cx = pos[i1] - pos[i0], cy = pos[i1 + 1] - pos[i0 + 1], cl = Math.hypot(cx, cy) || 1;
+          if (Math.abs(sx * cx + sy * cy) < 0.94 * sl * cl) continue; const qx = g[o] + sx * n.t - px, qy = g[o + 1] + sy * n.t - py; if (d * unitM > 1 && Math.abs(qx * sx + qy * sy) > 0.3 * d * sl) continue;   // quer dazu, oder jenseits ihres Endes
+          if (!O && !(O = await getChain(NL, tx, ty, ri, pi, s, stack))) break; D[i] = d; h[i] = profileAt(O, chainDistance(O, px, py).d); a[i] = (qy * cx - qx * cy) / cl * unitM; b[i] = q.prof.width / 2; str[i] = NL === 'roads' ? 1 : 0;
+        }
+      }
+    }
+  }
+  return { h, a, b, str };
+}
+
+// Höhenverlauf einer Fußwegbrücke (schreibt q.prof): über breiten Flüssen so hoch, dass Schiffe darunter durchpassen, über Straßen und Gleisen gut 5 m,
+// neben einer Straßen- oder Bahnbrücke so hoch wie diese. Treppen dürfen steil sein. hoch: gilt für diese Brücke; sonst wölbt shore.js den Steg
+// einfach von Ufer zu Ufer (kleine Brücken, Stege am Ufer entlang, Zugänge zu Anlegern)
+async function stegProfil(q, E, unitM, s, stack) {
+  const { prof, pos, step, water, L } = q, ns = prof.length, kind = water.kind, aus = { hoch: false, treppe: null, neben: null, spann: 0, fest: [q.an[0], q.an[1]], style: { piers: [] } }; if (!water.runs.length) return aus;
+  const N = await daneben(pos, ns, E, unitM, s, stack), treppe = new Uint8Array(ns), tiles = new Map(), nass = async (gx, gy) => { const tx = Math.floor(gx / E), ty = Math.floor(gy / E), k = tx + '/' + ty; let T = tiles.get(k); if (T === undefined) { try { T = await getNetTile(tx, ty); } catch (e) { T = null; } tiles.set(k, T); } return !!(T && T.extent === E && waterKind(waterOf(T), gx - tx * E, gy - ty * E)); };
+  let stufen = false; for (const m of q.members) { const z = /^f(-?\d+)\/(-?\d+):(\d+):(\d+)$/.exec(m); if (!z) continue; let T; try { T = await getNetTile(+z[1], +z[2]); } catch (e) { continue; } const f = T && T.stege[+z[3]]; if (!f || !f.prof.stufen) continue; stufen = true; const g = partGlobal(f.parts[+z[4]], +z[1], +z[2], E), a = chainDistance(q, g[0], g[1]).d, b = chainDistance(q, g[g.length - 2], g[g.length - 1]).d; for (let i = Math.max(0, Math.round(Math.min(a, b) / step)); i <= Math.min(ns - 1, Math.round(Math.max(a, b) / step)); i++) treppe[i] = 1; }
+  // Enden auf einer Straßenbrücke liegen auf deren Höhe; endet die Kette sonst im Wasser, führt sie nur zu einem Anleger
+  let hA = q.hA, hB = q.hB; const an = (i) => N.str[i] && N.h[i] === N.h[i] && Math.abs(N.a[i]) < N.b[i] + 3.5 && N.h[i] > q.ground[i] + 1.2; if (!aus.fest[0] && an(0)) { hA = N.h[0]; aus.fest[0] = true; } if (!aus.fest[1] && an(ns - 1)) { hB = N.h[ns - 1]; aus.fest[1] = true; }
+  const imWasser = (i) => { if (!kind[i]) return false; const w = water.runs[i ? water.runs.length - 1 : 0]; return w.d1 - w.d0 > 20 || !water.runs.some(v => v !== w && v.d1 - v.d0 > 40); };   // ein schmaler Streifen am Ufer zählt nicht
+  if ((imWasser(0) && !aus.fest[0]) || (imWasser(ns - 1) && !aus.fest[1])) return aus;
+  const will = Float32Array.from(prof); let mehr = 0; const heben = (a, b, h) => { for (let i = Math.max(0, Math.floor(a / step)); i <= Math.min(ns - 1, Math.ceil(b / step)); i++) { mehr = Math.max(mehr, h - will[i]); will[i] = Math.max(will[i], h); } };
+  for (const w of water.runs) {
+    const W = w.d1 - w.d0; if (W < 30) { if (stufen && W > 1.5) heben(w.d0, w.d1, Math.min(w.level, w.lo + 0.4) + (W < 12 ? 2.4 + W * 0.05 : 3 + (W - 12) * 0.2)); continue; } if (w.kind !== 1) continue; let quer = 0, n = 0;
+    for (let i = Math.ceil((w.d0 + 14) / step); i * step < w.d1 - 14; i++) { const a = Math.max(0, i - 1) * 2, b = Math.min(ns - 1, i + 1) * 2, dx = pos[b] - pos[a], dy = pos[b + 1] - pos[a + 1], l = Math.hypot(dx, dy) * unitM || 1, o = 15 / l; n++; if (await nass(pos[i * 2] - dy * o, pos[i * 2 + 1] + dx * o) && await nass(pos[i * 2] + dy * o, pos[i * 2 + 1] - dx * o)) quer++; }
+    if (n && quer < n * 0.6) return aus;   // läuft am Ufer entlang
+    aus.spann = Math.max(aus.spann, W); heben(w.d0, w.d1, w.level + Math.min(12.5, clearanceOf(w)) + 0.9);
+  }
+  if (water.runs.some(w => w.d1 - w.d0 >= 8)) { for (let i = 0; i < ns; i++) if (N.h[i] === N.h[i]) { mehr = Math.max(mehr, N.h[i] - will[i]); will[i] = Math.max(will[i], N.h[i]); } if (mehr >= 0.7) for (const [a, b] of q.under || []) heben(a, b, q.ground[Math.max(0, Math.min(ns - 1, Math.round((a + b) / 2 / step)))] + 5.3); }
+  // Liegt schon die Linie von Ufer zu Ufer hoch über dem Wasser, bleibt es bei ihr (eine einzelne kurze Brücke baut shore.js ebenso aus Holz)
+  const frei = water.runs.some(w => w.d1 - w.d0 >= 8 && (L >= 26 || q.members.size > 1) && prof[Math.min(ns - 1, Math.round((w.d0 + w.d1) / 2 / step))] > w.level + 2);
+  if (mehr < 0.7 && !stufen && !frei) return aus;
+  // Was von beiden Enden aus zu erreichen ist (Rampe bis 8 %, Treppe bis 1 : 2), dann geglättet
+  const G = (i) => (treppe[i] || treppe[i + 1] ? 0.5 : 0.08) * step; let u = hA; const auf = new Float32Array(ns); for (let i = 0; i < ns; i++) { auf[i] = u; u += G(i); } u = hB; for (let i = ns - 1; i >= 0; i--) { auf[i] = Math.min(auf[i], u); if (i) u += G(i - 1); }
+  for (let i = 0; i < ns; i++) prof[i] = Math.min(auf[i], will[i]); prof[0] = hA; prof[ns - 1] = hB; for (let i = 1; i < ns; i++) prof[i] = Math.max(prof[i], prof[i - 1] - G(i - 1)); for (let i = ns - 2; i >= 0; i--) prof[i] = Math.max(prof[i], prof[i + 1] - G(i));
+  for (let n = 0; n < (stufen ? 1 : 4); n++) { let v = prof[0]; for (let i = 1; i < ns - 1; i++) { const m = (v + 2 * prof[i] + prof[i + 1]) / 4; v = prof[i]; prof[i] = m; } }
+  // Pfeiler: an Land alle gut 25 m, an den Ufern, in breitem Wasser alle 60 bis 75 m; keine auf Straßen und Gleisen, keine neben einer großen Brücke (dort Konsolen)
+  const P = [], reihe = (a, b, w) => { const n = Math.max(1, Math.round((b - a) / w)); for (let i = 1; i < n; i++) P.push(a + (b - a) * i / n); }; let d = 0; for (const w of water.runs) { if (w.d1 - w.d0 < 8) continue; reihe(d, w.d0, 26); P.push(w.d0 - 1.5, w.d1 + 1.5); reihe(w.d0, w.d1, 68); d = w.d1; } reihe(d, L, 26);
+  aus.style.piers = P.filter(v => { const i = Math.max(0, Math.min(ns - 1, Math.round(v / step))); return v > 5 && v < L - 5 && !(N.h[i] === N.h[i] && Math.abs(N.h[i] - prof[i]) < 3) && !(q.under || []).some(o => v > o[0] && v < o[1]); });
+  aus.hoch = true; aus.treppe = stufen ? treppe : null; aus.neben = N; return aus;
+}
+
+// Ketten der Fußwegbrücken einer Kachel, die mehr brauchen als einen einfachen Steg: Map Linienzug → Kette
+export async function stegKetten(tx, ty, T, s) {
+  const out = new Map(), E = T.extent, u = TILE_M / E * s;
+  for (let ri = 0; ri < T.stege.length; ri++) for (let pi = 0; pi < T.stege[ri].parts.length; pi++) {
+    const p = T.stege[ri].parts[pi]; let l = 0, rand = false; for (let i = 0; i < p.length; i += 2) { if (i) l += Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]) * u; if (p[i] < 1 || p[i + 1] < 1 || p[i] > E - 1 || p[i + 1] > E - 1) rand = true; } if (l < 3 && !rand) continue;
+    const c = await chainOf('stege', tx, ty, T, ri, pi, s); if (c && c.hoch) out.set(p, c);
+  }
+  return out;
 }
 
 // Kurze Buckel (Häuser) aus einem Geländeverlauf entfernen: Öffnung mit dem Radius r (m); Hügel bleiben

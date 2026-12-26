@@ -113,6 +113,10 @@ Ablauf eines Rennens: Lobby → Startaufstellung (alle laden die Welt am Start) 
 - **Menschen:** Fußgänger laufen auf Gehwegen, Fußwegen, Plätzen und Bahnsteigen – nie auf Fahrbahnen oder Autobahnen. Sie gehen einzeln, zu zweit oder in Gruppen, warten an Haltestellen, tragen je nach Jahreszeit andere Kleidung und bei Regen Schirme; morgens und nachmittags ist mehr los als nachts. Vor dem Auto und vor Straßenbahnen springen sie zur Seite. Abschaltbar im Menü.
 - **Orte wie in echt, weltweit:** Tankstellen mit Dach, Zapfsäulen, Preismast und Shop (auch an Raststätten), Supermärkte mit Schaufenstern, Schild, Einkaufswagen und Kundenparkplatz, Parkplätze mit markierten Buchten, Fahrgassen und geparkten Autos, Lkw-Stellplätze an Rastanlagen – überall dort, wo die Karte sie kennt. Alle Plätze sind befahrbar. Kleine Wasserbecken in Städten werden zu Brunnen mit Steinrand und Fontäne, Schwimmbecken in Gärten bekommen klares Wasser.
 - **Häuser:** Bauart nach Größe, Lage, Land und eingetragenem Baumaterial – Einfamilien- und Reihenhäuser mit Garten, Hecke und Zufahrt, Altbauten mit Mansarddach, Klinkerbauten, Plattenbauten mit Balkonen, Bürohäuser mit Fenster- oder Glasfassade, Hallen, Schulen, Kirchen, Läden mit Schaufenster und Namen aus der Karte. Dächer mit Ziegeln, Schiefer oder Blech, Gauben, Kaminen, Dachrinnen, Solaranlagen und Technikaufbauten; nachts leuchten die Fenster einzeln.
+- **Häuser im Stil ihrer Gegend:** 171 Regionen der Erde haben eigene Bauweisen – 218 Haus- und 102 Blocktypen mit passendem Material, Dach, Fenstern, Läden und Balkonen: Reetdach und Klinker in Norddeutschland, Fachwerk im Harz, Schwarzwaldhof, Alpenchalet, Pariser Haussmann-Haus, Londoner Reihenhaus, weiß-blaue Kykladen, rote Holzhäuser in Schweden, japanische Ziegeldächer, Shophouses in Südostasien, Lehmbauten in der Sahara, Brownstones in New York. Kirchen, Moscheen, Tempel, Pagoden, Burgen und Schlösser folgen Glauben und Land. Eiffelturm, Brandenburger Tor, Triumphbogen, Kolosseum, Taj Mahal, Big Ben und andere berühmte Bauwerke haben ihre eigene Form.
+- **Deiche:** Rund 42.500 km Deiche aus OpenStreetMap (Seedeiche, Flussdeiche, Sommerdeiche) stehen als Erddämme mit Krone und Böschung in der Landschaft, mit Wegen obenauf und Rampen für querende Straßen. Auch Straßen, deren Name einen Deich verrät, liegen auf einem Damm.
+- **✈ Flugverkehr:** Über 50.000 Flugplätze weltweit mit Bahnen in echter Lage, Breite und Kennung, Rollwegen, Vorfeld, Fluggastbrücken und Befeuerung. Darauf landen, rollen, parken und starten Flugzeuge **in Originalgröße**: Airbus A320neo, A350, A380 und BelugaXL, Boeing 737, 777 und 747-8, Embraer E190, ATR 72, Geschäftsjets, Cessna 172 und Hubschrauber H145, dazu Reiseflugzeuge mit Kondensstreifen. Sie sind feste Hindernisse; wer auf dem Rollfeld fährt, sollte aufpassen.
+- **⛴ Schiffsverkehr:** Containerschiffe bis 400 m, Kreuzfahrtschiffe, Frachter, Tanker, Autofähren, Hafenfähren, Flusskreuzfahrer und Binnenschiffe – 33 Modelle **in Originalgröße** – fahren auf echten Seewegen, Flüssen, Kanälen und Fährlinien, legen an, wenden und weichen einander aus. In den Containerhäfen liegen Schiffe unter Containerbrücken, dahinter stehen die Containerlager. Fähren, Schiffe und Flugzeuge folgen der Uhrzeit, online sehen deshalb alle dasselbe. Beides lässt sich im Menü unter „Zeit & Verkehr“ abschalten („Flugverkehr“, „Schiffsverkehr“).
 - **Zeit & Wetter:** Uhrzeit, Wochentag und Datum im Menü einstellbar (Ortszeit am Fahrzeug), Zeitraffer, echter Sonnen- und Mondstand, Nacht mit beleuchteten Fenstern und Scheinwerfern.
 - **Himmel:** physikalisches Himmelsmodell mit Licht-Streuung wie in der echten Atmosphäre (Rayleigh, Dunst, Ozon) – blauer Mittagshimmel, goldene Stunde, glühende Sonnenuntergänge, violette Dämmerung mit Erdschatten, tiefblaue Stunde, Sternenhimmel mit funkelnden Sternen und Mond in der richtigen Phase, nachts Stadtschein am Horizont. Haufen- und Federwolken werden von der Sonne beleuchtet: Silberränder im Gegenlicht, Abendrot auf den Wolken und Nachglühen der hohen Wolken nach Sonnenuntergang; die Wolken ziehen mit dem Wind. Sonnenlicht und Umgebungslicht kommen aus demselben Modell (goldenes Licht, lange Schatten, Spiegelungen im Lack).
 - **Wetter:** Klar, Leicht bewölkt, Bewölkt, Dunst, Nebel, Regen, Gewitter und „Wechselnd“ (das Wetter ändert sich mit der Zeit). Übergänge sind fließend. Bei Regen fallen Tropfen (bei schneller Fahrt als Streifen auf das Auto zu), es spritzt auf der Fahrbahn und hinter dem Auto steigt Gischt auf; Straßen werden dunkel und glänzend, in Pfützen spiegelt sich der Himmel – auch noch eine Weile nach dem Regen. Gewitter mit Blitzen und Donner (Verzögerung nach Entfernung), Regenrauschen und nasse Reifen im Ton, Nebel und Dunst schlucken die Ferne, nachts leuchten Regenwolken über der Stadt orange-grau.
@@ -170,6 +174,9 @@ Gamepads (Xbox-/PlayStation-Layout) werden ebenfalls unterstützt: RT Gas, LT Br
 - **Schilder** folgen aus Straßenklasse und Vorfahrtregeln; Namen und Nummern stammen aus der Karte, Standorte und Entfernungen sind genähert.
 - **Realistischer Modus:** Die Karte enthält keine Tempolimits. Sie folgen den allgemeinen Regeln (innerorts 50, Wohngebiet 30, außerorts 100, Autobahn frei bzw. landesüblich) aus Straßenart und Bebauung und können von den echten Schildern abweichen. **Auch die Blitzer-Standorte sind erfunden.** Die Bußgelder für Tempo und Rotlicht folgen dem deutschen Bußgeldkatalog (Stand 2021), in wenigen Stufen; Fahrverbote werden genannt, aber nicht vollstreckt. Beträge für Flucht, Unfallflucht, MPU und der Punkteabbau sind Spielwerte. Tankgrößen und Verbrauch sind Näherungen.
 - **Gewässer:** Lage und Form kommen aus der Karte, die Höhe des Wasserspiegels aus den Höhendaten der Umgebung (geglättet und immer flussabwärts fallend). Tiefe, Kaimauern und Durchlässe sind geschätzt. Tunnel unter Flüssen (z. B. der Elbtunnel) liegen unter dem Flussbett.
+- **Flug- und Schiffsverkehr:** Lage der Flughäfen, Seewege, Fährlinien und Kais stammt aus OpenStreetMap, die Maße der Flugzeuge und Schiffe entsprechen echten Mustern (gerundet). Flugpläne, Fahrpläne, Reedereien und Fluggesellschaften sind erfunden. In engen Häfen blendet ein Schiff aus, wenn es sonst mit einem anderen oder mit einer zu niedrigen Brücke zusammenstieße.
+- **Baustile:** Welche Bauweise ein Haus bekommt, entscheidet die Region mit typischen Anteilen, nicht das einzelne echte Haus. Berühmte Bauwerke sind vereinfacht nachgebaut.
+- **Deiche:** Lage aus OpenStreetMap, Höhe und Böschung nach Art des Deichs und den Höhendaten geschätzt.
 - **Navi:** Fahrzeiten beruhen auf typischen Geschwindigkeiten je Straßenklasse (Stadt/Land), nicht auf Live-Verkehr oder Tempolimits. Die gröberen Kartenstufen enthalten keine Abbiegeverbote; fern vom Auto ist die Route deshalb eine Näherung und wird beim Näherkommen fein nachgerechnet. In der Offline-Fassung sind Ziele nur innerhalb des Kartenausschnitts möglich.
 - **Online:** Jeder Rechner berechnet die Fahrphysik seines eigenen Autos und misst seine Zeit selbst ab seinem „LOS!“; die anderen Autos werden etwa zehnmal pro Sekunde übertragen und flüssig nachgeführt (rund 0,15 s Verzögerung). Zusammenstöße schieben jeweils das eigene Auto weg. Verkehr und Züge schickt der Gastgeber mehrmals pro Sekunde; der Rechner des Gastgebers sollte deshalb der stärkste sein. Geparkte Autos und Fußgänger entstehen auf jedem Rechner selbst, ebenso die Polizei im realistischen Modus (die Mitspieler sehen sie nicht). Alle müssen dieselbe Spielversion haben. Der Server ist für Freunde gedacht, nicht für öffentliche Turniere (keine Anmeldung, keine Schummelprüfung).
 - **Spielstände** liegen im lokalen Speicher des Browsers (localStorage) – pro Gerät und Browser, im privaten Modus nur bis zum Schließen. Zum Sichern „Exportieren“ nutzen.
@@ -209,6 +216,9 @@ src/
   transit/barriers.js  Schranken an Bahnübergängen · transit/yard.js abgestellte Züge
   transit/stock.js     ÖPNV: Generator für Schienenfahrzeuge (Wagenkasten, Fenster, Türen, Drehgestelle, Stromabnehmer)
   worker/transit.js    ÖPNV im Worker: Gleise, Schotterbett, Masten, Bahnsteige, Haltestellen aus den Kartendaten
+  air/air.js           Flugverkehr: Bewegung, Kollision, Darstellung · air/plan.js Flugplan · air/typen.js, kleine.js, bau.js Flugzeugmodelle · air/lack.js Anstriche
+  sea/schiffe.js       Schiffsverkehr: Fahrt im Fahrwasser, Ausweichen, Anlegen, Kais und Containerlager · sea/fahrplan.js Fahrpläne und Schiffswahl
+  sea/werft.js         Schiffsmodelle: sea/rumpf.js Rümpfe, fracht.js Frachter, passagier.js Fahrgastschiffe, hafen.js Kräne und Containerstapel
   navi/graph.js        Navi: Straßengraph aus einer Vektorkachel beliebiger Zoomstufe
   navi/astar.js        Navi: Graph zusammensetzen, Einrasten, kantenbasiertes A* mit Einbahn und Abbiegekosten
   navi/guidance.js     Navi: Routengeometrie, Straßennamen, Fahranweisungen auf Deutsch
@@ -236,6 +246,9 @@ src/
   worker/roadsigns.js  Verkehrszeichen, Wegweiser, Ortstafeln, Straßennamen
   worker/station.js    Bahnhofshallen · worker/platforms.js Bahnsteige · worker/tracks.js Gleise
   worker/buildings.js  Häuser (Bauart, Fassade, Dach) · worker/yards.js Gärten, Hecken, Zäune
+  worker/culture.js    Baustile je Region · worker/design.js Fassaden · worker/forms.js, houseparts.js, boxroof.js Hausformen und Dächer
+  worker/faith.js      Gotteshäuser, Türme, Burgen · worker/wahrzeichen.js berühmte Bauwerke
+  worker/dikes.js      Deiche: Krone, Böschungen, Rampen · worker/flugfeld.js, rollwege.js Flughäfen
   worker/passages.js   Straßen durch und unter Häusern: Durchfahrten mit Toröffnung, Dächer auf Stützen, unterirdische Ebenen
   worker/setback.js    Hausecken, die laut Karte in die Fahrbahn ragen, bis an den Straßenrand zurücksetzen
   worker/blocks.js     teilt die Netze einer Kachel in Blöcke, damit nur Sichtbares gezeichnet wird
@@ -243,6 +256,7 @@ src/
   worker/places.js     Tankstellen, Supermärkte, Parkplätze, Raststätten, ZOBs · worker/basins.js Brunnen und Schwimmbecken
   worker/water.js      Gewässer: Wasserspiegel, Uferlinie, Böschungen und Kaimauern · worker/shore.js Stege und Durchlässe
   worker/radar.js      Standorte der Blitzer
+  world/deiche.js      Deiche der Umgebung (Daten: deichdaten.js) · world/flughafen.js Flugplätze (flugdaten.js) · world/seewege.js Seewege, Fähren, Kais (seedaten.js)
   world/               Kachel-Streaming, Straßengraph, Texturen · world/surfaces.js Fassaden und Oberflächen · world/signs.js Schilder
                        world/signals.js Ampeln · world/fountains.js Fontänen · world/vegetation.js Bäume, Gras, Gelände
                        world/water.js Wasserfläche (Strömung, Wellen, Spiegelung)
@@ -255,6 +269,7 @@ src/
 tools/
   artifact.mjs         baut die Offline-Fassung mit Kartenausschnitt (build/artifact/ und, mit --single, eine Einzeldatei)
   bahnhoefe.mjs        erzeugt die Bahnhofsliste aus dem Paket db-hafas-stations
+  deiche.mjs, flug.mjs, see.mjs  packen Deiche, Flugplätze und Seewege aus OpenStreetMap-Auszügen in src/world/*daten.js · laender.mjs Ländergrenzen für die Baustile
 server/
   battle-server.mjs    Battle-Server: liefert das Spiel aus, WebSocket-Räume, Adressen für Freunde (WLAN/Internet)
   tunnel.mjs           Internet-Tunnel: cloudflared finden oder laden, Cloudflare-Quick-Tunnel starten und überwachen

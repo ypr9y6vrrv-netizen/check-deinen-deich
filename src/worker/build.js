@@ -1,6 +1,7 @@
 // Baut eine komplette Kachel (Gelände, Bodentextur, Straßen, Bauwerke, Gebäude, Bäume, Graph)
 import { TILE_M, mercToLonLat, isLeftHandTraffic, biomeAt, mulberry32, hash32 } from '../shared/geo.js';
 import { getTileData, getNetTile } from './tiles.js';
+import { stegKetten } from './brunnel.js';
 import { ensureDem, demHeight } from './dem.js';
 import { buildNetwork } from './net.js';
 import { buildRoadMeshes, packEdges } from './roads.js';
@@ -79,6 +80,8 @@ export async function buildTile(req) {
   // Bahnhofshallen und andere Häuser über Gleisen (auch in der Ferne und ohne Züge: sonst stünden dort Wohnblocks)
   const stations = await findStations({ T, k, tx: x, ty: y, plots, edges: tprep ? net.rails : null, yards: tprep ? tprep.yards : null, dem, getTile: far ? null : getTileData, ensure: (x0, z0, x1, z1) => ensureDem(mx0 + x0 / s, my0 + z0 / s, mx0 + x1 / s, my0 + z1 / s) });
   if (req.cancelled && req.cancelled()) return null;
+  const stege = !far && !opts.net && levels ? await stegKetten(x, y, T, s).catch((e) => (console.warn('Fußwegbrücken', e), null)) : null;   // Fußwegbrücken, die hoch über dem Wasser liegen
+  if (req.cancelled && req.cancelled()) return null;
   const halls = { struct: new MeshBuf(), glass: new MeshBuf() }, signs = [], coll2 = { pts: [], off: [], h: [] }, nameAt = stationNames(T, k);
   if (tprep) tprep.segs.push(...platformSegs(stations, dem));
   const basins = findBasins(T, k, E * k, far ? null : plots), segs = [...(tprep ? tprep.segs : []), ...(tprep ? railSegs(net.rim.rails) : []), ...basinSegs(basins, dem, edges)];
@@ -155,7 +158,7 @@ export async function buildTile(req) {
   // Gewässer: Wasserfläche, Böschungen, Kaimauern
   const shore = R ? R.soil : new MeshBuf(); if (dikes && !R) tolerant('Deiche', () => dikes.build({ soil: shore }));
   if (water && !tolerant('Gewässer', () => { water.build(terr, shore, R ? halls.struct : null, region); return true; }, false)) water = null;
-  if (R && water && water.mesh) tolerant('Stege', () => buildShore({ T, k, size: E * k, water, hAt, st: halls.struct, wide: R.wide, rails: stations.rails, walks: R.walks, lots: places3d && places3d.lots, lite: opts.detail === false }));
+  const ufer = R && water && water.mesh && tolerant('Stege', () => buildShore({ hoch: stege, stein: /^(it|cn|jp|es|pt|tw|vn|tr|ba|ma)$/i.test(culture.cc || ''), tx: x, ty: y, T, k, size: E * k, water, hAt, st: halls.struct, wide: R.wide, rails: stations.rails, walks: R.walks, lots: places3d && places3d.lots, lite: opts.detail === false }));
 
   // Bodentextur
   const texSize = opts.texSize || 1024;
@@ -226,7 +229,7 @@ export async function buildTile(req) {
     buildings: bld.mb.faced().out(true, true), bldDetail: far ? null : bld.dt.faced().out(true, true), bldRails: far ? null : bld.rl.faced().out(true, true),
     coll: far || !bld.coll.off.length ? null : { pts: new Float32Array(bld.coll.pts), off: new Uint32Array(bld.coll.off), h: new Float32Array(bld.coll.h) },
     lots, lotIdx, banks, bankIdx, bankN: solid ? solid.length / 12 : 0, cuts, cutIdx, parkIdx, signs: places3d ? [...bld.signs, ...places3d.signs, ...signs] : null, land: region.de ? 'de' : region.na ? 'us' : region.uk ? 'uk' : region.jp ? 'jp' : region.eu ? 'eu' : '',
-    fuel: places3d ? places3d.fuel : null, cams: cams.length ? new Float32Array(cams) : null,
+    stege: ufer && ufer.decken.length ? new Float32Array(ufer.decken) : null, fuel: places3d ? places3d.fuel : null, cams: cams.length ? new Float32Array(cams) : null,
     veg, grass, places: far ? [] : places, names: far ? [] : names,
     edges: far ? null : packEdges(edges),
     flugfeld: air && air.netz.faced().out(true, true), air: air && air.daten,

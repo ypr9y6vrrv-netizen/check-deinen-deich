@@ -394,7 +394,7 @@ export class World {
     this._dropEdges(t);
     this.veg.removeTile(t);
     t.segGrid = new CellGrid(24); t.bGrid = new CellGrid(20);
-    t.lots = t.parked = t.signs = t.walks = t.fuel = t.cams = t.air = null;
+    t.lots = t.parked = t.signs = t.walks = t.fuel = t.cams = t.air = t.stege = null;
     t.far = true; t.stale = true;
   }
 
@@ -442,7 +442,7 @@ export class World {
     this.root.add(g);
     tile.group = g;
     tile.heights = d.heights; tile.N = d.N; tile.cs = d.cs; tile.size = d.size;
-    tile.lht = d.lht; tile.urban = d.urban; tile.biome = d.biome; tile.pegel = d.pegel;
+    tile.lht = d.lht; tile.urban = d.urban; tile.biome = d.biome; tile.pegel = d.pegel; tile.stege = d.stege || null;
     tile.places = []; tile.names = [];
     tile.edges = null; tile.segGrid = new CellGrid(24); tile.bGrid = new CellGrid(20);
     tile.far = true; tile.stale = false;

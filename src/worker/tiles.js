@@ -29,6 +29,8 @@ const isPassage = (f) => {
   return f.geom.every(p => { let l = 0; for (let i = 0; i + 3 < p.length; i += 2) l += Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]); return l * k < 110; });
 };
 const railProfile = (p, lrt) => { const k = railKind(p); return { lrt: k === 1 && lrt, cls: 'rail', kind: k, rank: p.service ? 5 : 8 - k, width: [4.2, 4, 3.6, 2.9][k], ramp: false, oneway: 0 }; };
+// Breite der Fußwegbrücken je Art; steps: Treppe
+export const STEG_W = { footway: 2.4, path: 2.2, cycleway: 2.8, pedestrian: 4.4, bridleway: 2.6, living_street: 3.4, steps: 2.4 };
 const cache = new Map();
 const MAX = 90;
 // Nur Verkehrsnetz, Gewässer und Ortsnamen: reicht für die Höhen von Brücken und Rampen, die aus Nachbarkacheln herüberreichen, für den
@@ -70,6 +72,7 @@ function prepare(buf, wanted = WANTED, lrt = false) {
   const railNet = [];     // Gleisnetz für Fahrzeuge und 3D-Gleise (auch Tunnel)
   const platforms = [];   // Bahnsteige (Flächen und Linien)
   const plazas = [];      // Plätze und Fußgängerflächen
+  const stege = [];       // Fußwegbrücken (Höhen: brunnel.js, Bau: shore.js)
   const tr = layers.transportation;
   if (tr) {
     for (const f of tr.features) {
@@ -91,7 +94,11 @@ function prepare(buf, wanted = WANTED, lrt = false) {
         continue;
       }
       const prof = roadProfile(p);
-      if (!prof) { roads.push({ parts: f.geom, props: p, prof: null, brunnel: p.brunnel || '' }); continue; }
+      if (!prof) {
+        roads.push({ parts: f.geom, props: p, prof: null, brunnel: p.brunnel || '' });
+        if (p.class === 'path' && p.brunnel === 'bridge' && STEG_W[p.subclass] && !p.indoor) stege.push({ parts: f.geom, props: p, prof: { cls: 'steg', kind: 0, rank: 0, ramp: false, width: STEG_W[p.subclass], stufen: p.subclass === 'steps' }, brunnel: 'bridge' });
+        continue;
+      }
       const pass = isPassage(f); if (pass) prof.passage = true;
       roads.push({ parts: f.geom, props: p, prof, brunnel: !pass && (p.brunnel === 'bridge' || p.brunnel === 'tunnel') ? p.brunnel : '' });
     }
@@ -112,7 +119,7 @@ function prepare(buf, wanted = WANTED, lrt = false) {
     }
     layers.poi.features = [];   // nicht doppelt halten
   }
-  return { extent, layers, roads, rails, railNet, platforms, plazas, stops, pois };
+  return { extent, layers, roads, rails, railNet, stege, platforms, plazas, stops, pois };
 }
 
 export function getTileData(x, y) {

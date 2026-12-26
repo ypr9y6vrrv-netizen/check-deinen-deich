@@ -63,7 +63,7 @@ export function traeger(b, p, q, w, h, w1 = w, h1 = h) {
 }
 // Aufschrift auf dem Rumpf R, der Wölbung folgend: Seite e (1 Steuerbord), von s0 (vorn) bis s1; farbe 0 je nach Rumpf, 1 weiß, 2 Rumpffarbe
 export function schrift(b, R, e, s0, s1, y0, y1, farbe = 0, ab = 0.05) {
-  b.set('#ffffff', A.SCHRIFT); const n = s1 < R.L * 0.2 || s0 > R.L * 0.85 ? 8 : 2, P = (i, k) => { const t = i / n, s = mix(s0, s1, t), y = mix(y0, y1, k); return [e * (R.breite(s, y) + ab), y, s]; }, Q = (i, k) => [e > 0 ? 1 - i / n : i / n, k, farbe];
+  b.set('#ffffff', A.SCHRIFT); const n = s1 < R.L * 0.2 || s0 < 6 || s0 > R.L * 0.85 ? 8 : 2, P = (i, k) => { const t = i / n, s = mix(s0, s1, t), y = mix(y0, y1, k); return [e * (R.breite(s, y) + ab), y, s]; }, Q = (i, k) => [e > 0 ? 1 - i / n : i / n, k, farbe];
   for (let i = 0; i < n; i++) for (let k = 0; k < 2; k++) b.quad(P(i, k / 2), P(i + 1, k / 2), P(i + 1, k / 2 + 0.5), P(i, k / 2 + 0.5), null, [Q(i, k / 2), Q(i + 1, k / 2), Q(i + 1, k / 2 + 0.5), Q(i, k / 2 + 0.5)]);
 }
 // Fensterreihe in der Bordwand (Rumpf R) in Höhe y: Abstand P, form 0 rund, 1 eckig, 2 breit

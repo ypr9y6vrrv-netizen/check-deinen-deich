@@ -672,6 +672,9 @@ export class Menu {
     el('label', 'lbl', R, 'ÖPNV-Dichte');
     this.tdensSl = el('input', 'slider', R); Object.assign(this.tdensSl, { type: 'range', min: 0.2, max: 2.5, step: 0.1 });
     this.tdensSl.oninput = () => { this.app.setTransit({ density: +this.tdensSl.value }); this._refreshTime(); };
+    el('h3', '', R, 'Flugverkehr');
+    const frow = el('div', 'toggle-row', R); this.flugBtn = el('button', 'toggle', frow); this.flugBtn.onclick = () => { this.app.setFlug(!this.app.luft.enabled); this._refreshTime(); };
+    el('span', 'muted', frow, 'Flugzeuge in Originalgröße parken, rollen, starten und landen auf den echten Flughäfen');
     this.trafficInfo = el('div', 'traffic-info', R);
   }
 
@@ -692,6 +695,7 @@ export class Menu {
     this.transitBtn.textContent = ts.enabled ? 'ÖPNV: AN' : 'ÖPNV: AUS';
     this.transitBtn.classList.toggle('on', ts.enabled);
     this.tdensSl.value = ts.density;
+    this.flugBtn.textContent = this.app.luft.enabled ? 'Flugverkehr: AN' : 'Flugverkehr: AUS'; this.flugBtn.classList.toggle('on', this.app.luft.enabled);
     const f = this.app.trafficFactors();
     const pct = (x) => Math.round(x * 100) + ' %';
     let txt = `<div><span>Pkw-Aufkommen jetzt</span><b>${pct(f.car)}</b></div><div><span>Lkw-Aufkommen jetzt</span><b>${pct(f.truck)}</b></div>`;

@@ -99,6 +99,7 @@ export function design(b, S, ctx) {
   let type;
   if (mark && mark.kind) type = mark.kind === 'faithpart' ? 'part' : mark.kind === 'schloss' ? 'block' : mark.kind;
   else if (schlank()) type = 'turm';
+  else if (b.flug && (!part || b.flug === 'terminal')) type = b.flug;   // Abfertigungsgebäude und Hangars (flugfeld.js)
   else if (part) type = 'part';
   else if (known && b.H >= 36) type = b.H < Math.sqrt(a) * 0.72 ? (R.old || !K.hoch ? 'block' : 'office') : 'tower';
   else if (a < 16) type = K.id === 'mn' && square ? 'house' : 'shed';
@@ -139,6 +140,13 @@ export function design(b, S, ctx) {
       const n = known ? n0 : 2; D.n = n; D.W = known ? Math.max(4, b.H - b.minH) : 5.6 + h(3) * 3 + Math.min(4, a / 2500); D.up = M.F_HALL; D.gf = M.G_HALL; D.gv = [0, 1, 2, 3]; D.gh = 4.3; D.ax = 4; D.wall = pal(PAL.hall); D.plain = M.METAL; D.raw = true;
       if (land === 'retail' || (land === 'commercial' && h(4) < 0.5)) { D.gf = M.G_MARKET; D.gv = [1, 2, 3, 2]; D.band = pick(BANDS, h(6)); }
       D.hallRoof = true; if (h(7) < 0.35) pitched('gable', 0.13, M.SEAM, pick(PAL.zinc, h(5))); D.eo = 0.1; break;
+    }
+    case 'huette': {   // Kleine Bauten am Vorfeld: Treppentürme der Fluggastbrücken, Technik, Wache
+      D.W = known ? Math.max(2.6, b.H - b.minH) : a > 60 ? 6 + h(3) * 1.4 : 2.9; D.n = Math.max(1, Math.round(D.W / 3.4)); D.sh = D.W / D.n; D.wall = pick([[0.84, 0.85, 0.86], [0.74, 0.76, 0.78], [0.62, 0.65, 0.68]], h(5)); D.roofCol = [0.66, 0.67, 0.67]; D.solar = 0; D.ch = 0; D.ax = 3.2;
+      if (a > 60) D.up = M.F_GLASS; else { D.up = 0; D.plain = M.METAL; D.raw = true; } break;
+    }
+    case 'terminal': {   // Abfertigungsgebäude: hohe Glasfassade, flaches helles Dach
+      D.W = known ? Math.max(5.5, b.H - b.minH) : a > 9000 ? 17 + h(3) * 4 : a > 3000 ? 13 + h(3) * 3 : 8.5 + h(3) * 2; D.n = Math.max(1, Math.round(D.W / 4.4)); D.sh = D.W / D.n; D.up = M.F_GLASS; D.gf = M.G_OFFICE; D.gh = 4.2; D.ax = 3.6; D.wall = pick([[0.86, 0.87, 0.88], [0.78, 0.8, 0.82], [0.9, 0.89, 0.86], [0.7, 0.73, 0.76]], h(5)); D.roofCol = pick([[0.74, 0.75, 0.75], [0.82, 0.82, 0.8], [0.62, 0.64, 0.66]], h(19)); D.solar = 0; if (part) { D.gf = 0; D.gh = 0; } break;
     }
     case 'market': D.W = known && b.H > 5 ? Math.max(4.6, Math.min(8, b.H)) : 5.2; D.n = 1; D.up = 0; D.gf = M.G_MARKET; D.gv = [1, 2, 3, 2]; D.gh = 4.1; D.ax = 4; D.wall = pick(SHOPS, h(5)); D.band = mark.col || [0.35, 0.37, 0.4]; if (h(7) < 0.4 && a < 1900 && !K.heiss) pitched('gable', 0.32, M.TILES, h(8) < 0.6 ? pick(PAL.tile, h(9)) : pick(PAL.dark, h(9))); break;
     case 'station': {

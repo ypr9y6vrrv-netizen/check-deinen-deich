@@ -303,6 +303,11 @@ export class CarAudio {
   siren(g, k = 1) {
     if (!this.ctx || !this.sirG) return; const t = this.ctx.currentTime; this.sirG.gain.setTargetAtTime(g * 0.13, t, 0.08); if (g <= 0) return; const f = (t % 1.5 < 0.75 ? 435 : 580) * k; this.sirO.forEach((o, i) => o.frequency.setTargetAtTime(f * (i ? 1.006 : 1), t, 0.008)); this.sirF.frequency.setTargetAtTime(700 + 2600 * g, t, 0.1);
   }
+  // Triebwerke in der Nähe: g Lautstärke 0 … 1; Rauschen, das in der Ferne dumpfer wird
+  jet(g) {
+    if (!this.ctx || !this.bus) return; if (!this.jetG) { if (g < 0.004) return; const c = this.ctx, s = this.jetS = this._noiseSrc(), f = this.jetF = c.createBiquadFilter(), h = c.createBiquadFilter(); f.type = 'lowpass'; h.type = 'highpass'; h.frequency.value = 45; this.jetG = c.createGain(); this.jetG.gain.value = 0; s.connect(f); f.connect(h); h.connect(this.jetG); this.jetG.connect(this.bus); }
+    const t = this.ctx.currentTime; this.jetG.gain.setTargetAtTime(g < 0.004 ? 0 : g * 0.55, t, 0.15); this.jetF.frequency.setTargetAtTime(180 + 2600 * g * g, t, 0.2);
+  }
   pump(on) { if (this.ctx && this.pumpG && on !== this._pumpOn) { this._pumpOn = on; this.pumpG.gain.setTargetAtTime(on ? 0.3 : 0, this.ctx.currentTime, 0.12); } }
 
   // Jeden Frame: Zustand der Physik übernehmen

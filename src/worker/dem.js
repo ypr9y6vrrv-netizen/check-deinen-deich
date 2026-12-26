@@ -110,9 +110,27 @@ function pix(gi, gj) {
   return d ? d[lj * SIZE + li] : NaN;
 }
 
-let lastValid = 0;
-// Bilineare Höhe an einer Mercator-Position
+// Eingeebnete Flughäfen (flugfeld.js): Raster mit glatter Höhe b und Gewicht w, das am Rand ausläuft. Gilt für alle, die hier Höhen lesen
+// (Gelände, Straßen, Gleise, Häuser), damit alles zusammenpasst
+const FELDER = [];
+export function ebene(f) { FELDER.push(f); }
 export function demHeight(mx, my) {
+  const h = demRaw(mx, my); if (!FELDER.length) return h;
+  for (const f of FELDER) {
+    if (mx <= f.x0 || my <= f.y0 || mx >= f.x1 || my >= f.y1) continue;
+    const u = (mx - f.x0) / f.d, v = (my - f.y0) / f.d, i = Math.min(f.n - 2, Math.floor(u)), j = Math.min(f.m - 2, Math.floor(v)), s = u - i, t = v - j, o = j * f.n + i, a = (1 - s) * (1 - t), b = s * (1 - t), c = (1 - s) * t, d = s * t;
+    const w = f.w[o] * a + f.w[o + 1] * b + f.w[o + f.n] * c + f.w[o + f.n + 1] * d; if (w <= 0) continue;
+    return lastValid = h + (f.b[o] * a + f.b[o + 1] * b + f.b[o + f.n] * c + f.b[o + f.n + 1] * d - h) * w;
+  }
+  return h;
+}
+
+// Sind an dieser Stelle Höhendaten vorhanden?
+export const demHat = (mx, my) => !!tileData(((Math.floor(mx * PX_PER_M / SIZE) % N) + N) % N, Math.floor(my * PX_PER_M / SIZE));
+
+let lastValid = 0;
+// Bilineare Höhe an einer Mercator-Position, so wie sie in den Daten steht
+export function demRaw(mx, my) {
   const fx = mx * PX_PER_M - 0.5, fy = my * PX_PER_M - 0.5;
   const i = Math.floor(fx), j = Math.floor(fy);
   const tx = fx - i, ty = fy - j, li = i & 255, lj = j & 255;

@@ -12,6 +12,7 @@ import { carById } from './vehicles/specs.js';
 import { Environment } from './env/environment.js';
 import { PostFX } from './env/post.js';
 import { GLOW } from './env/glow.js';
+import { Luft } from './air/air.js';
 import { RainFX } from './env/rain.js';
 import { WET, WET_OFF, WET_NOISE } from './env/wet.js';
 import { CarAudio } from './audio/audio.js';
@@ -67,7 +68,7 @@ function guessSettings() {
 }
 const DEFAULTS = {
   quality: 'medium', radius: 2, renderScale: 1, autoRes: true, fov: 62, shadows: true, fx: true, trees: true, hud: true, units: 'kmh',
-  gearbox: 'auto', tc: true, esc: true, abs: true, rails: true, collide: true, volume: 0.7, osm: true, perf: false, transit: true, transitDensity: 1, parked: true, peds: true,
+  gearbox: 'auto', tc: true, esc: true, abs: true, rails: true, collide: true, volume: 0.7, osm: true, perf: false, transit: true, transitDensity: 1, parked: true, peds: true, flug: true,
   night: false, eyeFilter: 0,   // Nachtmodus (dunkle Karte) und Augenschoner in Prozent
 };
 // Performance-Modus (für schwache PCs): ein Schalter stellt alles auf schnell; die vorherigen Werte kommen beim Ausschalten zurück.
@@ -107,6 +108,7 @@ class App {
     this.parked = new Parked(this.scene, this.world);
     this.peds = new Peds(this.scene, this.world);
     this.transit = new Transit(this.scene, this.world);
+    this.luft = new Luft(this.scene, this.world);
     this.signals = new Signals(this.scene, this.world);
     this.signs = new Signs(this.scene, this.world, r);
     this.turbines = new Turbines(this.world);
@@ -218,6 +220,7 @@ class App {
     if (this.worldSettings.transit === false) this.worldSettings.transit = wantT;
     this.transit.enabled = wantT; this.transit.density = S.transitDensity ?? 1;
     this.transit.maxTrains = S.perf ? 8 : 26; this.transit.lodDist = S.perf ? 160 : 260; this.transit.parkedMax = S.perf ? 30 : 110;
+    this.luft.sparsam = !!S.perf || S.quality === 'minimal' || S.quality === 'sparsam'; if (this.luft.enabled !== (S.flug !== false)) this.luft.setEnabled(S.flug !== false);
     this.renderer.shadowMap.enabled = S.shadows;
     this.env.sun.shadow.mapSize.set(q.shadowMap, q.shadowMap);
     if (this.env.sun.shadow.map) { this.env.sun.shadow.map.dispose(); this.env.sun.shadow.map = null; }
@@ -443,7 +446,7 @@ class App {
     if (place.car && place.car !== this.carId) this.toast('Tipp: Für diese Strecke passt der ' + carById(place.car).name + ' (Menü → Fahrzeug).');
     if (this.menu && this.menu.isOpen) this.closeMenu();
     else if (this.started) { this.audio.start(); this.resumeFromMap(); }
-    this.traffic.clear(); this.transit.clear(); this.parked.clear(); this.peds.clear();
+    this.traffic.clear(); this.transit.clear(); this.parked.clear(); this.peds.clear(); this.luft.clear();
     this.hud.setLoading(true, 'Verbinde mit Kartenserver …', 0);
     await this.worldReady;
     if (this.worldError) { this.hud.setLoading(true, 'Fehler: ' + this.worldError.message + ' – Internetverbindung prüfen und Seite neu laden.', 0); return; }
@@ -469,7 +472,7 @@ class App {
     const dx = p.x - ox, dz = p.z - oz;
     this.car.x += dx; this.car.z += dz;
     for (const t of this.car.trailers) { t.ax += dx; t.az += dz; t.hx += dx; t.hz += dz; }
-    this.traffic.clear(); this.transit.clear(); this.parked.clear(); this.peds.clear();
+    this.traffic.clear(); this.transit.clear(); this.parked.clear(); this.peds.clear(); this.luft.clear();
     this.env.setViewDistance(this.world.tileW * (this.settings.radius + 0.2));
     this.freeze = { t0: performance.now(), msg };
   }
@@ -610,6 +613,11 @@ class App {
     try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) { void e; }
   }
 
+  // Flugzeuge: an/aus; wird gespeichert
+  setFlug(v) {
+    this.settings.flug = v; this.luft.setEnabled(v); this.toast(v ? 'Flugverkehr AN' : 'Flugverkehr AUS'); try { localStorage.setItem(STORE, JSON.stringify(this.settings)); } catch (e) { void e; }
+  }
+
   trafficFactors() {
     const p = this.position() || { lat: 53, lon: 10 };
     const wd = this._weekday(), h = this.time.hour;
@@ -633,9 +641,9 @@ class App {
   // Umriss des eigenen Fahrzeugs für Verkehr, Bahn und geparkte Wagen; Lkw: Mitte der Zugmaschine, trail = Anhänger
   _playerBox() {
     const c = this.car, o = this.model.mid || 0, trail = c.trailers.map(t => {
-      const hx = Math.cos(t.phi), hz = -Math.sin(t.phi), m = t.len / 2 - t.front - t.axleBack; return { x: t.ax - hx * m, z: t.az - hz * m, y: c.y, hx, hz, speed: c.u, len: t.len, w: 2.55 };
+      const hx = Math.cos(t.phi), hz = -Math.sin(t.phi), m = t.len / 2 - t.front - t.axleBack; return { x: t.ax - hx * m, z: t.az - hz * m, y: c.y, hx, hz, speed: c.u, len: t.len, w: 2.55, h: 4 };
     });
-    return { x: c.x + c.fx * o, z: c.z + c.fz * o, y: c.y, hx: c.fx, hz: c.fz, speed: c.u, len: c.spec.dims.L, w: c.spec.dims.W, trail };
+    return { x: c.x + c.fx * o, z: c.z + c.fz * o, y: c.y, hx: c.fx, hz: c.fz, speed: c.u, len: c.spec.dims.L, w: c.spec.dims.W, h: c.spec.dims.H || 1.4, trail };
   }
 
   // Fußgänger: Auto, Wetter, Jahreszeit und Kamera in Weltkoordinaten
@@ -824,6 +832,7 @@ class App {
     W.sea.update(dt, this.started ? fi.rain : 0);
     { const u = W.mats.jets.uniforms; u.uTime.value = this.rain.time % 3600; u.uScale.value = this.rain.sprayU.uScale.value; u.uColor.value.copy(fi.ambient).multiplyScalar(1.15).add(this._jetSun.copy(fi.sunCol).multiplyScalar(0.12 * fi.sunVis)); }
     W.setNight(envInfo.night, this.time.hour);
+    if (this.started) { this.luft.update(dt, this._playerBox(), W.origin, envInfo.night, this.camera, this.env, this.renderer.domElement.height); this.audio.jet(this.luft.laut * (1 - this.tunnelF)); }
     if (this.started) {
       // Wind (Rotorausrichtung): je Tag eine Richtung, meist aus West
       const day = Math.floor(this.utcMs() / 86400000);
@@ -919,7 +928,7 @@ class App {
   _trafficCollisions() {
     const car = this.car;
     const tl = this.traffic.collisions || [], rl = this.transit.collisions;
-    const list = rl.length || this.parked.hits.length ? tl.concat(rl, this.parked.hits) : tl;
+    const list = rl.length || this.parked.hits.length || this.luft.collisions.length ? tl.concat(rl, this.parked.hits, this.luft.collisions) : tl;
     for (const hit of list) {
       const v = hit.v;
       const m1 = car.m, m2 = v.type.mass || (v.type.name === 'zug' ? 250000 : 1600);

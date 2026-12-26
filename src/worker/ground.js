@@ -141,7 +141,7 @@ function rounded(part, k, E, prof) {
   return fillet(P, o, at).flatMap(q => [q[0] / k, q[1] / k]);
 }
 
-export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false, plots = null, edges = [], bed = null, dikes = null) {
+export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false, plots = null, edges = [], bed = null, dikes = null, flug = null) {
   const cv = new OffscreenCanvas(size, size);
   const ctx = cv.getContext('2d');
   const sc = size / E;
@@ -186,8 +186,15 @@ export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false,
   }
   // Flughafen
   if (L.aeroway) for (const f of L.aeroway.features) {
-    if (f.type === 3) { const polys = polysOf(f); if (!polys) continue; pathPolys(ctx, polys); ctx.fillStyle = f.props.class === 'aerodrome' ? '#7f9058' : '#7a7a78'; ctx.fill('evenodd'); }
-    else if (f.type === 2) { pathLines(ctx, f.geom); ctx.strokeStyle = '#6a6c6e'; ctx.lineWidth = (f.props.class === 'runway' ? 45 : 22) * mU; ctx.lineCap = 'butt'; ctx.stroke(); }
+    const c = f.props.class, gross = flug ? Math.max(...flug.F.map(q => q.k)) : 2; if (gross < 1 && c !== 'aerodrome' && c !== 'helipad') continue;
+    if (f.type === 3) { const polys = polysOf(f); if (!polys) continue; pathPolys(ctx, polys); ctx.fillStyle = c === 'aerodrome' ? (arid ? '#b9a883' : biome === 'arctic' ? '#8c8f78' : '#7f9058') : gross > 1 ? '#8f8d88' : '#6f6f6e'; ctx.fill('evenodd'); }
+    else if (f.type === 2 && !(flug && c === 'runway')) { pathLines(ctx, f.geom); ctx.strokeStyle = '#66686a'; ctx.lineWidth = (c === 'runway' ? 45 : gross > 2 ? 24 : gross > 1 ? 18 : 10) * mU; ctx.lineCap = 'butt'; ctx.stroke(); }
+  }
+  // Start- und Landebahnen in echter Breite; Graspisten als gemähte Streifen
+  if (flug) for (const F of flug.F) for (const b of F.b) {
+    const P = (q) => [(q[0] - flug.mx0) * flug.s / k, (q[1] - flug.my0) * flug.s / k], a = P(b.a), e = P(b.b), zug = (w, col, al) => { ctx.globalAlpha = al; ctx.strokeStyle = col; ctx.lineWidth = w * mU; ctx.lineCap = 'butt'; ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...e); ctx.stroke(); ctx.globalAlpha = 1; };
+    if (Math.max(a[0], e[0]) < -E * 0.1 || Math.min(a[0], e[0]) > E * 1.1 || Math.max(a[1], e[1]) < -E * 0.1 || Math.min(a[1], e[1]) > E * 1.1) continue;
+    if (b.o < 2) { if (b.w > 27) zug(b.w + (b.w > 43 ? 15 : 6), '#5f6163', 1); zug(b.w, b.o ? '#8d8b86' : '#626466', 1); } else if (b.o === 2) { zug(b.w, arid ? '#a59a6c' : '#8a9f58', 0.75); } else zug(b.w, arid ? '#b0906a' : '#94866c', 0.8);
   }
   // Rauschen für Struktur
   ctx.setTransform(1, 0, 0, 1, 0, 0);

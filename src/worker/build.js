@@ -39,6 +39,7 @@ import { cellIndex, quadHeight } from '../shared/grid.js';
 import { railSystem } from '../transit/cities.js';
 import { planLimits, landOf } from '../shared/limits.js';
 import { placeRadar } from './radar.js';
+import { einebnen, bauFlugfeld, flugBauten } from './flugfeld.js';
 
 export async function buildTile(req) {
   const { x, y, s, opts } = req;
@@ -51,6 +52,7 @@ export async function buildTile(req) {
   const biome = biomeAt(center.lon, center.lat);
   const region = regionOf(center.lon, center.lat, biome), culture = cultureAt(center.lon, center.lat);
   const margin = TILE_M * 0.05;
+  const flug = req.flug || null; if (flug) for (const F of flug) await einebnen(F).catch((e) => console.warn('Flughafen', F.id, e));   // zuerst: ändert die Höhen, die alle anderen lesen
   await ensureDem(mx0 - margin, my0 - margin, mx0 + TILE_M + margin, my0 + TILE_M + margin);
   if (req.cancelled && req.cancelled()) return null;
 
@@ -129,8 +131,9 @@ export async function buildTile(req) {
   if (R) { const pit = tro && tro.cuts.length ? new RectGrid(24) : null; if (pit) for (const C of tro.cuts) pit.add(C.x0, C.z0, C.x1, C.z1, C); const sunk = (x, z) => { const L = pit && pit.at(x, z); return !!L && L.some(C => inQuad(C.q, x, z)); }; for (let i = 0, L = R.lamps; i < L.length; i += 4) L[i + 1] = sunk(L[i], L[i + 2]) ? L[i + 1] - 0.05 : Math.max(L[i + 1] - 0.05, hAt(L[i], L[i + 2])); }
 
   // Tankstellen, Supermärkte, Kirchen … festlegen, dann alle Häuser bauen
+  const laeden = far ? null : shopIndex(T, plots); if (flug) tolerant('Flughafengebäude', () => flugBauten(T, k, plots, laeden, flug));   // vor den Kirchen: Eine Flughafenkapelle macht das Terminal nicht zum Gotteshaus
   const plan = far ? { marks: weltMarken(plots, new Map()) } : planPlaces(T, plots, region, culture), roadsNear = far ? null : new RoadNear(edges);
-  const bld = buildBuildings(plots, { hAt, region, culture, lat: center.lat, far, detail: opts.detail !== false, roads: roadsNear, edges: far ? null : edges.concat(tprep ? railLanes(tprep.edges) : [], net.rim ? net.rim.roads : []), wide: R ? R.wide : null, shops: far ? null : shopIndex(T, plots), marks: plan && plan.marks });
+  const bld = buildBuildings(plots, { hAt, region, culture, lat: center.lat, far, detail: opts.detail !== false, roads: roadsNear, edges: far ? null : edges.concat(tprep ? railLanes(tprep.edges) : [], net.rim ? net.rim.roads : []), wide: R ? R.wide : null, shops: laeden, marks: plan && plan.marks });
   tolerant('Bahnhöfe', () => buildStations({ st: stations, size: E * k, hAt, roads: far ? null : edges, mb: bld.mb, hs: halls.struct, gl: halls.glass, lights: R ? R.lights : new MeshBuf(), signs, coll: bld.coll, walks: R ? R.walks : { add() {}, stand() {} }, nameAt, far, plots }));
 
   // Tankstellen, Parkplätze, Busbahnhöfe; Vorgärten: Zufahrten, Hecken, Zäune
@@ -146,6 +149,9 @@ export async function buildTile(req) {
     tolerant('Gärten', () => buildYards(bld.dt, R.pave, { plots, borders: R.borders, edges, occ: R.occ, paths: R.walks.l.slice(nWalk), hAt, drape, R: region, size: E * k, detail: opts.detail !== false }));
   }
 
+  // Flughafen: Bahnen, Rollwege, Vorfelder, Standplätze, Fluggastbrücken
+  const air = R && flug && tolerant('Flughafen', () => bauFlugfeld({ T, k, size: E * k, mx0, my0, s, felder: flug, hAt, drape, plots, wide: R.wide, marks: R.marks, struct: halls.struct, glass: halls.glass, signs, coll: bld.coll, paved: R.paved, detail: opts.detail !== false }));
+
   // Gewässer: Wasserfläche, Böschungen, Kaimauern
   const shore = R ? R.soil : new MeshBuf(); if (dikes && !R) tolerant('Deiche', () => dikes.build({ soil: shore }));
   if (water && !tolerant('Gewässer', () => { water.build(terr, shore, R ? halls.struct : null, region); return true; }, false)) water = null;
@@ -153,7 +159,7 @@ export async function buildTile(req) {
 
   // Bodentextur
   const texSize = opts.texSize || 1024;
-  const groundCanvas = paintGround(T, texSize, E, k, biome, x, y, withTransit, plots, edges, water && !far ? water.bed() : null, dikes);
+  const groundCanvas = paintGround(T, texSize, E, k, biome, x, y, withTransit, plots, edges, water && !far ? water.bed() : null, dikes, flug && { F: flug, mx0, my0, s });
   const ground = groundCanvas.transferToImageBitmap();
 
   // Vegetation (Wälder, Einzelbäume, Büsche, Obstwiesen, Straßenbäume) und Graskarte
@@ -172,7 +178,7 @@ export async function buildTile(req) {
     }
     const v = tolerant('Bewuchs', () => buildVegetation(T, E, k, {
       tileM: TILE_M * s, biome, lat: center.lat, wx0: mx0 * s, wz0: my0 * s, hAt, rnd,
-      maxTrees: opts.maxTrees || 16000, streetTrees: R.streetTrees, shallowTunnels, edges, plots, paved: R.paved, cuts: tro && tro.cuts, water, dikes,
+      maxTrees: opts.maxTrees || 16000, streetTrees: R.streetTrees, shallowTunnels, edges, plots, paved: R.paved, cuts: tro && tro.cuts, water, dikes, flug: flug && { F: flug, mx0, my0, s },
     }));
     if (v) { veg = v.veg; grass = v.grass; }
   }
@@ -222,14 +228,15 @@ export async function buildTile(req) {
     fuel: places3d ? places3d.fuel : null, cams: cams.length ? new Float32Array(cams) : null,
     veg, grass, places: far ? [] : places, names: far ? [] : names,
     edges: far ? null : packEdges(edges),
+    flugfeld: air && air.netz.faced().out(true, true), air: air && air.daten,
     transit, jets: jets.length ? new Float32Array(jets) : null, halls: { struct: halls.struct.faced().out(true, false), glass: halls.glass.faced().out(true, false) },
     far,
   };
   // Große Netze in Blöcke teilen (Kleinteile feiner: Sie werden nur in der Nähe gezeichnet)
-  const { terrain, under, water: sea, road, marks, struct, lights, pave, buildings, bldDetail, halls: H } = result;
-  for (const d of [terrain, under, sea, road, marks, struct, lights, pave, buildings, H.struct, transit && transit.track, transit && transit.struct]) intoBlocks(d);
+  const { terrain, under, water: sea, road, marks, struct, lights, pave, buildings, bldDetail, flugfeld, halls: H } = result;
+  for (const d of [terrain, under, sea, road, marks, struct, lights, pave, flugfeld, buildings, H.struct, transit && transit.track, transit && transit.struct]) intoBlocks(d);
   intoBlocks(H.glass, 1e9); intoBlocks(bldDetail, 3000); intoBlocks(result.bldRails, 3000); if (transit) intoBlocks(transit.detail, 3000);
-  result.surfs = surfacesIn([struct, pave, buildings, bldDetail, H.struct, transit && transit.struct, transit && transit.detail]);
+  result.surfs = surfacesIn([struct, pave, flugfeld, buildings, bldDetail, H.struct, transit && transit.struct, transit && transit.detail]);
   return { result, transfer: transferables(result) };
 }
 

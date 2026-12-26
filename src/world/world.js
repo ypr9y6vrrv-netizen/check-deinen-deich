@@ -14,6 +14,7 @@ import { patchWet } from '../env/wet.js';
 import { jetsMaterial, jetsMesh } from './fountains.js';
 import { WaterFX, waterIn } from './water.js';
 import { deicheLaden, deicheNahe } from './deiche.js';
+import { flughafenLaden, flughafenNahe } from './flughafen.js';
 
 /* global __WORKER_SOURCE__ */
 
@@ -84,7 +85,7 @@ export class World {
     this.s = 1; this.band = 0;
     this.origin = { x: 0, z: 0 };
     this.workers = [];
-    this.pending = new Map();
+    this.pending = new Map(); this.fluege = new Map();
     this.ready = [];
     this.reqId = 1;
     this.generation = 0;
@@ -116,6 +117,7 @@ export class World {
       lights: hdrGlow(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false })),
       building: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.86, metalness: 0 }), this.surf, 'building'), 'facade'),
       pave: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }), this.surf, 'building'), 'struct'),
+      flug: patchNearer(patchWet(patchSurface(std({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }), this.surf, 'building', true), 'struct'), 0.0008),   // Bahnen, Rollwege, Vorfelder
       rails: railMaterial(),   // Balkongeländer, Feuertreppen, Gitter
       lamp: std({ vertexColors: true, roughness: 0.6, metalness: 0.4 }),
       under: new THREE.MeshLambertMaterial({ color: 0x3a2f25 }),
@@ -128,7 +130,7 @@ export class World {
   }
 
   // Oberflächen: 0 einfach (schwache Rechner) · 1 mit Relief · 2 dazu Fenstertiefe und Räume hinter dem Glas · 3 doppelt so feine Fassaden
-  setDetail(level) { this.relief = level > 0; this.surf.setLevel(level); for (const k of ['road', 'struct', 'building', 'pave']) setSurfaceDetail(this.mats[k], level); }
+  setDetail(level) { this.relief = level > 0; this.surf.setLevel(level); for (const k of ['road', 'struct', 'building', 'pave', 'flug']) setSurfaceDetail(this.mats[k], level); }
   _paint(job) { this.workers[this.paintNext = ((this.paintNext || 0) + 1) % this.workers.length].postMessage(job); }
 
   async init(params = {}) {
@@ -164,12 +166,13 @@ export class World {
       this.workers.push(w);
     }
     for (const j of this.paintJobs.splice(0)) this._paint(j);
-    await deicheLaden();   // vor der ersten Kachel
+    await Promise.all([deicheLaden(), flughafenLaden()]);   // vor der ersten Kachel
   }
 
   _onWorker(w, m) {
     if (m.type === 'ready') return;
     if (m.type === 'painted') { this.surf.take(m); return; }
+    if (m.type === 'flughafen') { const f = this.fluege.get(m.id); this.fluege.delete(m.id); w.busy--; if (f) f(m.r); return; }
     const p = this.pending.get(m.id);
     if (!p) return;
     this.pending.delete(m.id);
@@ -185,6 +188,9 @@ export class World {
     else if (m.type === 'error') { tile.state = 'error'; tile.retryAt = performance.now() + (tile.far ? 20000 : 4000); tile.error = m.error; console.warn('Kachel-Fehler', p.key, m.error); }
     else if (m.type === 'cancelled') { this.tiles.delete(p.key); }
   }
+
+  // Flughafen vom Worker rechnen lassen: Höhen der Bahnen, mit wege auch die Rollwege der Linienflugzeuge (src/worker/rollwege.js)
+  flughafen(F, wege) { const w = this.workers.reduce((a, b) => b.busy < a.busy ? b : a), id = this.reqId++; w.busy++; return new Promise((ok) => { this.fluege.set(id, ok); w.postMessage({ type: 'flughafen', id, F, s: this.s, wege }); }); }
 
   // Neue Region: alles verwerfen, Maßstab und Ursprung neu setzen. band: Maßstab eines Mitspielers übernehmen (siehe shared/geo.js)
   reset(lon, lat, band = bandOf(lat)) {
@@ -318,7 +324,7 @@ export class World {
     for (const x of this.workers) if (x.busy < w.busy) w = x;
     w.busy++; this.pending.set(id, { key, worker: w, net: true });
     this.net.set(key, { key, x: tx, y: ty, net: true, state: 'loading', reqId: id, ox: tx * TW, oz: ty * TW, size: TW, edges: null, transit: null });
-    w.postMessage({ type: 'build', id, x: tx, y: ty, s: this.s, dikes: deicheNahe(tx, ty, this.s), opts: { net: true, terrainN: 48, transit: this.settings.transit !== false } });
+    w.postMessage({ type: 'build', id, x: tx, y: ty, s: this.s, dikes: deicheNahe(tx, ty, this.s), flug: flughafenNahe(tx, ty), opts: { net: true, terrainN: 48, transit: this.settings.transit !== false } });
   }
   _integrateNet(n, d) {
     if (this.hasNet(n.key)) { this.net.delete(n.key); return; }
@@ -379,7 +385,7 @@ export class World {
     const opts = far
       ? { far: true, terrainN: q.farTerrainN || 28, texSize: q.farTexSize || 512, farMinArea: q.farMinArea || 140 }
       : { terrainN: q.terrainN, texSize: q.texSize, trees: q.trees, maxTrees: q.maxTrees, transit: this.settings.transit !== false, detail: !this.settings.lite };
-    w.postMessage({ type: 'build', id, x: tx, y: ty, s: this.s, dikes: deicheNahe(tx, ty, this.s, !far), opts });
+    w.postMessage({ type: 'build', id, x: tx, y: ty, s: this.s, dikes: deicheNahe(tx, ty, this.s, !far), flug: flughafenNahe(tx, ty), opts });
   }
 
   // Detail-Kachel zurückstufen: Bäume, Straßengraph und Hilfsdaten sofort freigeben; das Bild bleibt, bis die Fern-Kachel da ist
@@ -387,7 +393,7 @@ export class World {
     this._dropEdges(t);
     this.veg.removeTile(t);
     t.segGrid = new CellGrid(24); t.bGrid = new CellGrid(20);
-    t.lots = t.parked = t.signs = t.walks = t.fuel = t.cams = null;
+    t.lots = t.parked = t.signs = t.walks = t.fuel = t.cams = t.air = null;
     t.far = true; t.stale = true;
   }
 
@@ -477,6 +483,7 @@ export class World {
     if (d.struct) addNet(g, d.struct, this.mats.struct, { cast: true, castShadow: q.shadows, receiveShadow: true });
     if (d.lights) addNet(g, d.lights, this.mats.lights);
     if (d.pave) addNet(g, d.pave, this.mats.pave, { name: 'pave', receiveShadow: true });
+    if (d.flugfeld) addNet(g, d.flugfeld, this.mats.flug, { name: 'flugfeld', receiveShadow: true, renderOrder: 1 }); tile.air = d.air || null;   // Flughafen: Bahnen und Vorfelder; Standplätze, Rollwege, Lampen (air/air.js)
     tile.walks = d.walks; tile.parked = d.parked; tile.parkIdx = d.parkIdx; tile.signs = d.signs; tile.land = d.land; tile.fuel = d.fuel; tile.cams = d.cams;   // Wegenetz der Fußgänger, geparkte Autos, Schilder
     tile.banks = d.banks; tile.bankIdx = d.bankIdx; tile.bankN = d.bankN;   // hohe Straßendämme und Bahndämme (die ersten bankN massiv, danach Brückendecks)
     tile.cuts = d.cuts; tile.cutIdx = d.cutIdx;   // Einschnitte vor Tunneln und unter Brücken (Boden und Böschungen)
@@ -706,6 +713,8 @@ export class World {
     const tl = this.tileAt(x, z), lx = x - tl.ox, lz = z - tl.oz; let lot = tl.lots ? quadHeight(tl.lotIdx, tl.lots, lx, lz, yRef) : null;
     if (lot === null && (lx < 15 || lz < 15 || lx > tl.size - 15 || lz > tl.size - 15)) for (const [a, b] of [[lx < 15 ? -16 : lx > tl.size - 15 ? 16 : 0, 0], [0, lz < 15 ? -16 : lz > tl.size - 15 ? 16 : 0]]) { const t = a || b ? this.tileAt(x + a, z + b) : null; if (t && t !== tl && t.lots && lot === null) lot = quadHeight(t.lotIdx, t.lots, x - t.ox, z - t.oz, yRef); }
     if (lot !== null && lot > th - 0.6 && (Math.abs(lot - yRef) < 1.3 || yRef > lot) && (bestH === null || bestH < lot || bestH > yRef + 1.3)) { out.h = lot; out.paved = true; return out; }
+    // Start- und Landebahn, Rollweg, Vorfeld: Der Belag liegt ein paar Zentimeter über dem Gelände
+    if (tl.air && tl.air.raster && Math.abs(th - yRef) < 1.6 || tl.air && tl.air.raster && yRef > th) { const n = tl.air.RN, v = tl.air.raster[Math.min(n - 1, Math.floor(lz / tl.size * n)) * n + Math.min(n - 1, Math.floor(lx / tl.size * n))]; if (v && (bestH === null || bestH < th || bestH > yRef + 1.3)) { out.h = th + (v === 2 ? 0.05 : v === 1 ? 0.034 : 0); out.paved = v !== 3; return out; } }
     // Im Einschnitt ist das Gelände ausgeschnitten: dort zählen Boden und Böschung
     const cut = tl.cuts ? quadHeight(tl.cutIdx, tl.cuts, lx, lz, yRef) : null;
     // Unter einer Straße auf ihrem Damm oder in einem Bahndamm: massiv, auch wenn die Flächen innen hohl gezeichnet sind

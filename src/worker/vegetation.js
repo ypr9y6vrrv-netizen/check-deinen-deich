@@ -158,8 +158,9 @@ export function buildVegetation(T, E, k, c) {
   if (L.aeroway) for (const f of L.aeroway.features) {
     if (!f.geom) continue;
     if (f.type === 3) { pathPolys(g, classifyRings(f.geom)); g.fillStyle = f.props.class === 'aerodrome' ? GRASS_ONLY : NONE; g.fill('evenodd'); }
-    else if (f.type === 2) { pathLines(g, f.geom); g.strokeStyle = NONE; g.lineWidth = (f.props.class === 'runway' ? 60 : 30) * mU; g.stroke(); }
+    else if (f.type === 2 && f.props.class !== 'runway') { pathLines(g, f.geom); g.strokeStyle = NONE; g.lineWidth = 26 * mU; g.stroke(); }
   }
+  if (c.flug) for (const F of c.flug.F) for (const b of F.b) { const P = (q) => [(q[0] - c.flug.mx0) * c.flug.s / k, (q[1] - c.flug.my0) * c.flug.s / k]; for (const [w, col] of [[b.w + (F.k > 1 ? 160 : 40), GRASS_ONLY], [b.w + (b.o < 2 && b.w > 27 ? 17 : 1), NONE]]) { g.strokeStyle = col; g.lineWidth = w * mU; g.beginPath(); g.moveTo(...P(b.a)); g.lineTo(...P(b.b)); g.stroke(); } }
   for (const q of strokes.values()) { pathLines(g, q.parts); g.strokeStyle = q.col; g.lineWidth = q.w * mU; g.stroke(); }
   const img = g.getImageData(0, 0, S, S).data;
   const tree = new Uint8Array(N), bush = new Uint8Array(N), grass = new Uint8Array(N);

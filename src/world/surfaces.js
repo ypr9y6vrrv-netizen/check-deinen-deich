@@ -170,9 +170,10 @@ if (rdK > 0.0) { vec2 rn = (texture(uSurfN, vec3(vRdP / 1.7, ${M.ASPHALT}.0)).xy
 const LADEN = [M.G_SHOP, M.G_MARKET, M.G_OFFICE, M.G_ROLL, M.G_ARCH].map(v => `vLay.z == ${v}`).join(' || ');
 // kind 'struct': Texturlage aus der Kachelposition (kein uv nötig) · 'building': uv aus der Geometrie, Fenster mit Licht
 // SF_BUMP: Relief und Verwitterung · SF_FINE: Tiefe der Fenster und Räume dahinter (siehe setSurfaceDetail)
-export function patchSurface(mat, set, kind) {
+// weit: für sehr große ebene Flächen (Flugfelder)
+export function patchSurface(mat, set, kind, weit = false) {
   const bld = kind === 'building';
-  mat.defines = { ...mat.defines, SF_BUMP: '' };
+  mat.defines = { ...mat.defines, SF_BUMP: '' }; if (weit) mat.defines.SF_WEIT = '';
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { uSurf: set.U.uSurf, uSurfN: set.U.uSurfN, uFas: set.U.uFas, uSurfTab: set.U.uSurfTab, uSurfNight: SURF_NIGHT, uSurfLit: SURF_LIT });
     sh.vertexShader = sh.vertexShader
@@ -206,6 +207,13 @@ ${bld ? `bool sfF = vLay.z >= ${FACADE0};
 vec2 sfP = sfF ? vec2(dot(vLp.xz, sfTw), vLp.y) : vSuv;   // Lage auf der Fläche in Metern` : 'vec2 sfP = abs(vLn.y) > 0.6 ? vLp.xz : vec2(dot(vLp.xz, sfTw), vLp.y);'}
 vec2 sfPx = dFdx(sfP), sfPy = dFdy(sfP), sfUm = sfP / SURF_M[sfM], sfUx = sfPx / SURF_M[sfM], sfUy = sfPy / SURF_M[sfM];
 vec4 sfW = vLay.w != 0 ? textureGrad(uSurf, vec3(sfUm, float(sfM)), sfUx, sfUy) : vec4(vec3(${REF}), 1.0);
+#ifdef SF_WEIT
+{ // Rollfelder und Bahnen: gedrehte zweite Lage in anderem Maßstab, in der Ferne ruhiger – sonst sieht man das Muster kilometerweit
+  const mat2 sfR = mat2(0.809, 0.588, -0.588, 0.809); float sfB = sfM == ${M.ASPHALT} ? 1.0 : 0.0;
+  vec3 sfZ = textureGrad(uSurf, vec3(sfR * sfUm / 3.1 + 0.29, float(sfM)), sfR * sfUx / 3.1, sfR * sfUy / 3.1).rgb;
+  if (vLay.w != 0) sfW.rgb = mix(mix(sfW.rgb, sfZ, 0.5 * sfB), vec3(${REF}), (0.35 + 0.35 * sfB) * smoothstep(20.0, 160.0, sfDist));
+}
+#endif
 #ifdef SF_BUMP
 vec4 sfN = vLay.w != 0 ? textureGrad(uSurfN, vec3(sfUm, float(sfM)), sfUx, sfUy) : vec4(0.5, 0.5, 0.9, 1.0);
 // Große Flächen: wolkig hellere und dunklere Stellen, damit sich das Muster nicht sichtbar wiederholt

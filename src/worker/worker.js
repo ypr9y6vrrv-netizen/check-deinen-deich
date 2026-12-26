@@ -6,6 +6,8 @@ import { buildTile } from './build.js';
 import { setPack } from '../offline.js';
 import { handleRouteMessage } from '../navi/router.js';
 import { paintLayer } from './paint/index.js';
+import { rollwege } from './rollwege.js';
+import { einebnen } from './flugfeld.js';
 
 // Nächste Tankstellen aus den Kartenpunkten: Ring für Ring, einer über den ersten Treffer hinaus (der Nächste kann in der Nachbarkachel liegen)
 async function findFuel(x, y) {
@@ -34,6 +36,8 @@ self.onmessage = (ev) => {
     handleRouteMessage(m, (msg, transfer) => self.postMessage(msg, transfer || []));
   } else if (m.type === 'fuel') {
     findFuel(m.x, m.y).then(list => self.postMessage({ type: 'fuel', id: m.id, list }), () => self.postMessage({ type: 'fuel', id: m.id, list: [] }));
+  } else if (m.type === 'flughafen') {   // Höhen der Bahnen; mit m.wege auch der Rollverkehr
+    (m.wege ? rollwege(m.F, m.s) : einebnen(m.F).then(h => ({ id: m.F.id, s: m.s, hoehen: h }))).then(r => self.postMessage({ type: 'flughafen', id: m.id, wege: !!m.wege, r }), (e) => { console.warn('Flughafen', m.F.id, e); self.postMessage({ type: 'flughafen', id: m.id, wege: !!m.wege, r: null }); });
   } else if (m.type === 'paint') {   // Texturebene malen (Fassade oder Werkstoff)
     const t = paintLayer(m.id, m.S, m.relief); self.postMessage({ type: 'painted', id: m.id, gen: m.gen, a: t.a, n: t.n }, [...t.a, ...(t.n || [])].map(q => q.buffer));
   } else if (m.type === 'cancel') {

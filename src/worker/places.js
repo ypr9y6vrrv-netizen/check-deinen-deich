@@ -97,7 +97,9 @@ export function planPlaces(T, plots, R = {}, K = null) {
     } else if (p.cls === 'parking' && p.sub === 'parking') { if (own) out.parking.push({ x, z, name: p.name, seed }); }
     else if (p.cls === 'place_of_worship') {   // Kirche, Moschee, Tempel, Schrein: Bauart nach Glauben und Gegend (faith.js)
       const kreuz = p.sub === 'christian' || ((p.sub === '' || p.sub === 'place_of_worship') && (!K || !K.g || K.g === 'orth')), nb = around(x, z, 6), b = nb.length ? nb[0][1] : null, small = kreuz ? 90 : /^(shinto|buddhist|hindu|taoist)$/.test(p.sub) || (K && /^(shinto|buddha|hindu|tao)$/.test(K.g)) ? 24 : 60;
-      if (b && b.area > small && p.sub !== 'multifaith' && !b.skip && !marks.has(b.i) && b.H >= 3.5 && !fremd(p.sub, K, b.area, hash32(seed, 5, 83))) {
+      // Andachtsraum in einem Krankenhaus, Einkaufszentrum, Flughafen oder einer Schule: Das Haus drumherum bleibt, was es ist
+      const land = b ? plots.landAt(b.cx, b.cz) || '' : '', gast = b && (b.flug || b.area > (/hospital/.test(land) ? 900 : /school|kindergarten/.test(land) ? 1500 : /retail|industrial|university|college/.test(land) ? 3200 : 9e9));
+      if (b && !gast && b.area > small && p.sub !== 'multifaith' && !b.skip && !marks.has(b.i) && b.H >= 3.5 && !fremd(p.sub, K, b.area, hash32(seed, 5, 83))) {
         const L = [b, ...teile(b)], main = L.reduce((m, q) => q.minH < 0.6 && q.area > m.area ? q : m, b), turm = L.some(q => q !== main && q.area < 460 && q.H > Math.max(16, main.H * 1.25)), G = gruppe(L);
         for (const q of L) marks.set(q.i, { ...G, kind: q === main ? (kreuz ? 'church' : 'faith') : 'faithpart', sub: kreuz ? 'christian' : p.sub, cult: kreuz ? 'church' : 'faith', seed, turm, main });
       }

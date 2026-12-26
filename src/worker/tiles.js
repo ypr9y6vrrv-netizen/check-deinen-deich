@@ -130,6 +130,21 @@ export function getTileData(x, y) {
 
 // Verkehrsnetz einer (Nachbar-)Kachel: die vollständige Kachel, falls schon geladen, sonst nur Straßen, Gleise und Wasser.
 // Reihenfolge der Straßen ist in beiden Fällen gleich (die Brückenketten merken sich Teilstücke über ihre Nummer).
+// Nur die Rollwege einer Kachel, am Kachelrand abgeschnitten: Linienzüge aus Punkten in Kachelanteilen (0 … 1)
+export async function rollLinien(x, y) {
+  const buf = await fetchTile(x, y), L = buf && decodeTile(buf, new Set(['aeroway'])).aeroway, out = []; if (!L) return out; const E = L.extent;
+  for (const f of L.features) if (f.type === 2 && f.geom && f.props.class === 'taxiway') for (const g of f.geom) {
+    let lauf = []; const zu = () => { if (lauf.length > 1) out.push(lauf); lauf = []; };
+    for (let i = 0; i + 3 < g.length; i += 2) {
+      const ax = g[i] / E, ay = g[i + 1] / E, dx = g[i + 2] / E - ax, dy = g[i + 3] / E - ay; if (Math.abs(dx) + Math.abs(dy) < 1e-7) continue; let t0 = 0, t1 = 1;
+      for (const [o, d] of [[ax, dx], [ay, dy]]) { if (Math.abs(d) < 1e-9) { if (o < 0 || o > 1) t1 = -1; continue; } const u = -o / d, v = (1 - o) / d; t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v)); }
+      if (t1 <= t0) { zu(); continue; } if (t0 > 0) zu(); if (!lauf.length) lauf.push([ax + dx * t0, ay + dy * t0]); lauf.push([ax + dx * t1, ay + dy * t1]); if (t1 < 1) zu();
+    }
+    zu();
+  }
+  return out;
+}
+
 export function getNetTile(x, y) {
   const n = Math.pow(2, TILE_Z);
   x = ((x % n) + n) % n;

@@ -565,40 +565,58 @@ async function daneben(pos, ns, E, unitM, s, stack) {
 // neben einer Straßen- oder Bahnbrücke so hoch wie diese. Treppen dürfen steil sein. hoch: gilt für diese Brücke; sonst wölbt shore.js den Steg
 // einfach von Ufer zu Ufer (kleine Brücken, Stege am Ufer entlang, Zugänge zu Anlegern)
 async function stegProfil(q, E, unitM, s, stack) {
-  const { prof, pos, step, water, L } = q, ns = prof.length, kind = water.kind, aus = { hoch: false, treppe: null, neben: null, spann: 0, fest: [q.an[0], q.an[1]], style: { piers: [] } }; if (!water.runs.length) return aus;
+  const { prof, pos, step, water, L } = q, ns = prof.length, kind = water.kind, aus = { hoch: false, treppe: null, auf: null, neben: null, spann: 0, fest: [q.an[0], q.an[1]], style: { piers: [] }, linie: null }; if (!water.runs.length) return aus;
   const N = await daneben(pos, ns, E, unitM, s, stack), treppe = new Uint8Array(ns), tiles = new Map(), nass = async (gx, gy) => { const tx = Math.floor(gx / E), ty = Math.floor(gy / E), k = tx + '/' + ty; let T = tiles.get(k); if (T === undefined) { try { T = await getNetTile(tx, ty); } catch (e) { T = null; } tiles.set(k, T); } return !!(T && T.extent === E && waterKind(waterOf(T), gx - tx * E, gy - ty * E)); };
   let stufen = false; for (const m of q.members) { const z = /^f(-?\d+)\/(-?\d+):(\d+):(\d+)$/.exec(m); if (!z) continue; let T; try { T = await getNetTile(+z[1], +z[2]); } catch (e) { continue; } const f = T && T.stege[+z[3]]; if (!f || !f.prof.stufen) continue; stufen = true; const g = partGlobal(f.parts[+z[4]], +z[1], +z[2], E), a = chainDistance(q, g[0], g[1]).d, b = chainDistance(q, g[g.length - 2], g[g.length - 1]).d; for (let i = Math.max(0, Math.round(Math.min(a, b) / step)); i <= Math.min(ns - 1, Math.round(Math.max(a, b) / step)); i++) treppe[i] = 1; }
-  // Enden auf einer Straßenbrücke liegen auf deren Höhe; endet die Kette sonst im Wasser, führt sie nur zu einem Anleger
-  let hA = q.hA, hB = q.hB; const an = (i) => N.str[i] && N.h[i] === N.h[i] && Math.abs(N.a[i]) < N.b[i] + 3.5 && N.h[i] > q.ground[i] + 1.2; if (!aus.fest[0] && an(0)) { hA = N.h[0]; aus.fest[0] = true; } if (!aus.fest[1] && an(ns - 1)) { hB = N.h[ns - 1]; aus.fest[1] = true; }
   const imWasser = (i) => { if (!kind[i]) return false; const w = water.runs[i ? water.runs.length - 1 : 0]; return w.d1 - w.d0 > 20 || !water.runs.some(v => v !== w && v.d1 - v.d0 > 40); };   // ein schmaler Streifen am Ufer zählt nicht
-  if ((imWasser(0) && !aus.fest[0]) || (imWasser(ns - 1) && !aus.fest[1])) return aus;
-  const will = Float32Array.from(prof); let mehr = 0; const heben = (a, b, h) => { for (let i = Math.max(0, Math.floor(a / step)); i <= Math.min(ns - 1, Math.ceil(b / step)); i++) { mehr = Math.max(mehr, h - will[i]); will[i] = Math.max(will[i], h); } };
-  for (const w of water.runs) {
-    const W = w.d1 - w.d0; if (W < 30) { if (stufen && W > 1.5) heben(w.d0, w.d1, Math.min(w.level, w.lo + 0.4) + (W < 12 ? 2.4 + W * 0.05 : 3 + (W - 12) * 0.2)); continue; } if (w.kind !== 1) continue; let quer = 0, n = 0;
+  // Lichte Höhe über den Gewässern: [von, bis, Wasserspiegel, Höhe darüber, breites Gewässer]
+  const frei = []; for (const w of water.runs) {
+    const W = w.d1 - w.d0; if (W < 30) { if (stufen && W > 1.5) frei.push([w.d0, w.d1, Math.min(w.level, w.lo + 0.4), W < 12 ? 2.4 + W * 0.05 : 3 + (W - 12) * 0.2, W >= 20 ? w : null]); continue; } if (w.kind !== 1) continue; let quer = 0, n = 0;
     for (let i = Math.ceil((w.d0 + 14) / step); i * step < w.d1 - 14; i++) { const a = Math.max(0, i - 1) * 2, b = Math.min(ns - 1, i + 1) * 2, dx = pos[b] - pos[a], dy = pos[b + 1] - pos[a + 1], l = Math.hypot(dx, dy) * unitM || 1, o = 15 / l; n++; if (await nass(pos[i * 2] - dy * o, pos[i * 2 + 1] + dx * o) && await nass(pos[i * 2] + dy * o, pos[i * 2 + 1] - dx * o)) quer++; }
     if (n && quer < n * 0.6) return aus;   // läuft am Ufer entlang
-    aus.spann = Math.max(aus.spann, W); heben(w.d0, w.d1, w.level + Math.min(12.5, clearanceOf(w)) + 0.9);
+    aus.spann = Math.max(aus.spann, W); frei.push([w.d0, w.d1, stufen ? Math.min(w.level, w.lo + 0.4) : w.level, Math.min(12.5, clearanceOf(w)) + 0.9, w]);
   }
-  if (water.runs.some(w => w.d1 - w.d0 >= 8)) { for (let i = 0; i < ns; i++) if (N.h[i] === N.h[i]) { mehr = Math.max(mehr, N.h[i] - will[i]); will[i] = Math.max(will[i], N.h[i]); } if (mehr >= 0.7) for (const [a, b] of q.under || []) heben(a, b, q.ground[Math.max(0, Math.min(ns - 1, Math.round((a + b) / 2 / step)))] + 5.3); }
-  // Liegt schon die Linie von Ufer zu Ufer hoch über dem Wasser, bleibt es bei ihr (eine einzelne kurze Brücke baut shore.js ebenso aus Holz)
-  const frei = water.runs.some(w => w.d1 - w.d0 >= 8 && (L >= 26 || q.members.size > 1) && prof[Math.min(ns - 1, Math.round((w.d0 + w.d1) / 2 / step))] > w.level + 2);
-  if (mehr < 0.7 && !stufen && !frei) return aus;
-  // Was von beiden Enden aus zu erreichen ist (Rampe bis 8 %, Treppe bis 1 : 2), dann geglättet
-  const G = (i) => (treppe[i] || treppe[i + 1] ? 0.5 : 0.08) * step; let u = hA; const auf = new Float32Array(ns); for (let i = 0; i < ns; i++) { auf[i] = u; u += G(i); } u = hB; for (let i = ns - 1; i >= 0; i--) { auf[i] = Math.min(auf[i], u); if (i) u += G(i - 1); }
-  for (let i = 0; i < ns; i++) prof[i] = Math.min(auf[i], will[i]); prof[0] = hA; prof[ns - 1] = hB; for (let i = 1; i < ns; i++) prof[i] = Math.max(prof[i], prof[i - 1] - G(i - 1)); for (let i = ns - 2; i >= 0; i--) prof[i] = Math.max(prof[i], prof[i + 1] - G(i));
-  for (let n = 0; n < (stufen ? 1 : 4); n++) { let v = prof[0]; for (let i = 1; i < ns - 1; i++) { const m = (v + 2 * prof[i] + prof[i + 1]) / 4; v = prof[i]; prof[i] = m; } }
-  // Pfeiler: an Land alle gut 25 m, an den Ufern, in breitem Wasser alle 60 bis 75 m; keine auf Straßen und Gleisen, keine neben einer großen Brücke (dort Konsolen)
-  const P = [], reihe = (a, b, w) => { const n = Math.max(1, Math.round((b - a) / w)); for (let i = 1; i < n; i++) P.push(a + (b - a) * i / n); }; let d = 0; for (const w of water.runs) { if (w.d1 - w.d0 < 8) continue; reihe(d, w.d0, 26); P.push(w.d0 - 1.5, w.d1 + 1.5); reihe(w.d0, w.d1, 68); d = w.d1; } reihe(d, L, 26);
-  aus.style.piers = P.filter(v => { const i = Math.max(0, Math.min(ns - 1, Math.round(v / step))); return v > 5 && v < L - 5 && !(N.h[i] === N.h[i] && Math.abs(N.h[i] - prof[i]) < 3) && !(q.under || []).some(o => v > o[0] && v < o[1]); });
-  aus.hoch = true; aus.treppe = stufen ? treppe : null; aus.neben = N; return aus;
+  // Höhenverlauf für die Höhen H der Nachbarbrücke; null: bleibt ein einfacher Steg. Mit den endgültigen Höhen aus net.js und den Wasserspiegeln des
+  // Spiels (pegel: Gewässerabschnitt → Höhe oder NaN) rechnet stegKetten ein zweites Mal
+  const roh = Float32Array.from(prof), linie = (H, pegel = () => NaN) => {
+    const will = Float32Array.from(roh), prof = new Float32Array(ns), fest = [q.an[0], q.an[1]], auf = new Uint8Array(ns); let hA = q.hA, hB = q.hB, mehr = 0, steil = false;
+    // Enden auf einer Straßenbrücke liegen auf deren Höhe; endet die Kette sonst im Wasser, führt sie nur zu einem Anleger
+    const an = (i) => N.str[i] && H[i] === H[i] && Math.abs(N.a[i]) < N.b[i] + 3.5 && H[i] > q.ground[i] + 1.2; if (!fest[0] && an(0)) { hA = H[0]; fest[0] = true; } if (!fest[1] && an(ns - 1)) { hB = H[ns - 1]; fest[1] = true; }
+    if ((imWasser(0) && !fest[0]) || (imWasser(ns - 1) && !fest[1])) return null;
+    const heben = (a, b, h) => { for (let i = Math.max(0, Math.floor(a / step)); i <= Math.min(ns - 1, Math.ceil(b / step)); i++) { mehr = Math.max(mehr, h - will[i]); will[i] = Math.max(will[i], h); } }; for (const [a, b, l, h, w] of frei) { const p = w ? pegel(w) : NaN; heben(a, b, (p === p ? p : l) + h); }
+    if (water.runs.some(w => w.d1 - w.d0 >= 8)) { for (let i = 0; i < ns; i++) if (H[i] === H[i]) { mehr = Math.max(mehr, H[i] - will[i]); will[i] = Math.max(will[i], H[i]); } if (mehr >= 0.7) for (const [a, b] of q.under || []) heben(a, b, q.ground[Math.max(0, Math.min(ns - 1, Math.round((a + b) / 2 / step)))] + 5.3); }
+    // Liegt schon die Linie von Ufer zu Ufer hoch über dem Wasser, bleibt es bei ihr (eine einzelne kurze Brücke baut shore.js ebenso aus Holz)
+    const hoch = water.runs.some(w => w.d1 - w.d0 >= 8 && (L >= 26 || q.members.size > 1) && roh[Math.min(ns - 1, Math.round((w.d0 + w.d1) / 2 / step))] > w.level + 2);
+    if (mehr < 0.7 && !stufen && !hoch) return null;
+    // Liegt die große Brücke daneben schon am Ende des Wegs viel höher, führt eine Treppe hinauf
+    if (!stufen) for (const [i0, dir, h, f] of [[0, 1, hA, fest[0]], [ns - 1, -1, hB, fest[1]]]) { if (f) continue; let m = 0; for (let i = i0, n = 0; n * step < 45 && i >= 0 && i < ns; i += dir, n++) if (H[i] === H[i] && Math.abs(N.a[i]) < N.b[i] + 9) { m = H[i] - h - n * step * 0.08; break; } if (m < 3) continue; steil = true; for (let i = i0, n = Math.ceil(m / 0.42 / step); n >= 0 && i >= 0 && i < ns; i += dir, n--) auf[i] = 1; }
+    // Was von beiden Enden aus zu erreichen ist (Rampe bis 8 %, Treppe bis 1 : 2), dann geglättet
+    const G = (i) => (treppe[i] || treppe[i + 1] || (auf[i] && auf[i + 1]) ? 0.5 : 0.08) * step; let u = hA; const kann = new Float32Array(ns); for (let i = 0; i < ns; i++) { kann[i] = u; u += G(i); } u = hB; for (let i = ns - 1; i >= 0; i--) { kann[i] = Math.min(kann[i], u); if (i) u += G(i - 1); }
+    for (let i = 0; i < ns; i++) prof[i] = Math.min(kann[i], will[i]); prof[0] = hA; prof[ns - 1] = hB; for (let i = 1; i < ns; i++) prof[i] = Math.max(prof[i], prof[i - 1] - G(i - 1)); for (let i = ns - 2; i >= 0; i--) prof[i] = Math.max(prof[i], prof[i + 1] - G(i));
+    for (let n = 0; n < (stufen ? 1 : 4); n++) { let v = prof[0]; for (let i = 1; i < ns - 1; i++) { const m = (v + 2 * prof[i] + prof[i + 1]) / 4; v = prof[i]; prof[i] = m; } }
+    // Pfeiler: an Land alle gut 25 m, an den Ufern, in breitem Wasser alle 60 bis 75 m; keine auf Straßen und Gleisen, keine neben einer großen Brücke (dort Konsolen)
+    const P = [], reihe = (a, b, w) => { const n = Math.max(1, Math.round((b - a) / w)); for (let i = 1; i < n; i++) P.push(a + (b - a) * i / n); }; let d = 0; for (const w of water.runs) { if (w.d1 - w.d0 < 8) continue; reihe(d, w.d0, 26); P.push(w.d0 - 1.5, w.d1 + 1.5); reihe(w.d0, w.d1, 68); d = w.d1; } reihe(d, L, 26);
+    const piers = P.filter(v => { const i = Math.max(0, Math.min(ns - 1, Math.round(v / step))); return v > 5 && v < L - 5 && !(H[i] === H[i] && Math.abs(H[i] - prof[i]) < 3) && !(q.under || []).some(o => v > o[0] && v < o[1]); });
+    return { hoch: true, prof, fest, treppe: stufen ? treppe : null, auf: steil ? auf : null, neben: { ...N, h: H }, style: { piers } };
+  };
+  aus.neben = N; aus.linie = linie; const f = linie(N.h); if (f) { const { prof: neu, ...rest } = f; prof.set(neu); Object.assign(aus, rest); } return aus;
 }
 
 // Ketten der Fußwegbrücken einer Kachel, die mehr brauchen als einen einfachen Steg: Map Linienzug → Kette
-export async function stegKetten(tx, ty, T, s) {
-  const out = new Map(), E = T.extent, u = TILE_M / E * s;
+// deck(x, z, dx, dz): endgültige Höhe der gleichlaufenden Brücke an diesem Ort (net.js), sonst null; levels: Wasserspiegel (water.js)
+export async function stegKetten(tx, ty, T, s, deck = null, levels = null) {
+  const out = new Map(), E = T.extent, u = TILE_M / E * s, neu = new Map();
+  // Bahnhöfe und Kreuzungen heben Brücken nach der ersten Rechnung noch an: der Fußweg daneben geht mit
+  const nach = (c) => {
+    if (!deck || !c.linie || !c.neben) return c; let v = neu.get(c); if (v) return v; const h = c.neben.h, n = h.length, D = new Float32Array(n).fill(NaN), X = (i) => (c.pos[i * 2] - tx * E) * u, Z = (i) => (c.pos[i * 2 + 1] - ty * E) * u; let da = false, grob = false;
+    const pegel = (w) => { let y = 0, m = 0; if (levels) for (const t of [0.3, 0.5, 0.7]) { const i = Math.max(0, Math.min(n - 1, Math.round((w.d0 + (w.d1 - w.d0) * t) / c.step))), l = levels.level(X(i), Z(i)); if (l === l) { y += l; m++; } } return m ? y / m : NaN; };
+    for (const w of c.water.runs) if (w.d1 - w.d0 >= 20 && Math.abs(pegel(w) - w.level) > 0.3) da = grob = true;
+    for (let i = 0; i < n; i++) { if (h[i] !== h[i]) continue; const a = Math.max(0, i - 1) * 2, b = Math.min(n - 1, i + 1) * 2, y = deck(X(i), Z(i), c.pos[b] - c.pos[a], c.pos[b + 1] - c.pos[a + 1]); if (y !== null) { D[i] = y - h[i]; da = true; if (Math.abs(D[i]) > 0.15) grob = true; } }
+    v = c; if (da && grob) { let l = NaN; for (let i = 0; i < n; i++) if (D[i] === D[i]) l = D[i]; else if (l === l) D[i] = l; l = NaN; for (let i = n - 1; i >= 0; i--) if (D[i] === D[i]) l = D[i]; else D[i] = l; const f = c.linie(h.map((q, i) => D[i] === D[i] ? q + D[i] : q), pegel); if (f) v = { ...c, ...f }; } neu.set(c, v); return v;
+  };
   for (let ri = 0; ri < T.stege.length; ri++) for (let pi = 0; pi < T.stege[ri].parts.length; pi++) {
     const p = T.stege[ri].parts[pi]; let l = 0, rand = false; for (let i = 0; i < p.length; i += 2) { if (i) l += Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]) * u; if (p[i] < 1 || p[i + 1] < 1 || p[i] > E - 1 || p[i + 1] > E - 1) rand = true; } if (l < 3 && !rand) continue;
-    const c = await chainOf('stege', tx, ty, T, ri, pi, s); if (c && c.hoch) out.set(p, c);
+    let c = await chainOf('stege', tx, ty, T, ri, pi, s); if (c) c = nach(c); if (c && c.hoch) out.set(p, c);
   }
   return out;
 }

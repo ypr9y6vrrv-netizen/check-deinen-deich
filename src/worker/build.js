@@ -20,7 +20,7 @@ import { streetBuildings, overStreets, railLanes } from './passages.js';
 import { driveways, buildYards } from './yards.js';
 import { findBasins, basinSegs, buildBasins } from './basins.js';
 import { planPlaces, buildPlaces } from './places.js';
-import { weltMarken } from './wahrzeichen.js';
+import { weltMarken, huegelEbnen } from './wahrzeichen.js';
 import { SHOP_POI } from './tiles.js';
 import { prepareTransit, buildTransitMeshes, packTransit, railSegs } from './transit.js';
 import { findStations, buildStations, RailGrid } from './station.js';
@@ -54,7 +54,7 @@ export async function buildTile(req) {
   const region = regionOf(center.lon, center.lat, biome), culture = cultureAt(center.lon, center.lat);
   const margin = TILE_M * 0.05;
   const flug = req.flug || null; if (flug) for (const F of flug) await einebnen(F).catch((e) => console.warn('Flughafen', F.id, e));   // zuerst: ändert die Höhen, die alle anderen lesen
-  await ensureDem(mx0 - margin, my0 - margin, mx0 + TILE_M + margin, my0 + TILE_M + margin);
+  huegelEbnen(x, y); await ensureDem(mx0 - margin, my0 - margin, mx0 + TILE_M + margin, my0 + TILE_M + margin);
   if (req.cancelled && req.cancelled()) return null;
 
   const rnd = mulberry32(x * 92821 + y * 31337);
@@ -80,7 +80,7 @@ export async function buildTile(req) {
   // Bahnhofshallen und andere Häuser über Gleisen (auch in der Ferne und ohne Züge: sonst stünden dort Wohnblocks)
   const stations = await findStations({ T, k, tx: x, ty: y, plots, edges: tprep ? net.rails : null, yards: tprep ? tprep.yards : null, dem, getTile: far ? null : getTileData, ensure: (x0, z0, x1, z1) => ensureDem(mx0 + x0 / s, my0 + z0 / s, mx0 + x1 / s, my0 + z1 / s) });
   if (req.cancelled && req.cancelled()) return null;
-  const stege = !far && !opts.net && levels ? await stegKetten(x, y, T, s).catch((e) => (console.warn('Fußwegbrücken', e), null)) : null;   // Fußwegbrücken, die hoch über dem Wasser liegen
+  const stege = !far && !opts.net && levels ? await stegKetten(x, y, T, s, net.deck, levels).catch((e) => (console.warn('Fußwegbrücken', e), null)) : null;   // Fußwegbrücken, die hoch über dem Wasser liegen
   if (req.cancelled && req.cancelled()) return null;
   const halls = { struct: new MeshBuf(), glass: new MeshBuf() }, signs = [], coll2 = { pts: [], off: [], h: [] }, nameAt = stationNames(T, k);
   if (tprep) tprep.segs.push(...platformSegs(stations, dem));
@@ -136,7 +136,15 @@ export async function buildTile(req) {
   // Tankstellen, Supermärkte, Kirchen … festlegen, dann alle Häuser bauen
   const laeden = far ? null : shopIndex(T, plots); if (flug) tolerant('Flughafengebäude', () => flugBauten(T, k, plots, laeden, flug));   // vor den Kirchen: Eine Flughafenkapelle macht das Terminal nicht zum Gotteshaus
   const plan = far ? { marks: weltMarken(plots, new Map()) } : planPlaces(T, plots, region, culture), roadsNear = far ? null : new RoadNear(edges);
-  const bld = buildBuildings(plots, { hAt, region, culture, lat: center.lat, far, detail: opts.detail !== false, roads: roadsNear, edges: far ? null : edges.concat(tprep ? railLanes(tprep.edges) : [], net.rim ? net.rim.roads : []), wide: R ? R.wide : null, shops: laeden, marks: plan && plan.marks });
+  // Steht das Haus auf einer Brücke? Höhe ihrer Fahrbahn und des Wassers darunter, sonst null
+  let ketten = null; const bruecke = !far && R && water && levels ? (b) => {
+    const o = b.outer, m = o.length / 2; if (!(water.at(b.cx, b.cz) < -0.5)) return null; let n = 0; for (let i = 0; i < o.length; i += 2) if (water.at(o[i], o[i + 1]) < 0.3) n++; if (n < m * 0.5) return null;
+    let nah = 2.5, h = null; ketten ||= [...new Set(stege ? stege.values() : [])].map(c => ({ c, x: c.prof.map((v, i) => (c.pos[i * 2] - x * E) * k), z: c.prof.map((v, i) => (c.pos[i * 2 + 1] - y * E) * k) }));
+    for (let i = 0; i < m; i++) { const j = (i + 1) % m; for (const t of [0, 0.5]) { const px = o[i * 2] + (o[j * 2] - o[i * 2]) * t, pz = o[i * 2 + 1] + (o[j * 2 + 1] - o[i * 2 + 1]) * t; R.wide.each(px, pz, (e, q, u, d, y) => { if (e.brunnel === 'bridge' && d - e.prof.width / 2 < nah) { nah = d - e.prof.width / 2; h = y; } });
+      for (const q of ketten) for (let i = 0; i < q.x.length; i++) if (Math.hypot(q.x[i] - px, q.z[i] - pz) - 1.4 < nah) { nah = Math.hypot(q.x[i] - px, q.z[i] - pz) - 1.4; let w = Infinity; for (let a = 0; a < q.x.length; a++) { const d = Math.hypot(q.x[a] - b.cx, q.z[a] - b.cz); if (d < w) { w = d; h = q.c.prof[a]; } } } } }
+    const L = levels.level(b.cx, b.cz); return h === null || !(h - L > 1.2 && h - L < 14) ? null : { deck: h, level: L };
+  } : null;
+  const bld = buildBuildings(plots, { bruecke, hAt, region, culture, lat: center.lat, far, detail: opts.detail !== false, roads: roadsNear, edges: far ? null : edges.concat(tprep ? railLanes(tprep.edges) : [], net.rim ? net.rim.roads : []), wide: R ? R.wide : null, shops: laeden, marks: plan && plan.marks });
   tolerant('Bahnhöfe', () => buildStations({ st: stations, size: E * k, hAt, roads: far ? null : edges, mb: bld.mb, hs: halls.struct, gl: halls.glass, lights: R ? R.lights : new MeshBuf(), signs, coll: bld.coll, walks: R ? R.walks : { add() {}, stand() {} }, nameAt, far, plots }));
 
   // Tankstellen, Parkplätze, Busbahnhöfe; Vorgärten: Zufahrten, Hecken, Zäune

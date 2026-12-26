@@ -18,7 +18,7 @@ import { PAL, cultureAt } from './culture.js';
 
 export { obb, wall, box };
 
-const PLINTH = [0.56, 0.55, 0.52], CHIM = [0.72, 0.42, 0.34], ZINC = [0.62, 0.66, 0.7];
+const PLINTH = [0.56, 0.55, 0.52], MAUER = [0.68, 0.63, 0.55], CHIM = [0.72, 0.42, 0.34], ZINC = [0.62, 0.66, 0.7];
 const mul = (c, k) => [Math.min(1, c[0] * k), Math.min(1, c[1] * k), Math.min(1, c[2] * k)], mod4 = (v) => ((v % 4) + 4) % 4;
 // Giebel zur Straße: Treppen- und Schweifgiebel alter Städte (sonst stehen Reihenhäuser mit der Traufe zur Straße)
 const SCHAU = new Set(['grachten', 'flandern', 'giebelziegel', 'giebelputz']);
@@ -44,7 +44,7 @@ const rand = (o, x, z) => { let d = Infinity; for (let i = 0, j = o.length - 2; 
 
 // detail: Kamine, Gauben, Dachrinnen, Balkone … in einen eigenen Puffer dt, Geländer in rl (nur in der Nähe sichtbar; yards.js und places.js
 // ergänzen dt). K: Baukultur des Ortes (cultureAt), lat: Breite
-export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(10, 53.5), lat = 50, roads = null, shops = null, marks = null, detail = true, far = false, edges = null, wide = null }) {
+export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(10, 53.5), lat = 50, roads = null, shops = null, marks = null, detail = true, far = false, edges = null, wide = null, bruecke = null }) {
   const mb = new MeshBuf(), dt = new MeshBuf(), rl = new MeshBuf();
   const coll = [], collOff = [], collH = [];
   const signs = [];
@@ -104,15 +104,19 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
   // Unterstes Bauteil, auf dem dieses steht: Aufeinandergestapelte Teile eines Hochhauses bekommen dieselbe Fassade
   const wurzel = (b) => { let r = null; for (const q of plots.around(b.cx, b.cz, 1)) if (q !== b && !q.skip && q.minH < b.minH && q.area > b.area * 0.3 && (inRing(q.outer, b.cx, b.cz) || inRing(b.outer, q.cx, q.cz)) && (!r || q.minH < r.minH || (q.minH === r.minH && q.area > r.area))) r = q; return r; };
   const spitze = (r) => { if (r.top0 === undefined) { r.top0 = r.H; for (const q of plots.around(r.cx, r.cz, 1)) if (!q.skip && q.minH > 1 && q.H > r.top0) r.top0 = q.H; } return r.top0; };
+  // Tiefster und höchster Boden unter dem Grundriss
+  const boden = (b) => { if (b.tief !== undefined) return; const o = b.outer, st = Math.max(2, Math.floor(o.length / 20) * 2), m = hAt(b.cx, b.cz); let y = m, z = inRing(o, b.cx, b.cz) ? m : -Infinity; for (let i = 0; i < o.length; i += st) { const q = hAt(o[i], o[i + 1]); if (q < y) y = q; if (q > z) z = q; } b.tief = y; b.gipfel = z; };
+  // Aufgesetzte Bauteile rechnen ihre Höhe vom selben Boden aus wie das Teil, auf dem sie stehen: sonst klafft am Hang eine Fuge
+  const traeger = (b) => { let r = null; for (const q of plots.around(b.cx, b.cz, 1)) if (q !== b && !q.skip && q.minH < b.minH - 0.3 && Math.abs(q.H - b.minH) < 1.2 && (inRing(q.outer, b.cx, b.cz) || inRing(b.outer, q.cx, q.cz)) && (!r || q.area > r.area)) r = q; return r; };
+  const sohle = (b, n = 0) => { boden(b); if (b.minH <= 0.5 || n > 8) return b.tief; const t = traeger(b) || wurzel(b); return t ? sohle(t, n + 1) : b.tief; };
+  for (const b of L) if (!b.skip && b.minH > 0.5) { const t = traeger(b) || wurzel(b); if (t) t.traegt = true; }
   // 3. Bauart und Höhe
   const plan = (b) => {
     const S = { a: Math.round(b.cx * 2), b: Math.round(b.cz * 2), row: false, g: 0 };
     const root = far ? b.i : find(b.i); S.row = (rows.get(root) || 0) >= 3; S.g = S.row ? Math.round(L[root].cx * 2) + 7919 * Math.round(L[root].cz * 2) : S.a + 7919 * S.b;
     if (b.H >= 30) { const w = (b.minH > 0.5 && wurzel(b)) || b; S.w = { a: Math.round(w.cx * 2), b: Math.round(w.cz * 2), x: w.cx, z: w.cz, top: spitze(w) }; }
     // Basis: niedrigste Geländehöhe unter dem Grundriss; Bauteile über einer Straße lassen die Durchfahrt frei
-    let y = Infinity; const o = b.outer, st = Math.max(2, Math.floor(o.length / 20) * 2);
-    for (let i = 0; i < o.length; i += st) y = Math.min(y, hAt(o[i], o[i + 1]));
-    b.low0 = b.base = Math.min(y, hAt(b.cx, b.cz)); b.lat = lat; if (b.deck !== undefined && b.cap === undefined && b.deck - b.base > 4 && (b.H === 5 || b.H < b.deck - b.base + 2 || b.deckLen > 20)) b.cap = b.deck - 1.6;   // mehr als 20 m Hochstraße: Das Haus steht unter ihr
+    const o = b.outer; boden(b); b.low0 = b.base = b.minH > 0.5 ? sohle(b) : b.tief; b.lat = lat; if (b.deck !== undefined && b.cap === undefined && b.deck - b.base > 4 && (b.H === 5 || b.H < b.deck - b.base + 2 || b.deckLen > 20)) b.cap = b.deck - 1.6;   // mehr als 20 m Hochstraße: Das Haus steht unter ihr
     if (b.cap !== undefined) { b.H = Math.max(2.4, b.cap - b.base); if (Math.abs(b.H - 5) < 0.01) b.H = 4.98; b.flat = true; }   // Haus unter Gleisen oder einer Brücke
     if (b.over !== undefined) { const m = b.over + 4.7 - b.base; if (m > b.minH && m < b.minH + 9) { if (b.H - m > 2.6) b.minH = m; else if (b.minH <= 2.5) { b.H = m + Math.max(0.6, b.H - b.minH); b.minH = m; } } }   // niedrige Vordächer rücken ganz nach oben
     const D = design(b, S, ctx), G = gates.get(b), home = D.type === 'house' || D.type === 'block'; b.S = S; b.D = D;
@@ -121,6 +125,17 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
     if (D.road && !b.minH && !G && b.cap === undefined && b.area < 700 && (home || D.type === 'garage' || D.type === 'barn')) {
       const r = D.road; let best = Infinity, px = b.cx, pz = b.cz; for (let i = 0; i < o.length; i += 2) { const j = (i + 2) % o.length; for (const t of [0, 0.5]) { const x = o[i] + (o[j] - o[i]) * t, z = o[i + 1] + (o[j + 1] - o[i + 1]) * t, d = (x - r.x) ** 2 + (z - r.z) ** 2; if (d < best) { best = d; px = x; pz = z; } } }
       b.base += Math.max(0, Math.min(1.6, hAt(px, pz) - b.base));
+    }
+    // Auch an der Bergseite bleibt die Traufe über dem Gelände: erst ein höherer Sockel, dann weitere Geschosse, zuletzt eine Stützmauer
+    if (!b.minH && b.cap === undefined && !b.traegt && !b.pass && !(D.mark && D.mark.welt)) {
+      const fehlt = b.gipfel + Math.min(2.2, D.W * 0.7) - b.base - D.W - (G ? 0 : D.lift || 0); if (fehlt > 0.05) {
+        const sh = D.sh || 2.95, n = D.up && D.up !== M.F_HALL && !D.cult && fehlt > 1.2 ? Math.min(5, Math.ceil((fehlt - 0.3) / sh)) : 0; D.W += n * sh; if (!G) b.base += Math.max(0, Math.min(10, fehlt - n * sh)); }
+    }
+    // Häuser auf Brücken (Krämerbrücke, Ponte Vecchio, Rialto) stehen auf der Fahrbahn, darunter fließt das Wasser durch. Was die Karte als Haus führt
+    // und nicht höher ist als die Fahrbahn, ist die Brücke selbst
+    const br = bruecke && b.cap === undefined && b.over === undefined && !G && !b.pass ? bruecke(b) : null; if (br) {
+      const dh = br.deck - br.level - 0.05, kennt = b.H !== 5; if (kennt && b.H < dh + 1.5) return false; b.low0 = b.base = br.level;
+      if (b.minH < dh) { if (kennt) { D.W = Math.max(3, D.W - dh + b.minH); b.H = Math.max(b.H, dh + 3); } b.minH = dh; b.platte = true; }
     }
     // Dachform nach dem Grundriss
     let roof = D.roof; b.round = '';
@@ -207,7 +222,7 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
   const lane = (x, z, m, foot) => { if (!wide || far) return false; let hit = false; wide.each(x, z, (e, i, u, d) => { if (e.brunnel !== 'bridge' && d < e.prof.width / 2 + m + (foot && e.walk ? e.walk.tw : 0)) hit = true; }); return hit; };
   const erect = (b) => {
     const D = b.D, S = b.S, h = (n) => hash32(S.a, S.b, n), y0 = b.base + b.minH, yt = b.top, roof = b.roofKind, useBox = b.useBox;
-    if (b.minH < 2.5 && D.W > 1.5) {
+    if ((b.minH < 2.5 || b.platte) && D.W > 1.5) {
       collOff.push(coll.length / 2); for (let i = 0; i < b.outer.length; i++) coll.push(b.outer[i]);
       collH.push(b.minH ? y0 : b.low0, yt);
     }
@@ -314,7 +329,8 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
         if (hid) for (const [s, d, r] of hid.ends) { const ex = x0 + (x1 - x0) * s / l, ez = z0 + (z1 - z0) * s / l, tx = (x1 - x0) / l * d, tz = (z1 - z0) / l * d, y = Math.max(y0 - 0.5, r), ix = ex - f.nx * WAY, iz = ez - f.nz * WAY; mb.mat = D.plain; if (d > 0) wall(mb, ex, ez, ix, iz, tx, tz, y, top, 0, WAY, 0, top - y, dark); else wall(mb, ix, iz, ex, ez, tx, tz, y, top, 0, WAY, 0, top - y, dark); }
         const isFront = outer && i === front, C = chain[i], ya = far && !b.minH ? b.low0 - 1.5 : yg;
         // Sockel bis unter das Gelände, 2 cm vor der Wand (in derselben Ebene flimmerten beide)
-        if (!b.minH && !far && !stilt) { const y = yg + (D.gf || !D.up || lift || strip === 0.9 ? 0.02 : 0.22), stone = lift > 0.3 || b.base - b.low0 > 0.5; put(f, op, 0, l, b.low0 - 1.5, y, 0, l, 0, y - b.low0 + 1.5, stone ? D.plain : M.CONCRETE, stone ? mul(D.plainC, 0.86) : PLINTH, 0.02); }
+        if (!b.minH && !far && !stilt) { const y = yg + (D.gf || !D.up || lift || strip === 0.9 ? 0.02 : 0.22), mauer = b.base - b.low0 > 1.8, stone = lift > 0.3 || b.base - b.low0 > 0.5; put(f, op, 0, l, b.low0 - 1.5, y, 0, l, 0, y - b.low0 + 1.5, mauer ? M.RUBBLE : stone ? D.plain : M.CONCRETE, mauer ? MAUER : stone ? mul(D.plainC, 0.86) : PLINTH, 0.02); }
+        if (b.platte && !far) put(f, op, 0, l, y0 - 0.95, y0 + 0.04, 0, l, 0, 1, M.RUBBLE, MAUER, 0.05);   // die Brücke trägt das Haus
         const wand = pty && pty[i] === 2 && !(hid && hid.frei > (b.H - b.minH > 30 ? 4 : 8)), blind = wand || (l < 1.7 && !C && !b.round);
         if (blind || (!D.gf && !D.up)) {
           put(f, op, 0, l, ya, top, 0, l, 0, top - ya, D.plain, wand ? dark : D.plainC); if (blind || far) continue;
@@ -370,7 +386,7 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
     if (b.minH > 0.5 && !far) {
       const on = [...plots.within(b.fx0, b.fz0, b.fx1, b.fz1)].filter(o => o !== b && !o.skip && o.D && o.top > y0 - 0.3 && o.base + o.minH < y0 - 0.3), held = (x, z) => on.some(o => inFoot(o, x, z)); let open = !on.length || !held(b.cx, b.cz);
       for (let i = 0; i < n && !open; i++) { const j = (i + 1) % n, x0 = ring[i * 2], z0 = ring[i * 2 + 1], x1 = ring[j * 2], z1 = ring[j * 2 + 1], l = Math.hypot(x1 - x0, z1 - z0); if (l < 0.3) continue; const m = Math.ceil(l / 1.5); for (let q = 0; q < m && !open; q++) { const t = (q + 0.5) / m; open = !held(x0 + (x1 - x0) * t - (z1 - z0) / l * 0.6, z0 + (z1 - z0) * t + (x1 - x0) / l * 0.6); } }
-      if (open) lid(mb, ring, useBox ? null : b.holes, y0, M.PLAIN, mul(D.wall, 0.86), true);
+      if (b.platte) lid(mb, ring, useBox ? null : b.holes, y0 - 0.95, M.RUBBLE, MAUER, true); else if (open) lid(mb, ring, useBox ? null : b.holes, y0, M.PLAIN, mul(D.wall, 0.86), true);
     }
     if (stilt) lid(mb, ring, useBox ? null : b.holes, yg, M.WOOD, [0.5, 0.42, 0.34], true);
 

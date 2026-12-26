@@ -28,22 +28,23 @@ export function fremd(sub, K, area, q) {
   return q > (area > 900 ? 0.6 : area > 350 ? 0.32 : 0.08);
 }
 
-// Einzeln erfasste Teile eines Gotteshauses mit bekannter Höhe: Turm, Turmaufsatz, Seitenschiff, Apsis. above: darüber folgt noch ein Teil.
+// Einzeln erfasste Teile eines Gotteshauses mit bekannter Höhe: Turm, Turmaufsatz, Seitenschiff, Apsis. above: darüber folgt noch ein Teil (2: aus seiner Mitte wächst eines heraus).
 // Was oben frei endet, bekommt je nach Gegend und Grundriss Turmhelm, Zwiebel oder Kuppel; schlanke Türme an Moscheen werden Minarette
-export function planFaithPart(D, b, K, h, lat, above) {
+export function planFaithPart(D, b, K, h, lat, above, huelle = 0) {
   const kind = D.type, H = Math.max(1, b.H - b.minH), n = b.outer.length / 2, w = b.box ? Math.min(b.box.hl, b.box.hw) : Math.sqrt(b.area) / 2, l = b.box ? Math.max(b.box.hl, b.box.hw) : w, kompakt = l < w * 1.75 || (!b.box && !b.holes.length);
   if (D.mark && D.mark.cult) D.type = D.mark.cult; else D.type = K.g && K.g !== 'orth' ? 'faith' : 'church'; planFaith(D, b, K, h, lat); D.type = kind; D.cultPart = true;
   const c = D.cult, flat = D.roof === 'flat', tan = D.pitch, turm = kompakt && (b.minH > 8 || H > w * 2.6), rund = kompakt && n > 6; let rh = 0;
   D.x = new Set(); D.eo = Math.min(D.eo, 0.2); D.vo = 0.05; D.cap = null; D.up = 0; D.gf = 0;
   const dach = h(9) < 0.6 ? [M.SEAM, COPPER] : [M.SLATE, pick(PAL.slate, h(8))];
-  if (!above && b.area > 1.5) {
-    if (MOSCH.test(c) && kompakt && b.area < 50 && b.H > 14 && b.minH < 1) D.ersatz = 'minaret';
-    else if (turm || (rund && H > w * 0.8)) {
+  if ((!above || above === 2) && b.area > 1.5) {
+    if (!above && MOSCH.test(c) && kompakt && b.area < 50 && b.H > 14 && b.minH < 1) D.ersatz = 'minaret';
+    else if (!above && (turm || (rund && H > w * 0.8))) {
       if (/^(zwiebel|russ|kauk)$/.test(c) && c !== 'kauk') { rh = Math.min(w * 2.3, H * 0.75); D.cap = { art: 'zwiebel', h: rh, lay: M.SEAM, col: c === 'russ' ? (h(10) < 0.55 ? GOLD : h(10) < 0.8 ? [0.2, 0.36, 0.62] : [0.2, 0.46, 0.34]) : h(10) < 0.65 ? COPPER : [0.38, 0.28, 0.25] }; }
       else if (KUPPEL.test(c) && (w > 1.4 || rund)) { rh = Math.min(w * (c === 'mogul' ? 1.7 : 0.98), H * 0.8); const L = { tuerk: [M.SEAM, LEAD], arab: [D.plain, D.wall], magh: [M.BARREL, GRUEN], mogul: [M.PLASTER, WHITE], sued: [M.MOSAIC, TUERKIS], pers: [M.MOSAIC, TUERKIS], syna: [M.SEAM, COPPER], kyk: [M.PLASTER, BLAU] }[c] || [M.BARREL, pick(PAL.moench, h(8))]; D.cap = { art: c === 'mogul' ? 'zwiebel' : 'kuppel', h: rh, lay: L[0], col: L[1] }; }
       else { rh = b.minH > 12 ? (H < w * 1.1 ? H * 0.6 : H > w * 5 ? H - 0.4 : H * 0.8) : Math.min(H * 0.34, w * 5); D.cap = { art: 'spitz', h: rh, lay: dach[0], col: dach[1] }; }
     } else if (!flat && l > 1.6) rh = Math.min(H * 0.42, w * tan, 16);
   }
+  if (D.cap && huelle > b.minH && b.H - huelle > 2.5 && rh > b.H - huelle) D.cap.h = rh = b.H - huelle;   // die ganze Kuppel ragt heraus
   D.W = Math.max(0.3, H - rh);
   if (D.cap || rh <= 0.4) { D.roof = 'flat'; if (!D.cap) { D.W = H; D.roofLay = M.SEAM; D.roofCol = flat ? LEAD : dach[1]; } } else { D.roof = b.rect ? 'gable' : 'hip'; D.pitch = rh / w; }
 }
@@ -109,13 +110,21 @@ export function planFaith(D, b, K, h, lat) {
 
 // ---------------------------------------------------------------- Bauteile
 // Bogen (Fenster, Portal) auf der Wand F: Mitte a, Unterkante y, Breite w, Höhe bis zum Kämpfer hh; spitz 0 rund … 1.2 steil
-function arch(mb, F, a, y, w, hh, spitz, d, mat, col, uv = null) {
+export function arch(mb, F, a, y, w, hh, spitz, d, mat, col, uv = null) {
   const r = w / 2, P = [[-r, 0], [r, 0], [r, hh]], n = 5; for (let i = 1; i < n; i++) { const t = i / n * Math.PI; P.push(spitz ? [Math.cos(t) * r, hh + Math.pow(Math.sin(t), 0.8) * r * (1 + spitz * (1 - Math.abs(Math.cos(t))))] : [Math.cos(t) * r, hh + Math.sin(t) * r]); } P.push([-r, hh]);
   const top = hh + r * (1 + spitz); mb.mat = mat; face(mb, P.map(([x, h]) => F.at(a + x, d, y + h)), P.map(([x, h]) => uv ? [uv[0] + (uv[2] - uv[0]) * (x + r) / w, uv[1] + (uv[3] - uv[1]) * h / top] : [x + r, h]), col, F.nx, 0, F.nz); return top;
 }
 const GLAS = [0.01, 0.02, 0.11, 0.18];
-const window2 = (dt, F, a, y, w, hh, spitz, frameC, glass = [0.8, 0.84, 0.9]) => { if (frameC) arch(dt, F, a, y - 0.16, w + 0.34, hh + 0.12, spitz, 0.03, M.ASHLAR, frameC); arch(dt, F, a, y, w, hh, spitz, 0.05, M.F_GLASS, glass, GLAS); };
-const portal = (dt, F, a, y, w, hh, spitz, frameC, wood = TIMBER) => { arch(dt, F, a, y, w + 0.7, hh + 0.2, spitz, 0.05, M.ASHLAR, frameC); arch(dt, F, a, y, w, hh, spitz, 0.08, M.WOOD, wood); };
+export const window2 = (dt, F, a, y, w, hh, spitz, frameC, glass = [0.8, 0.84, 0.9]) => { if (frameC) arch(dt, F, a, y - 0.16, w + 0.34, hh + 0.12, spitz, 0.03, M.ASHLAR, frameC); arch(dt, F, a, y, w, hh, spitz, 0.05, M.F_GLASS, glass, GLAS); };
+export const portal = (dt, F, a, y, w, hh, spitz, frameC, wood = TIMBER) => { arch(dt, F, a, y, w + 0.7, hh + 0.2, spitz, 0.05, M.ASHLAR, frameC); arch(dt, F, a, y, w, hh, spitz, 0.08, M.WOOD, wood); };
+// Fassade eines Mogulgrabs (Taj Mahal): in der Mitte ein hohes Portal mit Spitzbogennische, daneben und an den Ecken zwei Reihen kleiner Nischen
+function iwane(dt, F, y0, y1, mat, col) {
+  const H = y1 - y0, hell = mul(col, 1.02), schatten = mul(col, 0.66), tief = mul(col, 0.4), l = F.l, breit = l > H * 0.75, p = breit ? Math.min(l * 0.44, H * 0.64) : 0;
+  const nische = (a, y, w, hh, d) => { arch(dt, F, a, y, w * 1.12, hh + w * 0.04, 0.35, d, mat, hell); arch(dt, F, a, y, w, hh, 0.35, d + 0.03, mat, schatten); arch(dt, F, a, y, w * 0.4, hh * 0.42, 0.35, d + 0.06, M.PLAIN, tief); arch(dt, F, a, y + hh * 0.72, w * 0.3, hh * 0.2, 0.35, d + 0.06, M.PLAIN, tief); };
+  if (p) { block(dt, F, l / 2 - p / 2, l / 2 + p / 2, 0, 0.55, y0, y1 + H * 0.085, mat, hell, { back: true }); nische(l / 2, y0 + 0.1, p * 0.68, H * 0.56, 0.58); for (const s of [-1, 1]) block(dt, F, l / 2 + s * p * 0.5 - 0.35, l / 2 + s * p * 0.5 + 0.35, 0, 0.8, y0, y1 + H * 0.17, mat, col, { back: true }); }
+  const w = Math.min(H * 0.19, (p ? (l - p) / 2 : l) * 0.62); for (const a of p ? [(l - p) / 4, l - (l - p) / 4] : [l / 2]) for (const y of [y0 + H * 0.03, y0 + H * 0.51]) nische(a, y, w, H * 0.23, 0.04);
+  block(dt, F, -0.15, l + 0.15, 0, 0.3, y1 - 0.8, y1 + 0.6, mat, hell, { back: true, under: true });
+}
 const post = (mb, x, z, r, y0, y1, mat, col) => box(mb, x, z, 1, 0, r, r, y0, y1, mat, col, null);
 function cross(dt, x, z, ux, uz, y, h, col = GOLD, orth = false) { box(dt, x, z, ux, uz, 0.05, 0.05, y, y + h, M.METAL, col); box(dt, x, z, -uz, ux, h * 0.3, 0.05, y + h * 0.62, y + h * 0.62 + 0.1, M.METAL, col, M.METAL, col, true); if (orth) box(dt, x, z, -uz, ux, h * 0.16, 0.05, y + h * 0.82, y + h * 0.82 + 0.08, M.METAL, col, M.METAL, col, true); }
 const spire = (mb, x, z, ux, uz, s, y, h, lay, col) => { const c = corners({ cx: x, cz: z, ux, uz, hl: s, hw: s }); mb.mat = lay; for (let q = 0; q < 4; q++) { const p = c[q], r = c[(q + 1) & 3]; face(mb, [[p[0], y, p[1]], [r[0], y, r[1]], [x, y + h, z]], [[0, 0], [2 * s, 0], [s, Math.hypot(h, s)]], col, (p[0] + r[0]) / 2 - x, 0.2, (p[1] + r[1]) / 2 - z); } };
@@ -166,6 +175,7 @@ export function buildFaith(H0) {
     const y1 = H.y0 + D.W, r1 = Math.min(hl, hw);
     if (c === 'schlot') { for (const [k, cc] of D.rotweiss ? [[0, 0], [1, 1], [2, 0], [3, 1], [4, 0]] : [[0, 0]]) for (const F of WALLS) panel2(F, y1 - D.W * (0.05 * k + 0.045), y1 - D.W * 0.05 * k + 0.02, D.rotweiss ? (cc ? WHITE : [0.7, 0.16, 0.12]) : mul(col, 0.8), D.rotweiss ? M.PLAIN : plain); return; }
     if (D.ersatz) { minaret(cx, cz, { arab: 'arab', magh: 'magh', mogul: 'mogul', pers: 'pers' }[c] || 'tuerk', H.y0 + (b.H - b.minH) * (c === 'tuerk' || c === 'sued' ? 0.84 : 0.88), Math.max(0.6, Math.min(2.4, Math.sqrt(b.area) / 2 / (c === 'magh' ? 1.6 : c === 'arab' ? 1.5 : 1.2))), H.y0 + (b.H - b.minH) * 0.22); return; }
+    if (c === 'mogul' && !D.cap && D.W > 12 && r1 > 9 && H0.n < 11) { for (let i = 0; i < H0.n; i++) if (H0.party[i] !== 1 && H0.F(i).l > 3) iwane(dt, H0.F(i), H.y0, y1, plain, col); return; }
     const spitz = /^(gotik|engl|nord|daen|steeple)$/.test(c) ? 0.9 : 0, turm = D.cap || D.W > r1 * 4;
     for (let i = 0; i < H0.n; i++) {
       if (H0.party[i] === 1) continue; const F = H0.F(i); if (F.l < (turm ? 1.7 : 3) || D.W < 3.6) continue;
@@ -280,6 +290,7 @@ export function buildFaith(H0) {
 
 // Turmhelm, Zwiebel oder Kuppel über dem Umriss eines Bauteils
 export function kappe(mb, b, ring, y, D, far) {
-  const { art, h, lay, col } = D.cap, P = art === 'kuppel' ? DOME.map(p => [p[0] * 1.02, p[1] * h]) : art === 'zwiebel' ? ONION.map(p => [Math.min(1.12, p[0] * 1.08), p[1] / 2.05 * h]) : [[1.05, 0], [0, h]];
+  const { art, h, lay, col } = D.cap; if (art === 'kugel') { const n = far ? 6 : 12, zone = (a, c, k, m) => Array.from({ length: m + 1 }, (_, i) => { const t = a + (c - a) * i / m; return [Math.cos(t) * k, (Math.sin(t) / Math.sin(1.42) + 1) / 2 * h]; }); haube(mb, ring, b.cx, b.cz, y, zone(-1.42, 1.42, 1, n), lay, col); if (!far) haube(mb, ring, b.cx, b.cz, y, zone(-0.1, 0.16, 1.006, 2), M.F_GLASS, [0.6, 0.62, 0.66]); return; }
+  const P = art === 'kuppel' ? DOME.map(p => [p[0] * 1.02, p[1] * h]) : art === 'zwiebel' ? ONION.map(p => [Math.min(1.12, p[0] * 1.08), p[1] / 2.05 * h]) : [[1.05, 0], [0, h]];
   haube(mb, ring, b.cx, b.cz, y, far && P.length > 5 ? P.filter((_, i) => i % 2 === 0 || i === P.length - 1) : P, lay, col);
 }

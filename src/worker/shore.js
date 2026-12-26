@@ -102,10 +102,16 @@ export function buildShore({ T, k, size, water: W, hAt, st, wide, rails, walks, 
     let l = -9; if (!bogen && N) for (const p of r) { const i = idx(p.cd), a = N.a[i] * vor, b = N.b[i]; if (p.d - l < 6 || N.h[i] !== N.h[i] || Math.abs(N.h[i] - p.y) > 2.5 || Math.abs(a) > 14) continue; l = p.d; const sg = Math.sign(a) || 1, o0 = -w * 0.9, o1 = Math.max(w, Math.abs(a) - b + 0.6), m = (o0 + o1) / 2 * sg; box(p.x - p.tz * m, p.z + p.tx * m, -p.tz, p.tx, (o1 - o0) / 2, 0.14, p.y - th - 0.4, p.y - th + 0.05, M.METAL, STEEL); }
   };
 
+  // Führt am Ende eine Treppe hinauf (c.auf), diese Strecke für sich bauen
+  const abschnitte = (r, c, w, stufen) => {
+    if (stufen || !c.auf) return hochsteg(r, c, w, stufen); const D = r.map(p => chainDistance(c, ox + p.x / k, oz + p.z / k).d), auf = (i) => c.auf[Math.max(0, Math.min(c.auf.length - 1, Math.round((D[i] + D[i + 1]) / 2 / c.step)))] === 1;
+    for (let i = 0; i < r.length - 1;) { const f = auf(i); let j = i + 1; while (j < r.length - 1 && auf(j) === f) j++; hochsteg(r.slice(i, j + 1).map(p => ({ ...p })), c, w, f); i = j; }
+  };
+
   // ---------------------------------------------------------------- Fußgängerbrücken über Wasser
   for (const f of tr) {
     const sub = f.props.subclass; if (f.type !== 2 || !f.geom || f.props.class !== 'path' || f.props.brunnel !== 'bridge' || !STEG_W[sub] || f.props.indoor) continue; const w = STEG_W[sub] / 2;
-    for (const part of f.geom) { const c = hoch && hoch.get(part); if (c) { for (const r of trace(part, sub === 'steps' || c.spann < 46 ? 1 : 2)) hochsteg(r, c, w, sub === 'steps'); continue; } if (sub === 'steps') continue; for (const r of trace(part, lite ? 4 : 2)) {
+    for (const part of f.geom) { const c = hoch && hoch.get(part); if (c) { for (const r of trace(part, sub === 'steps' || c.spann < 46 ? 1 : 2)) abschnitte(r, c, w, sub === 'steps'); continue; } if (sub === 'steps') continue; for (const r of trace(part, lite ? 4 : 2)) {
       let wet = 0, no = 0; for (const p of r) {
         const s = p.s = W.at(p.x, p.z), L = level(p.x, p.z), g = p.g = hAt(p.x, p.z); if (s < 0) wet++; p.lo = s < 0 && L !== null ? Math.max(L + 0.95, Math.min(g, L + 1.1)) : g + 0.07; p.y = Math.max(g, L === null ? -Infinity : L + 0.65) + 0.09 + Math.min(1.15, Math.max(0, -s) * 0.1);
         if (wide) wide.each(p.x, p.z, (e, i, u, d, h) => { if (e.brunnel === 'tunnel') return; const o = d - e.prof.width / 2; if (e.brunnel === 'bridge' ? o < 5 && Math.abs(h - p.y) < 5 : o < 0.6 && Math.abs(h - p.y) < 5) no++; }); if (rails && rails.near && rails.near(p.x, p.z, 3)) no++;

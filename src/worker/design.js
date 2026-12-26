@@ -89,15 +89,29 @@ export function design(b, S, ctx) {
 
   // Schlanke hohe Bauten sind Türme, keine Wohnhäuser: Rathaus-, Schloss- und Glockentürme, Minarette, Schornsteine – aber nicht die Spitzen von Hochhäusern
   function schlank() {
-    if (!known || !b.box || a > 240 || b.H < 16 || b.H > 150 || stoff === 'glas' || stoff === 'blech') return false; const w = Math.min(b.box.hl, b.box.hw), l = Math.max(b.box.hl, b.box.hw);
+    if (!known || !b.box || a > 240 || b.H < 16 || b.H > (b.outer.length >= 14 ? 420 : 150) || stoff === 'glas' || stoff === 'blech') return false; const w = Math.min(b.box.hl, b.box.hw), l = Math.max(b.box.hl, b.box.hw);
     if (l > w * 1.8 || (part ? b.minH < 9 || b.H < 22 || a > 180 : b.H < Math.sqrt(a) * 2.5) || (a > 45 && /^(jp|kr|hk|cn|tw|vn|sg|th|ph|my|id)/.test(K.id) && b.outer.length < 11)) return false;
     for (const q of ctx.plots.around(b.cx, b.cz, 14)) if (q !== b && q.H !== 5 && q.area > 260 && q.H > Math.max(45, b.H * 0.62) && q.minH < b.H) return false;
     return true;
   }
-  const drauf = () => { for (const q of ctx.plots.around(b.cx, b.cz, Math.max(b.x1 - b.x0, b.z1 - b.z0) / 2)) if (q !== b && !q.skip && q.minH > 1 && q.minH < b.H + 5 && q.H > b.H + 0.5 && (q.minH > b.H - 3 || (q.minH > b.minH + 2 && (inRing(b.outer, q.cx, q.cz) || inRing(q.outer, b.cx, b.cz)))) && q.x0 < b.x1 - 0.5 && q.x1 > b.x0 + 0.5 && q.z0 < b.z1 - 0.5 && q.z1 > b.z0 + 0.5) return true; return false; };
+  // Fernsehturm: schlanker runder Schaft mit mindestens einer breiteren Kanzel. Liefert die Breite des Schafts, sonst 0
+  function funkturm() {
+    if (!known || !b.box || a > 2400) return 0; const breit = (q) => 2 * Math.sqrt(q.area / Math.PI), rund = (q) => q.box && q.outer.length >= 14 && Math.max(q.box.hl, q.box.hw) < Math.min(q.box.hl, q.box.hw) * (q.area < 60 ? 1.8 : 1.3); if (!rund(b)) return 0;
+    const L = ctx.plots.around(b.cx, b.cz, 2).filter(q => q.H !== 5 && Math.hypot(q.cx - b.cx, q.cz - b.cz) < 4 && rund(q)); let w = 0; for (const q of L) { const u = breit(q), hh = q.H - q.minH; if (q.minH < 16 && hh > 60 && hh > u * 7 && u < 24) w = Math.max(w, u); }
+    return w && L.some(q => q.minH > 25 && breit(q) > w * 1.2) ? w : 0;
+  }
+  // Höhe des größeren Bauteils, aus dem dieses herausragt (Kuppel im Tambour)
+  const huelle = () => { let y = 0; for (const q of ctx.plots.around(b.cx, b.cz, 1)) if (q !== b && !q.skip && q.minH < b.minH + 1 && q.H > y && q.H < b.H - 1 && q.area > b.area && inRing(q.outer, b.cx, b.cz)) y = q.H; return y; };
+  // Folgt über diesem Bauteil noch eines? 2: Es steckt darin (alle beginnen am Boden) und überragt es nur zum Teil
+  const drauf = () => { let r = false; for (const q of ctx.plots.around(b.cx, b.cz, Math.max(b.x1 - b.x0, b.z1 - b.z0) / 2)) {
+    if (q === b || q.skip || q.H <= b.H + 0.5 || q.x0 >= b.x1 - 0.5 || q.x1 <= b.x0 + 0.5 || q.z0 >= b.z1 - 0.5 || q.z1 <= b.z0 + 0.5) continue;
+    if (q.minH > 1) { if (q.minH < b.H + 5 && (q.minH > b.H - 3 || (q.minH > b.minH + 2 && (inRing(b.outer, q.cx, q.cz) || inRing(q.outer, b.cx, b.cz))))) return true; }
+    else if (b.minH < 1 && q.H !== 5 && q.area < b.area * 0.99 && q.area > b.area * 0.08 && Math.hypot(q.cx - b.cx, q.cz - b.cz) < Math.sqrt(b.area) * 0.18 && inRing(b.outer, q.cx, q.cz)) { if (q.area > b.area * 0.3) return true; r = 2; }
+  } return r; };
 
   let type;
   if (mark && mark.kind) type = mark.kind === 'faithpart' ? 'part' : mark.kind === 'schloss' ? 'block' : mark.kind;
+  else if (part || b.H > 60 ? funkturm() : 0) type = 'funk';
   else if (schlank()) type = 'turm';
   else if (b.flug && (!part || b.flug === 'terminal')) type = b.flug;   // Abfertigungsgebäude und Hangars (flugfeld.js)
   else if (part) type = 'part';
@@ -148,6 +162,12 @@ export function design(b, S, ctx) {
     case 'terminal': {   // Abfertigungsgebäude: hohe Glasfassade, flaches helles Dach
       D.W = known ? Math.max(5.5, b.H - b.minH) : a > 9000 ? 17 + h(3) * 4 : a > 3000 ? 13 + h(3) * 3 : 8.5 + h(3) * 2; D.n = Math.max(1, Math.round(D.W / 4.4)); D.sh = D.W / D.n; D.up = M.F_GLASS; D.gf = M.G_OFFICE; D.gh = 4.2; D.ax = 3.6; D.wall = pick([[0.86, 0.87, 0.88], [0.78, 0.8, 0.82], [0.9, 0.89, 0.86], [0.7, 0.73, 0.76]], h(5)); D.roofCol = pick([[0.74, 0.75, 0.75], [0.82, 0.82, 0.8], [0.62, 0.64, 0.66]], h(19)); D.solar = 0; if (part) { D.gf = 0; D.gh = 0; } break;
     }
+    case 'funk': {   // Fernsehturm: Schaft aus Beton, Kanzeln mit Fensterband, Kugel, Antennenmast
+      const w0 = funkturm(), w = 2 * Math.sqrt(a / Math.PI), H = b.H - b.minH, kanzel = w > w0 * 1.2 && b.minH > 20; D.W = Math.max(0.6, H); D.n = 1; D.sh = D.W; D.solar = D.ch = 0; D.eo = 0.1; D.up = D.gf = 0; D.plain = M.CONCRETE; D.wall = [0.82, 0.82, 0.79]; D.roofLay = M.CONCRETE; D.roofCol = [0.62, 0.62, 0.6]; D.type = 'part'; D.funk = true;
+      if (kanzel && H > w * 0.7 && H < w * 1.4) { D.cap = { art: 'kugel', h: H - 0.3, lay: M.METAL, col: [0.8, 0.82, 0.85] }; D.W = 0.3; D.plain = M.METAL; }
+      else if (kanzel && H > 5.5) { D.up = M.F_BAND; D.n = Math.round(H / 3.6); D.sh = H / D.n; D.ax = 3.4; }
+      else if (kanzel || w < w0 * 0.62) { D.plain = M.METAL; D.wall = kanzel || h(4) < 0.4 ? [0.86, 0.86, 0.84] : [0.74, 0.2, 0.15]; } break;
+    }
     case 'market': D.W = known && b.H > 5 ? Math.max(4.6, Math.min(8, b.H)) : 5.2; D.n = 1; D.up = 0; D.gf = M.G_MARKET; D.gv = [1, 2, 3, 2]; D.gh = 4.1; D.ax = 4; D.wall = pick(SHOPS, h(5)); D.band = mark.col || [0.35, 0.37, 0.4]; if (h(7) < 0.4 && a < 1900 && !K.heiss) pitched('gable', 0.32, M.TILES, h(8) < 0.6 ? pick(PAL.tile, h(9)) : pick(PAL.dark, h(9))); break;
     case 'station': {
       const n = known ? Math.max(1, n0) : a > 260 ? 2 : 1; setLevels(n, 3.7); const q = h(4) < K.br + 0.15, L = K.a.filter(e => fits(e.s, Math.max(2, n)) && !e.s.bal && !TIMBER.has(e.s.up)); D.up = q ? M.ALTBAU_ZIEGEL : M.F_ALTBAU; D.wall = q ? pal(PAL.klinker) : pal(PAL.altbau); D.gf = M.G_OFFICE; D.gh = 4.2; D.ax = 3.4;
@@ -181,7 +201,7 @@ export function design(b, S, ctx) {
   }
   if (type === 'church' || type === 'faith') planFaith(D, b, K, mark.seed === undefined ? h : (n) => hash32(mark.seed, 77, n), ctx.lat || 0);
   else if (mark && mark.art) planDenkmal(D, b, hexToRgb(mark.farbe));
-  else if (mark && mark.kind === 'faithpart') planFaithPart(D, b, K, (n) => hash32(mark.seed, 77, n), ctx.lat || 0, drauf());
+  else if (mark && mark.kind === 'faithpart') planFaithPart(D, b, K, (n) => hash32(mark.seed, 77, n), ctx.lat || 0, drauf(), huelle());
   else if (type === 'turm') { planTurm(D, b, K, (n) => hash32(S.g, 77, n), ctx.lat || 0, drauf(), land); D.type = type = 'part'; }
   else if (mark && mark.kind === 'schloss' && /^jp/.test(K.id) && known && b.H > 14 && a > 90 && b.rect) planTenshu(D, b, (n) => hash32(mark.seed, 77, n));
   // bekannter Baustoff eines Gotteshauses oder Turms

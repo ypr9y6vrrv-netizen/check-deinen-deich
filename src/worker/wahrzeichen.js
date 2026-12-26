@@ -3,6 +3,9 @@ import { M } from '../shared/surf.js';
 import { hexToRgb } from './meshbuf.js';
 import { box, round, dome, frame, corners, face, haube } from './forms.js';
 import { beam } from './bridges.js';
+import { ebene } from './dem.js';
+import { michel, rathaus, elphi, uhr } from './hamburg.js';
+import { TILE_M } from '../shared/geo.js';
 
 // [Breite, Länge, Umkreis (m), Bauart, Farbe, Zier, Blickrichtung (°)]
 const WELT = [
@@ -25,7 +28,25 @@ const WELT = [
   [48.85826, 2.29450, 78, 'eiffel', '#7d6750'],                     // Eiffelturm
   [51.50070, -0.12457, 11, 'uhrturm', '#d9bd86', 'uhr'],            // Big Ben
   [52.51861, 13.37620, 90, 'reichstag', '#d3cbb6'],                 // Reichstag
+  [53.54840, 9.978873, 27, 'michel', '#a43738'],                    // Hamburg: St. Michaelis
+  [53.55043, 9.99237, 58, 'rathaus', '#cac1a2'],                    // Hamburg: Rathaus
+  [53.54133, 9.98413, 14, 'elphi', '#5a81a0'],                      // Hamburg: Elbphilharmonie
 ];
+
+// Hier steckt das Bauwerk selbst als Hügel in den Höhendaten: [Breite, Länge, eben bis, ausgelaufen bei (m), Höhe des Bodens]. Rund um die Kachel
+// (tx, ty) einebnen, bevor jemand dort Höhen liest
+const HUEGEL = [[27.17500, 78.04210, 80, 135, 162]]; const glatt = new Set();
+export function huegelEbnen(tx, ty) {
+  for (const H of HUEGEL) {
+    const [la, lo, r0, r1, h] = H, q = Math.sin(la * Math.PI / 180), u = (lo + 180) / 360 * 16384, v = (0.5 - Math.log((1 + q) / (1 - q)) / (4 * Math.PI)) * 16384; if (glatt.has(H) || Math.abs(u - tx) > 9 || Math.abs(v - ty) > 9) continue; glatt.add(H);
+    const s = Math.cos(la * Math.PI / 180), d = 9, R = r1 / s, n = Math.ceil(2 * R / d) + 1, b = new Float32Array(n * n).fill(h), w = new Float32Array(n * n), x0 = u * TILE_M - R, y0 = v * TILE_M - R;
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const t = Math.max(0, Math.min(1, (r1 - Math.hypot(i * d - R, j * d - R) * s) / (r1 - r0))); w[j * n + i] = t * t * (3 - 2 * t); }
+    ebene({ x0, y0, x1: x0 + (n - 1) * d, y1: y0 + (n - 1) * d, n, m: n, d, b, w });
+  }
+}
+
+// Von Grund auf neu gebaut, die Teile der Karte entfallen
+const NEU = { eiffel: (w, c) => eiffel(w, c.mb, c.hAt, c.wand, c.far), michel, rathaus, elphi };
 
 // Trägt die Bauwerke dieser Kachel in marks ein (Haus-Nr. → Bauart); marks.welt: Liste für den Aufbau
 export function weltMarken(plots, marks) {
@@ -35,7 +56,7 @@ export function weltMarken(plots, marks) {
     const w = { art, col: hexToRgb(farbe), zier, az: (az || 0) * Math.PI / 180, x, z, parts: [], own: x >= 0 && z >= 0 && x < S && z < S };
     for (const b of plots.around(x, z, r)) {
       if (b.skip || Math.hypot(b.cx - x, b.cz - z) > r) continue; w.parts.push(b); const m = { welt: true, art, farbe, gross: true, seed: 7, sub: art === 'mogul' ? 'muslim' : 'christian', cult: art === 'mogul' ? 'faith' : 'church' };
-      if (art === 'eiffel') marks.set(b.i, { skip: true });
+      if (NEU[art]) { if (b.area > 10) marks.set(b.i, { skip: true }); }
       else if (art === 'reichstag') { if (b.area > 5000) { if (b.H > 30) b.H = 25; marks.set(b.i, { ...m, kind: 'schloss' }); } else marks.set(b.i, { ...m, kind: 'faithpart', art: b.area > 600 && b.minH > 10 ? 'glaskuppel' : 'stein' }); }
       else marks.set(b.i, { ...m, kind: 'faithpart', art: art === 'mogul' || art === 'uhrturm' ? '' : art });
     }
@@ -47,8 +68,8 @@ export function weltMarken(plots, marks) {
 const GRUEN = [0.36, 0.56, 0.48], GOLD = [0.86, 0.66, 0.24], WHITE = [0.95, 0.94, 0.9], DARK = [0.16, 0.16, 0.17];
 
 // c: { mb, hAt, wand(pts, unten, oben), far }
-export function wahrzeichen(w, { mb, hAt, wand, far }) {
-  if (w.art === 'eiffel') return eiffel(w, mb, hAt, wand, far);
+export function wahrzeichen(w, c) {
+  if (NEU[w.art]) return NEU[w.art](w, c); const { mb } = c;
   if (!w.zier || !w.parts.length) return; let y = -Infinity, top = null;
   for (const b of w.parts) { if (b.base === undefined) continue; if (b.base + b.H > y) { y = b.base + b.H; top = b; } } if (!top) return;
   const fx = Math.sin(w.az), fz = -Math.cos(w.az), sx = -fz, sz = fx, P = (a, v) => [(w.zier === 'quadriga' ? w.x : top.cx) + fx * a + sx * v, (w.zier === 'quadriga' ? w.z : top.cz) + fz * a + sz * v];
@@ -66,9 +87,7 @@ export function wahrzeichen(w, { mb, hAt, wand, far }) {
   } else if (w.zier === 'uhr') {   // vier Zifferblätter, darüber der spitze Turmhelm
     if (top.box && !(top.D && top.D.cap)) haube(mb, corners(top.box).flat(), top.cx, top.cz, y, [[1.12, 0], [0.62, 4.5], [0.4, 9], [0, 17]], M.SLATE, [0.36, 0.37, 0.36]);
     const b = w.parts.filter(q => q.minH > 40 && q.H < 70 && q.box).sort((p, q) => q.area - p.area)[0]; if (!b) return; const C = corners(b.box);
-    for (let i = 0; i < 4; i++) { const F = frame(...C[i], ...C[(i + 1) & 3]), m = F.l / 2, y0 = b.base + 55, r = Math.min(3.5, m * 0.72), disk = (k, d, col, mat) => { const p = []; for (let q = 0; q < 24; q++) { const t = q / 24 * Math.PI * 2; p.push(F.at(m + Math.cos(t) * r * k, d, y0 + Math.sin(t) * r * k)); } mb.mat = mat; face(mb, p, p.map(() => [0, 0]), col, F.nx, 0, F.nz); };
-      disk(1.16, 0.12, GOLD, M.METAL); disk(1, 0.17, WHITE, M.PLAIN); for (let q = 0; q < 12; q++) { const t = q / 12 * Math.PI * 2, c = Math.cos(t), v = Math.sin(t); mb.mat = M.PLAIN; face(mb, [[0.8, -0.03], [0.95, -0.03], [0.95, 0.03], [0.8, 0.03]].map(([a, e]) => F.at(m + (c * a - v * e) * r, 0.2, y0 + (v * a + c * e) * r)), [[0, 0], [1, 0], [1, 1], [0, 1]], DARK, F.nx, 0, F.nz); }
-      for (const [t, l, e] of [[2.2, 0.55, 0.06], [1.1, 0.85, 0.04]]) { const c = Math.cos(t), v = Math.sin(t); face(mb, [[-0.12, -e], [l, -e * 0.5], [l, e * 0.5], [-0.12, e]].map(([a, u]) => F.at(m + (c * a - v * u) * r, 0.23, y0 + (v * a + c * u) * r)), [[0, 0], [1, 0], [1, 1], [0, 1]], DARK, F.nx, 0, F.nz); } }
+    for (let i = 0; i < 4; i++) { const F = frame(...C[i], ...C[(i + 1) & 3]), m = F.l / 2; uhr(mb, F, m, b.base + 55, Math.min(3.5, m * 0.72), WHITE, DARK, GOLD); }
   }
 }
 

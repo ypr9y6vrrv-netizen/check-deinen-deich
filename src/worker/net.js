@@ -1166,6 +1166,14 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
   // Unterführungen und Überführungen dieser Kachel (für Bauwerke, Fußgänger, Prüfungen)
   const over = [];
   for (const c of cross) if (c.x >= 0 && c.z >= 0 && c.x < S && c.z < S) over.push({ x: c.x, z: c.z, U: c.U.out || null, V: c.V.out || null, hU: sampleField(tot, c.U, c.sU), hV: sampleField(tot, c.V, c.sV), R: c.R, A: c.A, B: c.B });
-  if (opts.debug) return { roads, rails, rim, k, over, net, tot, H, cross, at, stations, fixed, level };
-  return { roads, rails, rim, k, over };
+  // Endgültige Höhe der Straßen- oder Bahnbrücke, die hier in Richtung (dx, dz) höchstens 24 m entfernt verläuft; null: keine (für Fußwegbrücken daneben)
+  const deck = (x, z, dx, dz) => {
+    const l = Math.hypot(dx, dz) || 1, R = 24, C = grid.cell; let best = R, y = null;
+    for (let i = Math.floor((x - R) / C); i <= Math.floor((x + R) / C); i++) for (let j = Math.floor((z - R) / C); j <= Math.floor((z + R) / C); j++) { const L = grid.G.get(i * 100003 + j); if (L) for (let q = 0; q < L.length; q += 2) {
+      const e = L[q], o = L[q + 1]; if (e.br !== 1) continue; const ux = e.x[o + 1] - e.x[o], uz = e.z[o + 1] - e.z[o], u = Math.hypot(ux, uz); if (u < 0.01 || Math.abs(ux * dx + uz * dz) < 0.94 * u * l) continue;
+      const t = Math.max(0, Math.min(1, ((x - e.x[o]) * ux + (z - e.z[o]) * uz) / (u * u))), d = Math.hypot(e.x[o] + ux * t - x, e.z[o] + uz * t - z); if (d < best) { best = d; y = sampleField(tot, e, e.c[o] + (e.c[o + 1] - e.c[o]) * t); } } }
+    return y;
+  };
+  if (opts.debug) return { roads, rails, rim, k, over, deck, net, tot, H, cross, at, stations, fixed, level };
+  return { roads, rails, rim, k, over, deck };
 }

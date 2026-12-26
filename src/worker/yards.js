@@ -15,7 +15,7 @@ const PAVES = [[0.6, 0.57, 0.53], [0.56, 0.47, 0.42], [0.66, 0.64, 0.6], [0.53, 
 export function driveways(plots) {
   for (const b of plots.list) {
     const r = b.D && b.D.road, ty = b.D && b.D.type; if (!r || b.front === undefined || b.front < 0 || r.d > 34 || (ty !== 'house' && ty !== 'garage' && ty !== 'block' && ty !== 'barn')) continue;
-    const g = b.ring, i = b.front, j = (i + 1) % (g.length / 2), h = hash32(b.S.a, b.S.b, 51), wide = ty === 'garage' || ty === 'barn', f = wide ? 0.5 : 0.28 + h * 0.44;
+    const g = b.ring, i = b.front, j = (i + 1) % (g.length / 2), h = hash32(b.S.a, b.S.b, 51), wide = ty === 'garage' || ty === 'barn', f = b.doorF ?? (wide ? 0.5 : 0.28 + h * 0.44);   // zur Haustür
     const x = g[i * 2] + (g[j * 2] - g[i * 2]) * f, z = g[i * 2 + 1] + (g[j * 2 + 1] - g[i * 2 + 1]) * f;
     const s = (r.x - x) * r.tx + (r.z - z) * r.tz, px = r.x - r.tx * s, pz = r.z - r.tz * s;   // Lot auf die Straße
     if (Math.hypot(px - x, pz - z) > 42) continue;

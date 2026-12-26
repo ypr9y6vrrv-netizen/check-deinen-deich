@@ -5,6 +5,9 @@ import { hash32 } from '../shared/geo.js';
 import { KERB } from '../shared/roadclasses.js';
 import { classifyRings } from './mvt.js';
 import { RectGrid, inPoly } from './plots.js';
+import { weltMarken } from './wahrzeichen.js';
+import { fremd } from './faith.js';
+import { levelsOf } from './design.js';
 import { within } from './drape.js';
 import { box, wall, obb } from './buildings.js';
 import { trimmedAxis } from './junctions.js';
@@ -30,10 +33,27 @@ const MARKET_DEF = [['#4e6f3a', '#ffffff'], ['#8a3a2c', '#ffffff'], ['#2f5f8f', 
 const ringDist = (o, x, z) => { let d = Infinity; for (let i = 0, j = o.length - 2; i < o.length; j = i, i += 2) { const ax = o[j], az = o[j + 1], dx = o[i] - ax, dz = o[i + 1] - az, l2 = dx * dx + dz * dz, t = l2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)) : 0; d = Math.min(d, Math.hypot(ax + dx * t - x, az + dz * t - z)); } return d; };
 
 // Punkte der Karte deuten. Liefert { marks (Haus-Nr. → Art, Name, Farbe), fuel, markets, zob, parking, signs }
-export function planPlaces(T, plots, R = {}) {
+export function planPlaces(T, plots, R = {}, K = null) {
   const k = plots.k, S = plots.size, marks = new Map(), out = { marks, fuel: [], markets: [], zob: [], parking: [], labels: [] }, named = new Set();
   const around = (x, z, r) => plots.around(x, z, r).map(b => [inPoly(b, x, z) ? -ringDist(b.outer, x, z) : ringDist(b.outer, x, z), b]).filter(q => q[0] <= r).sort((a, b) => a[0] - b[0]);
   const low = (b) => b.H === 5 || b.H <= 10 || b.minH >= 2.5;
+  // Einzeln erfasste Teile eines Gotteshauses (Türme, Seitenschiffe, Turmhelme): was ihn berührt und eine eigene Höhe hat. Wo ringsum alle
+  // Häuser vermessen sind, zählen nur aufgesetzte und eingeschlossene Teile, sonst würden Nachbarhäuser zur Kirche
+  const teile = (b) => {
+    const near = plots.around(b.cx, b.cz, 90), L = [b], own = new Set(L), rest = near.filter(q => q !== b && !q.skip && !marks.has(q.i) && q.H !== 5 && (q.minH > 0.5 || !levelsOf(q.H) || (q.area < 460 && q.H > 28) || inPoly(b, q.cx, q.cz)));
+    const apart = near.filter(q => q !== b && q.minH < 0.5 && ringDist(b.outer, q.cx, q.cz) > 25), dense = apart.length > 4 && apart.filter(q => q.H !== 5 && !levelsOf(q.H)).length > apart.length * 0.4;
+    const touch = (m, q) => { if (q.x0 > m.x1 + 1 || q.x1 < m.x0 - 1 || q.z0 > m.z1 + 1 || q.z1 < m.z0 - 1) return false; for (const [A, B] of [[m, q], [q, m]]) for (let i = 0; i < A.outer.length; i += 2) if (inPoly(B, A.outer[i], A.outer[i + 1]) || ringDist(B.outer, A.outer[i], A.outer[i + 1]) < 0.7) return true; return false; };
+    for (let i = 0; i < L.length && L.length < 80; i++) for (const q of rest) if (!own.has(q) && touch(L[i], q) && (q.minH > 0.5 || !dense || (q.area < 460 && q.H > 28) || inPoly(b, q.cx, q.cz)) && q.area < Math.max(2600, b.area * 4)) { own.add(q); L.push(q); }
+    return L.slice(1);
+  };
+  // Freistehende Burg: alle Häuser, die an ihr hängen (Palas, Torbau, Türme), auch ohne eigene Höhe. In der Stadt bliebe das nicht bei der Burg
+  const verbund = (L, x, z) => {
+    const A = L.slice(), own = new Set(A), rest = plots.around(x, z, 130).filter(q => !own.has(q) && !q.skip && !marks.has(q.i) && q.area > 12), g = rest.length < 45 ? 14 : 3;
+    for (let i = 0; i < A.length; i++) for (const q of rest) if (!own.has(q) && q.x0 < A[i].x1 + g && q.x1 > A[i].x0 - g && q.z0 < A[i].z1 + g && q.z1 > A[i].z0 - g) { own.add(q); A.push(q); if (A.length > L.length + 40) return L; }
+    return A;
+  };
+  // Gemeinsame Farbe und Größe einer Baugruppe
+  const gruppe = (L) => { const F = new Map(); let hoch = 0; for (const q of L) { hoch = Math.max(hoch, q.H); const c = q.p.colour; if (typeof c === 'string' && c) F.set(c, (F.get(c) || 0) + q.area + (q.H - q.minH) * 12); } let farbe = '', m = 0; for (const [c, a] of F) if (a > m) { m = a; farbe = c; } return { farbe, gross: hoch > 75 || L.some(q => q.area > 2600) }; };
   // Abstand eines Hauses von den Gleisen der Eisenbahn (nur nahe dem Punkt x, z)
   const track = (b, x, z) => {
     let d = Infinity;
@@ -46,6 +66,7 @@ export function planPlaces(T, plots, R = {}) {
     }
     return d;
   };
+  weltMarken(plots, marks);
   for (const p of T.pois) {
     const x = p.u * k, z = p.v * k, own = x >= 0 && z >= 0 && x < S && z < S, seed = Math.round(x) * 7 + Math.round(z);
     if (p.cls === 'fuel' && p.sub === 'fuel') {
@@ -74,7 +95,17 @@ export function planPlaces(T, plots, R = {}) {
       if (!best || named.has(p.name)) continue;
       named.add(p.name); marks.set(best.b.i, { kind: 'station', name: p.name, bg: R.de ? '#17357e' : R.uk ? '#f4f4f2' : '#22364d', fg: R.uk ? '#1b2636' : '#ffffff' });
     } else if (p.cls === 'parking' && p.sub === 'parking') { if (own) out.parking.push({ x, z, name: p.name, seed }); }
-    else if (p.cls === 'place_of_worship' && (p.sub === 'christian' || p.sub === '')) { const nb = around(x, z, 6), b = nb.length ? nb[0][1] : null; if (b && b.area > 110 && !marks.has(b.i) && (b.H === 5 || b.H > 5)) marks.set(b.i, { kind: 'church' }); }
+    else if (p.cls === 'place_of_worship') {   // Kirche, Moschee, Tempel, Schrein: Bauart nach Glauben und Gegend (faith.js)
+      const kreuz = p.sub === 'christian' || ((p.sub === '' || p.sub === 'place_of_worship') && (!K || !K.g || K.g === 'orth')), nb = around(x, z, 6), b = nb.length ? nb[0][1] : null, small = kreuz ? 90 : /^(shinto|buddhist|hindu|taoist)$/.test(p.sub) || (K && /^(shinto|buddha|hindu|tao)$/.test(K.g)) ? 24 : 60;
+      if (b && b.area > small && p.sub !== 'multifaith' && !b.skip && !marks.has(b.i) && b.H >= 3.5 && !fremd(p.sub, K, b.area, hash32(seed, 5, 83))) {
+        const L = [b, ...teile(b)], main = L.reduce((m, q) => q.minH < 0.6 && q.area > m.area ? q : m, b), turm = L.some(q => q !== main && q.area < 460 && q.H > Math.max(16, main.H * 1.25)), G = gruppe(L);
+        for (const q of L) marks.set(q.i, { ...G, kind: q === main ? (kreuz ? 'church' : 'faith') : 'faithpart', sub: kreuz ? 'christian' : p.sub, cult: kreuz ? 'church' : 'faith', seed, turm, main });
+      }
+    }
+    else if (p.cls === 'castle' || (p.cls === 'attraction' && p.sub === 'castle')) {   // Burg oder Schloss: Türme mit Turmhelm, in Japan mit gestaffelten Dächern
+      let b = null; for (const [, q] of around(x, z, 45)) if (!q.skip && !marks.has(q.i) && q.minH < 1 && q.area > 60 && (!b || q.area > b.area)) b = q;
+      if (b && p.sub !== 'ruins') { const L = verbund([b, ...teile(b)], x, z), G = gruppe(L); for (const q of L) { const s = Math.sqrt(q.area), schlank = q.minH > 6 || (q.area < 260 && q.H > s * 1.7); marks.set(q.i, { ...G, kind: q !== b && schlank ? 'faithpart' : 'schloss', sub: '', cult: K && K.g && K.g !== 'orth' ? 'faith' : 'church', welt: true, seed, main: b }); } }
+    }
     else if (own && p.name && !/^(parking|railway|entrance|bus|campsite)$/.test(p.cls)) {
       const nb = around(x, z, 9); if (nb.length) out.labels.push({ x, z, b: nb[0][1], t: p.name, w: /^(police|fire_station|town_hall|hospital|school|lodging|library|cinema|theatre)$/.test(p.cls) ? 2 : 0, cls: p.cls });
     }

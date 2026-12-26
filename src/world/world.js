@@ -6,7 +6,7 @@ import { quadHeight } from '../shared/grid.js';
 import { RoadGraph } from './roadgraph.js';
 import { KERB, PARK_W } from '../shared/roadclasses.js';
 import { makeRoadAtlas, makeRailTexture, makeLampGeometry, makeGlowTexture } from './assets.js';
-import { SurfaceSet, patchSurface, patchVertexSrgb, patchRoadDetail, patchNearer, setSurfaceDetail, SURF_NIGHT, SURF_LIT } from './surfaces.js';
+import { SurfaceSet, railMaterial, patchSurface, patchVertexSrgb, patchRoadDetail, patchNearer, setSurfaceDetail, SURF_NIGHT, SURF_LIT } from './surfaces.js';
 import { Vegetation, SNOW_LINE } from './vegetation.js';
 import { OFFLINE, absPath, loadEmbeddedPack, getPack } from '../offline.js';
 import { hdrGlow } from '../env/glow.js';
@@ -115,6 +115,7 @@ export class World {
       lights: hdrGlow(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false })),
       building: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.86, metalness: 0 }), this.surf, 'building'), 'facade'),
       pave: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }), this.surf, 'building'), 'struct'),
+      rails: railMaterial(),   // Balkongeländer, Feuertreppen, Gitter
       lamp: std({ vertexColors: true, roughness: 0.6, metalness: 0.4 }),
       under: new THREE.MeshLambertMaterial({ color: 0x3a2f25 }),
       jets: jetsMaterial(),
@@ -489,6 +490,7 @@ export class World {
     if (d.buildings) addNet(g, d.buildings, this.mats.building, { cast: true, castShadow: q.shadows, receiveShadow: true });
     // Kleinteile der Häuser (Kamine, Gauben, Dachrinnen …): nur in der Nähe zeichnen
     tile.detail = d.bldDetail ? addNet(g, d.bldDetail, this.mats.building, { name: 'bld-detail', cast: true, castShadow: q.shadows, receiveShadow: true }) : null;
+    if (d.bldRails) (tile.detail || (tile.detail = [])).push(...addNet(g, d.bldRails, this.mats.rails, { name: 'bld-rails', receiveShadow: true, renderOrder: 3 }));
     // Fahrdraht, Geländer, Ausleger: ebenfalls nur in der Nähe
     if (tr && tr.detail) (tile.detail || (tile.detail = [])).push(...addNet(g, tr.detail, this.mats.struct, { name: 'rail-detail' }));
     // Laternen

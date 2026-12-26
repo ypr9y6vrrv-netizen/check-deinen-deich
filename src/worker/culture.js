@@ -41,7 +41,7 @@ export const PAL = {
   // Töne für Texturen, die selbst schon dunkel sind (M_GAIN < 1): bisherige Farbtafeln
   plaster: C('e9e4d8 ded7c8 efeadf d8cfbd e8dec6 d3cdc3 cfc7b8 e4d6bb dbc9ab dfe1dd cbd0ce eadcc6 d6bd9f c8d2d0 e3d6cd f0ede6 e7e3da d9b99a'),
   altbau: C('e6dcc6 dacdb5 e9e4d8 cfc5b0 d8c2a4 cabaa6 ded8ca c6cac3 e2cfae d5cfc6 c9b18f e9d9bb'),
-  brick: C('b98572 ab7664 c29583 a06a5a b48a77 946253 c6a08d a57a69 b5705c'),
+  brick: C('9b6656 8d5950 ac7c68 7f4d43 a17867 764d44 b28d78 936d5d 955547'),
   house: C('f0ede5 e9e5da f2efe8 e6dfcf ece2cb e2dace dcd8d0 ead9b8 e4e6e2 efe6d6 d9cbb4 e8d3b5'),
   med: C('ead8b8 e2c9a0 efe3cc dcb98c e8cfae f0e8da d9a97e e6d9c4 dcc4a4 efd9b4'),
   arid: C('e3d2b3 d9c4a0 ecdfc6 cdb894 e8e0d0 dcc8a8'),
@@ -53,17 +53,17 @@ export const PAL = {
   slate: C('646b76 575d67 70767f'), zinc: C('9aa5ad 8c979f a8b1b6'), copper: C('7fa595 73998a'), flat: C('96948f a8a59f 7f7d78 bab7b0 74726d'),
   sand: C('c9b795 bfae90 d3c4a6 b5a588 c4b7a0 d8cbb1'), concrete: C('c2beb6 b3afa8 cdcac3 a9a59e bdb6aa'), wood: C('a5825e 8c6d50 b9956c 94785c 7c6a58'), frame: C('c3cacd aeb7bb d3d6d5 9aa4a9 c9c6bf'),
   // Wandfarben (wie gesehen)
-  weiss: C('f3f1ec efede6 f5f3ef eae8e1 f1eee4 e9e9e6'), klinker: C('a4604d 94523f b06b55 864636 b5735c 9b5a49 8a4b3c'), klinkerdunkel: C('6f4a40 7d5144 5f423b 85594a 74493d'), klinkergelb: C('cdb184 c2a375 d6bd93 b99a6d'), klinkernl: C('8c5747 7b4a3d 9c6452 6c4439 a56f58 8f6a55'),
-  silikat: C('dedad0 d2cdc2 e4e1d8 c9c4b8'), silikatrot: C('dedad0 d2cdc2 b06b55 a4604d e4e1d8 bfae90'), londonstock: C('b59b74 a68c68 c0a881 95795a a4604d 8f7a5e'),
+  weiss: C('f3f1ec efede6 f5f3ef eae8e1 f1eee4 e9e9e6'), klinker: C('9b6455 8b5647 a66f5e 7d4a3d ac7765 925e50 814f43'), klinkerdunkel: C('6f4a40 7d5144 5f423b 85594a 74493d'), klinkergelb: C('cdb184 c2a375 d6bd93 b99a6d'), klinkernl: C('855a4d 744d43 946759 66463e 9d7260 8a6c5b'),
+  silikat: C('dedad0 d2cdc2 e4e1d8 c9c4b8'), silikatrot: C('dddad2 d1cdc4 a66f5e 9b6455 e3e1da bcae96'), londonstock: C('b59b74 a68c68 c0a881 95795a a4604d 8f7a5e'),
   modern: C('f2f1ed e9e8e4 dcdad5 8b8d8f 5f6266 c9c2b6 b8a48c'), pastell: C('f0dfc0 e9cdb0 dfe2c8 cfdcd4 d8dfe6 ecd3c8 f2ead2 e5c9a0 d9cfe0 f3e2a8'), gelb: C('e8c877 ecd392 e2bd6a f0deae d9b45f'),
   bunt: C('e2a24c c96a4a 6fa3a8 e9cf6e a9bf7c d98a8a 7a94b8 f0e2c4 e07b4f 8fb8a0 c9a2b8 f3ead6'), kraeftig: C('d9713c 3f7f93 e0b23c b8473f 5e8f5a 7a5a92 e8d9b0 d65a6a 3a6ea8 f0e6d0'),
   schweden: C('8f3527 97402f 85301f a5493a 8f3527 e8dcb6 d9b45f f0ece0'), norwegen: C('f1efe8 eceae2 9c3a2b a5493a d9b45f e8dcb6 7f95a0 5f7566 b7603c'), island: C('e9e7e0 c8463a 3f7296 e0b850 5b8a68 dfe3e4 b9c4c9 7d3c36'), groenland: C('b8382e 2f6a9a e0a92e 3f8a5a c9552e 7a4a8a'),
   neuengland: C('f3f2ee e9e8e2 d9dcdb b9c2c4 8f9c9f c9b89c 6f7d72 a5493a e8dfc4'), sued: C('f1efe9 e6e0d0 dcd6c4 cfd8d8 e9dcc0 b9c2bb'), stucco: C('ead9ba e2cba4 f0e6d2 d9bd95 e8d5c0 cfb591 f3eee2 d8c4ae'), adobe: C('b98a63 c49a72 a87a55 cda882 b58361'), florida: C('f3e3c6 f2d6bf e0ecdf f6efe0 dcebf0 f0e0a8 f4cfc0'),
-  lehm: C('b08a64 a07a56 bd9871 95704e c4a37c a9835f'), sandhell: C('e2d0ac d9c39a ead9b8 cfb88e e8dfca'), ocker: C('dcae74 d49a5c e5c391 cf8f5a e9d2a8 d8b183 c98a5a'), siena: C('d9a873 cf9463 e2bd8c c78558 e8cfa6 dcb890 d08d6d'), marrakesch: C('c98468 bf7659 d3937a b86c50'), jemen: C('a88560 b7946d 97744f c2a37d'),
+  lehm: C('b08a64 a07a56 bd9871 95704e c4a37c a9835f'), sandhell: C('e2d0ac d9c39a ead9b8 cfb88e e8dfca'), ocker: C('dfb47f d8a36b e5c391 d6a173 e9d2a8 dbb78c d29e73'), siena: C('dcaf7e d39e71 e2bd8c d09a72 e8cfa6 dcb890 d7a082'), marrakesch: C('d2997e ca8e73 d79d84 c5876c'), jemen: C('a88560 b7946d 97744f c2a37d'),
   kalk: C('e3d9c2 dcd0b6 e9e1cf d6c9ae ded6c6'), kalkwarm: C('dcc7a0 d2ba90 e4d3b1 c9ae82 dfcdaa'), sandstein: C('c9a57c bd9468 d3b48d b88a63 c2a083'), sandrot: C('b0705a a3634e bb7f68 96594a'), sandgrau: C('a59c8c 978f81 b2a999 8b8478 bfae94'), bruchstein: C('b8aa92 a99b84 c4b79f 9c8f7a cbbd9f'), granit: C('a7a39b 99968f b4b0a7 8d8a84'), grauwacke: C('8d877c 9b9488 7d786f a59c8b'), cotswold: C('d3b87f c8ab70 dcc48f bfa269'), tuff: C('c79a86 b98a78 d3aa95 a97a6b 8c7a72'), schiefer: C('5f656c 6b7177 53585f 777b80'),
   holzdunkel: C('5f4632 6d5039 523b2a 7a5b41 684a34'), holzhell: C('b08a5e c09a6c a27c52 cdaa7d 96734d'), holzgrau: C('9a9186 8a8278 aaa196 7d766d'), teer: C('3d3a37 4a4541 332f2d'), schwarzweiss: C('f2efe6 efebe0 f4f1ea'),
   beton: C('b9b6ae aaa7a0 c6c3bb 9e9b94'), platte: C('d3cfc6 c6c4be ddd6c6 cfd3d3 d9c9b0 c5cfc4 e2ddd0 d6bfae'), plattebunt: C('e6d3a8 cfdcd4 e8c9b0 dfe2c8 d8dfe6 e9dcc0 c9c4b8 dcae9c'),
-  jphaus: C('e6e2d8 d8d2c4 c9c0b0 b3a894 ece9e2 9c9286 7d766e d9cfc0 a7988a c4b8a6'), jpfliese: C('d6cdbd c4b7a4 b09c86 8f7c6b dcd8d0 a5907c c9c6bf 9a5f4c'), jpalt: C('efe9da e6dfcc f2ede2'), fliese: C('d9d6cf c6c8c6 dccfc0 b9bcbb d3c0b2 c9d0cc e2dfd8 c2a797 a9b1b0'), fliesehk: C('d8cfc4 c9b6ab b9c5c9 d9d2b8 c9a99f aebfb4 dcdad4 e0c9b4'), graudunkel: C('77756f 6a6863 85827b 5d5b57'), koreaziegel: C('9a4f3c 8b4534 a85c47 7c3d2f b57a5c'),
+  jphaus: C('e6e2d8 d8d2c4 c9c0b0 b3a894 ece9e2 9c9286 7d766e d9cfc0 a7988a c4b8a6'), jpfliese: C('d6cdbd c4b7a4 b09c86 8f7c6b dcd8d0 a5907c c9c6bf 9a5f4c'), jpalt: C('efe9da e6dfcc f2ede2'), fliese: C('d9d6cf c6c8c6 dccfc0 b9bcbb d3c0b2 c9d0cc e2dfd8 c2a797 a9b1b0'), fliesehk: C('d8cfc4 c9b6ab b9c5c9 d9d2b8 c9a99f aebfb4 dcdad4 e0c9b4'), graudunkel: C('77756f 6a6863 85827b 5d5b57'), koreaziegel: C('905444 81493c 9d6150 734136 ac7d65'),
   indien: C('f0e2c0 e8b98a dfa7a0 a9cfc4 b9c9e2 f3d67c e79a6c cfe0a8 e3b7cc efe9dc 8fb9cf d98f6a'), dhaka: C('d9c9b0 c9b7a0 e2d3bb a9b7a4 b8a892'), hohlziegel: C('b5623f a85636 c0704c 9c4f33 bb6a47'), betonroh: C('a9a59c b5b1a8 9c988f'), afrika: C('efe6d2 e3cfa6 d9b98a c9d8cf e6c4a8 f0ead9 b8cbd6 e9d98c cfa27c'),
   thai: C('f0e8d8 e8dcc4 dfe6dd f2ddc0 d9e0e6 e9c9a4 c9d6c2'), vietnam: C('f2e2a8 ecd07a cfe3dc dfeaf0 f3d9c2 e8b98f f0ece0 b9d3c9 e3c2b4'), huizhou: C('eceae4 e6e3da f0eee8 dedad0'), tibet: C('f1efe9 e9e6de ece4d4'), pueblo: C('b98a63 c49a72 a87a55'), kap: C('f4f2ec f1eee6'), kykladen: C('f8f8f6 f5f5f2 faf9f7'),
   // Dachfarben für die neuen Deckungen (wie gesehen)
@@ -327,6 +327,8 @@ const BLOCK = {
   fachblock: B('F_TIMBER', 'G_HOME', 'schwarzweiss', 'gable', 1.05, 1.25, 'BIBER', 'biber', { sh: 2.7, ax: 2.8, alt: 1, nmax: 5 }),
   fachbuntblock: B('F_TIMBER', 'G_HOME', 'pastell', 'gable', 1.1, 1.3, 'BIBER', 'biberbraun/biber', { sh: 2.7, ax: 2.8, alt: 1, nmax: 5 }),
   putz: B('F_PLASTER', 'G_HOME', 'plaster', 'gable', 0.65, 0.85, 'TILES', 'tile/brown/dark', { hip: 0.45, bal: ['platte', 0.45] }),
+  alpenblock: B('F_MED', 'G_HOME', 'weiss', 'gable', 0.4, 0.5, 'BIBER', 'biber/biberbraun/dark', { sh: 2.85, ax: 3, eo: 1.3, vo: 1.2, x: 'balk', dorm: 0, nmax: 6 }),
+  alpenholz: B('F_CHALET', 'BOGEN_PUTZ', 'holzdunkel', 'gable', 0.38, 0.48, 'SLATE', 'slate/dark', { sh: 2.8, ax: 2.9, eo: 1.4, vo: 1.3, x: 'balk', dorm: 0, nmax: 5 }),
   putzflach: B('F_PLASTER', 'G_HOME', 'plaster', 'flat', 0, 0, 'FLATROOF', 'flat', { bal: ['platte', 0.5] }),
   loggia: B('F_BALCONY', 'G_HOME', 'plaster', 'flat', 0, 0, 'FLATROOF', 'flat', { ax: 3.4 }),
   neubau: B('F_MODERN', 'G_HOME', 'modern', 'flat', 0, 0, 'FLATROOF', 'flat', { sh: 3, ax: 3.6, bal: ['glas', 0.6] }),
@@ -444,13 +446,13 @@ const K = {
   de_fr: { h: 'putz 48, fachwerk 11, sandsteinhaus 5, putzdunkel 13, stadtvilla 8, modern 5, bungalow 7, walmbungalow 3', b: 'putz 46, loggia 24, neubau 16, putzflach 14', a: 'fachblock 26, zins 32, zinsrot 12, zinsstein 8, putz 22', br: 0.07 },
   de_bw: { h: 'schwabe 40, putz 27, fachwerk 6, modern 9, stadtvilla 6, bungalow 8, modernsattel 4', b: 'putz 48, loggia 18, neubau 22, putzflach 12', a: 'fachblock 26, zins 34, zinsstein 14, putz 26', br: 0.04 },
   de_sw: { h: 'schwarzwald 27, schwabe 40, putz 17, modernholz 6, stadtvilla 4, bungalow 6', b: 'putz 60, loggia 18, neubau 22', a: 'fachblock 18, zins 32, putz 50', br: 0.03 },
-  de_obb: { h: 'bayern 46, chalet 14, bayernflach 25, modernholz 6, stadtvilla 4, putz 5', b: 'putz 62, neubau 22, loggia 16', a: 'giebelputz 26, zins 30, putz 44', n: [0.15, 0.85], br: 0.03 },
+  de_obb: { h: 'bayern 46, chalet 14, bayernflach 25, modernholz 6, stadtvilla 4, putz 5', b: 'alpenblock 56, putz 16, neubau 18, loggia 10', a: 'alpenblock 62, giebelputz 14, zins 12, putz 12', n: [0.15, 0.85], br: 0.03 },
   de_by: { h: 'bayernflach 44, putz 32, stadtvilla 9, modern 6, bungalow 5, bayern 4', b: 'putz 48, loggia 16, neubau 22, putzflach 14', a: 'zins 42, giebelputz 20, putz 38', br: 0.04 },
-  alpen: { h: 'chalet 30, bayern 28, chalethell 12, oesterreich 17, modernholz 8, walserhaus 5', b: 'putz 60, neubau 24, loggia 16', a: 'giebelputz 30, zins 34, putz 36', n: [0.15, 0.85] },
+  alpen: { h: 'chalet 30, bayern 28, chalethell 12, oesterreich 17, modernholz 8, walserhaus 5', b: 'alpenblock 46, alpenholz 12, putz 14, neubau 18, loggia 10', a: 'alpenblock 46, alpenholz 8, giebelputz 22, zins 14, putz 10', n: [0.15, 0.85] },
   at: { h: 'oesterreich 44, bayernflach 26, putz 14, stadtvilla 9, modern 7', b: 'putz 42, loggia 24, neubau 20, putzflach 14', a: 'zins 60, giebelputz 14, putz 26' },
   at_w: { h: 'oesterreich 50, putz 22, stadtvilla 14, modern 14', b: 'zins 34, putz 26, loggia 20, neubau 20', a: 'zins 74, zinsweiss 14, neubau 12' },
   ch: { h: 'schweiz 46, fachwerk 7, modern 16, modernsattel 10, putzweiss 13, walserhaus 8', b: 'putz 40, neubau 34, loggia 26', a: 'zinsstein 26, medbunt 0, zins 38, fachblock 10, putz 26' },
-  ch_a: { h: 'walserhaus 34, chalet 30, schweiz 20, modernholz 8, chalethell 8', b: 'putz 50, neubau 30, usholz 0, loggia 20', a: 'zinsstein 30, zins 30, putz 40' },
+  ch_a: { h: 'walserhaus 34, chalet 30, schweiz 20, modernholz 8, chalethell 8', b: 'alpenblock 34, alpenholz 24, putz 10, neubau 20, loggia 12', a: 'alpenholz 26, alpenblock 36, zinsstein 20, zins 18' },
   nl: { h: 'holland 62, hollandhell 13, klinkerneu 10, modern 8, reet 3, modernsattel 4', r: 'holland 90, hollandhell 10', b: 'nlreihe 46, klinkerflach 24, neuziegel 18, loggia 12', a: 'grachten 46, zinsziegel 18, nlreihe 36', n: [0.08, 0.86, 0.06], br: 0.85 },
   be: { h: 'belgien 60, belgienhof 17, klinkerneu 10, modern 9, hollandhell 4', b: 'nlreihe 36, klinkerflach 26, neuziegel 18, loggia 20', a: 'flandern 34, zinsziegel 26, zinsweiss 14, nlreihe 26', n: [0.15, 0.8, 0.05], br: 0.7 },
   lu: { h: 'putzschiefer 60, modern 16, stadtvilla 14, bruchschiefer 10', b: 'putz 50, neubau 32, loggia 18', a: 'zinsstein 40, zins 40, putz 20' },
@@ -618,11 +620,16 @@ const LAENDER = {
   AU: [[138, -29.3, 154.5, -9, 'au_q'], 'au'], NZ: 'nz', FJ: 'paz', WS: 'paz', NC: 'paz', PW: 'paz',
 };
 K.fr_alp = K.alpen;
+const setOf = (s) => new Set(s.split(' '));
+const BLECH = setOf('sahel waf oaf et mg in in_k pk bd np lk mv kh id ph pg mam cu kar pe co ye paz');   // Schuppen und Anbauten aus Wellblech, kleine Wohnhäuser
+const HEISS = setOf('golf eg ma ma_s dz jo iq ir af il lb cy gr gr_kyk mt es_and it_s it_ap th vn my sg id_b mx br hk tw cn_s us_hi au_q');   // Flachdächer und offene Nebengebäude statt Garagen
+const HOCH = setOf('hk cn_n cn_s cn_w cn_t kr sg jp tw tr tr_i golf in in_k br us_fl th my vn id mc pa il');   // auch sehr hohe Türme sind Wohnhäuser
+const SCHMAL = setOf('jp jp_kyo jp_hok kr vn tw hk th my br mx ma eg dz');   // kleine Grundrisse sind hier Wohnhäuser
 const REGION = new Map();
 function region(id) {
   let r = REGION.get(id); if (r) return r;
   const d = { ...DEF, ...K[id] }, list = (s, tab) => { const L = w(s).filter(q => q[1] > 0 && tab[q[0]]).map(([k, n]) => ({ k, n, s: tab[k] })), sum = L.reduce((a, q) => a + q.n, 0); let c = 0; for (const q of L) q.to = c += q.n / sum; return L; };
-  r = { id, h: list(d.h, HAUS), b: list(d.b, BLOCK), t: list(d.t, TURM), n: d.n || null, br: d.br ?? 0.1, g: d.g || '' };
+  r = { id, h: list(d.h, HAUS), b: list(d.b, BLOCK), t: list(d.t, TURM), n: d.n || null, br: d.br ?? 0.1, g: d.g || '', blech: BLECH.has(id), heiss: BLECH.has(id) || HEISS.has(id), hoch: HOCH.has(id), small: BLECH.has(id) ? 18 : SCHMAL.has(id) ? 34 : 46 };
   r.r = d.r ? list(d.r, HAUS) : r.h; r.a = d.a ? list(d.a, BLOCK) : r.b; REGION.set(id, r); return r;
 }
 // Hochhäuser
@@ -633,6 +640,8 @@ const TURM = {
   asien: B('F_ASIA', 'G_ROLL', 'fliesehk', 'flat', 0, 0, 'FLATROOF', 'flat', { ax: 3, sh: 2.9, wohn: 1 }), china: B('F_PLASTER', 'G_HOME', 'plattebunt', 'flat', 0, 0, 'FLATROOF', 'flat', { ax: 3.2, sh: 2.9, wohn: 1, bal: ['glas', 0.8] }),
   korea: B('F_BAND', 'G_HOME', 'weiss', 'flat', 0, 0, 'FLATROOF', 'flat', { ax: 3.4, sh: 2.9, wohn: 1 }), japan: B('JAPAN_MOSAIK', 'HEIM_MOSAIK', 'jpfliese', 'flat', 0, 0, 'FLATROOF', 'flat', { ax: 3, sh: 2.95, wohn: 1, bal: ['wand', 0.8] }),
 };
+
+for (const T of [HAUS, BLOCK, TURM]) for (const k in T) T[k].id = k;
 
 // Baukultur eines Ortes: { id, cc, h, r, b, a, t, n, br, g }
 export function cultureAt(lon, lat) {

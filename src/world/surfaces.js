@@ -2,10 +2,9 @@
 // Fassaden und Erdgeschossen. Gemalt werden die Ebenen von den Workern (worker/paint), und zwar erst, wenn ein Haus sie braucht.
 // Fassaden nehmen auf ihren Wandflächen den Werkstoff der Wand an (Ziegel, Putz, Naturstein …); hinter klarem Glas liegt ein gerechneter Raum.
 import * as THREE from 'three';
-import { M, M_ALL, M_COUNT, M_SIZE, M_GAIN, M_LAYER, M_WALL, FACADE0 } from '../shared/surf.js';
+import { M, M_ALL, M_COUNT, M_SIZE, M_GAIN, M_LAYER, M_WALL, FACADE0, WAND } from '../shared/surf.js';
 
 const REF = 0.42;            // mittlere Helligkeit der Werkstoffe (siehe paint/index.js)
-const WAND = 0.86;           // Wandfarben sind Farbtöne „wie gesehen“; frischer Putz wirft 86 % des Lichts zurück
 const ALWAYS = [M.ASPHALT, M.PAVERS, M.SLABS, M.GRASS, M.SOIL, M.PLASTER];   // braucht der Boden- und Straßenshader ständig
 
 export const SURF_NIGHT = { value: 0 };       // Fensterlicht: 0 Tag … 1 Nacht
@@ -86,6 +85,42 @@ export function patchVertexSrgb(mat) {
   const prev = mat.onBeforeCompile, key = prev ? prev.toString() : '';
   mat.onBeforeCompile = (sh, r) => { if (prev) prev.call(mat, sh, r); sh.vertexShader = sh.vertexShader.replace('#include <color_vertex>', SRGB_COLOR); };
   mat.customProgramCacheKey = () => 'vsrgb|' + key;
+  return mat;
+}
+
+// Geländer, Gitter und Feuertreppen: Stäbe je Bildpunkt gerechnet (Muster RAIL aus shared/surf.js im Alphawert der Farbe, uv in Metern,
+// Handlauf bei v = 1). Weit weg bleibt die mittlere Dichte übrig, nichts flimmert
+export function railMaterial() {
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.2, side: THREE.DoubleSide, transparent: true });
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nflat varying int vPat;\nvarying vec2 vRuv;')
+      .replace('#include <color_vertex>', 'vColor = vec4(pow(color.rgb, vec3(2.2)), 1.0);\nvPat = int(color.a * 255.0 + 0.5);\nvRuv = uv;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+flat varying int vPat;
+varying vec2 vRuv;
+float rlCov(float d, float w, float f) { return clamp((min(w * 0.5, d + f * 0.5) - max(-w * 0.5, d - f * 0.5)) / f, 0.0, 1.0); }   // Balken der Breite w, Abstand d zur Mitte
+float rlBar(float x, float d, float w, float f) { return mix(rlCov((fract(x / d) - 0.5) * d, w, f), w / d, smoothstep(d * 0.5, d, f)); }   // Reihe im Abstand d
+float rlMask(int p, vec2 q, vec2 f) {
+  float top = rlCov(q.y - 0.975, 0.05, f.y), low = rlCov(q.y - 0.1, 0.028, f.y), a;
+  if (p == 1) a = max(max(rlBar(q.x, 0.115, 0.016, f.x), rlBar(q.x + 0.8, 1.6, 0.045, f.x)), max(top, low));
+  else if (p == 2) {
+    vec2 c = vec2((fract(q.x / 0.13) - 0.5) * 0.13, q.y); float g = max(f.x, f.y), r = abs(length(c - vec2(0.0, 0.8)) - 0.05), s = abs(length(c - vec2(0.0, 0.24)) - 0.05);
+    a = max(max(rlBar(q.x + 0.065, 0.13, 0.014, f.x), mix(max(rlCov(r, 0.014, g), rlCov(s, 0.014, g)), 0.25 * step(0.6, abs(q.y - 0.5) * 2.0), smoothstep(0.05, 0.12, g))), max(max(top, low), rlCov(q.y - 0.68, 0.016, f.y)));
+  }
+  else if (p == 3) a = max(max(rlBar(q.x, 0.13, 0.042, f.x), rlBar(q.x + 1.0, 2.0, 0.09, f.x)), max(rlCov(q.y - 0.96, 0.08, f.y), rlCov(q.y - 0.12, 0.06, f.y)));
+  else if (p == 4) { vec2 c = vec2((fract(q.x / 0.17) - 0.5) * 0.17, q.y - 0.56); float g = max(f.x, f.y), h = 0.05 - abs(c.x) * 1.5 - abs(c.y); a = max(rlBar(q.x, 0.17, 0.158, f.x) * (1.0 - mix(clamp(h / g + 0.5, 0.0, 1.0), 0.02, smoothstep(0.05, 0.12, g))), rlCov(q.y - 0.96, 0.08, f.y)); }
+  else if (p == 5) a = max(rlBar(q.x, 0.045, 0.012, f.x), rlBar(q.y, 0.12, 0.014, f.y));
+  else if (p == 6) a = max(max(rlCov(q.x - 0.03, 0.05, f.x), rlCov(q.x - 0.57, 0.05, f.x)), rlBar(q.y, 0.27, 0.05, f.y));
+  else if (p == 7) a = rlBar(q.y, 0.13, 0.1, f.y);
+  else if (p == 8) a = max(max(rlBar(q.x + q.y, 0.07, 0.006, f.x + f.y), rlBar(q.x - q.y, 0.07, 0.006, f.x + f.y)), top);
+  else if (p == 9) { vec2 c = fract(q); float g = max(f.x, f.y); a = max(max(rlCov(min(c.x, 1.0 - c.x), 0.1, g), rlCov(min(c.y, 1.0 - c.y), 0.09, g)), max(rlCov((c.x - c.y) * 0.707, 0.055, g), rlCov((c.x + c.y - 1.0) * 0.707, 0.055, g))); }
+  else if (p == 10) a = max(max(0.34, rlBar(q.x + 0.6, 1.2, 0.04, f.x)), max(top, low));
+  else a = rlBar(q.x, 0.075, 0.016, f.x);
+  return a;
+}`).replace('#include <color_fragment>', `float rlA = rlMask(vPat, vRuv, max(fwidth(vRuv), vec2(1e-5))); if (rlA < 0.04) discard;
+diffuseColor = vec4(diffuseColor.rgb * vColor.rgb, rlA);`);
+  };
+  mat.customProgramCacheKey = () => 'gelaender1';
   return mat;
 }
 
@@ -193,6 +228,11 @@ if (sfF) {
   sfLight = 0.55 + T.rgb * 1.6;
 #ifdef SF_FINE
   float nah = 1.0 - smoothstep(38.0, 62.0, sfDist);
+  if (nah > 0.0 && T.a > 0.45 && T.a < 0.82) {   // Kante zwischen Rahmen und Wand gehört zur Wand, sonst steht dort ein heller Strich
+    vec2 e = 1.3 / vec2(textureSize(uFas, 0).xy);
+    float m = min(min(textureGrad(uFas, vec3(uv + vec2(e.x, 0.0), float(vLay.x)), sfDx, sfDy).a, textureGrad(uFas, vec3(uv - vec2(e.x, 0.0), float(vLay.x)), sfDx, sfDy).a), min(textureGrad(uFas, vec3(uv + vec2(0.0, e.y), float(vLay.x)), sfDx, sfDy).a, textureGrad(uFas, vec3(uv - vec2(0.0, e.y), float(vLay.x)), sfDx, sfDy).a));
+    if (m < 0.34) T = mix(T, vec4(1.0, 1.0, 1.0, 0.86), nah);
+  }
   if (nah > 0.0 && T.a < 0.37) {
     // Blickstrahl im Raum der Wand: x entlang der Wand, y nach oben, z ins Haus hinein (Meter)
     vec3 wd = normalize((vec4(-vViewPosition, 0.0) * viewMatrix).xyz), rd = vec3(dot(wd.xz, sfTw), wd.y, max(0.06, -dot(wd.xz, sfHd)));
@@ -256,7 +296,7 @@ material.specularColor = mix(material.specularColor, vec3(0.1), sfGlass); materi
     if (bld) f = f.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif (uSurfNight > 0.01) totalEmissiveRadiance += sfLight;');
     sh.fragmentShader = f;
   };
-  mat.customProgramCacheKey = () => 'surf2-' + kind;
+  mat.customProgramCacheKey = () => 'surf3-' + kind;
   return mat;
 }
 // level: 0 ohne Relief · 1 Relief und Schmutz · ab 2 dazu Fenstertiefe und Räume hinter dem Glas

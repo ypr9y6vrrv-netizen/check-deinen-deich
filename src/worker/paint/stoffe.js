@@ -98,7 +98,7 @@ const MAL = {
       const y = v / (2.4 / 7), cy = Math.floor(y), t = fr(y), x = fr(u / 0.3), cx = Math.floor(u / 0.3), p = Math.pow(0.5 + 0.5 * Math.cos((x - 0.16) * 6.283), 1.7), id = hash(cx, cy, 3), dk = hash(cx, cy, 8);
       const side = 1 - sm(0.006, 0.02, Math.abs(x - 0.36 + (x > 0.86 ? -1 : 0)) * 0.3), edge = 1 - sm(0, 0.05, t), sh = sm(0.86, 0.985, t);
       P.k[i] = (dk < 0.05 ? 0.66 : dk > 0.95 ? 1.24 : 1) * (1 + (id - 0.5) * 0.3) * (1 + (g[i] - 0.5) * 0.34 + (a[i] - 0.5) * 0.3) * (1 - side * 0.35) * (1 - sh * 0.62) * (1 + edge * 0.1) * (0.86 + p * 0.24); P.w[i] = (hash(cx, cy, 5) - 0.5) * 0.3;
-      P.own(i, MOOS, sm(0.6, 0.72, m[i]) * sm(0.55, 0.15, t) * (1 - p) * 0.75); P.own(i, FLECHTE, sm(0.68, 0.84, m[(i + 40001) % m.length]) * 0.34);
+      P.own(i, MOOS, sm(0.6, 0.72, m[i]) * sm(0.55, 0.15, t) * (1 - p) * 0.75); P.own(i, FLECHTE, sm(0.68, 0.84, m[(i + 40001) % m.length]) * 0.12);
       P.h[i] = p * 0.042 + (1 - t) * 0.024 - side * 0.006 + g[i] * 0.0014 - sh * 0.004; P.q[i] = 0.84;
     });
   },
@@ -121,7 +121,7 @@ const MAL = {
     P.each((u, v, i) => {
       const y = v * 8 + (l[i] - 0.5) * 0.06; let ry = mod(Math.floor(y), 16), t = fr(y); col(u, ry); const arc = lx > 0.5 ? 0.42 * (lx * 2 - 1) ** 3 : 0; let under = 0; if (t < arc) { under = arc - t; ry = mod(ry - 1, 16); t = 1; col(u, ry); }   // runde Ferse unten rechts
       const id = mod(cx, 10), ex = Math.min(lx, 1 - lx) * wd / 5, gap = 1 - sm(0.0012, 0.0045, ex), sh = under ? 1 - sm(0, 0.14, under) : sm(0.88, 1, t), lo = under ? 0 : 1 - sm(0, 0.05, t - arc);
-      P.k[i] = (1 + (hash(id, ry, 3) - 0.5) * 0.46) * (1 + (l[i] - 0.5) * 0.5 + (a[i] - 0.5) * 0.2) * (1 - gap * 0.4) * (1 - sh * 0.42) * (1 + lo * 0.16); P.w[i] = (hash(id, ry, 4) - 0.5) * 0.7; P.own(i, FLECHTE, sm(0.7, 0.86, m[i]) * 0.36);
+      P.k[i] = (1 + (hash(id, ry, 3) - 0.5) * 0.46) * (1 + (l[i] - 0.5) * 0.5 + (a[i] - 0.5) * 0.2) * (1 - gap * 0.4) * (1 - sh * 0.42) * (1 + lo * 0.16); P.w[i] = (hash(id, ry, 4) - 0.5) * 0.7; P.own(i, FLECHTE, sm(0.7, 0.86, m[i]) * 0.12);
       P.h[i] = (1 - t) * 0.009 + l[i] * 0.004 - gap * 0.003; P.q[i] = 0.66 + (l[i] - 0.5) * 0.3;
     });
   },
@@ -195,7 +195,7 @@ const MAL = {
       const x = u / 0.2, cx = Math.floor(x), lx = fr(x) - 0.5, y = v / 0.4, cy = Math.floor(y), t = fr(y), wd = 0.36 - t * 0.055, on = Math.abs(lx) < wd; let id, h, tt;
       if (on) { const q = lx / wd; h = 0.02 + Math.sqrt(1 - q * q) * 0.062 + (1 - t) * 0.018; id = cx + 40; tt = t; } else { const y2 = y + 0.5, c2 = Math.floor(y2); tt = fr(y2); const sx = fr(x + 0.5) - 0.5; h = -0.006 + sx * sx * 0.16 + (1 - tt) * 0.012; id = mod(Math.floor(x + 0.5), 12) + 80 + (c2 % 6) * 13; }
       const ry = on ? cy : 0, tn = hash(id, ry, 3), hu = hash(id, ry, 4), sh = sm(0.86, 0.98, tt), sd = on ? sm(0.72, 1, Math.abs(lx) / wd) : sm(0.2, 0.0, Math.abs(Math.abs(lx) - wd));
-      P.k[i] = (hash(id, ry, 9) < 0.1 ? 0.62 : 1) * (1 + (tn - 0.5) * 0.52) * (1 + (g[i] - 0.5) * 0.5 + (a[i] - 0.5) * 0.2) * (1 - sh * 0.5) * (1 - sd * (on ? 0.3 : 0.55)) * (on ? 1.06 : 0.8); P.w[i] = (hu - 0.5) * 0.7; P.own(i, FLECHTE, sm(0.62, 0.8, m[i]) * 0.4); P.own(i, FLECHTE2, sm(0.68, 0.84, m[(i + 30011) % m.length]) * 0.4); P.h[i] = h + g[i] * 0.003; P.q[i] = 0.92;
+      P.k[i] = (hash(id, ry, 9) < 0.1 ? 0.62 : 1) * (1 + (tn - 0.5) * 0.52) * (1 + (g[i] - 0.5) * 0.5 + (a[i] - 0.5) * 0.2) * (1 - sh * 0.5) * (1 - sd * (on ? 0.3 : 0.55)) * (on ? 1.06 : 0.8); P.w[i] = (hu - 0.5) * 0.7; P.own(i, FLECHTE, sm(0.62, 0.8, m[i]) * 0.14); P.own(i, FLECHTE2, sm(0.68, 0.84, m[(i + 30011) % m.length]) * 0.16); P.h[i] = h + g[i] * 0.003; P.q[i] = 0.92;
     });
   },
   [M.SHINGLE](P) {
@@ -209,7 +209,7 @@ const MAL = {
       let y = v / H, cy = Math.floor(y), t = fr(y), x = u / 0.18 + (cy & 1) * 0.5, q = 2 * fr(x) - 1; const arc = 0.34 * (1 - Math.sqrt(Math.max(0, 1 - q * q * 0.92))); let under = 0;
       if (t < arc) { under = arc - t; cy--; t += 1; x = u / 0.18 + (cy & 1) * 0.5; q = 2 * fr(x) - 1; }
       const cx = mod(Math.floor(x), 12), ry = mod(cy, 14), d = (1 - Math.abs(q)) * 0.09, gap = 1 - sm(0.0012, 0.0045, d), sh = under > 0 ? 1 - sm(0, 0.2, under) : sm(0.9, 1, t), lo = under > 0 ? 0 : 1 - sm(0, 0.07, t - arc), dk = hash(cx, ry, 9);
-      P.k[i] = (dk < 0.08 ? 0.62 : dk > 0.94 ? 1.25 : 1) * (1 + (hash(cx, ry, 3) - 0.5) * 0.36) * (1 + (g[i] - 0.5) * 0.4 + (a[i] - 0.5) * 0.26) * (1 - gap * 0.55) * (1 - sh * 0.55) * (1 + lo * 0.1); P.w[i] = (hash(cx, ry, 5) - 0.5) * 0.4; P.own(i, MOOS, sm(0.63, 0.74, m[i]) * 0.5 * (1 - lo)); P.own(i, FLECHTE, sm(0.7, 0.86, m[(i + 20011) % m.length]) * 0.34);
+      P.k[i] = (dk < 0.08 ? 0.62 : dk > 0.94 ? 1.25 : 1) * (1 + (hash(cx, ry, 3) - 0.5) * 0.36) * (1 + (g[i] - 0.5) * 0.4 + (a[i] - 0.5) * 0.26) * (1 - gap * 0.55) * (1 - sh * 0.55) * (1 + lo * 0.1); P.w[i] = (hash(cx, ry, 5) - 0.5) * 0.4; P.own(i, MOOS, sm(0.63, 0.74, m[i]) * 0.5 * (1 - lo)); P.own(i, FLECHTE, sm(0.7, 0.86, m[(i + 20011) % m.length]) * 0.1);
       P.h[i] = (1.35 - t) * 0.013 - gap * 0.004 + g[i] * 0.0016 - q * q * 0.0015; P.q[i] = 0.88;
     });
   },

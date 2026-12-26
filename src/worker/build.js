@@ -13,11 +13,13 @@ import { intoBlocks } from './blocks.js';
 import { paintGround } from './ground.js';
 import { buildVegetation } from './vegetation.js';
 import { buildBuildings } from './buildings.js';
+import { cultureAt } from './culture.js';
 import { preparePlots, RoadNear, RectGrid } from './plots.js';
 import { streetBuildings, overStreets, railLanes } from './passages.js';
 import { driveways, buildYards } from './yards.js';
 import { findBasins, basinSegs, buildBasins } from './basins.js';
 import { planPlaces, buildPlaces } from './places.js';
+import { weltMarken } from './wahrzeichen.js';
 import { SHOP_POI } from './tiles.js';
 import { prepareTransit, buildTransitMeshes, packTransit, railSegs } from './transit.js';
 import { findStations, buildStations, RailGrid } from './station.js';
@@ -46,7 +48,7 @@ export async function buildTile(req) {
   const center = mercToLonLat(mx0 + TILE_M / 2, my0 + TILE_M / 2);
   const lht = isLeftHandTraffic(center.lon, center.lat);
   const biome = biomeAt(center.lon, center.lat);
-  const region = regionOf(center.lon, center.lat, biome);
+  const region = regionOf(center.lon, center.lat, biome), culture = cultureAt(center.lon, center.lat);
   const margin = TILE_M * 0.05;
   await ensureDem(mx0 - margin, my0 - margin, mx0 + TILE_M + margin, my0 + TILE_M + margin);
   if (req.cancelled && req.cancelled()) return null;
@@ -121,8 +123,8 @@ export async function buildTile(req) {
   if (R) { const pit = tro && tro.cuts.length ? new RectGrid(24) : null; if (pit) for (const C of tro.cuts) pit.add(C.x0, C.z0, C.x1, C.z1, C); const sunk = (x, z) => { const L = pit && pit.at(x, z); return !!L && L.some(C => inQuad(C.q, x, z)); }; for (let i = 0, L = R.lamps; i < L.length; i += 4) L[i + 1] = sunk(L[i], L[i + 2]) ? L[i + 1] - 0.05 : Math.max(L[i + 1] - 0.05, hAt(L[i], L[i + 2])); }
 
   // Tankstellen, Supermärkte, Kirchen … festlegen, dann alle Häuser bauen
-  const plan = far ? null : planPlaces(T, plots, region), roadsNear = far ? null : new RoadNear(edges);
-  const bld = buildBuildings(plots, { hAt, region, far, detail: opts.detail !== false, roads: roadsNear, edges: far ? null : edges.concat(tprep ? railLanes(tprep.edges) : [], net.rim ? net.rim.roads : []), wide: R ? R.wide : null, shops: far ? null : shopIndex(T, plots), marks: plan && plan.marks });
+  const plan = far ? { marks: weltMarken(plots, new Map()) } : planPlaces(T, plots, region, culture), roadsNear = far ? null : new RoadNear(edges);
+  const bld = buildBuildings(plots, { hAt, region, culture, lat: center.lat, far, detail: opts.detail !== false, roads: roadsNear, edges: far ? null : edges.concat(tprep ? railLanes(tprep.edges) : [], net.rim ? net.rim.roads : []), wide: R ? R.wide : null, shops: far ? null : shopIndex(T, plots), marks: plan && plan.marks });
   tolerant('Bahnhöfe', () => buildStations({ st: stations, size: E * k, hAt, roads: far ? null : edges, mb: bld.mb, hs: halls.struct, gl: halls.glass, lights: R ? R.lights : new MeshBuf(), signs, coll: bld.coll, walks: R ? R.walks : { add() {}, stand() {} }, nameAt, far, plots }));
 
   // Tankstellen, Parkplätze, Busbahnhöfe; Vorgärten: Zufahrten, Hecken, Zäune
@@ -207,7 +209,7 @@ export async function buildTile(req) {
     ground,
     road: R && R.road.faced().out(true, true), marks: R && R.marks.faced().out(true, false), struct: R && R.struct.faced().out(true, false), lights: R && R.lights.out(true, false), pave: R && R.pave.faced().out(true, true),
     lamps: R ? new Float32Array(R.lamps) : null, junctions: R && R.junctions, walks: R && R.walks.pack(R.wide, inDam), parked,
-    buildings: bld.mb.faced().out(true, true), bldDetail: far ? null : bld.dt.faced().out(true, true),
+    buildings: bld.mb.faced().out(true, true), bldDetail: far ? null : bld.dt.faced().out(true, true), bldRails: far ? null : bld.rl.faced().out(true, true),
     coll: far || !bld.coll.off.length ? null : { pts: new Float32Array(bld.coll.pts), off: new Uint32Array(bld.coll.off), h: new Float32Array(bld.coll.h) },
     lots, lotIdx, banks, bankIdx, bankN: solid ? solid.length / 12 : 0, cuts, cutIdx, parkIdx, signs: places3d ? [...bld.signs, ...places3d.signs, ...signs] : null, land: region.de ? 'de' : region.na ? 'us' : region.uk ? 'uk' : region.jp ? 'jp' : region.eu ? 'eu' : '',
     fuel: places3d ? places3d.fuel : null, cams: cams.length ? new Float32Array(cams) : null,
@@ -219,7 +221,7 @@ export async function buildTile(req) {
   // Große Netze in Blöcke teilen (Kleinteile feiner: Sie werden nur in der Nähe gezeichnet)
   const { terrain, under, water: sea, road, marks, struct, lights, pave, buildings, bldDetail, halls: H } = result;
   for (const d of [terrain, under, sea, road, marks, struct, lights, pave, buildings, H.struct, transit && transit.track, transit && transit.struct]) intoBlocks(d);
-  intoBlocks(H.glass, 1e9); intoBlocks(bldDetail, 3000); if (transit) intoBlocks(transit.detail, 3000);
+  intoBlocks(H.glass, 1e9); intoBlocks(bldDetail, 3000); intoBlocks(result.bldRails, 3000); if (transit) intoBlocks(transit.detail, 3000);
   result.surfs = surfacesIn([struct, pave, buildings, bldDetail, H.struct, transit && transit.struct, transit && transit.detail]);
   return { result, transfer: transferables(result) };
 }

@@ -21,8 +21,9 @@ function selfHit(P) {
 
 // ring: [x,z,…]; wt[i]: 1 = Kante i steigt als Dachfläche nach innen, 0 = Giebel-/Brandwand bleibt stehen
 // prof: [[Einzug, Höhe], …] ab [0,0], letzter Eintrag = größter Einzug. sgn: +1, wenn die Außennormale (dz, −dx) ist
-// Ergebnis: { faces: [{ e, p: [[x,z,h,t]×4] }], top: [[x,z],…] | null, h }
-export function hipRoof(ring, wt, prof) {
+// eo: Überstand an den Traufen (kleiner, wo er in engen Winkeln nicht passt)
+// Ergebnis: { faces: [{ e, p: [[x,z,h,t]×4] }], top: [[x,z],…] | null, h, eave: [[x,z],…] | null (Traufkante), drop }
+export function hipRoof(ring, wt, prof, eo = 0) {
   const n = ring.length / 2;
   if (n > 30) return null;
   const E = [];
@@ -52,7 +53,13 @@ export function hipRoof(ring, wt, prof) {
   };
   let A = E, t = 0, P = ringAt(A, 0);
   if (!P) return null;
-  const faces = [];
+  const faces = []; let eave = null, drop = 0;
+  for (let o = eo; o > 0.08 && !eave; o *= 0.5) {
+    const Q = ringAt(E, -o); if (!Q || selfHit(Q)) continue; let good = true;
+    for (let i = 0; i < n && good; i++) { const a = Q[i], b = Q[(i + 1) % n], p = P[i]; if ((b[0] - a[0]) * E[i].dx + (b[1] - a[1]) * E[i].dz < 0.02 || Math.hypot(a[0] - p[0], a[1] - p[1]) > o * 2.2) good = false; }
+    if (!good) continue; eave = Q; drop = o * prof[1][1] / prof[1][0];
+    for (let i = 0; i < n; i++) if (E[i].w) { const j = (i + 1) % n; faces.push({ e: i, w: 1, p: [[Q[i][0], Q[i][1], -drop], [Q[j][0], Q[j][1], -drop], [P[j][0], P[j][1], 0], [P[i][0], P[i][1], 0]] }); }
+  }
   for (let step = 0; step < 24 && A.length >= 3; step++) {
     // nächstes Ereignis: Knick im Dachprofil oder eine Kante schrumpft auf null
     let tn = tMax; for (const q of prof) if (q[0] > t + 1e-6) { tn = q[0]; break; }
@@ -88,5 +95,5 @@ export function hipRoof(ring, wt, prof) {
   if (!faces.length) return null;
   let top = null;
   if (P && P.length >= 3) { let a = 0; for (let i = 0; i < P.length; i++) { const q = P[(i + 1) % P.length]; a += P[i][0] * q[1] - q[0] * P[i][1]; } if (Math.abs(a) / 2 > 0.05) top = P; }
-  return { faces, top, h: hOf(t), t };
+  return { faces, top, h: hOf(t), t, eave, drop };
 }

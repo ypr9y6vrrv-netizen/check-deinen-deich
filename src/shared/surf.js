@@ -22,7 +22,7 @@ export const M_SIZE = [4, 4, 4, 2.4, 1.7, 2, 2, 2, 2.4, 2, 2.4, 6, 3, 2, 2.4, 3,
 export const M_GAIN = [0.895, 0.785, 0.692, 0.571, 0.545, 0.381, 0.641, 0.471, 0.0875, 0.816, 0.485, 0.585, 0.711, 0.517, 0.34, 0.409, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
 
 // Woraus die Wandflächen einer Fassade bestehen
-const WAND = {
+const STOFF = {
   F_PLASTER: 'PLASTER', F_ALTBAU: 'PLASTER', F_BRICK: 'BRICK', F_GLASS: 'PLAIN', F_BALCONY: 'PLASTER', F_BAND: 'PLAIN', F_HALL: 'PLAIN', F_HOUSE: 'PLASTER',
   F_MED: 'PLASTER', F_SIDING: 'LAP', F_TIMBER: 'PLASTER', F_STONE: 'RUBBLE', F_SASH: 'BRICK', F_PARIS: 'ASHLAR', F_PANEL: 'PLASTER', F_CHALET: 'WOOD',
   F_LOG: 'LOGS', F_JAPAN: 'LAP', F_SHOJI: 'PLASTER', F_CHINA: 'BRICK', F_ASIA: 'MOSAIC', F_INDIA: 'PLASTER', F_ARAB: 'ASHLAR', F_ADOBE: 'CLAY',
@@ -43,6 +43,25 @@ const MISCH = {
 };
 // Je Nummer: Texturebene und Werkstoff der Wand
 export const M_LAYER = Array.from({ length: M_COUNT }, (_, i) => i), M_WALL = Array.from({ length: M_COUNT }, (_, i) => i < FACADE0 ? i : 0);
-for (const k in WAND) M_WALL[M[k]] = M[WAND[k]];
+for (const k in STOFF) M_WALL[M[k]] = M[STOFF[k]];
 for (const k in MISCH) { M[k] = M_LAYER.length; M_LAYER.push(M[MISCH[k][0]]); M_WALL.push(M[MISCH[k][1]]); }
 export const M_ALL = M_LAYER.length;
+
+export const WAND = 0.86;      // Wandfarben sind Farbtöne „wie gesehen“; frischer Putz wirft 86 % des Lichts zurück
+// Farbe c so umrechnen, dass sie auf der Flächenart b aussieht wie auf a (a = −1: wie auf einer Fassade)
+const HELL = (m) => m < 0 || m >= FACADE0 ? WAND : M_GAIN[m];
+export const recolor = (c, a, b) => { const k = Math.pow(HELL(a) / HELL(b), 1 / 2.2); return [Math.min(1, c[0] * k), Math.min(1, c[1] * k), Math.min(1, c[2] * k)]; };
+// Ein einzelnes Fenster samt Rahmen aus jeder Fassade (Bildpunkte im Feld 512 × 512, von links unten): Giebel, Gauben, Erker
+const FENSTER = {
+  F_PLASTER: [33, 40, 94, 99], F_ALTBAU: [41, 16, 86, 93], F_BRICK: [36, 40, 91, 96], F_BALCONY: [30, 40, 97, 97], F_HOUSE: [284, 38, 355, 95], F_MED: [427, 32, 468, 95], F_SIDING: [45, 36, 82, 95], F_TIMBER: [74, 58, 113, 105],
+  F_STONE: [43, 36, 84, 91], F_SASH: [42, 28, 85, 95], F_PARIS: [170, 395, 213, 487], F_PANEL: [422, 40, 473, 95], F_CHALET: [300, 432, 339, 479], F_LOG: [42, 38, 85, 91], F_JAPAN: [48, 60, 79, 89], F_SHOJI: [16, 49, 113, 92], F_CHINA: [34, 40, 93, 87],
+  F_ASIA: [24, 40, 103, 93], F_INDIA: [40, 36, 87, 87], F_ARAB: [48, 22, 79, 91], F_ADOBE: [303, 40, 336, 81], F_COLONIAL: [170, 12, 213, 99], F_ROHBAU: [37, 38, 94, 85], F_AFRIKA: [169, 42, 214, 91], F_TROPEN: [294, 38, 345, 93], F_MODERN: [46, 296, 79, 365],
+  F_KUBUS: [48, 42, 79, 83], F_NYC: [41, 26, 86, 93], F_OSMAN: [15, 32, 52, 101], F_ALTLAND: [164, 70, 219, 109],
+};
+export const M_WIN = Array.from({ length: M_ALL }, () => null);   // [u0, v0, u1, v1, Breite, Höhe in Metern]
+for (const k in FENSTER) { const [a, b, c, d] = FENSTER[k], w = [(a - 5) / 512, (b - 7) / 512, (c + 6) / 512, (d + 6) / 512, (c - a + 11) * 0.0235, (d - b + 13) * 0.0235]; M_LAYER.forEach((l, i) => { if (l === M[k]) M_WIN[i] = w; }); }
+// Haustür aus dem Erdgeschoss G_HOME (Bildpunkte wie oben)
+export const DOOR = [166 / 512, 3 / 512, 218 / 512, 97 / 512];
+
+// Geländer und Gitter (eigenes Netz, world/surfaces.js): Muster im Alphawert der Farbe, uv in Metern (v = 0 unten)
+export const RAIL = { EISEN: 1, ZIER: 2, HOLZ: 3, ALPIN: 4, ROST: 5, LEITER: 6, LATTEN: 7, MASCHEN: 8, KREUZ: 9, GLAS: 10, STAHL: 11 };

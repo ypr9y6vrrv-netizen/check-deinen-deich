@@ -29,11 +29,28 @@ const FKOPF = /* glsl */`
   float gK(float d) { float w = max(fwidth(d), 1e-5); return clamp(0.5 - d / w, 0.0, 1.0); }
   // Linie der halben Breite b um 0; dünner als ein Bildpunkt wird sie blasser statt zu flimmern
   float gL(float d, float b) { float w = max(fwidth(d), 1e-5); return clamp((b - abs(d)) / w + 0.5, 0.0, 1.0) * min(1.0, 2.0 * b / w); }
-  float gR, gM; vec3 gE;`;
+  const float uZeile = ${(2 / NAMEN.length).toFixed(6)}; float gR, gM; vec3 gE;`;
 // Farbe, Rauheit (gR), Metall (gM) und Leuchten (gE) je Flächenart
-const FARBE = /* glsl */`
-  { vec3 c = diffuseColor.rgb; float a = vArt; gR = 0.6; gM = 0.05; gE = vec3(0.0); vec4 q = vTeil;
-  if (a == ${A.RUMPF}.0) {
+const ANFANG = /* glsl */`
+  { vec3 c = diffuseColor.rgb; float a = vArt; gR = 0.6; gM = 0.05; gE = vec3(0.0); vec4 q = vTeil;`;
+// Flächen, die Flugzeuge und Schiffe gemeinsam haben
+const GEMEIN = /* glsl */`
+  if (a == ${A.METALL}.0) { gR = 0.32; gM = 0.85;
+    } else if (a == ${A.GLAS}.0) { gR = 0.05; gE += vec3(0.25, 0.2, 0.12) * vL.x * uNacht * 0.15;
+  } else if (a == ${A.GUMMI}.0) { gR = 0.85;
+  } else if (a == ${A.SCHRIFT}.0) { float i = vP.w, sp = mod(i, 2.0), ze = floor(i / 2.0); vec2 uv = vec2((q.x + sp) * 0.5, (ze + 1.0 - q.y) / ${(NAMEN.length / 2).toFixed(1)}); if (texture2D(uText, uv).r < 0.5) discard; 
+    #ifdef SCHIFF
+    c = q.z > 1.5 || q.z < 0.5 && (vP.x == 1.0 || vP.x == 3.0) ? vA : q.z > 0.5 || dot(vA, vec3(0.3, 0.6, 0.1)) < 0.4 ? vec3(0.9) : vB; gR = 0.4;
+    #else
+    c = vP.x == 2.0 || vP.x == 3.0 && dot(vC, vec3(0.33)) < 0.3 ? vec3(0.95) : dot(vA, vec3(0.3, 0.6, 0.1)) > 0.42 ? vB : vA; gR = 0.3;
+    #endif
+    
+  } else if (a >= ${A.ROT}.0 && a <= ${A.SCHEINWERFER}.0) {
+    float an = 0.0, f = fract(uT * 0.86 + vPh); if (a <= ${A.WEISS}.0) an = vL.y * 0.9; else if (a == ${A.BLITZ}.0) an = vL.y * (step(f, 0.035) + step(abs(f - 0.12), 0.018)) * 3.0; else if (a == ${A.RUNDUM}.0) an = vL.y * pow(max(0.0, sin(uT * 6.1 + vPh * 6.3)), 8.0) * 2.0; else an = vL.z * 2.2;
+    vec3 k = c; c = c * 0.25 + 0.03; gR = 0.3; gE += k * an * mix(1.0, uGlowBoost, min(1.0, an));
+  }`;
+const FLUG = /* glsl */`
+  else if (a == ${A.RUMPF}.0) {
     float s = q.x, h = q.y, n = q.z, u = q.w, S = vP.x; c = vC; float t = u - vP.y - n * vP.z;
     if (S == 1.0) c = mix(c, vA, gK(n + 0.42 - 0.75 * smoothstep(0.45, 1.0, u)));
     if (S == 2.0) c = mix(c, vB, gK(n + 0.5));
@@ -56,29 +73,18 @@ const FARBE = /* glsl */`
     else if (k == 2.0) c = mix(c, w, gL(p.y - abs(p.x * 0.45) + 0.3, 0.22) * step(abs(p.x), 1.7)); else if (k == 3.0) c = mix(c, vB, gK(length(p + vec2(0.0, 1.5)) - 1.9)); else if (k == 4.0) { float an = atan(p.y, p.x), st = cos(floor(0.5 + an / 1.2566) * 1.2566 - an) * length(p); c = mix(c, w, gK(st - 0.62)); } else c = mix(c, vB, gK(p.y - p.x * 0.4));
     c *= 1.0 - 0.45 * gL(q.x - 0.7, 0.0035); gR = 0.26;
   } else if (a == ${A.TRIEBWERK}.0) { c = mod(vP.w, 3.0) == 1.0 ? vA : vP.x == 2.0 ? vC : vec3(0.88, 0.89, 0.9); c *= 1.0 - 0.35 * gL(q.x - 3.2, 0.02); gR = 0.28;
-  } else if (a == ${A.METALL}.0) { gR = 0.32; gM = 0.85;
-  } else if (a == ${A.GLAS}.0) { gR = 0.05; gE += vec3(0.25, 0.2, 0.12) * vL.x * uNacht * 0.15;
-  } else if (a == ${A.GUMMI}.0) { gR = 0.85;
   } else if (a == ${A.FLUEGEL}.0) {
     float t = q.x, m = q.w; c *= 0.94 + 0.08 * gH(vec2(floor(q.y / 1.9), q.z)); if (t < 0.13 && q.z > 0.0) { c = vec3(0.62, 0.64, 0.66); } c *= 1.0 - 0.4 * gL((t - 0.13) * m, 0.012) - 0.45 * gL((t - 0.74) * m, 0.014) - 0.25 * gL((t - 0.6) * m, 0.01) * step(0.0, q.z); c *= 1.0 - 0.25 * gL(mod(q.y, 3.8) - 1.9, 0.01) * step(0.6, t); gR = 0.38; gM = 0.12;
   } else if (a == ${A.SPITZE}.0) { c = vP.x == 6.0 ? vec3(0.9) : vA; gR = 0.27;
-  } else if (a == ${A.SCHRIFT}.0) { float i = vP.w, sp = mod(i, 2.0), ze = floor(i / 2.0); vec2 uv = vec2((q.x + sp) * 0.5, (ze + 1.0 - q.y) / ${(NAMEN.length / 2).toFixed(1)}); if (texture2D(uText, uv).r < 0.5) discard; c = vP.x == 2.0 || vP.x == 3.0 && dot(vC, vec3(0.33)) < 0.3 ? vec3(0.95) : dot(vA, vec3(0.3, 0.6, 0.1)) > 0.42 ? vB : vA; gR = 0.3;
   } else if (a == ${A.FAN}.0) {
     if (q.y > 1.5 || q.x > 4.5) { c = vec3(0.1); c = mix(c, vec3(0.85), gL(fract(q.y + q.x * 0.23 + uT * 0.0) - 0.5, 0.06) * step(4.5, q.x)); gR = 0.4; }
     else { float w = q.x * 3.5014 + q.y * 1.1, b = fract(w), run = vL.y; float p = 0.25 + 0.75 * smoothstep(0.0, 0.8, b) * (1.0 - smoothstep(0.86, 1.0, b)); p = mix(p, 0.55 + 0.08 * sin(q.x * 9.0 - uT * 23.0), step(0.5, run)); c = vec3(0.17, 0.18, 0.2) * p * (0.35 + 0.65 * smoothstep(0.15, 0.5, q.y)); gR = 0.4; gM = 0.6; }
-  } else if (a >= ${A.ROT}.0 && a <= ${A.SCHEINWERFER}.0) {
-    float an = 0.0, f = fract(uT * 0.86 + vPh); if (a <= ${A.WEISS}.0) an = vL.y * 0.9; else if (a == ${A.BLITZ}.0) an = vL.y * (step(f, 0.035) + step(abs(f - 0.12), 0.018)) * 3.0; else if (a == ${A.RUNDUM}.0) an = vL.y * pow(max(0.0, sin(uT * 6.1 + vPh * 6.3)), 8.0) * 2.0; else an = vL.z * 2.2;
-    vec3 k = c; c = c * 0.25 + 0.03; gR = 0.3; gE += k * an * mix(1.0, uGlowBoost, min(1.0, an));
-  }
-  #ifdef SCHIFF
-  #include <schiff_farbe>
-  #endif
-  diffuseColor.rgb = c; }`;
+  }`;
 
 const STD = { fenster: null };
-// fenster: { y, von, bis, pitch, b, h }, fenster2: { dy, von, bis } des Musters; schiff: Zusatzteil für die Schiffsflächen (sea/rumpf.js)
+// fenster: { y, von, bis, pitch, b, h }, fenster2: { dy, von, bis } des Musters; schiff: { kopf, farbe } mit den Schiffsflächen (sea/anstrich.js)
 export function lack({ fenster = null, fenster2 = null, schiff = null, bein = 3 } = STD) {
-  const m = new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0 }), F = fenster || {}, G = fenster2 || {}, u = { uT: UHR, uNacht: NACHT, uGlowBoost: GLOW, uBein: { value: bein }, uText: { value: null }, uF1: { value: new THREE.Vector4(F.von || 0, F.bis || 0, fenster ? F.pitch : 0, F.b || 0.115) }, uF2: { value: new THREE.Vector4(G.dy || 0, G.von || 0, G.bis || 0, F.h || 0.168) } };
+  const m = new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0, side: schiff ? THREE.DoubleSide : THREE.FrontSide }), F = fenster || {}, G = fenster2 || {}, u = { uT: UHR, uNacht: NACHT, uGlowBoost: GLOW, uBein: { value: bein }, uText: { value: null }, uF1: { value: new THREE.Vector4(F.von || 0, F.bis || 0, fenster ? F.pitch : 0, F.b || 0.115) }, uF2: { value: new THREE.Vector4(G.dy || 0, G.von || 0, G.bis || 0, F.h || 0.168) } };
   m.onBeforeCompile = (sh) => {
     u.uText.value = schrift(); Object.assign(sh.uniforms, u);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>' + KOPF)
@@ -86,7 +92,7 @@ export function lack({ fenster = null, fenster2 = null, schiff = null, bein = 3 
         { float a = art; if (a >= 63.5 && a < 127.5) { a -= 64.0; transformed.y += (1.0 - iL.w) * uBein; if (iL.w < 0.02) transformed = vec3(0.0, uBein, 0.0); } if (a >= 127.5) { a -= 128.0; float w = uT * (teil.w > 0.5 ? 31.0 : 47.0) * step(0.5, iL.y), cs = cos(w), sn = sin(w); vec3 d = transformed - teil.xyz; if (teil.w > 0.5) d.xz = mat2(cs, sn, -sn, cs) * d.xz; else d.xy = mat2(cs, sn, -sn, cs) * d.xy; transformed = teil.xyz + d; } vArt = a; vTeil = teil; vA = iA; vB = iB; vC = iC; vP = iP; vL = iL; vPh = fract(iP.y * 7.31 + iP.w * 0.137 + iA.r * 3.7 + iA.b * 1.9); }`)
       .replace('#include <color_vertex>', 'vColor = farbe * farbe;').replace('#include <color_pars_vertex>', 'varying vec3 vColor;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>' + FKOPF + (schiff ? schiff.kopf || '' : '')).replace('#include <color_pars_fragment>', 'varying vec3 vColor;')
-      .replace('#include <color_fragment>', 'diffuseColor.rgb = vColor;' + FARBE.replace('#include <schiff_farbe>', schiff ? schiff.farbe : ''))
+      .replace('#include <color_fragment>', 'diffuseColor.rgb = vColor;' + ANFANG + (schiff ? ' if (vL.w < gB()) discard;' : '') + GEMEIN + (schiff ? schiff.farbe : FLUG) + ' diffuseColor.rgb = c; }')
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gR;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = gM;').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += gE;');
   };
   if (schiff) m.defines = { ...m.defines, SCHIFF: '' }; m.customProgramCacheKey = () => 'grosslack' + (schiff ? 's' : ''); return m;

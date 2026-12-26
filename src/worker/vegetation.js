@@ -101,6 +101,11 @@ export function buildVegetation(T, E, k, c) {
   // Deiche: gemähtes Gras, keine Bäume und Büsche
   if (c.dikes && biome !== 'arctic') { g.fillStyle = 'rgb(0,0,215)'; g.beginPath(); for (const p of c.dikes.shapes(0)) { g.moveTo(p[0] * mU, p[1] * mU); for (let q = 2; q < p.length; q += 2) g.lineTo(p[q] * mU, p[q + 1] * mU); g.closePath(); } g.fill(); }
 
+  // Containerterminals: befestigte Fläche hinter dem Kai, nur auf Gewerbegebiet
+  if (c.hafen && L.landuse) {
+    const A = []; for (const f of L.landuse.features) if (f.type === 3 && f.geom && f.props.class === 'industrial') A.push(...classifyRings(f.geom)); if (A.length) { g.save(); pathPolys(g, A); g.clip('evenodd'); g.fillStyle = 'rgb(0,0,0)'; for (const q of c.hafen.K) { if (q.length === 3) { g.beginPath(); g.arc(q[0] * c.hafen.s * mU, q[1] * c.hafen.s * mU, q[2] * c.hafen.s * mU, 0, 7); g.fill(); continue; } const [ax, az, bx, bz] = q.map(v => v * c.hafen.s * mU), l = Math.hypot(bx - ax, bz - az) || 1, ux = (bx - ax) / l, uz = (bz - az) / l, e = 30 * mU, w = 330 * mU; g.beginPath(); for (const [i, [u, v]] of [[-e, -w], [l + e, -w], [l + e, w], [-e, w]].entries()) g[i ? 'lineTo' : 'moveTo'](ax + ux * u - uz * v, az + uz * u + ux * v); g.closePath(); g.fill(); } g.restore(); }
+  }
+
   // Aussparungen: Straßen, Bahn, Gebäude (Gras darf bis an den Rand, Bäume nicht). Was im Wasser stünde, fällt beim Pflanzen weg
   g.globalCompositeOperation = 'multiply';
   g.lineCap = 'round'; g.lineJoin = 'round';

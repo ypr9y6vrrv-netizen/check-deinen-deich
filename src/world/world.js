@@ -15,6 +15,7 @@ import { jetsMaterial, jetsMesh } from './fountains.js';
 import { WaterFX, waterIn } from './water.js';
 import { deicheLaden, deicheNahe } from './deiche.js';
 import { flughafenLaden, flughafenNahe } from './flughafen.js';
+import { seekarteLaden, terminalsNahe } from './seewege.js';
 
 /* global __WORKER_SOURCE__ */
 
@@ -166,7 +167,7 @@ export class World {
       this.workers.push(w);
     }
     for (const j of this.paintJobs.splice(0)) this._paint(j);
-    await Promise.all([deicheLaden(), flughafenLaden()]);   // vor der ersten Kachel
+    await Promise.all([deicheLaden(), flughafenLaden(), seekarteLaden()]);   // vor der ersten Kachel
   }
 
   _onWorker(w, m) {
@@ -385,7 +386,7 @@ export class World {
     const opts = far
       ? { far: true, terrainN: q.farTerrainN || 28, texSize: q.farTexSize || 512, farMinArea: q.farMinArea || 140 }
       : { terrainN: q.terrainN, texSize: q.texSize, trees: q.trees, maxTrees: q.maxTrees, transit: this.settings.transit !== false, detail: !this.settings.lite };
-    w.postMessage({ type: 'build', id, x: tx, y: ty, s: this.s, dikes: deicheNahe(tx, ty, this.s, !far), flug: flughafenNahe(tx, ty), opts });
+    w.postMessage({ type: 'build', id, x: tx, y: ty, s: this.s, dikes: deicheNahe(tx, ty, this.s, !far), flug: flughafenNahe(tx, ty), hafen: far ? null : terminalsNahe(tx, ty), opts });
   }
 
   // Detail-Kachel zurückstufen: Bäume, Straßengraph und Hilfsdaten sofort freigeben; das Bild bleibt, bis die Fern-Kachel da ist

@@ -39,6 +39,12 @@ export function kaisIn(x0, y0, x1, y1) {
   for (let i = 0; i < D.nk; i++) { const k = i * 4, ax = K[k], ay = K[k + 1], bx = K[k + 2], by = K[k + 3]; if (Math.max(ax, bx) < x0 || Math.min(ax, bx) > x1 || Math.max(ay, by) < y0 || Math.min(ay, by) > y1) continue; const q = i * 6, a = KA[q]; L.push({ id: i, a: [ax * M1, ay * M1], b: [bx * M1, by * M1], art: a & 7, c: (a >> 3) & 7, kr: a & 64 ? { u0: KA[q + 1] / 100, u1: KA[q + 2] / 100, n: KA[q + 3], w: KA[q + 4], v: KA[q + 5], wipp: a > 127 } : null }); }
   return L;
 }
+// Steht hier Containerumschlag? Containerkai oder Kranbahn für Containerbrücken
+export const terminal = (k) => k.art === 1 || (k.art === 5 && k.c !== 6 && !(k.kr && k.kr.wipp)) || !!(k.kr && !k.kr.wipp && k.kr.w > 14 && k.art !== 4);
+// Containerkais an einer Kachel (dahinter wächst nichts): [x, y, x, y] in Mercatormetern ab der Kachelecke; Häfen ohne Kai: [x, y, Umkreis]
+export function terminalsNahe(tx, ty) {
+  const r = 340 * Math.cosh(Math.PI * (1 - 2 * (ty + 0.5) / 16384)), x = tx * TILE_M, y = ty * TILE_M, L = kaisIn(x - r, y - r, x + TILE_M + r, y + TILE_M + r).filter(k => terminal(k) && (k.b[0] - k.a[0]) ** 2 + (k.b[1] - k.a[1]) ** 2 > (r * 0.44) ** 2); const R = L.map(k => [k.a[0] - x, k.a[1] - y, k.b[0] - x, k.b[1] - y]), w = r * 2.6; for (const h of haefenIn(x - w, y - w, x + TILE_M + w, y + TILE_M + w)) if (h.box) R.push([h.x - x, h.y - y, w]); return R.length ? R : null;
+}
 // Containerlager { id, x, y, dx, dy: Längsrichtung, l, w: Meter } und Häfen ohne Kai { id, x, y, box: Container (sonst Kreuzfahrt) }
 export function felderIn(x0, y0, x1, y1) { const L = []; if (!D) return L; const { F } = D; for (let i = 0; i < D.nf; i++) { const k = i * 5, x = F[k] * M1, y = F[k + 1] * M1; if (x > x0 && x < x1 && y > y0 && y < y1) { const w = F[k + 2] / 512 * Math.PI; L.push({ id: i, x, y, dx: Math.cos(w), dy: Math.sin(w), l: F[k + 3], w: F[k + 4] }); } } return L; }
 export function haefenIn(x0, y0, x1, y1) { const L = []; if (!D) return L; const { Q } = D; for (let i = 0; i < D.nh; i++) { const k = i * 3, x = Q[k] * M1, y = Q[k + 1] * M1; if (x > x0 && x < x1 && y > y0 && y < y1) L.push({ id: i, x, y, box: !!Q[k + 2] }); } return L; }

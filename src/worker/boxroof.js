@@ -173,7 +173,7 @@ export function boxRoof(H) {
     if (q < D.dorm && !(D.solar && q > 0.98)) { const art = gaube(K, h(112)); for (let i = 0; i < nd; i++) if (free(at(i), 1.3)) dormer(L, at(i), f, art); }
     else if (q < D.dorm + (D.skylight ?? 0.34)) { for (let i = 0; i < nd; i++) if (free(at(i), 0.8) && hash32(S.a + i, S.b + s, 90) < 0.7) skylight(L, at(i)); }
   }
-  if (home && plain && !curl && D.solar && tan < 1.2 && hl > 3) for (const L of [S0, S1]) if (!L.party && h(113 + L.s) < D.solar && !(cross && (L.s < 0) === (H.front === 0))) {
+  if (home && plain && !curl && !thatch && D.solar && tan < 1.2 && hl > 3) for (const L of [S0, S1]) if (!L.party && h(113 + L.s) < D.solar && !(cross && (L.s < 0) === (H.front === 0))) {
     const s = L.s, m = (hipped ? hl - hw * 0.8 : hl) * 0.78, off = 0.1, sl = Math.hypot(1, tan), N = (a, f) => { const p = P(a, s * hw * (1 - f), hr * f); return [p[0] + wx * s * off * tan / sl, p[1] + off / sl, p[2] + wz * s * off * tan / sl]; }; if (m < 1) continue;
     dt.mat = M.F_GLASS; const u = Math.max(1, Math.round(m * 2 / 1.1)) / 32; face(dt, [N(-m, 0.2), N(m, 0.2), N(m, 0.8), N(-m, 0.8)], [[0.003, 0.02], [0.122, 0.02], [0.122, 0.18], [0.003, 0.18]], SOLAR, wx * s, 1, wz * s);
     dt.mat = M.PLAIN; for (let i = 1; i < u * 32; i++) { const a = -m + i * 2 * m / (u * 32); const e = 0.02, p = [N(a - e, 0.2), N(a + e, 0.2), N(a + e, 0.8), N(a - e, 0.8)]; for (const v of p) v[1] += 0.012; if (i % 2 === 0) face(dt, p, [[0, 0], [1, 0], [1, 1], [0, 1]], [0.55, 0.57, 0.6], wx * s, 1, wz * s); }

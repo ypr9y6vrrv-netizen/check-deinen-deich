@@ -178,7 +178,7 @@ export async function buildTile(req) {
     }
     const v = tolerant('Bewuchs', () => buildVegetation(T, E, k, {
       tileM: TILE_M * s, biome, lat: center.lat, wx0: mx0 * s, wz0: my0 * s, hAt, rnd,
-      maxTrees: opts.maxTrees || 16000, streetTrees: R.streetTrees, shallowTunnels, edges, plots, paved: R.paved, cuts: tro && tro.cuts, water, dikes, flug: flug && { F: flug, mx0, my0, s },
+      maxTrees: opts.maxTrees || 16000, streetTrees: R.streetTrees, shallowTunnels, edges, plots, paved: R.paved, cuts: tro && tro.cuts, water, dikes, flug: flug && { F: flug, mx0, my0, s }, hafen: req.hafen && { K: req.hafen, s },
     }));
     if (v) { veg = v.veg; grass = v.grass; }
   }

@@ -87,8 +87,9 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
   // an einem höheren Bauteil hängt (Übergang, Erker)
   const under = (b, x, z) => { let h = 0; for (const o of plots.around(x, z, 0.5)) if (o !== b && !o.skip && o.minH < b.minH - 0.3 && inRing(o.outer, x, z)) h = Math.max(h, Math.min(o.H, b.minH)); return h; };
   const tall = (b, x, z) => { for (const o of plots.around(x, z, 0.5)) if (o !== b && !o.skip && o.minH < b.minH && o.H > b.minH + 0.5 && inRing(o.outer, x, z)) return true; return false; };
+  const traegt = (b) => { for (const q of plots.around(b.cx, b.cz, 0.5)) if (q !== b && !q.skip && Math.abs(q.minH - b.H) < 0.8 && q.H - q.minH > 1 && q.area > b.area * 0.25 && inRing(q.outer, b.cx, b.cz)) return true; return false; };   // dünne Platte, auf der etwas steht (Turmhaube)
   for (const b of L) {
-    if (b.skip || b.minH < 2.6 || b.H - b.minH < 2.5 || b.over !== undefined || b.pass) continue; const P = b.outer, mid = inRing(P, b.cx, b.cz), c = mid ? under(b, b.cx, b.cz) : Infinity; let low = c;
+    if (b.skip || b.minH < 2.6 || (b.H - b.minH < 2.5 && !traegt(b)) || b.over !== undefined || b.pass) continue; const P = b.outer, mid = inRing(P, b.cx, b.cz), c = mid ? under(b, b.cx, b.cz) : Infinity; let low = c;
     if (!(b.minH >= 6 && b.area <= 900 && mid && c >= 4.6 && b.minH - c >= 0.6)) {   // sonst: Ruht es irgendwo auf?
       let rest = mid && b.minH - c < 0.8; const n = P.length / 2, st = Math.max(1, Math.floor(n / 12)); for (let i = 0; i < n && !rest; i += st) for (const f of [0.35, 0.85]) { const x = b.cx + (P[i * 2] - b.cx) * f, z = b.cz + (P[i * 2 + 1] - b.cz) * f; if (!inRing(P, x, z)) continue; const h = under(b, x, z); if (b.minH - h < 0.8) { rest = true; break; } low = Math.min(low, h); }
       if (rest || low === Infinity) continue;

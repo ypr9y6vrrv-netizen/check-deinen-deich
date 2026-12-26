@@ -47,6 +47,12 @@ export function tunnelPortals(edges) {
 
 // rim: Straßenstücke gleich hinter der Kachelgrenze (net.js), damit die Randpunkte in beiden Kacheln gleich hoch liegen
 // water: Gewässer (water.js), das Gelände richtet sich am Ufer nach ihrem Spiegel
+// Wege nach ihrem Abstand: Am Kachelrand muss die Auswahl in beiden Kacheln gleich ausgehen, egal in welcher Reihenfolge sie die Wege kennen
+function sortiert(segs, cand, x, z) {
+  const L = []; for (const i of cand) { const s = segs[i], dx = s.bx - s.ax, dz = s.bz - s.az, l2 = dx * dx + dz * dz, t = l2 > 0 ? Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / l2)) : 0; L.push([Math.round(Math.hypot(s.ax + dx * t - x, s.az + dz * t - z) * 20), s.ha + (s.hb - s.ha) * t, i]); }
+  return L.sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(q => q[2]);
+}
+
 export function buildTerrain(tx, ty, s, N, own, extraSegs, rim = null, water = null, dikes = null) {
   const edges = rim && rim.length ? own.concat(rim) : own;
   const size = TILE_M * s;
@@ -92,11 +98,11 @@ export function buildTerrain(tx, ty, s, N, own, extraSegs, rim = null, water = n
       const x = i * cs, z = j * cs;
       let h = raw(i, j); if (water) h = water.shape(i, j, h, raw);
       const cand = grid.query(x, z);
-      let sideW = 0;   // Gewicht einer Straße, neben der der Punkt liegt (nicht hinter ihrem Ende)
+      let sideW = 0; const rand = i === 0 || j === 0 || i === N || j === N;   // Gewicht einer Straße, neben der der Punkt liegt (nicht hinter ihrem Ende)
       if (cand) {
         let bestW = 0, bestH = 0, bestD = Infinity;
-        for (const si of cand) {
-          const sg = grid.segs[si];
+        for (const si of rand ? sortiert(grid.segs, cand, x, z) : cand) {
+          const sg = grid.segs[si]; if (rand && sg.own) continue;   // die Nachbarkachel kennt es nicht: Dort entstünde ein Riss
           const dx = sg.bx - sg.ax, dz = sg.bz - sg.az; const l2 = dx * dx + dz * dz;
           let t = l2 > 0 ? ((x - sg.ax) * dx + (z - sg.az) * dz) / l2 : 0;
           const beside = t > 0 && t < 1;
@@ -148,7 +154,7 @@ function settleRim(t, lists) {
   for (const [at0, step, vert, pos] of [[0, 1, false, 0], [N * V, 1, false, size], [0, V, true, 0], [N, V, true, size]]) {
     cap.fill(Infinity); let any = false;
     for (const segs of lists) for (const s of segs) {
-      const hs = (s.hs ?? s.hw) + 0.15, au = vert ? s.az : s.ax, bu = vert ? s.bz : s.bx, av = (vert ? s.ax : s.az) - pos, bv = (vert ? s.bx : s.bz) - pos; if (Math.min(av, bv) > hs || Math.max(av, bv) < -hs) continue;
+      if (s.own) continue; const hs = (s.hs ?? s.hw) + 0.15, au = vert ? s.az : s.ax, bu = vert ? s.bz : s.bx, av = (vert ? s.ax : s.az) - pos, bv = (vert ? s.bx : s.bz) - pos; if (Math.min(av, bv) > hs || Math.max(av, bv) < -hs) continue;
       const du = bu - au, dv = bv - av, l2 = du * du + dv * dv, g = gapOf(s); if (l2 < 1e-4) continue;
       for (let q = Math.max(0, Math.ceil((Math.min(au, bu) - hs) / ds)), e = Math.min(m, Math.floor((Math.max(au, bu) + hs) / ds)); q <= e; q++) {
         const u = q * ds, f = Math.max(0, Math.min(1, ((u - au) * du - av * dv) / l2)); if (Math.hypot(au + du * f - u, av + dv * f) > hs) continue; any = true; cap[q] = Math.min(cap[q], s.ha + (s.hb - s.ha) * f - g);

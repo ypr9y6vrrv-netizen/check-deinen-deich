@@ -52,7 +52,7 @@ export function prepareTransit(edges, roads, c) {
   }
   const yards = yardTracks(c.T, c.k, c.size, c.dem, edges, idx);
   const segs = railSegs(edges);
-  for (const e of yards) if (!e.bridge) for (let i = 0; i < e.x.length - 1; i++) segs.push({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i], hb: e.h[i + 1], hw: HW[e.kind] + 0.3, rank: 3, ground: true });
+  for (const e of yards) if (!e.bridge) for (let i = 0; i < e.x.length - 1; i++) segs.push({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i], hb: e.h[i + 1], hw: HW[e.kind] + 0.3, rank: 3, ground: true, own: true });
   return { edges, segs, yards };
 }
 

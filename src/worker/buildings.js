@@ -226,6 +226,11 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
       collOff.push(coll.length / 2); for (let i = 0; i < b.outer.length; i++) coll.push(b.outer[i]);
       collH.push(b.minH ? y0 : b.low0, yt);
     }
+    if (D.bein) {   // Beine eines Aussichtsturms (CN Tower, Space Needle): unten weit, oben am Schaft
+      const [ax, az] = D.bein, P = b.outer, n = P.length / 2, f = (v, t, c) => c + (v - c) * (1 - 0.72 * Math.pow(t, 0.62)), K = far ? 2 : 6, Q = (i, t) => [f(P[i * 2], t, ax), y0 + (yt - y0) * t, f(P[i * 2 + 1], t, az)]; mb.mat = D.plain;
+      for (let i = 0; i < n; i++) { const j = (i + 1) % n, l = Math.hypot(P[j * 2] - P[i * 2], P[j * 2 + 1] - P[i * 2 + 1]), F = frame(P[i * 2], P[i * 2 + 1], P[j * 2], P[j * 2 + 1]); for (let k = 0; k < K; k++) { const a = k / K, c = (k + 1) / K; face(mb, [Q(i, a), Q(j, a), Q(j, c), Q(i, c)], [[0, a * (yt - y0)], [l, a * (yt - y0)], [l, c * (yt - y0)], [0, c * (yt - y0)]], D.wall, F.nx, 0, F.nz); } }
+      return;
+    }
     if (far) { D.gf = 0; if (!D.up) D.up = /^(church|faith|garage|barn|shed)$/.test(D.type) ? 0 : M.F_HALL; }
     let bx = b.box, ring = useBox ? corners(bx).flat() : b.outer; const rr = b.round ? Math.min(bx.hl, bx.hw) : 0;
     if (b.round) { ring = []; for (let i = 0; i < 14; i++) { const a = i / 7 * Math.PI; ring.push(bx.cx + Math.cos(a) * rr, bx.cz + Math.sin(a) * rr); } }
@@ -329,7 +334,7 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
         if (hid) for (const [s, d, r] of hid.ends) { const ex = x0 + (x1 - x0) * s / l, ez = z0 + (z1 - z0) * s / l, tx = (x1 - x0) / l * d, tz = (z1 - z0) / l * d, y = Math.max(y0 - 0.5, r), ix = ex - f.nx * WAY, iz = ez - f.nz * WAY; mb.mat = D.plain; if (d > 0) wall(mb, ex, ez, ix, iz, tx, tz, y, top, 0, WAY, 0, top - y, dark); else wall(mb, ix, iz, ex, ez, tx, tz, y, top, 0, WAY, 0, top - y, dark); }
         const isFront = outer && i === front, C = chain[i], ya = far && !b.minH ? b.low0 - 1.5 : yg;
         // Sockel bis unter das Gelände, 2 cm vor der Wand (in derselben Ebene flimmerten beide)
-        if (!b.minH && !far && !stilt) { const y = yg + (D.gf || !D.up || lift || strip === 0.9 ? 0.02 : 0.22), mauer = b.base - b.low0 > 1.8, stone = lift > 0.3 || b.base - b.low0 > 0.5; put(f, op, 0, l, b.low0 - 1.5, y, 0, l, 0, y - b.low0 + 1.5, mauer ? M.RUBBLE : stone ? D.plain : M.CONCRETE, mauer ? MAUER : stone ? mul(D.plainC, 0.86) : PLINTH, 0.02); }
+        if (!b.minH && !far && !stilt) { const y = yg + (D.gf || !D.up || lift || strip === 0.9 ? 0.02 : 0.22), mauer = b.base - b.low0 > 1.8, zk = D.plain === M.BRICK, stone = zk || lift > 0.3 || b.base - b.low0 > 0.5; put(f, op, 0, l, b.low0 - 1.5, y, 0, l, 0, y - b.low0 + 1.5, mauer && !zk ? M.RUBBLE : stone ? D.plain : M.CONCRETE, mauer && !zk ? MAUER : stone ? mul(D.plainC, zk ? 0.8 : 0.86) : PLINTH, 0.02); }
         if (b.platte && !far) put(f, op, 0, l, y0 - 0.95, y0 + 0.04, 0, l, 0, 1, M.RUBBLE, MAUER, 0.05);   // die Brücke trägt das Haus
         const wand = pty && pty[i] === 2 && !(hid && hid.frei > (b.H - b.minH > 30 ? 4 : 8)), blind = wand || (l < 1.7 && !C && !b.round);
         if (blind || (!D.gf && !D.up)) {

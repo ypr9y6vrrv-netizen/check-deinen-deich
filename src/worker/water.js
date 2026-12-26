@@ -386,8 +386,8 @@ export class Water {
     const land = (h, d, L) => { const k = d < 22 ? 1 : (45 - d) / 23, hi = L + R + 0.1 * d + 0.4 * Math.max(0, d - 1.2 * cs), lo = L + RISE - Math.max(0, d - 20) * 0.05; return h > hi ? h - (h - hi) * k : h < lo ? h + (lo - h) * k : h; };
     if (d > 0) return land(h, d, L); const nat = Math.max(L + RISE, Math.min(L + R, h)); if (tw < 0.02) return nat;
     // in der Stadt reicht die Uferstraße eben bis an die Kante: Mittel der Nachbarn an Land
-    let s = 0, m = 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const e = f[((j + b) * n + pad) * D + (i + a) * n + pad]; if (!(e > 0 && e < 45)) continue; const l = W.level((i + a) * cs, (j + b) * cs); s += land(raw(i + a, j + b), e, l === l ? l : L); m++; }
-    return m ? nat + (Math.max(L + RISE, s / m) - nat) * tw : nat;
+    let s = 0, m = 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const e = f[((j + b) * n + pad) * D + (i + a) * n + pad]; if (!(e > 0 && e < 45)) continue; const l = W.level((i + a) * cs, (j + b) * cs), g = Math.min(1, e / 8); s += land(raw(i + a, j + b), e, l === l ? l : L) * g; m += g; }   // g: gleitend, sonst springt die Höhe zwischen zwei Kacheln
+    return m ? nat + (Math.max(L + RISE, s / m) - nat) * tw * Math.min(1, m * 2) : nat;
   }
 
   // ---------------------------------------------------------------- Netz

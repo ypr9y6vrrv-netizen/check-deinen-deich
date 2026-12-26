@@ -90,15 +90,15 @@ export function design(b, S, ctx) {
   // Schlanke hohe Bauten sind Türme, keine Wohnhäuser: Rathaus-, Schloss- und Glockentürme, Minarette, Schornsteine – aber nicht die Spitzen von Hochhäusern
   function schlank() {
     if (!known || !b.box || a > 240 || b.H < 16 || b.H > (b.outer.length >= 14 ? 420 : 150) || stoff === 'glas' || stoff === 'blech') return false; const w = Math.min(b.box.hl, b.box.hw), l = Math.max(b.box.hl, b.box.hw);
-    if (l > w * 1.8 || (part ? b.minH < 9 || b.H < 22 || a > 180 : b.H < Math.sqrt(a) * 2.5) || (a > 45 && /^(jp|kr|hk|cn|tw|vn|sg|th|ph|my|id)/.test(K.id) && b.outer.length < 11)) return false;
+    if (l > w * 1.8 || a < w * l * 1.8 || (part ? b.minH < 9 || b.H < 22 || a > 180 : b.H < Math.sqrt(a) * 2.5) || (a > 45 && /^(jp|kr|hk|cn|tw|vn|sg|th|ph|my|id)/.test(K.id) && b.outer.length < 11)) return false;
     for (const q of ctx.plots.around(b.cx, b.cz, 14)) if (q !== b && q.H !== 5 && q.area > 260 && q.H > Math.max(45, b.H * 0.62) && q.minH < b.H) return false;
     return true;
   }
-  // Fernsehturm: schlanker runder Schaft mit mindestens einer breiteren Kanzel. Liefert die Breite des Schafts, sonst 0
+  // Fernsehturm: sehr schlanker Schaft (rund oder auf Beinen) mit einer breiteren runden Kanzel. Liefert die Breite des Schafts, sonst 0
   function funkturm() {
-    if (!known || !b.box || a > 2400) return 0; const breit = (q) => 2 * Math.sqrt(q.area / Math.PI), rund = (q) => q.box && q.outer.length >= 14 && Math.max(q.box.hl, q.box.hw) < Math.min(q.box.hl, q.box.hw) * (q.area < 60 ? 1.8 : 1.3); if (!rund(b)) return 0;
-    const L = ctx.plots.around(b.cx, b.cz, 2).filter(q => q.H !== 5 && Math.hypot(q.cx - b.cx, q.cz - b.cz) < 4 && rund(q)); let w = 0; for (const q of L) { const u = breit(q), hh = q.H - q.minH; if (q.minH < 16 && hh > 60 && hh > u * 7 && u < 24) w = Math.max(w, u); }
-    return w && L.some(q => q.minH > 25 && breit(q) > w * 1.2) ? w : 0;
+    if (!known || !b.box || a > 2400) return 0; const breit = (q) => 2 * Math.sqrt(q.area / Math.PI), form = (q, k) => q.box && Math.max(q.box.hl, q.box.hw) < Math.min(q.box.hl, q.box.hw) * k, rund = (q) => q.outer.length >= 14 && form(q, q.area < 60 ? 1.8 : 1.3), schaft = (q) => { const u = breit(q), hh = q.H - q.minH; return hh > 60 && u < 24 && hh > u * (rund(q) ? 7 : 11) && form(q, 9); };
+    if (!rund(b) && !schaft(b)) return 0; const e = rund(b) ? 9 : 24, L = ctx.plots.around(b.cx, b.cz, e).filter(q => q.H !== 5 && Math.hypot(q.cx - b.cx, q.cz - b.cz) < e); let w = 0, k = false; for (const q of L) if (q.minH < 16 && schaft(q)) { w = Math.max(w, breit(q)); k = k || rund(q); }
+    return w && L.some(q => rund(q) && q.minH > (k ? 25 : 90) && breit(q) > w * 1.2) ? w : 0;
   }
   // Höhe des größeren Bauteils, aus dem dieses herausragt (Kuppel im Tambour)
   const huelle = () => { let y = 0; for (const q of ctx.plots.around(b.cx, b.cz, 1)) if (q !== b && !q.skip && q.minH < b.minH + 1 && q.H > y && q.H < b.H - 1 && q.area > b.area && inRing(q.outer, b.cx, b.cz)) y = q.H; return y; };
@@ -166,7 +166,9 @@ export function design(b, S, ctx) {
       const w0 = funkturm(), w = 2 * Math.sqrt(a / Math.PI), H = b.H - b.minH, kanzel = w > w0 * 1.2 && b.minH > 20; D.W = Math.max(0.6, H); D.n = 1; D.sh = D.W; D.solar = D.ch = 0; D.eo = 0.1; D.up = D.gf = 0; D.plain = M.CONCRETE; D.wall = [0.82, 0.82, 0.79]; D.roofLay = M.CONCRETE; D.roofCol = [0.62, 0.62, 0.6]; D.type = 'part'; D.funk = true;
       if (kanzel && H > w * 0.7 && H < w * 1.4) { D.cap = { art: 'kugel', h: H - 0.3, lay: M.METAL, col: [0.8, 0.82, 0.85] }; D.W = 0.3; D.plain = M.METAL; }
       else if (kanzel && H > 5.5) { D.up = M.F_BAND; D.n = Math.round(H / 3.6); D.sh = H / D.n; D.ax = 3.4; }
-      else if (kanzel || w < w0 * 0.62) { D.plain = M.METAL; D.wall = kanzel || h(4) < 0.4 ? [0.86, 0.86, 0.84] : [0.74, 0.2, 0.15]; } break;
+      else if (kanzel || w < w0 * 0.62) { D.plain = M.METAL; D.wall = kanzel || h(4) < 0.4 ? [0.86, 0.86, 0.84] : [0.74, 0.2, 0.15]; }
+      if (b.minH < 16 && Math.max(b.box.hl, b.box.hw) > Math.min(b.box.hl, b.box.hw) * 1.5) { let k = null; for (const q of ctx.plots.around(b.cx, b.cz, 24)) if (q !== b && q.H !== 5 && q.minH > 60 && q.area > 300 && (!k || q.area > k.area)) k = q; if (k) { D.bein = [k.cx, k.cz]; D.plain = M.CONCRETE; D.wall = [0.8, 0.8, 0.77]; } }   // Strebe: läuft nach oben zum Schaft hin
+      break;
     }
     case 'market': D.W = known && b.H > 5 ? Math.max(4.6, Math.min(8, b.H)) : 5.2; D.n = 1; D.up = 0; D.gf = M.G_MARKET; D.gv = [1, 2, 3, 2]; D.gh = 4.1; D.ax = 4; D.wall = pick(SHOPS, h(5)); D.band = mark.col || [0.35, 0.37, 0.4]; if (h(7) < 0.4 && a < 1900 && !K.heiss) pitched('gable', 0.32, M.TILES, h(8) < 0.6 ? pick(PAL.tile, h(9)) : pick(PAL.dark, h(9))); break;
     case 'station': {

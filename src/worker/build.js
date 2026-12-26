@@ -83,8 +83,9 @@ export async function buildTile(req) {
   const stege = !far && !opts.net && levels ? await stegKetten(x, y, T, s, net.deck, levels).catch((e) => (console.warn('Fußwegbrücken', e), null)) : null;   // Fußwegbrücken, die hoch über dem Wasser liegen
   if (req.cancelled && req.cancelled()) return null;
   const halls = { struct: new MeshBuf(), glass: new MeshBuf() }, signs = [], coll2 = { pts: [], off: [], h: [] }, nameAt = stationNames(T, k);
-  if (tprep) tprep.segs.push(...platformSegs(stations, dem));
-  const basins = findBasins(T, k, E * k, far ? null : plots), segs = [...(tprep ? tprep.segs : []), ...(tprep ? railSegs(net.rim.rails) : []), ...basinSegs(basins, dem, edges)];
+  const own = (L) => { for (const q of L) q.own = true; return L; };   // kennt nur diese Kachel: darf den Rand zur Nachbarkachel nicht verformen
+  if (tprep) tprep.segs.push(...own(platformSegs(stations, dem)));
+  const basins = findBasins(T, k, E * k, far ? null : plots), segs = [...(tprep ? tprep.segs : []), ...(tprep ? railSegs(net.rim.rails) : []), ...own(basinSegs(basins, dem, edges))];
   if (!far) planWalks(edges, plots, region, mx0 * s, my0 * s);
   let water = levels && !opts.net ? new Water(levels, { N: opts.terrainN || 96, roads: edges, rim: net.rim ? net.rim.roads : [], rails: net.rails, rimRails: net.rim ? net.rim.rails : [], plots, far }) : null;
   const allRoads = net.rim ? [...edges, ...net.rim.roads] : edges; if (dikes) { dikes.roads(allRoads); dikes.space({ roads: allRoads, rails: [...(tprep ? tprep.edges : []), ...(net.rim ? net.rim.rails : [])], plots }); }

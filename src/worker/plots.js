@@ -100,10 +100,31 @@ export const outlineNo = (feature, polygon) => feature * 65536 + polygon;
 
 // Nutzung eines Punktes im Ortsplan
 // over: Nummer → 'unten' (kein Haus) oder 'dach' (Dach über einer Straße), siehe passages.js
+// Umrisse, die als Grundkörper gemeint sind: Einzeln erfasst sind nur die Stockwerke darüber, sie beginnen genau dort, wo der Umriss aufhört (Chilehaus).
+// Ohne ihn schwebten sie in der Luft. Umrisse, unter denen eigene Bauteile bis zum Boden reichen, bleiben weg
+function grundkoerper(hid, list) {
+  const oben = list.filter(b => b.minH >= 2.6); if (!oben.length) return []; const L = [];
+  const trifft = (a, b, m = 0) => a.x0 < b.x1 + m && a.x1 > b.x0 - m && a.z0 < b.z1 + m && a.z1 > b.z0 - m, drin = (b, x, z) => inRing(b.outer, x, z) && !b.holes.some(h => inRing(h, x, z));
+  for (const h of hid) {
+    const T = oben.filter(p => Math.abs(p.minH - h.H) < 1.2 && trifft(p, h)); L.push(h); h.stuetzt = 0; h.bedeckt = 1; if (!T.length && !oben.some(p => Math.abs(p.minH - h.H) < 1.2 && trifft(p, h, 60))) continue;
+    const U = list.filter(b => b.minH < 2.6 && trifft(b, h)), n = 9; let m = 0, u = 0, t = 0;
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const x = h.x0 + (h.x1 - h.x0) * (i + 0.5) / n, z = h.z0 + (h.z1 - h.z0) * (j + 0.5) / n; if (!drin(h, x, z)) continue; m++; if (U.some(b => drin(b, x, z))) u++; if (T.some(b => drin(b, x, z))) t++; }
+    if (m) { h.stuetzt = t / m; h.bedeckt = u / m; }
+  }
+  // Teilstücke desselben Umrisses (die Karte zerlegt ihn) gehören zusammen
+  const ja = new Set(L.filter(h => h.stuetzt > 0.15 && h.bedeckt < 0.5)); for (const a of ja) for (const b of L) if (!ja.has(b) && b.fi === a.fi && b.bedeckt < 0.5 && trifft(a, b, 2)) ja.add(b);
+  return [...ja];
+}
+
 export function preparePlots(T, E, k, minArea = 0, over = null) {
   const size = E * k, L = T.layers;
   const list = [], grid = new RectGrid(28);
   const dens = new Field(size, 48), cov = new Field(size, 48), hs = new Field(size, 96), hw = new Field(size, 96), hu = new Field(size, 96);
+  const umriss = [], add = (b) => {
+    const { cx, cz, area } = b; list.push(b); if (!minArea) grid.add(b.x0 - 1, b.z0 - 1, b.x1 + 1, b.z1 + 1, b); if (b.minH > 2) return;
+    dens.add(cx, cz, Math.max(0.15, Math.min(1.5, area / 150))); cov.add(cx, cz, Math.min(area, 4000)); const w = Math.min(area, 900);
+    if (area > 60) { if (b.H !== 5) { hs.add(cx, cz, b.H * w); hw.add(cx, cz, w); } else hu.add(cx, cz, w); }
+  };
   if (L.building) for (let fi = 0; fi < L.building.features.length; fi++) {
     const f = L.building.features[fi]; if (f.type !== 3 || !f.geom) continue;
     const p = f.props;
@@ -118,15 +139,10 @@ export function preparePlots(T, E, k, minArea = 0, over = null) {
         H: typeof p.render_height === 'number' ? Math.min(900, p.render_height) : 5, minH: typeof p.render_min_height === 'number' ? p.render_min_height : 0,
         own: cx >= 0 && cx < size && cz >= 0 && cz < size, roof: what === 'dach' });
       if (b.outer.length < 6) continue;
-      if (hidden) continue;   // Umriss, dessen Bauteile einzeln vorhanden sind
-      list.push(b);
-      if (!minArea) grid.add(b.x0 - 1, b.z0 - 1, b.x1 + 1, b.z1 + 1, b);
-      if (b.minH > 2) continue;
-      dens.add(cx, cz, Math.max(0.15, Math.min(1.5, area / 150))); cov.add(cx, cz, Math.min(area, 4000));
-      const w = Math.min(area, 900);
-      if (area > 60) { if (b.H !== 5) { hs.add(cx, cz, b.H * w); hw.add(cx, cz, w); } else hu.add(cx, cz, w); }
+      if (hidden) { b.fi = fi; if (b.minH < 2.6) umriss.push(b); } else add(b);   // Umriss, dessen Bauteile einzeln vorhanden sind
     }
   }
+  if (umriss.length) for (const b of grundkoerper(umriss, list)) { b.hidden = false; b.i = list.length; add(b); }
   const total = dens.d.reduce((a, v) => a + v, 0);
   dens.blur(2); cov.blur(2); hs.blur(1); hw.blur(1); hu.blur(1);
   const f = (d) => Math.max(0, Math.min(1, Math.log10(1 + d / 60) / 1.6));   // d: Gebäude je km²

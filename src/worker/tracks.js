@@ -66,9 +66,9 @@ export function yardTracks(T, k, size, dem, edges, roads) {
     let a = Float32Array.from(raw);
     if (e.bridge) for (let i = 0; i < n; i++) a[i] = raw[0] + (raw[n - 1] - raw[0]) * cum[i] / (cum[n - 1] || 1);
     else for (let q = 0; q < 2; q++) { const b = new Float32Array(n); for (let i = 0; i < n; i++) { let s = 0, w = 0; for (let j = 0; j < n; j++) { const d = Math.abs(cum[j] - cum[i]); if (d < 45) { const g = 1 - d / 45; s += a[j] * g; w += g; } } b[i] = s / w; } a = b; }
-    // am Kachelrand gilt die Höhe des Geländes, die beide Kacheln kennen
+    // am Kachelrand (auch daneben) gilt die Höhe des Geländes, die beide Kacheln kennen
     const rim = (i) => e.x[i] < 0.05 || e.z[i] < 0.05 || e.x[i] > size - 0.05 || e.z[i] > size - 0.05;
-    for (let i = 0; i < n; i++) { let w = 0; if (rim(0)) w = Math.max(w, 1 - cum[i] / 40); if (rim(n - 1)) w = Math.max(w, 1 - (cum[n - 1] - cum[i]) / 40); w = Math.max(0, w); h[i] = a[i] + (raw[i] - a[i]) * w * w * (3 - 2 * w); }
+    for (let i = 0; i < n; i++) { let w = 0; if (rim(0)) w = Math.max(w, 1 - cum[i] / 40); if (rim(n - 1)) w = Math.max(w, 1 - (cum[n - 1] - cum[i]) / 40); w = Math.max(0, w, 1 - (Math.min(e.x[i], e.z[i], size - e.x[i], size - e.z[i]) - 4) / 30); w = Math.min(1, w); h[i] = a[i] + (raw[i] - a[i]) * w * w * (3 - 2 * w); }
     for (let i = 1; i < n - 1; i++) mid.set(U(e.x[i], e.z[i]), [e, i]);
   }
   for (let q = 0; q < 3; q++) {

@@ -5,6 +5,7 @@ import { box, round, dome, frame, corners, face, haube } from './forms.js';
 import { beam } from './bridges.js';
 import { ebene } from './dem.js';
 import { michel, rathaus, elphi, uhr } from './hamburg.js';
+import { eiffel, tokyotower, skytree } from './gitter.js';
 import { TILE_M } from '../shared/geo.js';
 
 // [Breite, Länge, Umkreis (m), Bauart, Farbe, Zier, Blickrichtung (°)]
@@ -26,6 +27,8 @@ const WELT = [
   [43.72298, 10.39661, 14, 'arkaden', '#efebe1'],                   // Schiefer Turm von Pisa
   [27.17500, 78.04210, 105, 'mogul', '#f4f2ed'],                    // Taj Mahal
   [48.85826, 2.29450, 78, 'eiffel', '#7d6750'],                     // Eiffelturm
+  [35.65859, 139.74545, 40, 'tokyotower', '#d9472a'],               // Tokyo Tower
+  [35.71005, 139.81072, 12, 'skytree', '#dfe6ea'],                  // Tokyo Skytree
   [51.50070, -0.12457, 11, 'uhrturm', '#d9bd86', 'uhr'],            // Big Ben
   [52.51861, 13.37620, 90, 'reichstag', '#d3cbb6'],                 // Reichstag
   [53.54840, 9.978873, 27, 'michel', '#a43738'],                    // Hamburg: St. Michaelis
@@ -46,7 +49,7 @@ export function huegelEbnen(tx, ty) {
 }
 
 // Von Grund auf neu gebaut, die Teile der Karte entfallen
-const NEU = { eiffel: (w, c) => eiffel(w, c.mb, c.hAt, c.wand, c.far), michel, rathaus, elphi };
+const NEU = { eiffel, tokyotower, skytree, michel, rathaus, elphi };
 
 // Trägt die Bauwerke dieser Kachel in marks ein (Haus-Nr. → Bauart); marks.welt: Liste für den Aufbau
 export function weltMarken(plots, marks) {
@@ -56,7 +59,7 @@ export function weltMarken(plots, marks) {
     const w = { art, col: hexToRgb(farbe), zier, az: (az || 0) * Math.PI / 180, x, z, parts: [], own: x >= 0 && z >= 0 && x < S && z < S };
     for (const b of plots.around(x, z, r)) {
       if (b.skip || Math.hypot(b.cx - x, b.cz - z) > r) continue; w.parts.push(b); const m = { welt: true, art, farbe, gross: true, seed: 7, sub: art === 'mogul' ? 'muslim' : 'christian', cult: art === 'mogul' ? 'faith' : 'church' };
-      if (NEU[art]) { if (b.area > 10) marks.set(b.i, { skip: true }); }
+      if (NEU[art]) { if (b.H > 30 || (b.area > 10 && art !== 'tokyotower')) marks.set(b.i, { skip: true }); }
       else if (art === 'reichstag') { if (b.area > 5000) { if (b.H > 30) b.H = 25; marks.set(b.i, { ...m, kind: 'schloss' }); } else marks.set(b.i, { ...m, kind: 'faithpart', art: b.area > 600 && b.minH > 10 ? 'glaskuppel' : 'stein' }); }
       else marks.set(b.i, { ...m, kind: 'faithpart', art: art === 'mogul' || art === 'uhrturm' ? '' : art });
     }
@@ -89,23 +92,4 @@ export function wahrzeichen(w, c) {
     const b = w.parts.filter(q => q.minH > 40 && q.H < 70 && q.box).sort((p, q) => q.area - p.area)[0]; if (!b) return; const C = corners(b.box);
     for (let i = 0; i < 4; i++) { const F = frame(...C[i], ...C[(i + 1) & 3]), m = F.l / 2; uhr(mb, F, m, b.base + 55, Math.min(3.5, m * 0.72), WHITE, DARK, GOLD); }
   }
-}
-
-// Eiffelturm: vier Pfeiler aus Fachwerk, Bögen, drei Plattformen, Antenne. Halbe Breite außen je Höhe, Pfeilerbreite
-function eiffel(w, mb, hAt, wand, far) {
-  const g = Math.min(hAt(w.x, w.z), hAt(w.x + 50, w.z), hAt(w.x - 50, w.z), hAt(w.x, w.z + 50), hAt(w.x, w.z - 50)), A = Math.PI / 4 + 0.0, c = Math.cos(A), s = Math.sin(A), col = w.col, hell = col.map(v => Math.min(1, v * 1.15));
-  const lerp = (T, y) => { for (let i = 1; i < T.length; i++) if (y <= T[i][0]) { const [a, p] = T[i - 1], [b, q] = T[i]; return p + (q - p) * (y - a) / (b - a); } return T[T.length - 1][1]; };
-  const AUSSEN = [[0, 62.5], [20, 50.5], [40, 41], [57, 34.6], [80, 27.4], [100, 22.6], [115, 19.6], [140, 15.2], [170, 11.7], [200, 9.2], [240, 6.8], [276, 5.2], [300, 3.4]], BEIN = [[0, 26], [57, 15.5], [115, 9.8], [150, 9]];
-  const X = (u, v, y) => [w.x + u * c - v * s, g + y, w.z + u * s + v * c], B = (a, b, t, cc = col) => beam(mb, a, b, t, t, cc); mb.mat = M.METAL;
-  const feld = (P, Q, t, cross = true) => { const n = P.length; for (let i = 0; i < n; i++) { const j = (i + 1) % n; B(P[i], Q[i], t * 1.5); B(Q[i], Q[j], t); if (cross) { B(P[i], Q[j], t * 0.7, hell); B(P[j], Q[i], t * 0.7, hell); } } };
-  const bein = (y, i, j) => { const o = lerp(AUSSEN, y), b = Math.min(lerp(BEIN, y), o), q = o - b; return [[o, o], [q, o], [q, q], [o, q]].map(([u, v]) => X(u * i, v * j, y)); };
-  const Y1 = far ? [-1, 28, 57, 86, 115] : [-1, 13, 26, 38, 48, 57, 68, 79, 90, 101, 115], Y2 = far ? [119, 160, 205, 276] : [119, 131, 143, 155, 168, 181, 194, 208, 222, 236, 250, 263, 276];
-  for (const i of [-1, 1]) for (const j of [-1, 1]) { for (let k = 0; k + 1 < Y1.length; k++) feld(bein(Y1[k], i, j), bein(Y1[k + 1], i, j), 1.15 - k * 0.06); const p = X(49.5 * i, 49.5 * j, 0); box(mb, p[0], p[2], c, s, 14, 14, hAt(p[0], p[2]) - 1, hAt(p[0], p[2]) + 2.6, M.ASHLAR, [0.72, 0.68, 0.6]); mb.mat = M.METAL;
-    const q = corners({ cx: p[0], cz: p[2], ux: c, uz: s, hl: 14, hw: 14 }); wand(q.flat(), hAt(p[0], p[2]) - 1, hAt(p[0], p[2]) + 2.6); }
-  const ring = (y) => { const o = lerp(AUSSEN, y); return [[o, o], [-o, o], [-o, -o], [o, -o]].map(([u, v]) => X(u, v, y)); };
-  for (let k = 0; k + 1 < Y2.length; k++) feld(ring(Y2[k]), ring(Y2[k + 1]), 0.85 - k * 0.03);
-  for (const [y, r, h, cc] of [[57, 36.5, 4.6, hell], [115, 21.5, 4, hell], [276, 8.4, 5.5, hell]]) { box(mb, w.x, w.z, c, s, r, r, g + y, g + y + h * 0.35, M.METAL, col, M.METAL, col, true); box(mb, w.x, w.z, c, s, r * 0.94, r * 0.94, g + y + h * 0.35, g + y + h, M.F_BAND, cc, M.CONCRETE, [0.5, 0.46, 0.4]); mb.mat = M.METAL; }
-  if (!far) for (let q = 0; q < 4; q++) { const n = 14, R = 37, a = q * Math.PI / 2, D = (t, r) => { const u = Math.cos(t) * r, y = 10 + Math.sin(t) * r * 0.98, o = lerp(AUSSEN, y) - 0.6; return X(u * Math.cos(a) - o * Math.sin(a), u * Math.sin(a) + o * Math.cos(a), y); };   // Zierbögen zwischen den Pfeilern
-    for (let i = 0; i < n; i++) { const t0 = i / n * Math.PI, t1 = (i + 1) / n * Math.PI; B(D(t0, R), D(t1, R), 0.7); B(D(t0, R + 4), D(t1, R + 4), 0.7); B(D(t0, R), D(t1, R + 4), 0.4, hell); B(D(t1, R), D(t1, R + 4), 0.4, hell); } }
-  round(mb, w.x, w.z, 4.2, 3.4, g + 281.5, g + 288, 10, M.METAL, hell, true); round(mb, w.x, w.z, 3, 0.6, g + 288, g + 300, 10, M.METAL, col, true); round(mb, w.x, w.z, 0.9, 0.5, g + 299, g + 318, 8, M.METAL, col, true); round(mb, w.x, w.z, 0.4, 0.05, g + 318, g + 330, 6, M.METAL, col);
 }

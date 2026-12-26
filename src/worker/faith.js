@@ -30,19 +30,22 @@ export function fremd(sub, K, area, q) {
 
 // Einzeln erfasste Teile eines Gotteshauses mit bekannter Höhe: Turm, Turmaufsatz, Seitenschiff, Apsis. above: darüber folgt noch ein Teil (2: aus seiner Mitte wächst eines heraus).
 // Was oben frei endet, bekommt je nach Gegend und Grundriss Turmhelm, Zwiebel oder Kuppel; schlanke Türme an Moscheen werden Minarette
-export function planFaithPart(D, b, K, h, lat, above, huelle = 0) {
+// stufe: Oberkante der Turmstufe, aus der dieses Bauteil als Turmhelm herausragt
+export function planFaithPart(D, b, K, h, lat, above, huelle = 0, stufe = 0) {
   const kind = D.type, H = Math.max(1, b.H - b.minH), n = b.outer.length / 2, w = b.box ? Math.min(b.box.hl, b.box.hw) : Math.sqrt(b.area) / 2, l = b.box ? Math.max(b.box.hl, b.box.hw) : w, kompakt = l < w * 1.75 || (!b.box && !b.holes.length);
   if (D.mark && D.mark.cult) D.type = D.mark.cult; else D.type = K.g && K.g !== 'orth' ? 'faith' : 'church'; planFaith(D, b, K, h, lat); D.type = kind; D.cultPart = true;
-  const c = D.cult, flat = D.roof === 'flat', tan = D.pitch, turm = kompakt && (b.minH > 8 || H > w * 2.6), rund = kompakt && n > 6; let rh = 0;
+  const c = D.cult, flat = D.roof === 'flat', tan = D.pitch, rund = kompakt && n > 6, breit = b.area > 460 && !rund && H < w * 5, turm = kompakt && !breit && (b.minH > 8 || H > w * 2.6); let rh = 0;   // breit: Chor oder Querhaus, kein Turm
   D.x = new Set(); D.eo = Math.min(D.eo, 0.2); D.vo = 0.05; D.cap = null; D.up = 0; D.gf = 0;
   const dach = h(9) < 0.6 ? [M.SEAM, COPPER] : [M.SLATE, pick(PAL.slate, h(8))];
   if ((!above || above === 2) && b.area > 1.5) {
     if (!above && MOSCH.test(c) && kompakt && b.area < 50 && b.H > 14 && b.minH < 1) D.ersatz = 'minaret';
     else if (!above && (turm || (rund && H > w * 0.8))) {
-      if (/^(zwiebel|russ|kauk)$/.test(c) && c !== 'kauk') { rh = Math.min(w * 2.3, H * 0.75); D.cap = { art: 'zwiebel', h: rh, lay: M.SEAM, col: c === 'russ' ? (h(10) < 0.55 ? GOLD : h(10) < 0.8 ? [0.2, 0.36, 0.62] : [0.2, 0.46, 0.34]) : h(10) < 0.65 ? COPPER : [0.38, 0.28, 0.25] }; }
+      if (!KUPPEL.test(c) && !/^(russ|kauk)$/.test(c) && (stufe || (b.minH > 30 && H > w * 7))) {   // spitzer Turmhelm ab der Stufe darunter, bei großen Kirchen im Süden aus Stein
+        rh = stufe ? b.H - stufe : H * 0.76; D.cap = { art: 'spitz', h: rh, lay: dach[0], col: dach[1], stein: !D.mark || (K.br < 0.35 && b.H > 90) };
+      } else if (/^(zwiebel|russ|kauk)$/.test(c) && c !== 'kauk') { rh = Math.min(w * 2.3, H * 0.75); D.cap = { art: 'zwiebel', h: rh, lay: M.SEAM, col: c === 'russ' ? (h(10) < 0.55 ? GOLD : h(10) < 0.8 ? [0.2, 0.36, 0.62] : [0.2, 0.46, 0.34]) : h(10) < 0.65 ? COPPER : [0.38, 0.28, 0.25] }; }
       else if (KUPPEL.test(c) && (w > 1.4 || rund)) { rh = Math.min(w * (c === 'mogul' ? 1.7 : 0.98), H * 0.8); const L = { tuerk: [M.SEAM, LEAD], arab: [D.plain, D.wall], magh: [M.BARREL, GRUEN], mogul: [M.PLASTER, WHITE], sued: [M.MOSAIC, TUERKIS], pers: [M.MOSAIC, TUERKIS], syna: [M.SEAM, COPPER], kyk: [M.PLASTER, BLAU] }[c] || [M.BARREL, pick(PAL.moench, h(8))]; D.cap = { art: c === 'mogul' ? 'zwiebel' : 'kuppel', h: rh, lay: L[0], col: L[1] }; }
       else { rh = b.minH > 12 ? (H < w * 1.1 ? H * 0.6 : H > w * 5 ? H - 0.4 : H * 0.8) : Math.min(H * 0.34, w * 5); D.cap = { art: 'spitz', h: rh, lay: dach[0], col: dach[1] }; }
-    } else if (!flat && l > 1.6) rh = Math.min(H * 0.42, w * tan, 16);
+    } else if (!flat && l > 1.6) rh = breit && b.minH < 1 && H > w * 2 ? Math.min(H * 0.5, w * Math.max(tan, 1.75), 30) : Math.min(H * 0.42, w * tan, 16);
   }
   if (D.cap && huelle > b.minH && b.H - huelle > 2.5 && rh > b.H - huelle) D.cap.h = rh = b.H - huelle;   // die ganze Kuppel ragt heraus
   D.W = Math.max(0.3, H - rh);
@@ -51,11 +54,11 @@ export function planFaithPart(D, b, K, h, lat, above, huelle = 0) {
 const MOSCH = /^(tuerk|arab|magh|mogul|sued|pers|sahel)$/, KUPPEL = /^(byz|camp|kol|kyk|tuerk|arab|magh|mogul|sued|pers|syna|rund)$/;
 
 // Schlanker Turm, der zu keinem Gotteshaus gehört: Schornstein, Rathaus- oder Schlossturm, Minarett
-export function planTurm(D, b, K, h, lat, above, land) {
-  const w = b.box ? Math.min(b.box.hl, b.box.hw) : 2, werk = /industrial|railway|garages/.test(land) || (b.H > 45 && b.area < 90 && b.minH < 1 && !above && D.dens < 0.75 && K.g !== 'mosch' && land !== 'cemetery');
+export function planTurm(D, b, K, h, lat, above, land, stufe = 0) {
+  const w = b.box ? Math.min(b.box.hl, b.box.hw) : 2, werk = /industrial|railway|garages/.test(land) || (b.H > 45 && b.area < 90 && b.minH < 1 && !above && !stufe && D.dens < 0.75 && K.g !== 'mosch' && land !== 'cemetery');
   if (werk && b.minH < 1) { const br = h(4) < 0.45 && b.H < 65; D.cult = 'schlot'; D.cultPart = true; D.welt = true; D.up = 0; D.gf = 0; D.x = new Set(); D.roof = 'flat'; D.plain = br ? M.BRICK : M.CONCRETE; D.wall = br ? pick(PAL.klinker, h(5)) : pick(PAL.beton, h(5)); D.roofLay = M.CONCRETE; D.roofCol = DARK; D.W = Math.max(3, b.H - b.minH); D.cap = null; D.band = null; D.rotweiss = !br && b.H > 50; return; }
-  planFaithPart(D, b, K, h, lat, above); D.welt = true;
-  if (D.cult === 'steeple' || D.cult === 'nord') { D.plain = h(4) < 0.6 ? M.BRICK : M.CONCRETE; D.wall = pick(h(4) < 0.6 ? PAL.brick : PAL.beton, h(5)); if (D.cap && D.cap.h > w * 3) { D.W += D.cap.h - w * 1.6; D.cap.h = w * 1.6; } }
+  planFaithPart(D, b, K, h, lat, above, 0, stufe); D.welt = true;
+  if ((D.cult === 'steeple' || D.cult === 'nord') && !stufe) { D.plain = h(4) < 0.6 ? M.BRICK : M.CONCRETE; D.wall = pick(h(4) < 0.6 ? PAL.brick : PAL.beton, h(5)); if (D.cap && D.cap.h > w * 3) { D.W += D.cap.h - w * 1.6; D.cap.h = w * 1.6; } }
 }
 
 // Denkmal: glatter Stein ohne Fenster; die Form steckt in den Bauteilen der Karte (wahrzeichen.js)

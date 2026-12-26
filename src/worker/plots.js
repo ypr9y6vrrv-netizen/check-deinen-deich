@@ -116,14 +116,20 @@ function grundkoerper(hid, list) {
   return [...ja];
 }
 
+// Kirchen, Burgen und Türme sagen nichts über die übliche Höhe der Häuser ringsum
+function sonderbauten(pois, list, k) {
+  const S = new Set(); for (const b of list) if (b.H !== 5 && (b.H >= 60 || (b.H > 22 && b.H > Math.sqrt(b.area) * 1.3))) S.add(b);
+  for (const p of pois) { const burg = p.cls === 'castle'; if (!burg && p.cls !== 'place_of_worship') continue; const x = p.u * k, z = p.v * k; for (const b of list) if (b.H > 11 && ((x > b.x0 - 8 && x < b.x1 + 8 && z > b.z0 - 8 && z < b.z1 + 8) || Math.hypot(b.cx - x, b.cz - z) < (burg ? 90 : b.H > 16 ? 45 : 0))) S.add(b); }
+  return S;
+}
+
 export function preparePlots(T, E, k, minArea = 0, over = null) {
   const size = E * k, L = T.layers;
-  const list = [], grid = new RectGrid(28);
+  const list = [], grid = new RectGrid(28), weit = new RectGrid(28), umkreis = minArea ? weit : grid;   // ferne Kacheln kennen nur die Suche im Umkreis (around)
   const dens = new Field(size, 48), cov = new Field(size, 48), hs = new Field(size, 96), hw = new Field(size, 96), hu = new Field(size, 96);
   const umriss = [], add = (b) => {
-    const { cx, cz, area } = b; list.push(b); if (!minArea) grid.add(b.x0 - 1, b.z0 - 1, b.x1 + 1, b.z1 + 1, b); if (b.minH > 2) return;
-    dens.add(cx, cz, Math.max(0.15, Math.min(1.5, area / 150))); cov.add(cx, cz, Math.min(area, 4000)); const w = Math.min(area, 900);
-    if (area > 60) { if (b.H !== 5) { hs.add(cx, cz, b.H * w); hw.add(cx, cz, w); } else hu.add(cx, cz, w); }
+    const { cx, cz, area } = b; list.push(b); (minArea ? weit : grid).add(b.x0 - 1, b.z0 - 1, b.x1 + 1, b.z1 + 1, b); if (b.minH > 2) return;
+    dens.add(cx, cz, Math.max(0.15, Math.min(1.5, area / 150))); cov.add(cx, cz, Math.min(area, 4000));
   };
   if (L.building) for (let fi = 0; fi < L.building.features.length; fi++) {
     const f = L.building.features[fi]; if (f.type !== 3 || !f.geom) continue;
@@ -143,12 +149,14 @@ export function preparePlots(T, E, k, minArea = 0, over = null) {
     }
   }
   if (umriss.length) for (const b of grundkoerper(umriss, list)) { b.hidden = false; b.grund = true; b.i = list.length; add(b); }
+  const sonder = sonderbauten(T.pois || [], list, k);
+  for (const b of list) { if (b.minH > 2 || b.area <= 60) continue; const w = Math.min(b.area, 900); if (b.H === 5) hu.add(b.cx, b.cz, w); else if (!sonder.has(b)) { hs.add(b.cx, b.cz, b.H * w); hw.add(b.cx, b.cz, w); } }
   const total = dens.d.reduce((a, v) => a + v, 0);
   dens.blur(2); cov.blur(2); hs.blur(1); hw.blur(1); hu.blur(1);
   const f = (d) => Math.max(0, Math.min(1, Math.log10(1 + d / 60) / 1.6));   // d: Gebäude je km²
   const urbanAt = (x, z) => f(dens.at(x, z) / (0.048 * 0.048)), coverAt = (x, z) => cov.at(x, z) / (48 * 48);   // coverAt: überbauter Anteil der Fläche
-  // übliche Höhe der Umgebung (0 = unbekannt)
-  const typicalH = (x, z) => { const a = hw.at(x, z), b = hu.at(x, z); return a < 60 || a < b * 0.06 ? 0 : hs.at(x, z) / a; };
+  // übliche Höhe der Umgebung (0 = unbekannt). Je höher sie ausfiele, desto mehr der Häuser müssen dafür vermessen sein
+  const typicalH = (x, z) => { const a = hw.at(x, z), b = hu.at(x, z), H = a < 60 ? 0 : hs.at(x, z) / a; return a < b * (0.06 + Math.max(0, H - 9) * 0.02) ? 0 : H; };
 
   // Landnutzung
   const land = [], landGrid = new RectGrid(160);
@@ -173,7 +181,7 @@ export function preparePlots(T, E, k, minArea = 0, over = null) {
   // alle Gebäude an einem Punkt (Grundriss und Bauteile überlappen sich oft)
   const all = (x, z) => { const c = grid.at(x, z); let r = NONE; if (c) for (let i = 0; i < c.length; i++) if (inPoly(c[i], x, z)) { if (r === NONE) r = []; r.push(c[i]); } return r; };
   // alle Gebäude, deren Umriss-Rechteck höchstens r entfernt ist
-  const around = (x, z, r) => { const s = new Set(); for (let a = -r; ; a = Math.min(r, a + 26)) { for (let b = -r; ; b = Math.min(r, b + 26)) { const c = grid.at(x + a, z + b); if (c) for (const q of c) if (q.x0 - r < x && q.x1 + r > x && q.z0 - r < z && q.z1 + r > z) s.add(q); if (b >= r) break; } if (a >= r) break; } return [...s]; };
+  const around = (x, z, r) => { const s = new Set(); for (let a = -r; ; a = Math.min(r, a + 26)) { for (let b = -r; ; b = Math.min(r, b + 26)) { const c = umkreis.at(x + a, z + b); if (c) for (const q of c) if (q.x0 - r < x && q.x1 + r > x && q.z0 - r < z && q.z1 + r > z) s.add(q); if (b >= r) break; } if (a >= r) break; } return [...s]; };
   // Gebäude, deren Umriss-Rechteck in dieses Rechteck reicht
   const within = (x0, z0, x1, z1) => { const s = new Set(), c = 28; for (let j = Math.floor(z0 / c); j <= Math.floor(z1 / c); j++) for (let i = Math.floor(x0 / c); i <= Math.floor(x1 / c); i++) { const l = grid.m.get(i * 65536 + j); if (l) for (const q of l) if (q.x0 < x1 && q.x1 > x0 && q.z0 < z1 && q.z1 > z0) s.add(q); } return s; };
   // Steht im Umkreis r ein Gebäude? (Kanten und Inneres)

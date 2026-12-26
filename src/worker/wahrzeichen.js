@@ -63,7 +63,8 @@ export function weltMarken(plots, marks) {
   for (const [la, lo, r, art, farbe, zier, az] of WELT) {
     const s = Math.sin(la * Math.PI / 180), x = ((lo + 180) / 360 * 16384 - plots.tx) * S, z = ((0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * 16384 - plots.ty) * S; if (x < -r || z < -r || x > S + r || z > S + r) continue;
     const w = { art, col: hexToRgb(farbe), zier, az: (az || 0) * Math.PI / 180, x, z, parts: [], own: x >= 0 && z >= 0 && x < S && z < S };
-    for (const b of plots.around(x, z, r)) {
+    for (const b of plots.list) {   // auch in fernen Kacheln, die kein Suchgitter haben
+      if (b.x0 > x + r || b.x1 < x - r || b.z0 > z + r || b.z1 < z - r) continue;
       if (b.skip || Math.hypot(b.cx - x, b.cz - z) > r) continue; w.parts.push(b); const m = { welt: true, art, farbe, gross: true, seed: 7, sub: art === 'mogul' ? 'muslim' : 'christian', cult: art === 'mogul' ? 'faith' : 'church' };
       if (NEU[art]) { if (b.H > 30 || (art === 'bigben' ? Math.hypot(b.cx - x, b.cz - z) < 3 : b.area > 10 && art !== 'tokyotower')) marks.set(b.i, { skip: true }); }
       else if (art === 'reichstag') { if (b.area > 5000) { if (b.H > 30) b.H = 25; marks.set(b.i, { ...m, kind: 'schloss' }); } else marks.set(b.i, { ...m, kind: 'faithpart', art: b.area > 600 && b.minH > 10 ? 'glaskuppel' : 'stein' }); }

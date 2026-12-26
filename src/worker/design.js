@@ -10,7 +10,7 @@ import { inRing } from './plots.js';
 const C = (l) => l.map(hexToRgb);
 const NAMED = { white: '#f4f4f0', black: '#3a3a3a', gray: '#9a9a9a', grey: '#9a9a9a', beige: '#e6dcc3', lightyellow: '#f1e8c4', yellow: '#e2c458', red: '#a84338', brown: '#7d5c46', teal: '#4f8d8a', blue: '#5b7da6', green: '#6f8f6c', orange: '#cf8a52', silver: '#c0c4c6', lightgrey: '#cfcfcc', lightgray: '#cfcfcc', darkgrey: '#6f7072', darkgray: '#6f7072', pink: '#dcb0a8', tan: '#cdb591', cream: '#efe8d0', maroon: '#7c3b36', lightblue: '#b7cbd6', goldenrod: '#c9a45a', gold: '#d2b058', coral: '#cf8b74', salmon: '#d9a08e', firebrick: '#96453c', indianred: '#b2695f', darkred: '#7f3a34', wheat: '#e6d5b1', ivory: '#f1eedf', sandybrown: '#d6a878', chocolate: '#9a6b48', sienna: '#94614a', khaki: '#d8cd9c', navy: '#3f4d66', darkblue: '#3f4d66', darkgreen: '#4c6650', lightgreen: '#b9cbab', olive: '#85835a', purple: '#7d6580', turquoise: '#8fbab6', linen: '#efe8dc', bisque: '#ecdcc4', peachpuff: '#eccfb6', antiquewhite: '#efe6d6', cornsilk: '#f0e9d2', slategray: '#737d87', slategrey: '#737d87', dimgray: '#6b6b69', dimgrey: '#6b6b69' };
 // In den Kacheln steht statt einer Hausfarbe oft nur eine feste Kennfarbe für das Baumaterial (building:material)
-const STOFF = { '#5a81a0': 'glas', '#bd8161': 'ziegel', '#dadbdb': 'putz', '#d48741': 'holz', '#d3c2b0': 'beton', '#b4a995': 'stein', '#9d8b75': 'lehm', '#b7b1a6': 'blech', '#6a7880': 'block', '#b3b0a9': 'fachwerk' };
+export const STOFF = { '#5a81a0': 'glas', '#bd8161': 'ziegel', '#dadbdb': 'putz', '#d48741': 'holz', '#d3c2b0': 'beton', '#b4a995': 'stein', '#9d8b75': 'lehm', '#b7b1a6': 'blech', '#6a7880': 'block', '#b3b0a9': 'fachwerk' };
 const SHED = C(['#a9855f', '#8c6d4f', '#b79a76', '#7f7a70']), BANDS = C(['#a63a34', '#2f5f8f', '#3f7a4c', '#c98a2c', '#5b6168', '#e0dfda', '#7a3f6a']), SHOPS = C(['#ece9e1', '#e3ddcf', '#d8d9d6']), RED = C(['#8f3a2c', '#7f3327', '#9a4435', '#a5543f']), GREYWOOD = C(['#8d8478', '#7d7469', '#9a9083']);
 
 export const pick = (l, h) => l[Math.min(l.length - 1, Math.floor(h * l.length))];
@@ -108,6 +108,8 @@ export function design(b, S, ctx) {
   }
   // Höhe des größeren Bauteils, aus dem dieses herausragt (Kuppel im Tambour)
   const huelle = () => { let y = 0; for (const q of ctx.plots.around(b.cx, b.cz, 1)) if (q !== b && !q.skip && q.minH < b.minH + 1 && q.H > y && q.H < b.H - 1 && q.area > b.area && inRing(q.outer, b.cx, b.cz)) y = q.H; return y; };
+  // Turmhelm: Das Bauteil steckt in einer kaum breiteren Stufe desselben Turms und ragt weit daraus hervor. Liefert deren Oberkante, sonst 0
+  const stufe = () => { if (!b.box) return 0; const w = Math.min(b.box.hl, b.box.hw) * 2, m = Math.sqrt(b.area) * 0.4; let y = 0; for (const q of ctx.plots.around(b.cx, b.cz, 1)) if (q !== b && !q.skip && q.H !== 5 && q.H > y && q.H > b.minH + 8 && q.H < b.H - w * 1.8 && q.H > b.H * 0.3 && q.area > b.area * 0.9 && q.area < b.area * 3.6 && Math.hypot(q.cx - b.cx, q.cz - b.cz) < m) y = q.H; return y; };
   // Folgt über diesem Bauteil noch eines? 2: Es steckt darin (alle beginnen am Boden) und überragt es nur zum Teil
   const drauf = () => { let r = false; for (const q of ctx.plots.around(b.cx, b.cz, Math.max(b.x1 - b.x0, b.z1 - b.z0) / 2)) {
     if (q === b || q.skip || q.H <= b.H + 0.5 || q.x0 >= b.x1 - 0.5 || q.x1 <= b.x0 + 0.5 || q.z0 >= b.z1 - 0.5 || q.z1 <= b.z0 + 0.5) continue;
@@ -207,10 +209,14 @@ export function design(b, S, ctx) {
       if (sh > 0 || (front && dens > 0.7 && n >= 3 && road && road.e.prof.rank >= 5 && h(6) < (eigen ? 0.75 : 0.4))) { D.shop = 1; if (!eigen) { D.gf = M.G_SHOP; D.lift = 0; D.x = without(D.x, 'stiege'); } D.gh = 4; D.ax = Math.max(D.ax, 3); D.W += known && !lv ? 0 : 1; }
     }
   }
-  if (type === 'church' || type === 'faith') planFaith(D, b, K, mark.seed === undefined ? h : (n) => hash32(mark.seed, 77, n), ctx.lat || 0);
+  if (type === 'church' || type === 'faith') {
+    planFaith(D, b, K, mark.seed === undefined ? h : (n) => hash32(mark.seed, 77, n), ctx.lat || 0);
+    // Türme einzeln erfasst: Dann gilt die eingetragene Höhe dem First des Langhauses, bei großen Kirchen mit steilem Dach
+    if (mark && mark.turm && known && !lv && b.box && D.roof === 'gable') { const w = Math.min(b.box.hl, b.box.hw), f = b.H - b.minH; if (f > (D.W + w * D.pitch) * 1.12 && f < w * 6) { D.pitch = Math.min(2, Math.max(D.pitch, f * 0.5 / w)); D.W = f - w * D.pitch; } }
+  }
   else if (mark && mark.art) planDenkmal(D, b, hexToRgb(mark.farbe));
-  else if (mark && mark.kind === 'faithpart') planFaithPart(D, b, K, (n) => hash32(mark.seed, 77, n), ctx.lat || 0, drauf(), huelle());
-  else if (type === 'turm') { planTurm(D, b, K, (n) => hash32(S.g, 77, n), ctx.lat || 0, drauf(), land); D.type = type = 'part'; }
+  else if (mark && mark.kind === 'faithpart') planFaithPart(D, b, K, (n) => hash32(mark.seed, 77, n), ctx.lat || 0, drauf(), huelle(), stufe());
+  else if (type === 'turm') { planTurm(D, b, K, (n) => hash32(S.g, 77, n), ctx.lat || 0, drauf(), land, stufe()); D.type = type = 'part'; }
   else if (mark && mark.kind === 'schloss' && /^jp/.test(K.id) && known && b.H > 14 && a > 90 && b.rect) planTenshu(D, b, (n) => hash32(mark.seed, 77, n));
   // bekannter Baustoff eines Gotteshauses oder Turms
   if (D.cult && stoff && D.cult !== 'schlot') { const q = CULTMAT[stoff]; if (q) { D.plain = q[0]; D.wall = pick(PAL[q[1]], hash32(mark ? mark.seed : S.g, 77, 5)); } }
@@ -251,6 +257,7 @@ export function design(b, S, ctx) {
   const j = 0.95 + h(6) * 0.09; D.wall = D.wall.map(c => Math.min(1, c * j));
   D.plainC = D.raw ? D.wall : recolor(D.wall, -1, D.plain);
   if (!known && D.W > 60) D.W = 60;
+  if (D.cap && D.cap.stein) { D.cap.lay = D.plain; D.cap.col = D.wall; }   // steinerner Turmhelm
   return D;
 }
 const NONE = new Set();

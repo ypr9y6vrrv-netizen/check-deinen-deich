@@ -40,10 +40,20 @@ float hAvg(float y0, float y1, float H) {
   return H * (exp(-y0 / H) - exp(-y1 / H)) / dy;
 }
 float hgF(float c, float g) { float g2 = g * g; return (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * c, 1e-4), 1.5); }
+// Durchlässigkeit der Luft bis zur Entfernung dist: xyz Luftperspektive – Rayleigh (blau) und Dunst (Mie), höhenabhängig –, w Wetternebel (Dunst, Nebel, Regen) über dem Boden
+vec4 luft(float dy, float dist) {
+  float y1 = uCamY + dy * dist;
+  vec3 sigma = BETA_R * 1e-3 * hAvg(uCamY, y1, 8000.0) + vec3(BETA_ME * uMieScale * 1e-3) * hAvg(uCamY, y1, 1200.0);
+  return vec4(exp(-sigma * dist * uAirK), exp(-uFogSigma * dist * hAvg(max(uCamY - uFogBase, 0.0), max(y1 - uFogBase, 0.0), uFogH)));
+}
+// Überlaufende oder ungültige Farbwerte (Sonnenblitze auf Wasser und Lack) abfangen: Der Glanz-Weichzeichner macht daraus sonst schwarze Blöcke
+vec3 farbe(ivec2 p) {
+  vec3 c = texelFetch(tColor, p, 0).rgb;
+  return vec3(c.r >= 0.0 ? min(c.r, 30000.0) : 0.0, c.g >= 0.0 ? min(c.g, 30000.0) : 0.0, c.b >= 0.0 ? min(c.b, 30000.0) : 0.0);
+}
 void main() {
-  // Überlaufende oder ungültige Farbwerte (Sonnenblitze auf Wasser und Lack) abfangen: Der Glanz-Weichzeichner macht daraus sonst schwarze Blöcke
-  vec4 col = texelFetch(tColor, ivec2(vUv * vec2(textureSize(tColor, 0))), 0);
-  col.rgb = vec3(col.r >= 0.0 ? min(col.r, 30000.0) : 0.0, col.g >= 0.0 ? min(col.g, 30000.0) : 0.0, col.b >= 0.0 ? min(col.b, 30000.0) : 0.0);
+  ivec2 size = textureSize(tColor, 0), px = ivec2(vUv * vec2(size));
+  vec3 col = farbe(px);
   float depth = texture(tDepth, vUv).x;
   vec3 dir = normalize(vDir);
   float cosT = dot(dir, uSunDir);
@@ -51,30 +61,36 @@ void main() {
   float ovs = (1.0 - uOvercast) * (1.0 - uOvercast);
   vec3 fogLight = uFogAmb + uSunCol * (0.01 + 0.025 * hgF(cosT, 0.72)) * ovs;
   if (depth >= 0.999999) {
+    // Rand ferner Häuser und Bäume vor dem Himmel: Die Kantenglättung mischt deren Farbe ohne Dunst hinein (dunkle Striche). Je dichter der Dunst dort ist, desto mehr zählt der Himmel daneben
+    float fern = 0.0; ivec2 weg = ivec2(0);
+    for (int i = 0; i < 4; i++) {
+      ivec2 o = i == 0 ? ivec2(1, 0) : i == 1 ? ivec2(-1, 0) : i == 2 ? ivec2(0, 1) : ivec2(0, -1);
+      float q = texelFetch(tDepth, clamp(px + o, ivec2(0), size - 1), 0).x;
+      if (q < 0.999999 && q > fern) { fern = q; weg = o; }
+    }
+    if (fern > 0.0) {
+      float d = length(vRayV) * -perspectiveDepthToViewZ(fern, uNear, uFar); vec4 L = luft(dir.y, d); ivec2 q = clamp(px - weg, ivec2(0), size - 1);
+      col = mix(texelFetch(tDepth, q, 0).x >= 0.999999 ? farbe(q) : skyAir(dir), col, L.y * L.w * (1.0 - smoothstep(uViewDist * 0.72, uViewDist * 0.97, d)));
+    }
     // Himmel: nur der Wetternebel liegt davor (die Atmosphäre steckt schon im Himmelsbild)
     float up = max(dir.y, 0.02);
     float tF = uFogSigma * uFogH * exp(-max(uCamY - uFogBase, 0.0) / uFogH) / up;
     float T = exp(-tF);
-    gl_FragColor = vec4(col.rgb * T + fogLight * (1.0 - T), col.a);
+    gl_FragColor = vec4(col * T + fogLight * (1.0 - T), 1.0);
     return;
   }
   float vz = perspectiveDepthToViewZ(depth, uNear, uFar);
   float dist = length(vRayV) * (-vz);
-  float y1 = uCamY + dir.y * dist;
-  // Luftperspektive: Rayleigh (blau) und Dunst (Mie), höhenabhängig
-  vec3 sigma = BETA_R * 1e-3 * hAvg(uCamY, y1, 8000.0) + vec3(BETA_ME * uMieScale * 1e-3) * hAvg(uCamY, y1, 1200.0);
-  vec3 tauA = sigma * dist * uAirK;
-  // Wetternebel (Dunst, Nebel, Regen) über dem Boden
-  float tauF = uFogSigma * dist * hAvg(max(uCamY - uFogBase, 0.0), max(y1 - uFogBase, 0.0), uFogH);
-  vec3 Ta = exp(-tauA);
-  float Tf = exp(-tauF);
+  vec4 L = luft(dir.y, dist);
+  vec3 Ta = L.xyz;
+  float Tf = L.w;
   vec3 skyH = skyAir(normalize(vec3(dir.x, max(dir.y, 0.012), dir.z)));
-  vec3 c = col.rgb * Ta + skyH * (1.0 - Ta);
+  vec3 c = col * Ta + skyH * (1.0 - Ta);
   c = c * Tf + fogLight * (1.0 - Tf);
   // Weltrand verbergen
   float e = smoothstep(uViewDist * 0.72, uViewDist * 0.97, dist);
   c = mix(c, skyH * mix(1.0, Tf, 0.5) + fogLight * (1.0 - Tf) * 0.5, e);
-  gl_FragColor = vec4(c, col.a);
+  gl_FragColor = vec4(c, 1.0);
 }
 `;
 

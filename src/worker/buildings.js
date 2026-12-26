@@ -56,11 +56,13 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
   // 1. Umriss: rechteckige Häuser als Rechteck, sonst wie in der Karte
   const roofs = [];
   for (const b of L) if (b.roof || (marks && marks.get(b.i) && marks.get(b.i).skip)) { b.skip = true; if (b.roof && b.own && !(marks && marks.get(b.i) && marks.get(b.i).skip)) roofs.push(b); }
-  const foreign = (b) => (x, z) => { if (inRing(b.outer, x, z)) return false; for (const o of plots.all(x, z)) if (o !== b && !o.skip && o.minH < 2.5) return true; return false; };
+  const steckt = (o, b) => inRing(o.outer, b.cx, b.cz) || inRing(b.outer, o.cx, o.cz);   // ein Teil im anderen: Stufen desselben Turms
+  const foreign = (b) => (x, z) => { if (inRing(b.outer, x, z)) return false; for (const o of plots.all(x, z)) if (o !== b && !o.skip && o.minH < 2.5 && !steckt(o, b)) return true; return false; };
+  const vieleck = (b) => { const P = b.outer; if (P.length < 12) return false; let a = 1e9, c = 0; for (let i = 0; i < P.length; i += 2) { const d = Math.hypot(P[i] - b.cx, P[i + 1] - b.cz); a = Math.min(a, d); c = Math.max(c, d); } return c < a * 1.15; };   // Achteck: kein Rechteck
   for (const b of L) {
     if (b.skip) { b.par = b.i; continue; }
     b.box = b.outer.length <= 60 && b.holes.length === 0 ? obb(b.outer) : null;
-    b.rect = !!b.box && b.area / b.box.area > 0.8 && b.box.hw > 1.2;
+    b.rect = !!b.box && b.area / b.box.area > 0.8 && b.box.hw > 1.2 && !vieleck(b);
     if (b.rect && b.area > 320 && b.area / b.box.area < 0.97) for (const [x, z] of corners(b.box)) if (rand(b.outer, x, z) > 2.6) { b.rect = false; break; }   // schiefwinklige große Häuser nicht über ihren Grundriss hinaus bauen
     if (b.rect && onLane) { const o = clearBox(b.box, (x, z) => !inRing(b.outer, x, z) && onLane(x, z, 0.25)); if (o) b.box = o; else b.rect = false; }
     if (b.rect && !far && b.area / b.box.area < 0.985) { const o = clearBox(b.box, foreign(b), 0.35); if (o) b.box = o; else b.rect = false; }

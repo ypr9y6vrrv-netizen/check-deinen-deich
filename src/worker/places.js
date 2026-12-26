@@ -7,7 +7,7 @@ import { classifyRings } from './mvt.js';
 import { RectGrid, inPoly } from './plots.js';
 import { weltMarken } from './wahrzeichen.js';
 import { fremd } from './faith.js';
-import { levelsOf } from './design.js';
+import { levelsOf, STOFF } from './design.js';
 import { within } from './drape.js';
 import { box, wall, obb } from './buildings.js';
 import { trimmedAxis } from './junctions.js';
@@ -40,10 +40,12 @@ export function planPlaces(T, plots, R = {}, K = null) {
   // Einzeln erfasste Teile eines Gotteshauses (Türme, Seitenschiffe, Turmhelme): was ihn berührt und eine eigene Höhe hat. Wo ringsum alle
   // Häuser vermessen sind, zählen nur aufgesetzte und eingeschlossene Teile, sonst würden Nachbarhäuser zur Kirche
   const teile = (b) => {
-    const near = plots.around(b.cx, b.cz, 90), L = [b], own = new Set(L), rest = near.filter(q => q !== b && !q.skip && !marks.has(q.i) && q.H !== 5 && (q.minH > 0.5 || !levelsOf(q.H) || (q.area < 460 && q.H > 28) || inPoly(b, q.cx, q.cz)));
+    // Dieselbe eigens eingetragene Farbe (kein Baustoff, kein Allerweltston): gehört sicher dazu
+    const f = String(b.p.colour || '').toLowerCase(), gleich = /^#[0-9a-f]{6}$/.test(f) && !STOFF[f] && !/^#(d9d0c9|d6d6d6|(.)\2{5})$/.test(f) ? (q) => String(q.p.colour || '').toLowerCase() === f : () => false;
+    const near = plots.around(b.cx, b.cz, 90), L = [b], own = new Set(L), rest = near.filter(q => q !== b && !q.skip && !marks.has(q.i) && q.H !== 5 && (gleich(q) || q.minH > 0.5 || !levelsOf(q.H) || (q.area < 460 && q.H > 28) || inPoly(b, q.cx, q.cz)));
     const apart = near.filter(q => q !== b && q.minH < 0.5 && ringDist(b.outer, q.cx, q.cz) > 25), dense = apart.length > 4 && apart.filter(q => q.H !== 5 && !levelsOf(q.H)).length > apart.length * 0.4;
     const touch = (m, q) => { if (q.x0 > m.x1 + 1 || q.x1 < m.x0 - 1 || q.z0 > m.z1 + 1 || q.z1 < m.z0 - 1) return false; for (const [A, B] of [[m, q], [q, m]]) for (let i = 0; i < A.outer.length; i += 2) if (inPoly(B, A.outer[i], A.outer[i + 1]) || ringDist(B.outer, A.outer[i], A.outer[i + 1]) < 0.7) return true; return false; };
-    for (let i = 0; i < L.length && L.length < 80; i++) for (const q of rest) if (!own.has(q) && touch(L[i], q) && (q.minH > 0.5 || !dense || (q.area < 460 && q.H > 28) || inPoly(b, q.cx, q.cz)) && q.area < Math.max(2600, b.area * 4)) { own.add(q); L.push(q); }
+    for (let i = 0; i < L.length && L.length < 80; i++) for (const q of rest) if (!own.has(q) && touch(L[i], q) && (q.minH > 0.5 || !dense || gleich(q) || (q.area < 460 && q.H > 28) || inPoly(b, q.cx, q.cz)) && q.area < Math.max(2600, b.area * 4)) { own.add(q); L.push(q); }
     return L.slice(1);
   };
   // Freistehende Burg: alle Häuser, die an ihr hängen (Palas, Torbau, Türme), auch ohne eigene Höhe. In der Stadt bliebe das nicht bei der Burg

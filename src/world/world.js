@@ -441,7 +441,7 @@ export class World {
     this.root.add(g);
     tile.group = g;
     tile.heights = d.heights; tile.N = d.N; tile.cs = d.cs; tile.size = d.size;
-    tile.lht = d.lht; tile.urban = d.urban; tile.biome = d.biome;
+    tile.lht = d.lht; tile.urban = d.urban; tile.biome = d.biome; tile.pegel = d.pegel;
     tile.places = []; tile.names = [];
     tile.edges = null; tile.segGrid = new CellGrid(24); tile.bGrid = new CellGrid(20);
     tile.far = true; tile.stale = false;
@@ -614,6 +614,11 @@ export class World {
 
   // Gewässer unter einem Punkt: { level: Spiegel, depth: Tiefe (auf der Böschung über dem Wasser negativ), dist: Abstand vom Ufer } oder null
   waterAt(x, z, out = {}) { const t = this.tileAt(x, z); return t && t.chart ? waterIn(t, x - t.ox, z - t.oz, out) : null; }
+  // Wasserspiegel für Schiffe, auch auf fernen Kacheln (dort nur auf rund 50 m genau): NaN an Land, undefined ohne Kachel
+  pegelAt(x, z) {
+    const t = this.tileAt(x, z); if (!t) return undefined; const lx = x - t.ox, lz = z - t.oz; if (t.chart) { const w = waterIn(t, lx, lz, this._wp || (this._wp = {})); return w ? w.level : NaN; }
+    const P = t.pegel; if (!P) return NaN; const N = t.N, i = Math.max(0, Math.min(N - 1, Math.floor(lx / t.cs))), j = Math.max(0, Math.min(N - 1, Math.floor(lz / t.cs))), k = j * (N + 1) + i, L = P.lev; if (!P.cell[j * N + i]) return NaN; return (L[k] + L[k + 1] + L[k + N + 1] + L[k + N + 2]) / 4;
+  }
 
   // Straßensegmente in der Nähe (inkl. Nachbarkachel am Rand)
   _segsNear(x, z, out) {

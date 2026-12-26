@@ -308,6 +308,16 @@ export class CarAudio {
     if (!this.ctx || !this.bus) return; if (!this.jetG) { if (g < 0.004) return; const c = this.ctx, s = this.jetS = this._noiseSrc(), f = this.jetF = c.createBiquadFilter(), h = c.createBiquadFilter(); f.type = 'lowpass'; h.type = 'highpass'; h.frequency.value = 45; this.jetG = c.createGain(); this.jetG.gain.value = 0; s.connect(f); f.connect(h); h.connect(this.jetG); this.jetG.connect(this.bus); }
     const t = this.ctx.currentTime; this.jetG.gain.setTargetAtTime(g < 0.004 ? 0 : g * 0.55, t, 0.15); this.jetF.frequency.setTargetAtTime(180 + 2600 * g * g, t, 0.2);
   }
+  // Schiffsmaschine in der Nähe: tiefes, langsam pulsierendes Brummen, g Lautstärke 0 … 1
+  schiff(g) {
+    if (!this.ctx || !this.bus) return; if (!this.schiffG) { if (g < 0.01) return; const c = this.ctx, s = this._noiseSrc(), f = c.createBiquadFilter(), m = c.createGain(), o = c.createOscillator(), a = c.createGain(); f.type = 'lowpass'; f.frequency.value = 92; f.Q.value = 2.2; m.gain.value = 0.72; o.frequency.value = 6.3; a.gain.value = 0.28; o.connect(a); a.connect(m.gain); this.schiffG = c.createGain(); this.schiffG.gain.value = 0; s.connect(f); f.connect(m); m.connect(this.schiffG); this.schiffG.connect(this.bus); o.start(); }
+    this.schiffG.gain.setTargetAtTime(g < 0.01 ? 0 : g * 0.9, this.ctx.currentTime, 0.4);
+  }
+  // Schiffshorn: je länger das Schiff (L Meter), desto tiefer
+  typhon(g, L) {
+    if (!this.ctx || !this.bus || g < 0.02) return; const c = this.ctx, t = c.currentTime + 0.05, d = L > 150 ? 4.2 : 2.2, f0 = L > 200 ? 74 : L > 75 ? 138 : 262, G = c.createGain(), F = c.createBiquadFilter(); F.type = 'lowpass'; F.frequency.value = 500 + 1500 * g; G.gain.setValueAtTime(0, t); G.gain.linearRampToValueAtTime(0.16 * g, t + 0.35); G.gain.setValueAtTime(0.16 * g, t + d); G.gain.exponentialRampToValueAtTime(0.0004, t + d + 1.6); F.connect(G); G.connect(this.bus);
+    for (const [k, v] of [[1, 1], [1.007, 0.8], [1.5, 0.45]]) { const o = c.createOscillator(), a = c.createGain(); o.type = 'sawtooth'; o.frequency.setValueAtTime(f0 * k * 0.97, t); o.frequency.linearRampToValueAtTime(f0 * k, t + 0.4); a.gain.value = v; o.connect(a); a.connect(F); o.start(t); o.stop(t + d + 1.7); }
+  }
   pump(on) { if (this.ctx && this.pumpG && on !== this._pumpOn) { this._pumpOn = on; this.pumpG.gain.setTargetAtTime(on ? 0.3 : 0, this.ctx.currentTime, 0.12); } }
 
   // Jeden Frame: Zustand der Physik übernehmen

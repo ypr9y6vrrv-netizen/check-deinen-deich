@@ -219,6 +219,7 @@ export async function buildTile(req) {
     terrain: terrainMesh(terr, edges, shore, tro && tro.cuts, water), heights: terr.heights, N: terr.N, cs: terr.cs, size: terr.size,
     under: far ? null : underground(terr, tprep ? [...edges, ...tprep.edges] : edges, water),
     water: water && water.mesh, chart: water && water.chart && water.mesh ? { data: water.chart, n: water.R + 1, lev: water.lev } : null,
+    pegel: far && water && water.mesh ? { lev: water.lev, cell: water.cell } : null,
     ground,
     road: R && R.road.faced().out(true, true), marks: R && R.marks.faced().out(true, false), struct: R && R.struct.faced().out(true, false), lights: R && R.lights.out(true, false), pave: R && R.pave.faced().out(true, true),
     lamps: R ? new Float32Array(R.lamps) : null, junctions: R && R.junctions, walks: R && R.walks.pack(R.wide, inDam), parked,

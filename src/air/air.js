@@ -90,7 +90,7 @@ function platzrunde(S, typ, links) {
 
 // ---- Lichtpunkte: Lampen der Flughäfen (je Kachel fest) und Lichter der Flugzeuge
 // Kleiner heller Kern (vK: Anteil am Punkt) mit schwachem Hof (vH), damit Lampen aus der Nähe Lampen bleiben und keine Bälle
-const PUNKT_FS = /* glsl */`varying vec3 vC; varying float vA, vK, vH; uniform float uGlowBoost; void main() { float r = 2.0 * length(gl_PointCoord - 0.5), k = 1.0 - smoothstep(vK * 0.55, vK, r), h = max(0.0, 1.0 - r); float a = vA * max(k, h * h * h * vH); if (a < 0.003) discard; gl_FragColor = vec4(mix(vC, vec3(1.0), 0.6 * k) * uGlowBoost * 1.5, a);
+export const PUNKT_FS = /* glsl */`varying vec3 vC; varying float vA, vK, vH; uniform float uGlowBoost; void main() { float r = 2.0 * length(gl_PointCoord - 0.5), k = 1.0 - smoothstep(vK * 0.55, vK, r), h = max(0.0, 1.0 - r); float a = vA * max(k, h * h * h * vH); if (a < 0.003) discard; gl_FragColor = vec4(mix(vC, vec3(1.0), 0.6 * k) * uGlowBoost * 1.5, a);
 #include <colorspace_fragment>
 }`;
 const LAMPEN_VS = /* glsl */`attribute vec3 a; uniform float uN, uPx, uT; varying vec3 vC; varying float vA, vK, vH;
@@ -102,7 +102,7 @@ void main() {
   else if (k == 10.0) { float e = (a.x - 10.0) * 10000.0, f = fract(uT * 2.0 + e / 900.0); st = 3.0 * step(f, 0.07); r = 2.2; c = vec3(1.0); tag = 0.6; } else if (k == 11.0) { st = 1.5; r = 0.8; tag = 0.22; c = vec3(1.0, 0.93, 0.8); }
   float p1 = uPx * (0.1 + 0.11 * r) / max(d, 1.0), pk = max(p1, 2.0), px = max(pk, uPx * r * mix(0.5, 1.6, uN) / max(d, 1.0)); vC = c; vK = pk / px; vH = mix(0.1, 0.22, uN); vA = min(1.0, st * q * max(uN, min(1.0, tag * 1.7))) * (p1 < 2.0 ? pow(p1 / 2.0, 0.42) : 1.0); gl_PointSize = min(px, 110.0); if (vA < 0.004) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }`;
-const LICHT_VS = /* glsl */`attribute vec4 c; attribute float r; uniform float uPx, uN; varying vec3 vC; varying float vA, vK, vH; void main() { vec4 m = viewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * m; float px = uPx * r / max(-m.z, 1.0), pk = clamp(px * 0.13, 2.2, 16.0); vC = c.rgb; vA = min(1.0, c.a * (px < 2.2 ? pow(px / 2.2, 0.6) : 1.0)); px = clamp(px, 2.2, 160.0); vK = min(1.0, pk / px); vH = mix(0.16, 0.5, uN); gl_PointSize = px; }`;
+export const LICHT_VS = /* glsl */`attribute vec4 c; attribute float r; uniform float uPx, uN; varying vec3 vC; varying float vA, vK, vH; void main() { vec4 m = viewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * m; float px = uPx * r / max(-m.z, 1.0), pk = clamp(px * 0.13, 2.2, 16.0); vC = c.rgb; vA = min(1.0, c.a * (px < 2.2 ? pow(px / 2.2, 0.6) : 1.0)); px = clamp(px, 2.2, 160.0); vK = min(1.0, pk / px); vH = mix(0.16, 0.5, uN); gl_PointSize = px; }`;
 // Kondensstreifen: Band hinter dem Flugzeug, auf eine Kugel um die Kamera gelegt (es liegt weit hinter der Sichtweite)
 const STREIF_VS = /* glsl */`attribute vec4 iP; attribute vec4 iD; uniform float uR; varying vec2 vU; varying float vL; varying float vE; varying vec3 vN;
 void main() { float t = position.x * position.x; vec3 q = iP.xyz - iD.xyz * (90.0 + t * iD.w); vec3 v = q - cameraPosition, s = normalize(cross(iD.xyz, v)); float b = 16.0 + 210.0 * pow(t, 0.8); q += s * position.y * b + vec3(0.0, -260.0 * t, 0.0); v = q - cameraPosition; vU = vec2(t, position.y); vL = iD.w * t; vE = normalize(v).y; vN = normalize(v); gl_Position = projectionMatrix * viewMatrix * vec4(cameraPosition + vN * uR, 1.0); }`;

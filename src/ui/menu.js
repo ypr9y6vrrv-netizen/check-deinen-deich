@@ -675,6 +675,9 @@ export class Menu {
     el('h3', '', R, 'Flugverkehr');
     const frow = el('div', 'toggle-row', R); this.flugBtn = el('button', 'toggle', frow); this.flugBtn.onclick = () => { this.app.setFlug(!this.app.luft.enabled); this._refreshTime(); };
     el('span', 'muted', frow, 'Flugzeuge in Originalgröße parken, rollen, starten und landen auf den echten Flughäfen');
+    el('h3', '', R, 'Schiffsverkehr');
+    const srow = el('div', 'toggle-row', R); this.schiffBtn = el('button', 'toggle', srow); this.schiffBtn.onclick = () => { this.app.setSchiffe(!this.app.schiffe.enabled); this._refreshTime(); };
+    el('span', 'muted', srow, 'Container-, Kreuzfahrt-, Binnenschiffe und Fähren in Originalgröße auf den echten Wasserstraßen und an den Kais');
     this.trafficInfo = el('div', 'traffic-info', R);
   }
 
@@ -696,6 +699,7 @@ export class Menu {
     this.transitBtn.classList.toggle('on', ts.enabled);
     this.tdensSl.value = ts.density;
     this.flugBtn.textContent = this.app.luft.enabled ? 'Flugverkehr: AN' : 'Flugverkehr: AUS'; this.flugBtn.classList.toggle('on', this.app.luft.enabled);
+    this.schiffBtn.textContent = this.app.schiffe.enabled ? 'Schiffsverkehr: AN' : 'Schiffsverkehr: AUS'; this.schiffBtn.classList.toggle('on', this.app.schiffe.enabled);
     const f = this.app.trafficFactors();
     const pct = (x) => Math.round(x * 100) + ' %';
     let txt = `<div><span>Pkw-Aufkommen jetzt</span><b>${pct(f.car)}</b></div><div><span>Lkw-Aufkommen jetzt</span><b>${pct(f.truck)}</b></div>`;

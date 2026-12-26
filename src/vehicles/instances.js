@@ -21,10 +21,15 @@ export function vehicleMaterial(accent = '#ffffff') { let m = MATS.get(accent); 
 let SHADOW_ONLY = null;   // wirft nur Schatten (vereinfachte Form der nahen Fahrzeuge)
 const shadowOnly = () => SHADOW_ONLY || (SHADOW_ONLY = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
 
+// Sichtkegel der Kamera für Frustum-Culling der Instanzen. Fahrzeuge außerhalb des Bildes (mit Rand von 30 m, damit Schatten
+// und Leuchten am Bildrand nicht abreißen) werden gar nicht in die Instanzliste geschrieben.
+export const VIEW = { on: false, fr: new THREE.Frustum(), pv: new THREE.Matrix4(), s: new THREE.Sphere(new THREE.Vector3(), 30) };
+export function setView(cam) { cam.updateMatrixWorld(); VIEW.pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); VIEW.fr.setFromProjectionMatrix(VIEW.pv); VIEW.on = true; }
+
 // Wachsende Instanzliste
 export class InstList {
-  constructor(parent, geo, mat, { cast = false, receive = true, lights = false, color = true, order = 0, cap = 12 } = {}) {
-    this.parent = parent; this.n = 0; this.cap = cap; this.lights = lights;
+  constructor(parent, geo, mat, { cast = false, receive = true, lights = false, color = true, order = 0, cap = 12, cull = false } = {}) {
+    this.parent = parent; this.n = 0; this.cap = cap; this.lights = lights; this.cull = cull;
     // eigene Geometrie-Hülle: Formdaten geteilt, Schaltzustand der Leuchten je Liste
     let g = geo; if (lights) { g = new THREE.BufferGeometry(); for (const k in geo.attributes) g.setAttribute(k, geo.attributes[k]); g.setIndex(geo.index); g.boundingSphere = geo.boundingSphere; }
     const m = this.mesh = new THREE.InstancedMesh(g, mat, cap); m.count = 0; m.visible = false; m.frustumCulled = false; m.castShadow = cast; m.receiveShadow = receive; m.renderOrder = order;
@@ -37,6 +42,11 @@ export class InstList {
     m.instanceMatrix = G(m.instanceMatrix, 16); if (m.instanceColor) m.instanceColor = G(m.instanceColor, 3); if (this.lights) this._al(this.aL.array);
   }
   add(m4, c, l0 = 0, l1 = 0, l2 = 0, l3 = 0) {
+    if (this.cull && VIEW.on) {   // außerhalb des Sichtkegels: nicht zeichnen
+      const e = m4.elements, w = this.parent.matrixWorld.elements, S = VIEW.s.center;
+      S.set(w[0] * e[12] + w[4] * e[13] + w[8] * e[14] + w[12], w[1] * e[12] + w[5] * e[13] + w[9] * e[14] + w[13], w[2] * e[12] + w[6] * e[13] + w[10] * e[14] + w[14]);
+      if (!VIEW.fr.intersectsSphere(VIEW.s)) return;
+    }
     if (this.n >= this.cap) this._grow(); const i = this.n++, m = this.mesh; m4.toArray(m.instanceMatrix.array, i * 16); if (c && m.instanceColor) { const q = m.instanceColor.array; q[i * 3] = c.r; q[i * 3 + 1] = c.g; q[i * 3 + 2] = c.b; }
     if (this.lights) { const q = this.aL.array, k = i * 4; q[k] = l0; q[k + 1] = l1; q[k + 2] = l2; q[k + 3] = l3; }
   }
@@ -52,7 +62,7 @@ export class TypeSet {
   _list(i, k) {
     const P = this.type.parts[i], C = P._full || (P._full = {}); let g;
     if (k === 0) g = C.n || (C.n = withLights(P.geo, P.lights)); else if (k === 2) g = C.m || (C.m = withLights(P.geoMini, null)); else g = C.f || (C.f = withLights(P.geoFar, P.lights));
-    return (this.lists[i][k] = k === 3 ? new InstList(this.parent, C.f || (C.f = withLights(P.geoFar, P.lights)), shadowOnly(), { cast: true, receive: false, color: false }) : new InstList(this.parent, g, this.mat, { cast: k === 1, lights: true }));
+    return (this.lists[i][k] = k === 3 ? new InstList(this.parent, C.f || (C.f = withLights(P.geoFar, P.lights)), shadowOnly(), { cast: true, receive: false, color: false }) : new InstList(this.parent, g, this.mat, { cast: k === 1, lights: true, cull: true }));
   }
   begin() { for (const L of this.lists) for (const l of L) if (l) l.n = 0; }
   add(i, lod, m4, col, l0, l1, l2, l3) { (this.lists[i][lod] || this._list(i, lod)).add(m4, col, l0, l1, l2, l3); }

@@ -1,4 +1,5 @@
 // Weltfahrt – Hypercars auf der echten Erde (Hauptprogramm)
+import { setView } from './vehicles/instances.js';
 import * as THREE from 'three';
 import { World } from './world/world.js';
 import { Traffic, trafficFactor } from './traffic/traffic.js';
@@ -665,7 +666,7 @@ class App {
     const O = this.world.origin, N = this.env.nightF, c = this.car, tctx = { hour: this.time.hour, weekday: this._weekday(), lon: this.cache.lon, lat: this.cache.lat };
     this.transit.update(dt, pl, tctx, O, N);
     this.traffic.blockers = this.transit.closed; this.traffic.busService = this.transit.enabled; this.traffic.busShare = this.transit.density;
-    this.traffic.update(dt, pl, tctx, O, N);
+    setView(this.camera); this.traffic.update(dt, pl, tctx, O, N);
     if (!document.hidden) { this.parked.update(dt, pl, tctx, O, this.camera); this._updatePeds(dt, true); }
     this.signals.update(dt, c.x, c.z, O, this.traffic.lht);
     this.battle.traffic.after(dt);

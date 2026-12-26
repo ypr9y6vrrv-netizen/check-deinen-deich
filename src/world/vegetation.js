@@ -158,9 +158,9 @@ function makeAtlas(renderer) {
       }
     }
   };
-  inCell(8, () => tuft(8, 90, [110, 134, 70], 0.45, 0.98, false));
-  inCell(9, () => tuft(9, 120, [100, 124, 64], 0.3, 0.75, false));
-  inCell(10, () => tuft(10, 80, [106, 130, 68], 0.4, 0.95, true));
+  inCell(8, () => tuft(8, 90, [114, 131, 80], 0.45, 0.98, false));
+  inCell(9, () => tuft(9, 120, [106, 123, 75], 0.3, 0.75, false));
+  inCell(10, () => tuft(10, 80, [110, 128, 78], 0.4, 0.95, true));
   inCell(11, () => tuft(11, 90, [150, 140, 84], 0.5, 1.0, false));
   // 12 Blattbüschel, 14 Birkenlaub (Karten der 3D-Kronen)
   const cluster = (i, n, l0, l1, base, spread) => {
@@ -582,8 +582,8 @@ varying float vGy;
 varying float vGr;`)
       .replace('#include <map_fragment>', `#include <map_fragment>
 // Halme: unten dunkler, Spitzen heller und je Büschel etwas anders getönt (sattgrün bis strohgelb)
-diffuseColor.rgb *= mix(0.95, 1.25, smoothstep(0.0, 1.0, vGy));
-diffuseColor.rgb *= mix(vec3(0.92, 1.06, 0.9), vec3(1.12, 1.05, 0.78), vGr);`)
+diffuseColor.rgb *= mix(0.9, 1.16, smoothstep(0.0, 1.0, vGy));
+diffuseColor.rgb *= mix(vec3(0.95, 1.03, 0.95), vec3(1.1, 1.03, 0.86), vGr);`)
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
 normal *= faceDirection;   // Halme bekommen von beiden Seiten Licht (sonst sind die Rückseiten fast schwarz)`);
   };
@@ -929,7 +929,7 @@ roughnessFactor = mix(roughnessFactor, 0.55, uWet);`);
       const h4 = hash32(i * 7 + cx, j * 11 + cz, 42);
       const dry = t.biome !== 'temperate' && t.biome !== 'arctic';
       const variant = dry ? (h4 < 0.6 ? 3 : 0) : (d > 200 && h4 < 0.08 ? 2 : h4 < 0.55 ? 0 : h4 < 0.985 ? 1 : 3);
-      arr.push(x - x0, y - 0.05, z - z0, 0.75 + h2 * 0.6, h1 * 6.283, variant, h4, 0);
+      arr.push(x - x0, y - 0.05, z - z0, (0.75 + h2 * 0.6) * (d < 130 ? 0.62 : 1), h1 * 6.283, variant, h4, 0);   // gemähter Rasen: kleiner
     }
     if (t0.chart && this._shoreNear(t0, x0 + GC / 2 - t0.ox, z0 + GC / 2 - t0.oz)) this._reeds(t0, cx, cz, x0, z0, arr);
     c = new Float32Array(arr);

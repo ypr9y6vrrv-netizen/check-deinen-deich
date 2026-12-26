@@ -32,9 +32,9 @@ node tools/artifact.mjs --map --single   # hinter einem HTTP-Proxy: NODE_USE_ENV
 Das Skript lädt einmalig rund 23 × 23 km Hamburg (Vektor- und Höhenkacheln, OSM-Zusatzdaten, Übersichtskarte, Straßenliste für die Suche) und schreibt:
 
 - `build/artifact/` – `index.html` plus Datendateien nebeneinander (so ist das Artefakt auf claude.ai aufgebaut);
-- mit `--single` zusätzlich `build/weltfahrt-hamburg.html` – **eine einzige, rund 20 MB große HTML-Datei**, die Spiel und Kartendaten enthält und per Doppelklick ohne Server und ohne Internet läuft.
+- mit `--single` zusätzlich `build/weltfahrt-hamburg.html` – **eine einzige, rund 29 MB große HTML-Datei**, die Spiel und Kartendaten enthält und per Doppelklick ohne Server und ohne Internet läuft.
 
-Suche, Karte und Startpunkte sind auf den Ausschnitt beschränkt. Mit `--no-osm` entfallen Einzelbäume, Hecken und Windräder (Overpass-Daten). Die große Datei liegt nicht im Repository (`build/` ist ignoriert), lässt sich aber mit dem Befehl oben jederzeit neu erzeugen.
+Suche, Karte und Startpunkte sind auf den Ausschnitt beschränkt. Wer über den Rand hinausfährt, wird kurz dahinter auf die nächste Straße im Ausschnitt zurückgesetzt. Mit `--no-osm` entfallen Einzelbäume, Hecken und Windräder (Overpass-Daten). Die große Datei liegt nicht im Repository (`build/` ist ignoriert), lässt sich aber mit dem Befehl oben jederzeit neu erzeugen.
 
 ## Online mit Freunden – Rennen, Open World und Verstecken
 

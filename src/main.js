@@ -493,9 +493,11 @@ class App {
   }
 
   // Fahrzeug auf die nächste passende Straße setzen
-  _placeOnRoad(x, z, pref, heading, maxDist = 700) {
+  // hin: [x, z] Einbahnstraßen nur, wenn sie in diese Richtung führen
+  _placeOnRoad(x, z, pref, heading, maxDist = 700, hin = null) {
     let r = null;
-    for (const f of this._roadFilters(pref)) { r = this.world.nearestRoad(x, z, maxDist, f); if (r) break; }
+    const fuehrt = (e) => !hin || !e.oneway || e.oneway * ((e.pts[e.n * 3 - 3] - e.pts[0]) * hin[0] + (e.pts[e.n * 3 - 1] - e.pts[2]) * hin[1]) > 0;
+    for (const f of this._roadFilters(pref)) { r = this.world.nearestRoad(x, z, maxDist, (e) => f(e) && fuehrt(e)); if (r) break; }
     if (!r) return false;
     const e = r.e;
     const smp = {}; e.sample(r.along, smp);
@@ -718,10 +720,14 @@ class App {
       const lat = this.cache.lat;
       if (Math.abs(Math.cos(lat * RAD) / W.s - 1) > 0.03) this._reloadRegion('Neue Region – lade Kartendaten …');
     }
-    // Offline-Ausschnitt: Hinweis am Kartenrand (dahinter gibt es keine Straßen und Gebäude mehr)
+    // Offline-Ausschnitt: Hinweis am Kartenrand. Dahinter gibt es keine Straßen und Häuser mehr, ein Stück weiter auch kein Gelände: zurück auf die Straße
     if (OFFLINE && this.started && !this.pending && this.cache.lat) {
+      const B = OFFLINE.tiles, k = W.tileW, out = Math.max(B.x0 * k - car.x, car.x - (B.x1 + 1) * k, B.y0 * k - car.z, car.z - (B.y1 + 1) * k);
       this.edgeT -= dt;
-      if (this.edgeT <= 0 && !inRegion(this.cache.lat, this.cache.lon, -0.004)) {
+      if (out > 60 && !this.freeze && !this.battle.hold && !this.real.hold) {
+        const e = (B.x0 + B.x1 + 1) / 2 * k - car.x, s = (B.y0 + B.y1 + 1) / 2 * k - car.z, x = Math.max(B.x0 * k + 45, Math.min((B.x1 + 1) * k - 45, car.x)), z = Math.max(B.y0 * k + 45, Math.min((B.y1 + 1) * k - 45, car.z));
+        if (this._placeOnRoad(x, z, 'any', (Math.atan2(e, -s) / RAD + 360) % 360, 2500, [e, s])) { this.edgeT = 6; this.toast('Hier endet der Kartenausschnitt ' + OFFLINE.name + ' – zurück auf der Straße'); }
+      } else if (this.edgeT <= 0 && !inRegion(this.cache.lat, this.cache.lon, -0.004)) {
         this.edgeT = 6;
         this.toast(inRegion(this.cache.lat, this.cache.lon) ? 'Rand des Kartenausschnitts ' + OFFLINE.name + ' – dahinter endet die Karte' : 'Außerhalb des Kartenausschnitts – R setzt dich auf die nächste Straße, M öffnet die Karte');
       }

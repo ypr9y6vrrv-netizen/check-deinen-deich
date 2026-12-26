@@ -47,6 +47,10 @@ function material(D, stoff, type, pal, h, area) {
   }
 }
 
+// Viertel, die ein Baustoff prägt, ohne dass er bei jedem Haus eingetragen ist: Hamburger Kontorhausviertel und Speicherstadt
+const VIERTEL = [[53.5480, 10.0032, 270, 'ziegel'], [53.5441, 9.9895, 300, 'ziegel'], [53.5446, 9.9975, 330, 'ziegel']];
+export const viertelIn = (plots) => { const S = plots.size, L = []; if (plots.tx === undefined) return L; for (const [la, lo, r, stoff] of VIERTEL) { const s = Math.sin(la * Math.PI / 180), x = ((lo + 180) / 360 * 16384 - plots.tx) * S, z = ((0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * 16384 - plots.ty) * S; if (x > -r && z > -r && x < S + r && z < S + r) L.push({ x, z, r, stoff }); } return L; };
+
 // Bauart, Geschosse und Dach festlegen. ctx: { plots, R (regionOf), K (cultureAt), roads, shops, marks }
 export function design(b, S, ctx) {
   const { R, K } = ctx, h = (n) => hash32(S.a, S.b, n), a = b.area, g = (n) => hash32(S.g, 91, n);
@@ -57,12 +61,13 @@ export function design(b, S, ctx) {
   const dens = ctx.plots.urbanAt(b.cx, b.cz), land = ctx.plots.landAt(b.cx, b.cz), th = known ? 0 : ctx.plots.typicalH(b.cx, b.cz);
   const road = ctx.roads ? ctx.roads.near(b.cx, b.cz, 45) : null;
   const front = !ctx.roads || (road && road.d < 26);
-  const lv = known ? levelsOf(b.H) : 0;
+  const last = (b.last || 0) > a * 0.25, lv = known && !last ? levelsOf(b.H) : 0;   // last: Darauf stehen weitere Stockwerke (buildings.js)
   const D = { mark, land, dens, road, wall: null, plain: M.PLASTER, raw: false, gf: 0, gv: null, gh: 0, ax: 3.1, sh: 2.95, up: M.F_PLASTER, n: 1, W: 3, roof: 'flat', pitch: 0.85, roofLay: M.FLATROOF, roofCol: pick(PAL.flat, h(19)), shop: 0, eo: 0.42, vo: 0.28, ch: 0.66, dorm: 0.3, solar: R.solar ? 0.14 : 0, x: NONE, bal: null, lift: 0, s: null, K: '', alt: 0, trim: 0, cross: 0 };
   const pal = (p, n = 5) => pick(p, h(n));
   const setLevels = (n, sh) => { D.n = n; D.sh = sh; D.W = known && !lv ? D.wallH || Math.max(2.4, b.H - b.minH) : n * sh; };
   const n0 = known ? Math.max(1, lv || Math.round((b.H - b.minH) / 3.3)) : 0;
-  const key = String((typeof b.p.colour === 'string' && b.p.colour) || (mark && mark.farbe) || '').toLowerCase(), stoff = STOFF[key] || '';
+  const key = String((typeof b.p.colour === 'string' && b.p.colour) || (mark && mark.farbe) || '').toLowerCase(); let stoff = STOFF[key] || '';
+  if (!key && a > 60 && b.H !== 5) for (const v of ctx.viertel || []) if (Math.hypot(b.cx - v.x, b.cz - v.z) < v.r) stoff = v.stoff;
 
   // Bauweise wählen, die zu Geschossen, Grundriss und eingetragenem Baustoff passt; Hausreihen und Siedlungen einheitlich
   const square = b.rect && b.box.hl < b.box.hw * 1.6;
@@ -74,6 +79,7 @@ export function design(b, S, ctx) {
     const L = list.filter(e => fits(e.s, n)); return L.length ? pickBy(L, own) : choose(list, own).s;
   };
   const roofOf = (s) => {
+    if (last) return;   // bleibt flach
     let kind = s.roof; const q = g(31); if (kind === 'gable' && s.hip && q < s.hip) kind = q > s.hip * 0.72 && K.id.startsWith('de') ? 'halfhip' : 'hip';
     D.roof = kind; D.pitch = s.lo + (s.hi - s.lo) * g(4); D.roofLay = s.lay; D.roofCol = pick(pick(s.rc, g(17)), g(18));
   };

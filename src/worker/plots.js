@@ -142,7 +142,7 @@ export function preparePlots(T, E, k, minArea = 0, over = null) {
       if (hidden) { b.fi = fi; if (b.minH < 2.6) umriss.push(b); } else add(b);   // Umriss, dessen Bauteile einzeln vorhanden sind
     }
   }
-  if (umriss.length) for (const b of grundkoerper(umriss, list)) { b.hidden = false; b.i = list.length; add(b); }
+  if (umriss.length) for (const b of grundkoerper(umriss, list)) { b.hidden = false; b.grund = true; b.i = list.length; add(b); }
   const total = dens.d.reduce((a, v) => a + v, 0);
   dens.blur(2); cov.blur(2); hs.blur(1); hw.blur(1); hu.blur(1);
   const f = (d) => Math.max(0, Math.min(1, Math.log10(1 + d / 60) / 1.6));   // d: Gebäude je km²

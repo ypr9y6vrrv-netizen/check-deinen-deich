@@ -1,11 +1,13 @@
 // Weltbekannte Bauwerke: Die Karte kennt ihre Teile, aber nicht, wie sie aussehen (Triumphbögen, Ehrensäulen, Arenen, Taj Mahal, Eiffelturm …)
 import { M } from '../shared/surf.js';
 import { hexToRgb } from './meshbuf.js';
-import { box, round, dome, frame, corners, face, haube } from './forms.js';
+import { box, round, dome, face } from './forms.js';
 import { beam } from './bridges.js';
 import { ebene } from './dem.js';
-import { michel, rathaus, elphi, uhr } from './hamburg.js';
+import { michel, rathaus, elphi } from './hamburg.js';
 import { eiffel, tokyotower, skytree } from './gitter.js';
+import { koelnerdom, basilius, watarun, bigben } from './kathedralen.js';
+import { neuschwanstein } from './schloss.js';
 import { TILE_M } from '../shared/geo.js';
 
 // [Breite, Länge, Umkreis (m), Bauart, Farbe, Zier, Blickrichtung (°)]
@@ -29,7 +31,11 @@ const WELT = [
   [48.85826, 2.29450, 78, 'eiffel', '#7d6750'],                     // Eiffelturm
   [35.65859, 139.74545, 40, 'tokyotower', '#d9472a'],               // Tokyo Tower
   [35.71005, 139.81072, 12, 'skytree', '#dfe6ea'],                  // Tokyo Skytree
-  [51.50070, -0.12457, 11, 'uhrturm', '#d9bd86', 'uhr'],            // Big Ben
+  [51.50070, -0.12457, 11, 'bigben', '#d9bd86'],                    // Big Ben
+  [50.94131, 6.95820, 78, 'koelnerdom', '#80766a'],                 // Kölner Dom
+  [47.55760, 10.74960, 78, 'neuschwanstein', '#eceade'],            // Schloss Neuschwanstein
+  [55.75249, 37.62306, 31, 'basilius', '#a1402f'],                  // Basilius-Kathedrale
+  [13.74370, 100.48890, 36, 'watarun', '#d9d4c4'],                  // Wat Arun
   [52.51861, 13.37620, 90, 'reichstag', '#d3cbb6'],                 // Reichstag
   [53.54840, 9.978873, 27, 'michel', '#a43738'],                    // Hamburg: St. Michaelis
   [53.55043, 9.99237, 58, 'rathaus', '#cac1a2'],                    // Hamburg: Rathaus
@@ -49,7 +55,7 @@ export function huegelEbnen(tx, ty) {
 }
 
 // Von Grund auf neu gebaut, die Teile der Karte entfallen
-const NEU = { eiffel, tokyotower, skytree, michel, rathaus, elphi };
+const NEU = { eiffel, tokyotower, skytree, michel, rathaus, elphi, koelnerdom, neuschwanstein, basilius, watarun, bigben };
 
 // Trägt die Bauwerke dieser Kachel in marks ein (Haus-Nr. → Bauart); marks.welt: Liste für den Aufbau
 export function weltMarken(plots, marks) {
@@ -59,16 +65,16 @@ export function weltMarken(plots, marks) {
     const w = { art, col: hexToRgb(farbe), zier, az: (az || 0) * Math.PI / 180, x, z, parts: [], own: x >= 0 && z >= 0 && x < S && z < S };
     for (const b of plots.around(x, z, r)) {
       if (b.skip || Math.hypot(b.cx - x, b.cz - z) > r) continue; w.parts.push(b); const m = { welt: true, art, farbe, gross: true, seed: 7, sub: art === 'mogul' ? 'muslim' : 'christian', cult: art === 'mogul' ? 'faith' : 'church' };
-      if (NEU[art]) { if (b.H > 30 || (b.area > 10 && art !== 'tokyotower')) marks.set(b.i, { skip: true }); }
+      if (NEU[art]) { if (b.H > 30 || (art === 'bigben' ? Math.hypot(b.cx - x, b.cz - z) < 3 : b.area > 10 && art !== 'tokyotower')) marks.set(b.i, { skip: true }); }
       else if (art === 'reichstag') { if (b.area > 5000) { if (b.H > 30) b.H = 25; marks.set(b.i, { ...m, kind: 'schloss' }); } else marks.set(b.i, { ...m, kind: 'faithpart', art: b.area > 600 && b.minH > 10 ? 'glaskuppel' : 'stein' }); }
-      else marks.set(b.i, { ...m, kind: 'faithpart', art: art === 'mogul' || art === 'uhrturm' ? '' : art });
+      else marks.set(b.i, { ...m, kind: 'faithpart', art: art === 'mogul' ? '' : art });
     }
     L.push(w);
   }
   marks.welt = L; return marks;
 }
 
-const GRUEN = [0.36, 0.56, 0.48], GOLD = [0.86, 0.66, 0.24], WHITE = [0.95, 0.94, 0.9], DARK = [0.16, 0.16, 0.17];
+const GRUEN = [0.36, 0.56, 0.48], GOLD = [0.86, 0.66, 0.24];
 
 // c: { mb, hAt, wand(pts, unten, oben), far }
 export function wahrzeichen(w, c) {
@@ -87,9 +93,5 @@ export function wahrzeichen(w, c) {
   else if (w.zier === 'freiheit') {
     const h = 34, c = GRUEN; R(0, 0, 5.2, 4.2, y, y + h * 0.42, c, 12); R(0, 0, 4.2, 3, y + h * 0.42, y + h * 0.72, c, 12); R(0, 0, 3, 1.2, y + h * 0.72, y + h * 0.8, c, 12); K(0, 0, 1.7, y + h * 0.8, c); for (let q = 0; q < 7; q++) { const t = (q - 3) * 0.42, p = P(0.6, 0), v = P(0.6 + Math.cos(t) * 0.4, Math.sin(t) * 3.4); beam(mb, [p[0], y + h * 0.88, p[1]], [v[0], y + h * 0.88 + Math.cos(t) * 3, v[1]], 0.3, 0.2, c); }
     const s = P(0.2, 2.6), e = P(0.9, 4.2); beam(mb, [s[0], y + h * 0.72, s[1]], [e[0], y + h * 1.12, e[1]], 1.7, 1.7, c); R(0.9, 4.2, 0.6, 1.5, y + h * 1.1, y + h * 1.16, c, 8, true); K(0.9, 4.2, 1, y + h * 1.16, GOLD); const l = P(2.4, -2.6); box(mb, l[0], l[1], sx, sz, 1.6, 0.45, y + h * 0.44, y + h * 0.62, M.METAL, c);
-  } else if (w.zier === 'uhr') {   // vier Zifferblätter, darüber der spitze Turmhelm
-    if (top.box && !(top.D && top.D.cap)) haube(mb, corners(top.box).flat(), top.cx, top.cz, y, [[1.12, 0], [0.62, 4.5], [0.4, 9], [0, 17]], M.SLATE, [0.36, 0.37, 0.36]);
-    const b = w.parts.filter(q => q.minH > 40 && q.H < 70 && q.box).sort((p, q) => q.area - p.area)[0]; if (!b) return; const C = corners(b.box);
-    for (let i = 0; i < 4; i++) { const F = frame(...C[i], ...C[(i + 1) & 3]), m = F.l / 2; uhr(mb, F, m, b.base + 55, Math.min(3.5, m * 0.72), WHITE, DARK, GOLD); }
   }
 }

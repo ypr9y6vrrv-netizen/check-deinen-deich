@@ -9,7 +9,7 @@ import { hipRoof } from './roofs.js';
 import { inRing, inPoly } from './plots.js';
 import { findGates, inGate, openings, gateway, streetRoof } from './passages.js';
 import { obb, turn, corners, clearBox, face, wall, spans, box, lid, frame, panel, block, window1 } from './forms.js';
-import { design, pick, levelsOf } from './design.js';
+import { design, pick, levelsOf, viertelIn } from './design.js';
 import { boxRoof, coneRoof, trulli, WHITE, GUTTER, WOODC } from './boxroof.js';
 import { dress, awning } from './houseparts.js';
 import { buildFaith, kappe } from './faith.js';
@@ -48,7 +48,7 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
   const mb = new MeshBuf(), dt = new MeshBuf(), rl = new MeshBuf();
   const coll = [], collOff = [], collH = [];
   const signs = [];
-  const L = plots.list, ctx = { plots, R, K, lat, roads, shops, marks };
+  const L = plots.list, ctx = { plots, R, K, lat, roads, shops, marks, viertel: viertelIn(plots) };
   if (!L.length) return { mb, dt, rl, count: 0, coll: { pts: coll, off: collOff, h: collH }, signs };
 
   // Fahrbahn näher als m am Punkt?
@@ -109,17 +109,40 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
   // Aufgesetzte Bauteile rechnen ihre Höhe vom selben Boden aus wie das Teil, auf dem sie stehen: sonst klafft am Hang eine Fuge
   const traeger = (b) => { let r = null; for (const q of plots.around(b.cx, b.cz, 1)) if (q !== b && !q.skip && q.minH < b.minH - 0.3 && Math.abs(q.H - b.minH) < 1.2 && (inRing(q.outer, b.cx, b.cz) || inRing(b.outer, q.cx, q.cz)) && (!r || q.area > r.area)) r = q; return r; };
   const sohle = (b, n = 0) => { boden(b); if (b.minH <= 0.5 || n > 8) return b.tief; const t = traeger(b) || wurzel(b); return t ? sohle(t, n + 1) : b.tief; };
-  for (const b of L) if (!b.skip && b.minH > 0.5) { const t = traeger(b) || wurzel(b); if (t) t.traegt = true; }
+  // last: Fläche, auf der weitere Stockwerke stehen – dort endet das Haus flach und genau in der eingetragenen Höhe
+  for (const b of L) if (!b.skip) { if (b.grund) b.last = b.area; if (b.minH > 0.5) { const t = traeger(b) || wurzel(b); if (t) { t.traegt = true; if (Math.abs(t.H - b.minH) < 1.2) t.last = (t.last || 0) + Math.min(b.area, t.area); } } }
+  // Obergeschosse sehen aus wie das Haus darunter, schmale Streifen (Staffelgeschosse, einzeln erfasste Vorsprünge) wie das große Haus daneben
+  const streifen = (b) => { const P = b.outer; let u = 0; for (let i = 0; i < P.length; i += 2) { const j = (i + 2) % P.length; u += Math.hypot(P[j] - P[i], P[j + 1] - P[i + 1]); } const w = u / 4 - Math.sqrt(Math.max(0, u * u / 16 - b.area)); return w < 2.6 && b.area > w * 5; };
+  const vorbild = (b) => {
+    if (b.skip || b.H === 5 || b.H - b.minH < 2.6 || (marks && marks.has(b.i))) return null; let r = null;
+    if (b.minH > 2.6) { r = b.area > 40 ? wurzel(b) : null; if (!r || r.H === 5 || r.H >= 36 || r.minH > 0.5 || b.H - b.minH > r.H * 1.3) return null; }
+    else {
+      if (b.minH > 0.5 || b.H < 7 || !streifen(b)) return null; const P = b.outer;
+      for (let i = 0; i < P.length; i += 2) { const j = (i + 2) % P.length, dx = P[j] - P[i], dz = P[j + 1] - P[i + 1], l = Math.hypot(dx, dz); if (l >= 3) for (const d of [-4, -2, -0.6, 0.6, 2, 4]) { const q = plots.at(P[i] + dx / 2 + dz / l * d, P[i + 1] + dz / 2 - dx / l * d, b); if (q && !q.skip && q.H !== 5 && q.minH < 0.5 && q.area > b.area * 2.5 && q.area > 150 && (!r || q.area > r.area)) r = q; } }
+    }
+    return r && !(marks && marks.has(r.i)) && (!b.p.colour || b.p.colour === r.p.colour) ? r : null;
+  };
+  if (!far) for (const b of L) { const q = vorbild(b); if (q) { b.wie = q; if (b.minH < 0.5) q.last = q.area; } }
   // 3. Bauart und Höhe
-  const plan = (b) => {
+  const stil = (b) => {
     const S = { a: Math.round(b.cx * 2), b: Math.round(b.cz * 2), row: false, g: 0 };
     const root = far ? b.i : find(b.i); S.row = (rows.get(root) || 0) >= 3; S.g = S.row ? Math.round(L[root].cx * 2) + 7919 * Math.round(L[root].cz * 2) : S.a + 7919 * S.b;
     if (b.H >= 30) { const w = (b.minH > 0.5 && wurzel(b)) || b; S.w = { a: Math.round(w.cx * 2), b: Math.round(w.cz * 2), x: w.cx, z: w.cz, top: spitze(w) }; }
+    return S;
+  };
+  const entwurf = (b, S) => {
+    const D = design(b, S, ctx), eigen = (D) => D.cult || D.funk || D.mark; if (!b.wie || eigen(D)) return D; const V = design(b.wie, stil(b.wie), ctx); if (eigen(V) || !V.up || V.up === M.F_HALL) return D;
+    for (const k of ['s', 'K', 'alt', 'trim', 'up', 'ax', 'sh', 'wall', 'plain', 'plainC', 'gab', 'raw', 'x']) D[k] = V[k];
+    D.W = Math.max(2.4, b.H - b.minH); D.n = Math.max(1, Math.round(D.W / D.sh)); D.bal = null; D.roof = 'flat'; if (V.roof === 'flat') { D.roofLay = V.roofLay; D.roofCol = V.roofCol; } else { D.roofLay = M.FLATROOF; D.roofCol = [0.6, 0.59, 0.57]; }
+    if (b.minH < 0.5) { D.type = 'block'; D.gf = V.gf; D.gv = V.gv; D.gh = V.gh; D.shop = V.shop; D.band = V.band; } return D;
+  };
+  const plan = (b) => {
+    const S = stil(b);
     // Basis: niedrigste Geländehöhe unter dem Grundriss; Bauteile über einer Straße lassen die Durchfahrt frei
     const o = b.outer; boden(b); b.low0 = b.base = b.minH > 0.5 ? sohle(b) : b.tief; b.lat = lat; if (b.deck !== undefined && b.cap === undefined && b.deck - b.base > 4 && (b.H === 5 || b.H < b.deck - b.base + 2 || b.deckLen > 20)) b.cap = b.deck - 1.6;   // mehr als 20 m Hochstraße: Das Haus steht unter ihr
     if (b.cap !== undefined) { b.H = Math.max(2.4, b.cap - b.base); if (Math.abs(b.H - 5) < 0.01) b.H = 4.98; b.flat = true; }   // Haus unter Gleisen oder einer Brücke
     if (b.over !== undefined) { const m = b.over + 4.7 - b.base; if (m > b.minH && m < b.minH + 9) { if (b.H - m > 2.6) b.minH = m; else if (b.minH <= 2.5) { b.H = m + Math.max(0.6, b.H - b.minH); b.minH = m; } } }   // niedrige Vordächer rücken ganz nach oben
-    const D = design(b, S, ctx), G = gates.get(b), home = D.type === 'house' || D.type === 'block'; b.S = S; b.D = D;
+    const D = entwurf(b, S), G = gates.get(b), home = D.type === 'house' || D.type === 'block'; b.S = S; b.D = D;
     if (b.flat) { D.roof = 'flat'; D.W = Math.min(D.W, b.H - b.minH); }
     // Am Hang liegt das Erdgeschoss auf der Höhe der Straßenseite, darunter ein Sockel bis zum tiefsten Punkt
     if (D.road && !b.minH && !G && b.cap === undefined && b.area < 700 && (home || D.type === 'garage' || D.type === 'barn')) {
@@ -167,6 +190,18 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
     return true;
   };
   for (const b of L) if (!b.skip && !tolerant('Hausentwurf', () => plan(b))) b.skip = true;
+  // Was laut Karte aufliegt, liegt auch auf: Endet das gebaute Haus darunter tiefer als eingetragen (Geschosse sind meist niedriger als in der Karte
+  // gerechnet, geneigte Dächer beginnen an der Traufe), reicht das obere Teil bis zu ihm hinunter
+  if (!far) for (const b of L.filter(b => !b.skip && b.minH > 2.6 && b.over === undefined && !b.pass && !b.platte).sort((a, c) => a.base + a.minH - c.base - c.minH)) {
+    const P = b.outer, y = b.base + b.minH, n = P.length / 2, st = Math.max(1, Math.floor(n / 10)); let ziel = Infinity;
+    for (let i = -1; i < n; i += i < 0 ? 1 : st) for (const f of i < 0 ? [0] : [0.4, 0.92]) {
+      const x = i < 0 ? b.cx : b.cx + (P[i * 2] - b.cx) * f, z = i < 0 ? b.cz : b.cz + (P[i * 2 + 1] - b.cz) * f; if (!inRing(P, x, z)) continue; let karte = -Infinity, echt = -Infinity;
+      for (const o of plots.around(x, z, 0.5)) if (o !== b && !o.skip && o.D && o.base + o.minH < y - 0.3 && inPoly(o, x, z)) { karte = Math.max(karte, o.base + o.H); echt = Math.max(echt, o.D.cap || o.D.cult ? Math.max(o.top, o.base + o.H) : o.top); }
+      if (karte > y - 0.9) ziel = Math.min(ziel, echt);
+    }
+    const f = y - ziel; if (f < 0.12 || f > 40) continue; const D = b.D; b.minH -= f;
+    if (b.H - b.minH - f >= 2.5 || D.cap || D.cult) { D.W += f; if (D.up) D.n = Math.max(1, Math.round(D.W / (D.sh || 3.2))); } else { b.H -= f; b.top -= f; }
+  }
 
   // Zwei gleich hohe Flachdächer übereinander (Haus und Bauteil, doppelt erfasste Häuser) flimmern: das kleinere liegt etwas tiefer
   const flatOf = (b) => !b.skip && b.D && b.roofKind === 'flat';
@@ -186,6 +221,7 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
   // Ergebnis: party 0 frei, 1 ganz verdeckt, 2 am Nachbarn, aber höher; cut: Abschnitte [von, bis, oben, unten] ohne Wand
   // Wessen Wand bleibt, muss von beiden Seiten aus gleich entschieden werden – sonst lassen beide Häuser sie weg
   const low = (b) => b.minH < 0.5 ? -Infinity : b.base + b.minH, wins = (o, b) => o.top !== b.top ? o.top > b.top : low(o) !== low(b) ? low(o) < low(b) : o.i < b.i;
+  const eins = (o, b) => b.wie === o || o.wie === b || (!!b.wie && b.wie === o.wie);   // Teile desselben Hauses: keine Brandwand dazwischen
   const WAY = 0.35, hides = (b, N, x0, z0, x1, z1, l, ya, yb) => {
     const tx = (x1 - x0) / l, tz = (z1 - z0) / l, nx = tz, nz = -tx, ax = Math.min(x0, x1) - 0.6, bx = Math.max(x0, x1) + 0.6, az = Math.min(z0, z1) - 0.6, bz = Math.max(z0, z1) + 0.6;
     const C = N.filter(o => o.fx0 < bx && o.fx1 > ax && o.fz0 < bz && o.fz1 > az), G = new Map(); if (!C.length) return null;
@@ -195,7 +231,7 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
       const x = x0 + tx * s, z = z0 + tz * s; let r = Infinity; adj = twin = false;
       for (const o of C) {
         const g = G.get(o); if (g && inGate(g, x, z)) continue; const lo = low(o);
-        if (inFoot(o, x + nx * 0.55, z + nz * 0.55)) { adj = true; if (o.top > dach) dach = o.top; }
+        if (!eins(o, b) && inFoot(o, x + nx * 0.55, z + nz * 0.55)) { adj = true; if (o.top > dach) dach = o.top; }
         if (inFoot(o, x + nx * 0.12, z + nz * 0.12)) { if (o.top >= yb - 0.05 && lo < r) r = lo; }
         else if (lo < r && inFoot(o, x - nx * 0.12, z - nz * 0.12) && wins(o, b)) { r = lo; twin = true; }
       }

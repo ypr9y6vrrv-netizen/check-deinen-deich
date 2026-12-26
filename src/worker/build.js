@@ -27,6 +27,7 @@ import { buildEntrances, platformSegs } from './platforms.js';
 import { MeshBuf, transferables, surfacesIn } from './meshbuf.js';
 import { railAt } from './verge.js';
 import { waterLevels, Water } from './water.js';
+import { planDikes } from './dikes.js';
 import { buildShore } from './shore.js';
 import { RoadIndex } from './overlap.js';
 import { setBack } from './setback.js';
@@ -59,7 +60,8 @@ export async function buildTile(req) {
   const far = !!opts.far;
   // Straßen- und Gleisnetz mit Höhen (rechnet ein Stück in die Nachbarkacheln hinein, damit nichts an der Grenze springt)
   const levels = await waterLevels(T, x, y, s, far);   // Wasserspiegel (null: kein Gewässer in der Nähe)
-  const net = far ? { roads: [], rails: [] } : await buildNetwork(T, x, y, s, { lht, water: levels });
+  const dikes = req.dikes && await planDikes(req.dikes, { tx: x, ty: y, s, levels, far });   // Deiche in der Nähe
+  const net = far ? { roads: [], rails: [] } : await buildNetwork(T, x, y, s, { lht, water: levels, dikes });
   if (req.cancelled && req.cancelled()) return null;
 
   if (!far) T = setBack(T, k, net.roads);   // Hausecken von der Fahrbahn rücken
@@ -80,8 +82,11 @@ export async function buildTile(req) {
   const basins = findBasins(T, k, E * k, far ? null : plots), segs = [...(tprep ? tprep.segs : []), ...(tprep ? railSegs(net.rim.rails) : []), ...basinSegs(basins, dem, edges)];
   if (!far) planWalks(edges, plots, region, mx0 * s, my0 * s);
   let water = levels && !opts.net ? new Water(levels, { N: opts.terrainN || 96, roads: edges, rim: net.rim ? net.rim.roads : [], rails: net.rails, rimRails: net.rim ? net.rim.rails : [], plots, far }) : null;
-  const terr = buildTerrain(x, y, s, opts.terrainN || 96, edges, segs.length ? segs : null, net.rim && net.rim.roads, water);
-  const hAt = (lx, lz) => gridHeight(terr, lx, lz);
+  const allRoads = net.rim ? [...edges, ...net.rim.roads] : edges; if (dikes) { dikes.roads(allRoads); dikes.space({ roads: allRoads, rails: [...(tprep ? tprep.edges : []), ...(net.rim ? net.rim.rails : [])], plots }); }
+  const terr = buildTerrain(x, y, s, opts.terrainN || 96, edges, segs.length ? segs : null, net.rim && net.rim.roads, water, dikes);
+  const grid = (lx, lz) => gridHeight(terr, lx, lz);
+  if (dikes) dikes.feet(grid);
+  const hAt = dikes ? (lx, lz) => Math.max(grid(lx, lz), dikes.at(lx, lz)) : grid;
   const portals = [], R = far ? null : buildRoadMeshes(edges, {
     portals, ends: coll2, lht, terrainFn: dem, rnd, hAt, cs: terr.cs, marks: markRegion(center.lon, center.lat), tile: { tx: x, ty: y, E, k }, plots, R: region, wx0: mx0 * s, wz0: my0 * s, rail: tprep ? railAt([...tprep.edges, ...tprep.yards]) : null, bare: !!opts.net,
   });
@@ -89,6 +94,7 @@ export async function buildTile(req) {
   if (R) {
     planLimits(edges, landOf(region));   // zulässiges Tempo: Schilder, Verkehr, Blitzer
     nWalk = R.walks.l.length;
+    if (dikes) tolerant('Deiche', () => dikes.build({ soil: R.soil, st: R.struct, banks: R.banks, skin: R.skin, coll: coll2 }));
     drape = new Drape(hAt, terr.cs, R.skin, E * k);
     if (!opts.net) buildPaths(R.pave, T, k, { basins, water, tracks: tprep ? tprep.edges.filter(e => e.zone) : null, hAt, wide: R.wide, tubes: R.tubes, plots, walks: R.walks, front: R.front, skin: R.skin, drape, size: E * k, R: region });
   }
@@ -141,12 +147,13 @@ export async function buildTile(req) {
   }
 
   // Gewässer: Wasserfläche, Böschungen, Kaimauern
-  const shore = R ? R.soil : new MeshBuf(); if (water && !tolerant('Gewässer', () => { water.build(terr, shore, R ? halls.struct : null, region); return true; }, false)) water = null;
+  const shore = R ? R.soil : new MeshBuf(); if (dikes && !R) tolerant('Deiche', () => dikes.build({ soil: shore }));
+  if (water && !tolerant('Gewässer', () => { water.build(terr, shore, R ? halls.struct : null, region); return true; }, false)) water = null;
   if (R && water && water.mesh) tolerant('Stege', () => buildShore({ T, k, size: E * k, water, hAt, st: halls.struct, wide: R.wide, rails: stations.rails, walks: R.walks, lots: places3d && places3d.lots, lite: opts.detail === false }));
 
   // Bodentextur
   const texSize = opts.texSize || 1024;
-  const groundCanvas = paintGround(T, texSize, E, k, biome, x, y, withTransit, plots, edges, water && !far ? water.bed() : null);
+  const groundCanvas = paintGround(T, texSize, E, k, biome, x, y, withTransit, plots, edges, water && !far ? water.bed() : null, dikes);
   const ground = groundCanvas.transferToImageBitmap();
 
   // Vegetation (Wälder, Einzelbäume, Büsche, Obstwiesen, Straßenbäume) und Graskarte
@@ -165,7 +172,7 @@ export async function buildTile(req) {
     }
     const v = tolerant('Bewuchs', () => buildVegetation(T, E, k, {
       tileM: TILE_M * s, biome, lat: center.lat, wx0: mx0 * s, wz0: my0 * s, hAt, rnd,
-      maxTrees: opts.maxTrees || 16000, streetTrees: R.streetTrees, shallowTunnels, edges, plots, paved: R.paved, cuts: tro && tro.cuts, water,
+      maxTrees: opts.maxTrees || 16000, streetTrees: R.streetTrees, shallowTunnels, edges, plots, paved: R.paved, cuts: tro && tro.cuts, water, dikes,
     }));
     if (v) { veg = v.veg; grass = v.grass; }
   }

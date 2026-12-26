@@ -47,7 +47,7 @@ export function tunnelPortals(edges) {
 
 // rim: Straßenstücke gleich hinter der Kachelgrenze (net.js), damit die Randpunkte in beiden Kacheln gleich hoch liegen
 // water: Gewässer (water.js), das Gelände richtet sich am Ufer nach ihrem Spiegel
-export function buildTerrain(tx, ty, s, N, own, extraSegs, rim = null, water = null) {
+export function buildTerrain(tx, ty, s, N, own, extraSegs, rim = null, water = null, dikes = null) {
   const edges = rim && rim.length ? own.concat(rim) : own;
   const size = TILE_M * s;
   const cs = size / N;
@@ -75,6 +75,7 @@ export function buildTerrain(tx, ty, s, N, own, extraSegs, rim = null, water = n
     const hw0 = e.prof.width / 2;
     for (let i = 0; i < e.x.length - 1; i++) {
       if (e.tro && e.tro[i] && e.tro[i + 1]) continue;   // Einschnitt: wird ausgeschnitten (trough.js)
+      if (e.dk && e.dk[i] && e.dk[i + 1]) continue;   // auf dem Deich: Den Erdkörper darunter baut dikes.js
       const hw = hw0 + Math.max(e.xl ? Math.max(e.xl[i], e.xl[i + 1]) : 0, e.xr ? Math.max(e.xr[i], e.xr[i + 1]) : 0);
       if (e.brunnel === 'bridge') decks.push({ ax: e.x[i], az: e.z[i], bx: e.x[i + 1], bz: e.z[i + 1], ha: e.h[i] - 0.2, hb: e.h[i + 1] - 0.2, hw, rank: 9 });
       // Brücken nur an den Enden (dicht über Grund) anpassen
@@ -85,11 +86,11 @@ export function buildTerrain(tx, ty, s, N, own, extraSegs, rim = null, water = n
   // Gleise (Einschnitte und Dämme, Tunnelrampen) wie Straßen
   if (extraSegs) for (const sg of extraSegs) grid.add(sg, sg.hw + fade + (sg.area ? cs * 1.1 : 0));
   const V = N + 1;
-  const heights = new Float32Array(V * V), raw = (i, j) => demHeight(mx0 + i * cs * mPerLocal, my0 + j * cs * mPerLocal);
+  const heights = new Float32Array(V * V), raw = (i, j) => { const h = demHeight(mx0 + i * cs * mPerLocal, my0 + j * cs * mPerLocal); return dikes ? dikes.trim(i * cs, j * cs, h) : h; };
   for (let j = 0; j < V; j++) {
     for (let i = 0; i < V; i++) {
       const x = i * cs, z = j * cs;
-      let h = demHeight(mx0 + x * mPerLocal, my0 + z * mPerLocal); if (water) h = water.shape(i, j, h, raw);
+      let h = raw(i, j); if (water) h = water.shape(i, j, h, raw);
       const cand = grid.query(x, z);
       let sideW = 0;   // Gewicht einer Straße, neben der der Punkt liegt (nicht hinter ihrem Ende)
       if (cand) {

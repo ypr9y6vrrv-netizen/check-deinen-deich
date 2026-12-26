@@ -11,6 +11,7 @@
 //      über alle angeschlossenen Straßen verteilt (S-förmige Rampen mit klassentypischer Neigung)
 import { fillet, roundness } from '../shared/fillet.js';
 import { TILE_M } from '../shared/geo.js';
+import { namedDikes } from './dikes.js';
 import { getNetTile, railKind } from './tiles.js';
 import { ensureDem, demHeight } from './dem.js';
 import { Heap } from '../shared/heap.js';
@@ -1026,6 +1027,9 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
     }
   }
   steepRails(net, at, H);
+  // Straßen auf Deichen: auf der Krone, Abzweige und Enden mit Rampen
+  const named = namedDikes(tiles, { k, S, ground: terrainAt, levels: W, dikes: opts.dikes });
+  if (opts.dikes || named) { const F = new Map(); if (opts.dikes) opts.dikes.lift(net, F); if (named) named.lift(net, F); if (F.size) { levelRamps(net, at, H, F, (e) => Math.min(e.gmax, e.rk >= 6 ? 0.05 : e.rk >= 5 ? 0.065 : 0.085), 0); applyCoupling(net, H); } }
   for (const e of net.E) if (e.kind === 1 && e.br === 2) for (let i = 0; i <= e.m; i++) H[e.p0 + i] -= depth(e, i * e.ds);
   const { cross, level } = findCrossings(net, grid);
   const pins = level.filter(q => q.rail.a0 < q.rail.a1 && q.road.a0 < q.road.a1 && q.so >= q.road.a0 && q.so <= q.road.a1);
@@ -1128,6 +1132,7 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
     const o = { ri: p.ri, pi: p.pi, props: p.r.props, lvl: p.lvl, keyA: q.keyA, keyB: q.keyB, clipA: q.clipA, clipB: q.clipB, x: q.x, z: q.z, d: q.d, info: null, cd: null, h: new Float32Array(n), hT: new Float32Array(n) };
     o.seamA = e.seamA || null; o.seamB = e.seamB || null;
     if (e.tro) { o.tro = new Uint8Array(n); for (let i = 0; i < n; i++) o.tro[i] = e.tro[Math.min(e.m, Math.round(q.c[i] / e.ds))] > 0 ? 1 : 0; }
+    if (e.dk) { o.dk = new Uint8Array(n); for (let i = 0; i < n; i++) o.dk[i] = e.dk[Math.min(e.m, Math.round(q.c[i] / e.ds))]; }
     if (e.info) { o.info = { chain: chains.get(e.info.chain), off: e.info.off, scale: e.info.scale }; o.cd = new Float32Array(n); }
     for (let i = 0; i < n; i++) { o.h[i] = sampleField(tot, e, q.c[i]); o.hT[i] = terrainAt(q.x[i], q.z[i]); if (o.cd) o.cd[i] = e.info.off + e.info.scale * q.d[i]; }
     if (e.kind) {
@@ -1147,6 +1152,7 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
       if (!c) return; const m = c.length, o = { x: new Float32Array(m), z: new Float32Array(m), h: new Float32Array(m), hT: new Float32Array(m), info: e.info ? { chain: e.info.chain } : null, keyA: c[0] === 0 ? q.keyA : null, keyB: end ? q.keyB : null };
       for (let i = 0; i < m; i++) { net.at(e, c[i], P); o.x[i] = P.x; o.z[i] = P.z; o.h[i] = sampleField(tot, e, c[i]); o.hT[i] = terrainAt(P.x, P.z); }
       if (e.tro) o.tro = Uint8Array.from(c, (s) => e.tro[Math.min(e.m, Math.round(s / e.ds))] > 0 ? 1 : 0);
+      if (e.dk) o.dk = Uint8Array.from(c, (s) => e.dk[Math.min(e.m, Math.round(s / e.ds))]);
       if (e.kind) rim.rails.push(Object.assign(o, { kind: q.p.kind, tunnel: e.br === 2, bridge: e.br === 1, emb: !!e.emb, zone: !e.emb && !!q.zone, depth: o.hT.map((h, i) => e.br === 2 ? Math.max(0, h - o.h[i]) : 0) }));
       else { o.prof = e.prof; o.brunnel = q.p.r.brunnel; for (const [k, f] of e.aux || []) { const A = o[k] || (o[k] = new Float32Array(m)); for (let i = 0; i < m; i++) A[i] = Math.max(A[i], f(c[i])); } rim.roads.push(o); }
       c = null;

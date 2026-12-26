@@ -13,6 +13,7 @@ import { hdrGlow } from '../env/glow.js';
 import { patchWet } from '../env/wet.js';
 import { jetsMaterial, jetsMesh } from './fountains.js';
 import { WaterFX, waterIn } from './water.js';
+import { deicheLaden, deicheNahe } from './deiche.js';
 
 /* global __WORKER_SOURCE__ */
 
@@ -163,6 +164,7 @@ export class World {
       this.workers.push(w);
     }
     for (const j of this.paintJobs.splice(0)) this._paint(j);
+    await deicheLaden();   // vor der ersten Kachel
   }
 
   _onWorker(w, m) {
@@ -316,7 +318,7 @@ export class World {
     for (const x of this.workers) if (x.busy < w.busy) w = x;
     w.busy++; this.pending.set(id, { key, worker: w, net: true });
     this.net.set(key, { key, x: tx, y: ty, net: true, state: 'loading', reqId: id, ox: tx * TW, oz: ty * TW, size: TW, edges: null, transit: null });
-    w.postMessage({ type: 'build', id, x: tx, y: ty, s: this.s, opts: { net: true, terrainN: 48, transit: this.settings.transit !== false } });
+    w.postMessage({ type: 'build', id, x: tx, y: ty, s: this.s, dikes: deicheNahe(tx, ty, this.s), opts: { net: true, terrainN: 48, transit: this.settings.transit !== false } });
   }
   _integrateNet(n, d) {
     if (this.hasNet(n.key)) { this.net.delete(n.key); return; }
@@ -377,7 +379,7 @@ export class World {
     const opts = far
       ? { far: true, terrainN: q.farTerrainN || 28, texSize: q.farTexSize || 512, farMinArea: q.farMinArea || 140 }
       : { terrainN: q.terrainN, texSize: q.texSize, trees: q.trees, maxTrees: q.maxTrees, transit: this.settings.transit !== false, detail: !this.settings.lite };
-    w.postMessage({ type: 'build', id, x: tx, y: ty, s: this.s, opts });
+    w.postMessage({ type: 'build', id, x: tx, y: ty, s: this.s, dikes: deicheNahe(tx, ty, this.s, !far), opts });
   }
 
   // Detail-Kachel zurückstufen: Bäume, Straßengraph und Hilfsdaten sofort freigeben; das Bild bleibt, bis die Fern-Kachel da ist

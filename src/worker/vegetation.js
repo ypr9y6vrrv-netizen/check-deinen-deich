@@ -98,6 +98,9 @@ export function buildVegetation(T, E, k, c) {
     if (c.plots) { g.globalCompositeOperation = 'multiply'; g.drawImage(pavedMask(c.plots, [90, 60, 255]), 0, 0, E, E); }
   }
 
+  // Deiche: gemähtes Gras, keine Bäume und Büsche
+  if (c.dikes && biome !== 'arctic') { g.fillStyle = 'rgb(0,0,215)'; g.beginPath(); for (const p of c.dikes.shapes(0)) { g.moveTo(p[0] * mU, p[1] * mU); for (let q = 2; q < p.length; q += 2) g.lineTo(p[q] * mU, p[q + 1] * mU); g.closePath(); } g.fill(); }
+
   // Aussparungen: Straßen, Bahn, Gebäude (Gras darf bis an den Rand, Bäume nicht). Was im Wasser stünde, fällt beim Pflanzen weg
   g.globalCompositeOperation = 'multiply';
   g.lineCap = 'round'; g.lineJoin = 'round';

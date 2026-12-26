@@ -141,7 +141,7 @@ function rounded(part, k, E, prof) {
   return fillet(P, o, at).flatMap(q => [q[0] / k, q[1] / k]);
 }
 
-export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false, plots = null, edges = [], bed = null) {
+export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false, plots = null, edges = [], bed = null, dikes = null) {
   const cv = new OffscreenCanvas(size, size);
   const ctx = cv.getContext('2d');
   const sc = size / E;
@@ -214,6 +214,12 @@ export function paintGround(T, size, E, k, biome, tileX, tileY, rails3d = false,
     }
     for (const [f, polys] of wet) { pathPolys(ctx, polys); ctx.fillStyle = f.props.class === 'ocean' ? '#a8976f' : '#57513c'; ctx.fill('evenodd'); }
     for (const f of ways) { pathLines(ctx, f.geom); ctx.strokeStyle = '#57513c'; ctx.lineWidth = (wide(f.props.class) - 1.4) * mU; ctx.stroke(); }
+  }
+  // Deiche: Gras bis zum Fuß, vom Mähen etwas heller; an der Krone ein Trampelpfad
+  if (dikes) {
+    const cols = biome === 'temperate' ? ['#6f8a45', '#7b9450'] : biome === 'arctic' ? ['#cfd8d6', '#dbe2e2'] : ['#8d8a55', '#9a9560'];
+    for (const [i, a] of [[0, 1], [1, 0.45]]) { ctx.globalAlpha = a; ctx.fillStyle = cols[i]; ctx.beginPath(); for (const p of dikes.shapes(i)) { ctx.moveTo(p[0] * mU, p[1] * mU); for (let q = 2; q < p.length; q += 2) ctx.lineTo(p[q] * mU, p[q + 1] * mU); ctx.closePath(); } ctx.fill(); }
+    ctx.globalAlpha = 1;
   }
   // Dichte Stadt: zwischen Gehweg und Hauswand ist alles gepflastert
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';

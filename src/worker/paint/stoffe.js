@@ -213,10 +213,14 @@ const MAL = {
       P.h[i] = (1.35 - t) * 0.013 - gap * 0.004 + g[i] * 0.0016 - q * q * 0.0015; P.q[i] = 0.88;
     });
   },
+  // Wassergebundene Decke (Kieswege): festgetretener Sand mit feinem Splitt, ausgewaschene Stellen, einzelne lose Steine
   [M.SAND](P) {
-    const w = P.fbm(0.9, 4, 1), a = P.fbm(0.8, 4, 2), g = P.fbm(0.012, 1, 3), R = P.R; P.ao = 14; P.aoR = 0.04;
-    P.each((u, v, i) => { const s = Math.sin((v / 3 * 22 + (w[i] - 0.5) * 7) * 6.283), r = 0.5 + 0.5 * s; P.k[i] = 1 + (a[i] - 0.5) * 0.2 + (g[i] - 0.5) * 0.34 + (r - 0.5) * 0.09; P.w[i] = (a[i] - 0.5) * 0.15; P.h[i] = r * r * 0.012 * (0.4 + a[i]) + a[i] * 0.04; P.q[i] = 0.98; });
-    for (let n = 0; n < 160; n++) { const t = R() < 0.4 ? 1.35 : 0.65; P.dab(R() * 3, R() * 3, 0.006 + R() * 0.01, 0.005 + R() * 0.006, R() * 3, (i) => { P.k[i] *= t; P.h[i] += 0.003; }); }
+    const a = P.fbm(1.1, 5, 1, 0.55), b = P.fbm(0.35, 4, 2, 0.6), g = P.fbm(0.016, 2, 3, 0.9), f = P.fbm(0.05, 3, 4, 0.7), R = P.R; P.ch = [1.05, 1, 0.9]; P.ao = 30; P.aoR = 0.02;
+    P.each((u, v, i) => { const w = sm(0.42, 0.72, b[i]); P.k[i] = 1 + (a[i] - 0.5) * 0.34 + (g[i] - 0.5) * (0.3 + w * 0.5) + (f[i] - 0.5) * 0.34; P.w[i] = (a[i] - 0.5) * 0.4 + (f[i] - 0.5) * 0.2; P.h[i] = a[i] * 0.02 + b[i] * 0.008 + g[i] * (0.0014 + w * 0.003); P.q[i] = 0.96; });
+    for (let n = 0; n < 5200; n++) {
+      const x = R() * 3, y = R() * 3, at = b[mod(Math.floor(y / P.px), P.S) * P.S + mod(Math.floor(x / P.px), P.S)]; if (at < 0.36 + R() * 0.3) continue;
+      const r = 0.004 + R() * R() * 0.011, t = 0.66 + R() * 0.8, w = (R() - 0.5) * 0.8; P.dab(x, y, r, r * (0.6 + R() * 0.35), R() * 3, (i, a1, b1, d) => { const e = 1 - (a1 * a1 + b1 * b1); P.k[i] = t * (0.82 + e * 0.24); P.w[i] = w; P.h[i] += r * 0.55 * Math.sqrt(e); P.q[i] = 0.88; });
+    }
   },
   [M.ROCK](P) {
     const a = P.fbm(1.7, 7, 1, 0.55), b = P.fbm(1.1, 6, 2, 0.55), wv = P.fbm(0.8, 5, 6, 0.55), c = cells(P.S, 6, 8, 19, 1, wv, 1.5), g = P.fbm(0.05, 3, 4, 0.7); P.ao = 4; P.aoR = 0.12;

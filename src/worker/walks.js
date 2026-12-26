@@ -590,8 +590,8 @@ export function buildPaths(mb, T, k, c) {
     const gravel = r.props.surface === 'unpaved' || (r.props.surface !== 'paved' && (sub === 'path' || sub === 'bridleway'));
     for (const part of r.parts) {
       const mx = part[0] * k, mz = part[1] * k, h = hash32(Math.round(mx), Math.round(mz), 77), u = plots.urbanAt(mx, mz), lift = 0.045 + level(part, h) * 0.0045;
-      const mat = gravel ? M.GRAVEL : sub === 'cycleway' ? M.ASPHALT : u > 0.7 ? M.SLABS : h < 0.45 ? M.PAVERS : M.ASPHALT;
-      const col = gravel ? [0.7, 0.64, 0.53] : mat === M.ASPHALT ? (sub === 'cycleway' && c.R.bike ? [0.56, 0.4, 0.37] : [0.52, 0.52, 0.51]) : mat === M.SLABS ? C.slab[Math.floor(h * 97) % 3] : C.paver[Math.floor(h * 97) % 4];
+      const mat = gravel ? M.SAND : sub === 'cycleway' ? M.ASPHALT : u > 0.7 ? M.SLABS : h < 0.45 ? M.PAVERS : M.ASPHALT;
+      const col = gravel ? [0.36, 0.315, 0.24] : mat === M.ASPHALT ? (sub === 'cycleway' && c.R.bike ? [0.56, 0.4, 0.37] : [0.52, 0.52, 0.51]) : mat === M.SLABS ? C.slab[Math.floor(h * 97) % 3] : C.paver[Math.floor(h * 97) % 4];
       let run = null, from = null, gone = null;   // from, to: Wo der Weg neben einem Straßen-Gehweg aufhört, mündet er in diesen; gone: dieser Gehweg am letzten nicht gezeichneten Punkt
       const link = (p, tx, tz) => { free(p[0], p[1], tx, tz, ROOM); return side; }, tie = (s, tx, tz) => s && s[2] > 0.1 && s[2] < 3.5 ? [...s, tx, tz] : null;
       const end = (to = null) => {

@@ -6,6 +6,7 @@ import { roadProfile } from '../shared/roadclasses.js';
 import { TILE_Z, TILE_M, mercToLonLat } from '../shared/geo.js';
 import { railSystem } from '../transit/cities.js';
 import { unwrapTile, packBlob, hasPack } from '../offline.js';
+import { dikeName } from './dikes.js';
 
 let TILE_URL = null, BOUNDS = null;
 // bounds: nur diese Kacheln existieren (Offline-Ausschnitt), alles außerhalb gilt als leer
@@ -32,7 +33,7 @@ const cache = new Map();
 const MAX = 90;
 // Nur Verkehrsnetz, Gewässer und Ortsnamen: reicht für die Höhen von Brücken und Rampen, die aus Nachbarkacheln herüberreichen, für den
 // Wasserspiegel und für Ortstafeln
-const NET_ONLY = new Set(['transportation', 'water', 'waterway', 'place']);
+const NET_ONLY = new Set(['transportation', 'transportation_name', 'water', 'waterway', 'place']), NET_FILTERS = { transportation_name: (p) => dikeName(p.name) };   // von den Straßennamen nur die, die einen Deich verraten
 const netCache = new Map();
 const NET_MAX = 70;
 
@@ -60,7 +61,7 @@ async function fetchTile(x, y) {
 
 const lightRail = (x, y) => { const g = mercToLonLat((x + 0.5) * TILE_M, (y + 0.5) * TILE_M); return !railSystem(g.lat, g.lon).ownS; };
 function prepare(buf, wanted = WANTED, lrt = false) {
-  const layers = buf ? decodeTile(buf, wanted, FILTERS) : {};
+  const layers = buf ? decodeTile(buf, wanted, wanted === NET_ONLY ? NET_FILTERS : FILTERS) : {};
   let extent = 4096;
   for (const k in layers) { extent = layers[k].extent; break; }
   // Straßen vorbereiten

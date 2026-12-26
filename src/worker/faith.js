@@ -5,8 +5,10 @@ import { M, RAIL } from '../shared/surf.js';
 import { inRing } from './plots.js';
 import { face, box, round, dome, haube, frame, corners, block, rail, DOME, ONION, scaleProf } from './forms.js';
 import { PAL } from './culture.js';
+import { beam } from './bridges.js';
 
 const pick = (l, q) => l[Math.min(l.length - 1, Math.floor(q * l.length))], mul = (c, k) => [Math.min(1, c[0] * k), Math.min(1, c[1] * k), Math.min(1, c[2] * k)];
+const stab = (mb, a, b, r, col) => { mb.mat = M.METAL; beam(mb, a, b, r * 2, r * 2, col); };
 const GOLD = [0.88, 0.68, 0.26], COPPER = [0.46, 0.63, 0.56], LEAD = [0.5, 0.53, 0.56], WHITE = [0.95, 0.94, 0.91], STONE = [0.78, 0.74, 0.66], DARK = [0.2, 0.2, 0.21], TIMBER = [0.36, 0.24, 0.16], RED = [0.72, 0.2, 0.13], TUERKIS = [0.16, 0.55, 0.6], GRUEN = [0.18, 0.48, 0.34], BLAU = [0.17, 0.36, 0.66];
 
 const KIRCHE = [[/^(ru|ua|by|mn|zas)$/, 'russ'], [/^(ge|am)$/, 'kauk'], [/^gr_kyk$/, 'kyk'], [/^(gr|cy|balkan|bg|ro|al|tr|tr_i)$/, 'byz'], [/^(de_obb|de_by|de_bw|de_sw|alpen|at|at_w|si|cz|sk|hu|ro_t|it_alp|pl_s|ch)$/, 'zwiebel'], [/^(gb|gb_.*|ie)$/, 'engl'], [/^(no|se|fi|is|fo|gl|us_ak)$/, 'nord'],
@@ -59,6 +61,16 @@ export function planTurm(D, b, K, h, lat, above, land, stufe = 0) {
   if (werk && b.minH < 1) { const br = h(4) < 0.45 && b.H < 65; D.cult = 'schlot'; D.cultPart = true; D.welt = true; D.up = 0; D.gf = 0; D.x = new Set(); D.roof = 'flat'; D.plain = br ? M.BRICK : M.CONCRETE; D.wall = br ? pick(PAL.klinker, h(5)) : pick(PAL.beton, h(5)); D.roofLay = M.CONCRETE; D.roofCol = DARK; D.W = Math.max(3, b.H - b.minH); D.cap = null; D.band = null; D.rotweiss = !br && b.H > 50; return; }
   planFaithPart(D, b, K, h, lat, above, 0, stufe); D.welt = true;
   if ((D.cult === 'steeple' || D.cult === 'nord') && !stufe) { D.plain = h(4) < 0.6 ? M.BRICK : M.CONCRETE; D.wall = pick(h(4) < 0.6 ? PAL.brick : PAL.beton, h(5)); if (D.cap && D.cap.h > w * 3) { D.W += D.cap.h - w * 1.6; D.cap.h = w * 1.6; } }
+}
+
+// Einer von mehreren gleichen Pfeilern am Brückenkopf oder Tor: Sockel, glatter Schaft, Gesims, obenauf eine Figur
+export function planPfeiler(D, b, K, h) {
+  const H = b.H - b.minH; D.cult = 'pfeiler'; D.cultPart = D.welt = true; D.up = D.gf = 0; D.x = new Set(); D.roof = 'flat'; D.plain = D.roofLay = M.ASHLAR; D.wall = pick(/^(fr|it|es|pt|be)/.test(K.id) ? PAL.kalk : PAL.sandgrau, h(5)); D.roofCol = mul(D.wall, 0.93); D.figur = Math.min(4.4, H * 0.25); D.W = H - D.figur; D.cap = null; D.par = D.eo = D.vo = 0; D.gold = /^(fr|ru|es)/.test(K.id) || h(6) < 0.3;
+}
+// Runde Halle: Glasring am Boden, darüber die Kuppel aus Blech oder Folie. The O2 in London ist ein Zelt an zwölf gelben Masten
+export function planKuppelhalle(D, b, plots, h) {
+  const H = b.H - b.minH; D.cult = 'kuppelhalle'; D.cultPart = D.welt = true; D.x = new Set(); D.up = 0; D.roof = 'flat'; D.zelt = plots.tx === 8192 && plots.ty === 5448 && b.area > 50000; D.plain = M.METAL; D.wall = pick([[0.93, 0.93, 0.91], [0.86, 0.88, 0.9], [0.72, 0.75, 0.78], [0.9, 0.88, 0.82]], D.zelt ? 0 : h(5));
+  D.W = Math.max(D.zelt ? 5 : 4.4, Math.min(12, H * 0.24)); D.gf = M.G_OFFICE; D.gh = 4.2; D.n = 1; D.roofLay = M.METAL; D.roofCol = D.wall; D.cap = { art: 'kuppel', h: H - D.W, lay: M.SEAM, col: D.zelt ? [0.95, 0.95, 0.94] : pick([[0.93, 0.93, 0.92], [0.78, 0.81, 0.84], [0.66, 0.7, 0.74], [0.5, 0.66, 0.6]], h(8)) }; D.band = null; D.bal = null; D.par = D.eo = D.vo = 0; D.solar = D.ch = 0;
 }
 
 // Denkmal: glatter Stein ohne Fenster; die Form steckt in den Bauteilen der Karte (wahrzeichen.js)
@@ -176,6 +188,17 @@ export function buildFaith(H0) {
   }
   if (D.cultPart) {   // Fenster und Schallöffnungen, auf dem Turmhelm ein Kreuz
     const y1 = H.y0 + D.W, r1 = Math.min(hl, hw);
+    if (c === 'pfeiler') {
+      const so = Math.min(3.2, D.W * 0.24), F0 = Array.from({ length: H0.n }, (_, i) => H0.F(i)).filter(F => F.l > 0.8), k = D.figur, col2 = D.gold ? GOLD : [0.33, 0.42, 0.38], y = y1 + 0.75;
+      for (const F of F0) { block(dt, F, -0.34, F.l + 0.34, 0, 0.34, H.ground - 1, H.y0 + so, plain, mul(col, 0.95)); block(dt, F, -0.5, F.l + 0.5, 0, 0.5, H.y0 + so, H.y0 + so + 0.3, plain, mul(col, 1.04), { under: true }); block(dt, F, -0.42, F.l + 0.42, 0, 0.42, y1 - 0.75, y1 - 0.25, plain, mul(col, 1.04), { under: true }); block(dt, F, -0.22, F.l + 0.22, 0, 0.22, y1 - 0.25, y1 + 0.04, plain, col, { under: true }); const e = Math.min(0.9, F.l * 0.2); for (const a of [0, F.l - e]) block(dt, F, a, a + e, 0, 0.16, H.y0 + so + 0.3, y1 - 0.75, plain, mul(col, 1.03)); }
+      box(mb, cx, cz, ux, uz, r1 * 0.62, r1 * 0.62, y1 - 0.1, y, plain, mul(col, 0.98)); round(mb, cx, cz, k * 0.2, k * 0.11, y, y + k * 0.42, 8, M.METAL, col2); round(mb, cx, cz, k * 0.11, k * 0.13, y + k * 0.42, y + k * 0.68, 8, M.METAL, col2); dome(mb, cx, cz, y + k * 0.7, [[0.2, 0], [0.85, 0.3], [1, 0.9], [0.8, 1.5], [0.4, 1.85], [0, 2]].map(q => [q[0] * k * 0.065, q[1] * k * 0.065]), 8, M.METAL, col2);
+      mb.mat = M.METAL; for (const s of [-1, 1]) for (const d of [1, -1]) { const P = (a, w, h) => [cx + ux * a - uz * w, y + k * h, cz + uz * a + ux * w]; face(mb, [P(-k * 0.05, s * k * 0.08, 0.4), P(-k * 0.05, s * k * 0.08, 0.66), P(-k * 0.16, s * k * 0.32, 0.98), P(-k * 0.16, s * k * 0.32, 0.52)], [[0, 0], [0, 1], [1, 1], [1, 0]], col2, -ux * d, 0.1, -uz * d); } return;
+    }
+    if (c === 'kuppelhalle') {
+      for (let i = 0; i < H0.n; i++) { const F = H0.F(i); if (F.l > 0.6) block(dt, F, -0.1, F.l + 0.1, 0, 0.5, y1 - 0.5, y1 + 0.1, M.METAL, mul(col, 0.9), { under: true }); } const R = Math.sqrt(b.area / Math.PI), mx = (b.x0 + b.x1) / 2, mz = (b.z0 + b.z1) / 2;
+      if (D.zelt) for (let q = 0; q < 12; q++) { const t = (q + 0.5) / 12 * Math.PI * 2, x = mx + Math.cos(t) * R * 0.55, z = mz + Math.sin(t) * R * 0.55, y = H.y0 + 10, e = [x + Math.cos(t) * 16, y + 88, z + Math.sin(t) * 16]; for (const [dx, dz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) stab(mb, [x + dx * 0.4, y, z + dz * 0.4], [(x + e[0]) / 2 + dx * 2.2, y + 46, (z + e[2]) / 2 + dz * 2.2], 0.34, [0.95, 0.76, 0.1]), stab(mb, [(x + e[0]) / 2 + dx * 2.2, y + 46, (z + e[2]) / 2 + dz * 2.2], [e[0] + dx * 0.4, e[1], e[2] + dz * 0.4], 0.34, [0.95, 0.76, 0.1]); for (const [w, d] of [[-0.12, 0.98], [0.12, 0.98], [-0.1, 0.24], [0.1, 0.24]]) stab(dt, e, [mx + Math.cos(t + w) * R * d, H.y0 + D.W + D.cap.h * Math.sqrt(1 - d * d) * 0.98, mz + Math.sin(t + w) * R * d], 0.12, [0.6, 0.62, 0.64]); }
+      return;
+    }
     if (c === 'schlot') { for (const [k, cc] of D.rotweiss ? [[0, 0], [1, 1], [2, 0], [3, 1], [4, 0]] : [[0, 0]]) for (const F of WALLS) panel2(F, y1 - D.W * (0.05 * k + 0.045), y1 - D.W * 0.05 * k + 0.02, D.rotweiss ? (cc ? WHITE : [0.7, 0.16, 0.12]) : mul(col, 0.8), D.rotweiss ? M.PLAIN : plain); return; }
     if (D.ersatz) { minaret(cx, cz, { arab: 'arab', magh: 'magh', mogul: 'mogul', pers: 'pers' }[c] || 'tuerk', H.y0 + (b.H - b.minH) * (c === 'tuerk' || c === 'sued' ? 0.84 : 0.88), Math.max(0.6, Math.min(2.4, Math.sqrt(b.area) / 2 / (c === 'magh' ? 1.6 : c === 'arab' ? 1.5 : 1.2))), H.y0 + (b.H - b.minH) * 0.22); return; }
     if (c === 'mogul' && !D.cap && D.W > 12 && r1 > 9 && H0.n < 11) { for (let i = 0; i < H0.n; i++) if (H0.party[i] !== 1 && H0.F(i).l > 3) iwane(dt, H0.F(i), H.y0, y1, plain, col); return; }

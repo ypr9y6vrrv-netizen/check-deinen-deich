@@ -13,6 +13,7 @@ import { sealCuts } from './seal.js';
 import { intoBlocks } from './blocks.js';
 import { paintGround } from './ground.js';
 import { buildVegetation } from './vegetation.js';
+import { wasserLage } from './aufwasser.js';
 import { buildBuildings } from './buildings.js';
 import { cultureAt } from './culture.js';
 import { preparePlots, RoadNear, RectGrid } from './plots.js';
@@ -145,7 +146,8 @@ export async function buildTile(req) {
       for (const q of ketten) for (let i = 0; i < q.x.length; i++) if (Math.hypot(q.x[i] - px, q.z[i] - pz) - 1.4 < nah) { nah = Math.hypot(q.x[i] - px, q.z[i] - pz) - 1.4; let w = Infinity; for (let a = 0; a < q.x.length; a++) { const d = Math.hypot(q.x[a] - b.cx, q.z[a] - b.cz); if (d < w) { w = d; h = q.c.prof[a]; } } } } }
     const L = levels.level(b.cx, b.cz); return h === null || !(h - L > 1.2 && h - L < 14) ? null : { deck: h, level: L };
   } : null;
-  const bld = buildBuildings(plots, { bruecke, hAt, region, culture, lat: center.lat, far, detail: opts.detail !== false, roads: roadsNear, edges: far ? null : edges.concat(tprep ? railLanes(tprep.edges) : [], net.rim ? net.rim.roads : []), wide: R ? R.wide : null, shops: laeden, marks: plan && plan.marks });
+  const wasser = water && levels ? wasserLage({ T, k, size: E * k, water, levels }) : null;
+  const bld = buildBuildings(plots, { bruecke, wasser, hAt, region, culture, lat: center.lat, far, detail: opts.detail !== false, roads: roadsNear, edges: far ? null : edges.concat(tprep ? railLanes(tprep.edges) : [], net.rim ? net.rim.roads : []), wide: R ? R.wide : null, shops: laeden, marks: plan && plan.marks });
   tolerant('Bahnhöfe', () => buildStations({ st: stations, size: E * k, hAt, roads: far ? null : edges, mb: bld.mb, hs: halls.struct, gl: halls.glass, lights: R ? R.lights : new MeshBuf(), signs, coll: bld.coll, walks: R ? R.walks : { add() {}, stand() {} }, nameAt, far, plots }));
 
   // Tankstellen, Parkplätze, Busbahnhöfe; Vorgärten: Zufahrten, Hecken, Zäune

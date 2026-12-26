@@ -14,6 +14,7 @@ import { boxRoof, coneRoof, trulli, WHITE, GUTTER, WOODC } from './boxroof.js';
 import { dress, awning } from './houseparts.js';
 import { buildFaith, kappe } from './faith.js';
 import { wahrzeichen } from './wahrzeichen.js';
+import { aufWasser, unterbau, baueSchiff, schiffHoehe, schiffeIn, schiffsteile } from './aufwasser.js';
 import { PAL, cultureAt } from './culture.js';
 
 export { obb, wall, box };
@@ -44,7 +45,7 @@ const rand = (o, x, z) => { let d = Infinity; for (let i = 0, j = o.length - 2; 
 
 // detail: Kamine, Gauben, Dachrinnen, Balkone … in einen eigenen Puffer dt, Geländer in rl (nur in der Nähe sichtbar; yards.js und places.js
 // ergänzen dt). K: Baukultur des Ortes (cultureAt), lat: Breite
-export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(10, 53.5), lat = 50, roads = null, shops = null, marks = null, detail = true, far = false, edges = null, wide = null, bruecke = null }) {
+export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(10, 53.5), lat = 50, roads = null, shops = null, marks = null, detail = true, far = false, edges = null, wide = null, bruecke = null, wasser = null }) {
   const mb = new MeshBuf(), dt = new MeshBuf(), rl = new MeshBuf();
   const coll = [], collOff = [], collH = [];
   const signs = [];
@@ -59,6 +60,7 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
   const steckt = (o, b) => inRing(o.outer, b.cx, b.cz) || inRing(b.outer, o.cx, o.cz);   // ein Teil im anderen: Stufen desselben Turms
   const foreign = (b) => (x, z) => { if (inRing(b.outer, x, z)) return false; for (const o of plots.all(x, z)) if (o !== b && !o.skip && o.minH < 2.5 && !steckt(o, b)) return true; return false; };
   const vieleck = (b) => { const P = b.outer; if (P.length < 12) return false; let a = 1e9, c = 0; for (let i = 0; i < P.length; i += 2) { const d = Math.hypot(P[i] - b.cx, P[i + 1] - b.cz); a = Math.min(a, d); c = Math.max(c, d); } return c < a * 1.15; };   // Achteck: kein Rechteck
+  if (wasser) schiffsteile(plots, L, wasser);
   for (const b of L) {
     if (b.skip) { b.par = b.i; continue; }
     b.box = b.outer.length <= 60 && b.holes.length === 0 ? obb(b.outer) : null;
@@ -106,6 +108,9 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
   // Unterstes Bauteil, auf dem dieses steht: Aufeinandergestapelte Teile eines Hochhauses bekommen dieselbe Fassade
   const wurzel = (b) => { let r = null; for (const q of plots.around(b.cx, b.cz, 1)) if (q !== b && !q.skip && q.minH < b.minH && q.area > b.area * 0.3 && (inRing(q.outer, b.cx, b.cz) || inRing(b.outer, q.cx, q.cz)) && (!r || q.minH < r.minH || (q.minH === r.minH && q.area > r.area))) r = q; return r; };
   const spitze = (r) => { if (r.top0 === undefined) { r.top0 = r.H; for (const q of plots.around(r.cx, r.cz, 1)) if (!q.skip && q.minH > 1 && q.H > r.top0) r.top0 = q.H; } return r.top0; };
+  // Was ganz im Wasser steht (Schiffe, Hausboote, Pfahlbauten …), beginnt am Wasserspiegel oder auf seinem Steg, nicht auf dem Grund (aufwasser.js)
+  if (wasser) for (const b of L) if (!b.skip && b.over === undefined && b.cap === undefined && b.deck === undefined && !b.pass && !(marks && marks.has(b.i))) { const q = wasser(b); if (q) { if (b.minH < 0.5) b.nass = q; b.tief = b.gipfel = b.nass && q.steg !== null ? q.steg : q.y; } }
+  const schiffe = wasser ? schiffeIn(plots, L) : null;
   // Tiefster und höchster Boden unter dem Grundriss
   const boden = (b) => { if (b.tief !== undefined) return; const o = b.outer, st = Math.max(2, Math.floor(o.length / 20) * 2), m = hAt(b.cx, b.cz); let y = m, z = inRing(o, b.cx, b.cz) ? m : -Infinity; for (let i = 0; i < o.length; i += st) { const q = hAt(o[i], o[i + 1]); if (q < y) y = q; if (q > z) z = q; } b.tief = y; b.gipfel = z; };
   // Aufgesetzte Bauteile rechnen ihre Höhe vom selben Boden aus wie das Teil, auf dem sie stehen: sonst klafft am Hang eine Fuge
@@ -145,9 +150,10 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
     if (b.cap !== undefined) { b.H = Math.max(2.4, b.cap - b.base); if (Math.abs(b.H - 5) < 0.01) b.H = 4.98; b.flat = true; }   // Haus unter Gleisen oder einer Brücke
     if (b.over !== undefined) { const m = b.over + 4.7 - b.base; if (m > b.minH && m < b.minH + 9) { if (b.H - m > 2.6) b.minH = m; else if (b.minH <= 2.5) { b.H = m + Math.max(0.6, b.H - b.minH); b.minH = m; } } }   // niedrige Vordächer rücken ganz nach oben
     const D = entwurf(b, S), G = gates.get(b), home = D.type === 'house' || D.type === 'block'; b.S = S; b.D = D;
+    if (b.nass) aufWasser(b, D, S, { K, plots, far, schiffe });
     if (b.flat) { D.roof = 'flat'; D.W = Math.min(D.W, b.H - b.minH); }
     // Am Hang liegt das Erdgeschoss auf der Höhe der Straßenseite, darunter ein Sockel bis zum tiefsten Punkt
-    if (D.road && !b.minH && !G && b.cap === undefined && b.area < 700 && (home || D.type === 'garage' || D.type === 'barn')) {
+    if (D.road && !b.minH && !b.nass && !G && b.cap === undefined && b.area < 700 && (home || D.type === 'garage' || D.type === 'barn')) {
       const r = D.road; let best = Infinity, px = b.cx, pz = b.cz; for (let i = 0; i < o.length; i += 2) { const j = (i + 2) % o.length; for (const t of [0, 0.5]) { const x = o[i] + (o[j] - o[i]) * t, z = o[i + 1] + (o[j + 1] - o[i + 1]) * t, d = (x - r.x) ** 2 + (z - r.z) ** 2; if (d < best) { best = d; px = x; pz = z; } } }
       b.base += Math.max(0, Math.min(1.6, hAt(px, pz) - b.base));
     }
@@ -158,7 +164,7 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
     }
     // Häuser auf Brücken (Krämerbrücke, Ponte Vecchio, Rialto) stehen auf der Fahrbahn, darunter fließt das Wasser durch. Was die Karte als Haus führt
     // und nicht höher ist als die Fahrbahn, ist die Brücke selbst
-    const br = bruecke && b.cap === undefined && b.over === undefined && !G && !b.pass ? bruecke(b) : null; if (br) {
+    const br = bruecke && !b.nass && b.cap === undefined && b.over === undefined && !G && !b.pass ? bruecke(b) : null; if (br) {
       const dh = br.deck - br.level - 0.05, kennt = b.H !== 5; if (kennt && b.H < dh + 1.5) return false; b.low0 = b.base = br.level;
       if (b.minH < dh) { if (kennt) { D.W = Math.max(3, D.W - dh + b.minH); b.H = Math.max(b.H, dh + 3); } b.minH = dh; b.platte = true; }
     }
@@ -264,6 +270,7 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
       collOff.push(coll.length / 2); for (let i = 0; i < b.outer.length; i++) coll.push(b.outer[i]);
       collH.push(b.minH ? y0 : b.low0, yt);
     }
+    if (b.nass && !far && (b.nass.kind === 'schiff' || b.nass.kind === 'dock')) { if (D.W <= 1.5) { collOff.push(coll.length / 2); for (const v of b.outer) coll.push(v); collH.push(0, 0); } collH[collH.length - 2] = b.nass.y - 1; collH[collH.length - 1] = b.nass.y + schiffHoehe(b.nass); baueSchiff(b, { mb, dt, rl, signs }); return; }
     if (D.bein) {   // Beine eines Aussichtsturms (CN Tower, Space Needle): unten weit, oben am Schaft
       const [ax, az] = D.bein, P = b.outer, n = P.length / 2, f = (v, t, c) => c + (v - c) * (1 - 0.72 * Math.pow(t, 0.62)), K = far ? 2 : 6, Q = (i, t) => [f(P[i * 2], t, ax), y0 + (yt - y0) * t, f(P[i * 2 + 1], t, az)]; mb.mat = D.plain;
       for (let i = 0; i < n; i++) { const j = (i + 1) % n, l = Math.hypot(P[j * 2] - P[i * 2], P[j * 2 + 1] - P[i * 2 + 1]), F = frame(P[i * 2], P[i * 2 + 1], P[j * 2], P[j * 2 + 1]); for (let k = 0; k < K; k++) { const a = k / K, c = (k + 1) / K; face(mb, [Q(i, a), Q(j, a), Q(j, c), Q(i, c)], [[0, a * (yt - y0)], [l, a * (yt - y0)], [l, c * (yt - y0)], [0, c * (yt - y0)]], D.wall, F.nx, 0, F.nz); } }
@@ -315,7 +322,7 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
     const free = (x, z, r) => { if (lane(x, z, r)) return false; for (const [i, j] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) for (const o of plots.all(x + i, z + j)) if (o !== b && !o.skip) return false; return true; };
     let lift = far ? 0 : D.lift; if (lift > 0 && lift < 1.5 && (front < 0 || room(front, 1.6, true) < 1)) lift = 0;   // kein Platz für die Vortreppe
     const yg = y0 + lift, stilt = lift > 1.5, gate = gates.get(b);
-    const H = { b, D, S, K, R, h, n, ring, front, party, F, l: (i) => F(i).l, map: [], y0, yg, yt, ground: b.low0, gh: 0, hr: 0, hipped: false, eave: 0, flat: null, mb, dt, rl, hAt, o: bx, kind: roof, detail, far, rich, doors: [], balk: 0, pipe: false, behind, room, inside, free, lane, onLane: (x, z) => lane(x, z, 0.3) };
+    const H = { b, D, S, K, R, h, n, ring, front, party, F, l: (i) => F(i).l, map: [], y0, yg, yt, ground: b.nass ? y0 : b.low0, gh: 0, hr: 0, hipped: false, eave: 0, flat: null, mb, dt, rl, hAt: b.nass ? () => y0 : hAt, o: bx, kind: roof, detail, far, rich, doors: [], balk: 0, pipe: false, behind, room, inside, free, lane, onLane: (x, z) => lane(x, z, 0.3) };
 
     const uOff = Math.floor(h(71) * 40), vOff = 1 + Math.floor(h(72) * 40), dark = mul(D.plainC, 0.93), home = D.type === 'house' || D.type === 'block';
     const strip = far ? 0 : D.par || D.knee || 0, knee = strip && !D.par, LU = M_LAYER[D.up], LG = M_LAYER[D.gf];
@@ -372,8 +379,8 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
         if (hid) for (const [s, d, r] of hid.ends) { const ex = x0 + (x1 - x0) * s / l, ez = z0 + (z1 - z0) * s / l, tx = (x1 - x0) / l * d, tz = (z1 - z0) / l * d, y = Math.max(y0 - 0.5, r), ix = ex - f.nx * WAY, iz = ez - f.nz * WAY; mb.mat = D.plain; if (d > 0) wall(mb, ex, ez, ix, iz, tx, tz, y, top, 0, WAY, 0, top - y, dark); else wall(mb, ix, iz, ex, ez, tx, tz, y, top, 0, WAY, 0, top - y, dark); }
         const isFront = outer && i === front, C = chain[i], ya = far && !b.minH ? b.low0 - 1.5 : yg;
         // Sockel bis unter das Gelände, 2 cm vor der Wand (in derselben Ebene flimmerten beide)
-        if (!b.minH && !far && !stilt) { const y = yg + (D.gf || !D.up || lift || strip === 0.9 ? 0.02 : 0.22), mauer = b.base - b.low0 > 1.8, zk = D.plain === M.BRICK, stone = zk || lift > 0.3 || b.base - b.low0 > 0.5; put(f, op, 0, l, b.low0 - 1.5, y, 0, l, 0, y - b.low0 + 1.5, mauer && !zk ? M.RUBBLE : stone ? D.plain : M.CONCRETE, mauer && !zk ? MAUER : stone ? mul(D.plainC, zk ? 0.8 : 0.86) : PLINTH, 0.02); }
-        if (b.platte && !far) put(f, op, 0, l, y0 - 0.95, y0 + 0.04, 0, l, 0, 1, M.RUBBLE, MAUER, 0.05);   // die Brücke trägt das Haus
+        if (!b.minH && !far && !stilt) { const y = yg + (D.gf || !D.up || lift || strip === 0.9 ? 0.02 : 0.22), mauer = b.base - b.low0 > 1.8, zk = D.plain === M.BRICK, stone = zk || lift > 0.3 || b.base - b.low0 > 0.5; put(f, op, 0, l, b.low0 - (b.nass ? 0.12 : 1.5), y, 0, l, 0, y - b.low0 + 1.5, mauer && !zk ? M.RUBBLE : stone ? D.plain : M.CONCRETE, mauer && !zk ? MAUER : stone ? mul(D.plainC, zk ? 0.8 : 0.86) : PLINTH, 0.02); }
+        if (b.platte && !b.nass && !far) put(f, op, 0, l, y0 - 0.95, y0 + 0.04, 0, l, 0, 1, M.RUBBLE, MAUER, 0.05);   // die Brücke trägt das Haus
         const wand = pty && pty[i] === 2 && !(hid && hid.frei > (b.H - b.minH > 30 ? 4 : 8)), blind = wand || (l < 1.7 && !C && !b.round);
         if (blind || (!D.gf && !D.up)) {
           put(f, op, 0, l, ya, top, 0, l, 0, top - ya, D.plain, wand ? dark : D.plainC); if (blind || far) continue;
@@ -406,7 +413,7 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
         if (strip > 0.02) { if (knee && D.up && LU !== M.F_HALL) put(f, op, 0, l, yk, top, uL, uR, vOff + upN / 4, vOff + (upN + strip / rowH) / 4, D.up, D.wall); else put(f, op, 0, l, yk, top, 0, l, 0, strip, D.band ? M.PLAIN : D.plain, D.band || D.plainC); }
         if (outer) H.map[i] = { uL, uR, vT: vOff + (upN + (knee ? strip / rowH : 0)) / 4, rowH, nb, upN, yb, multi: !!C };
         // Häuser ohne eigenes Erdgeschossbild: Haustür zwischen zwei Fenstern
-        if (isFront && !far && !b.minH && home && (!D.gf || C) && l > 1.6) {
+        if (isFront && !far && (!b.minH || b.nass) && home && (!D.gf || C) && l > 1.6) {
           const k = Math.max(1, Math.min(nb - 1, Math.round(nb / 2 + (mid ? 0 : (ser - 0.5) * (nb - 2))))), a = nb > 1 && !C ? k * l / nb : l / 2;
           if (!op || !op.some(([s, e, Q]) => Q.length && a > s - 0.7 && a < e + 0.7)) { panel(mb, f, a - 0.6, a + 0.6, yg, yg + Math.min(2.16, yt - yg - 0.25), 0.025, M.G_HOME, DOOR, D.wall); H.doors.push([a, 1.25]); }
         }
@@ -426,7 +433,8 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
     for (const hr of b.holes) walls(hr, hr.length / 2, null, hidden(hr, hr.length / 2), yt + hy, false);
     if (gate) for (const g of gate) gateway(mb, b, g, yt, gate, ring, (x, z) => inFoot(b, x, z));
     // Bauteil über dem Boden (Obergeschoss, Vordach, Steg): von unten sieht man seine Unterseite, wo es nicht ganz auf einem anderen Haus steht
-    if (b.minH > 0.5 && !far) {
+    if (b.nass && b.platte && !far) unterbau({ b, mb, dt, rl, ring, hAt, detail: det, front, doors: H.doors, frei: (f) => { const p = f.at(f.l / 2, 0.8, 0); return plots.at(p[0], p[2], b) === null; } });
+    else if (b.minH > 0.5 && !far) {
       const on = [...plots.within(b.fx0, b.fz0, b.fx1, b.fz1)].filter(o => o !== b && !o.skip && o.D && o.top > y0 - 0.3 && o.base + o.minH < y0 - 0.3), held = (x, z) => on.some(o => inFoot(o, x, z)); let open = !on.length || !held(b.cx, b.cz);
       for (let i = 0; i < n && !open; i++) { const j = (i + 1) % n, x0 = ring[i * 2], z0 = ring[i * 2 + 1], x1 = ring[j * 2], z1 = ring[j * 2 + 1], l = Math.hypot(x1 - x0, z1 - z0); if (l < 0.3) continue; const m = Math.ceil(l / 1.5); for (let q = 0; q < m && !open; q++) { const t = (q + 0.5) / m; open = !held(x0 + (x1 - x0) * t - (z1 - z0) / l * 0.6, z0 + (z1 - z0) * t + (x1 - x0) / l * 0.6); } }
       if (b.platte) lid(mb, ring, useBox ? null : b.holes, y0 - 0.95, M.RUBBLE, MAUER, true); else if (open) lid(mb, ring, useBox ? null : b.holes, y0, M.PLAIN, mul(D.wall, 0.86), true);

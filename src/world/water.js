@@ -15,8 +15,9 @@ function makeWaves(renderer) {
   const patch = (x, y, f, sd) => { const u = x / S * f, v = y / S * f, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, r = (p, q) => { const n = Math.sin(((p % f) * 127.1 + (q % f) * 311.7 + sd) * 0.7123) * 43758.5453; return n - Math.floor(n); }, c = a * a * (3 - 2 * a), e = b * b * (3 - 2 * b); return (r(i, j) * (1 - c) + r(i + 1, j) * c) * (1 - e) + (r(i, j + 1) * (1 - c) + r(i + 1, j + 1) * c) * e; };
   let m = 0; const at = (x, y) => h[((y + S) % S) * S + (x + S) % S]; for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) m = Math.max(m, Math.abs(at(x + 1, y) - at(x - 1, y)), Math.abs(at(x, y + 1) - at(x, y - 1)));
   let lo = Infinity, hi = -Infinity; for (const v of h) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  const zahm = (v) => { const a = Math.abs(v); return a < 0.4 ? v : Math.sign(v) * (0.4 + 0.12 * Math.tanh((a - 0.4) / 0.12)); };   // einzelne steile Stellen kappen: Sie kehren mit jeder Kachel wieder und stehen sonst in Reihen auf dem Wasser
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    const o = (y * S + x) * 4; d[o] = 128 + (at(x + 1, y) - at(x - 1, y)) / m * 127; d[o + 1] = 128 + (at(x, y + 1) - at(x, y - 1)) / m * 127; d[o + 2] = (h[y * S + x] - lo) / (hi - lo) * 255;
+    const o = (y * S + x) * 4; d[o] = 128 + zahm((at(x + 1, y) - at(x - 1, y)) / m) * 127; d[o + 1] = 128 + zahm((at(x, y + 1) - at(x, y - 1)) / m) * 127; d[o + 2] = (h[y * S + x] - lo) / (hi - lo) * 255;
     d[o + 3] = 255 * Math.min(1, patch(x, y, 8, 1) * 0.5 + patch(x, y, 24, 5) * 0.3 + patch(x, y, 64, 9) * 0.2);
   }
   const t = new THREE.DataTexture(d, S, S, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); t.needsUpdate = true; return t;
@@ -45,23 +46,29 @@ vW = (modelMatrix * vec4(transformed, 1.0)).xyz; vPos = vW.xz + uOff; vFlow = fl
         .replace('#include <common>', `#include <common>
 uniform float uTime, uRain; uniform sampler2D uWaves; varying vec2 vPos; varying vec3 vW; varying vec2 vFlow;${chart ? ' uniform sampler2D uShore; uniform vec2 uGrid; varying vec2 vShore;' : ''}
 vec2 wv(vec2 p) { return texture2D(uWaves, p).rg * 2.0 - 1.004; }
+// Gegen sichtbare Wiederholungen (Punkte in geraden Reihen): Jeder Fleck Wasser liest die Kachel an einer anderen Stelle, dazwischen wird übergeblendet
+vec2 wGx = vec2(0.0), wGy = vec2(0.0); struct Fleck { vec2 a, b; float k; }; Fleck wGross, wKlein;
+Fleck wFleck(float w) { float i = textureLod(uWaves, vPos / w, 3.5).a * 6.0, a = floor(i); return Fleck(fract(vec2(0.7548777, 0.5698403) * a), fract(vec2(0.7548777, 0.5698403) * (a + 1.0)), smoothstep(0.25, 0.75, i - a)); }
+vec2 wz(vec2 p, vec2 gx, vec2 gy, Fleck f) { return (mix(textureGrad(uWaves, p + f.a, gx, gy).rg, textureGrad(uWaves, p + f.b, gx, gy).rg, f.k) * 2.0 - 1.004) / length(vec2(f.k, 1.0 - f.k)); }
+vec2 wl(vec2 a, vec2 t, Fleck f) { mat2 m = mat2(a.x, -a.y, a.y, a.x), k = m / 120.0; return (wz(k * vPos + t, k * wGx, k * wGy, f) * m) / length(a); }   // gedrehte Lage: Kachelweite 120 m / |a|, a ganzzahlig (siehe PERIOD)
+vec2 wq(vec2 p, float w) { return wz(p / w, wGx / w, wGy / w, wKlein); }
 vec2 wSlope = vec2(0.0); float wAmp = 0.0, wDist = 20.0, wDep = 4.0, wFoam = 0.0, wVar = 0.0;`)
         .replace('#include <color_fragment>', `
 {
-  float far = length(vViewPosition), sp = length(vFlow); wAmp = vColor.a;
+  float far = length(vViewPosition), sp = length(vFlow); wAmp = vColor.a; wGx = dFdx(vPos); wGy = dFdy(vPos); ${plain ? 'wKlein = wFleck(60.0); wGross = wKlein;' : 'wGross = wFleck(120.0); wKlein = wFleck(40.0);'}   // große Flecken für lange Wellen, kleine für kurze
   ${chart ? 'vec2 sh0 = texture2D(uShore, vShore).rg; wDist = (sh0.r * 255.0 - 128.0) * 0.1; wDep = sh0.g * 5.1 - 1.5;' : ''}
   // Wind: lange und kurze Wellen in wechselnden Richtungen, in Flecken verschieden stark; dicht am Ufer ruhiger
   float gust = texture2D(uWaves, vPos / 120.0 + uTime * vec2(0.004, 0.0027)).a, calm = ${chart ? 'smoothstep(-0.5, 6.0, wDist)' : '1.0'};
   float wind = wAmp * (0.35 + 1.1 * gust) * mix(0.35, 1.0, calm);
-  vec2 s = wv(vPos / 12.0 + uTime * vec2(0.055, 0.031)) * 0.5 + wv(vPos.yx / 30.0 + uTime * vec2(-0.021, 0.028)) * 0.42;
-  ${plain ? '' : 's += (wv(vPos / 4.0 + uTime * vec2(-0.12, 0.09)) * 0.5 + wv(vPos.yx / 2.4 + uTime * vec2(0.14, 0.17)) * 0.3) * (1.0 - smoothstep(40.0, 160.0, far));'}
+  vec2 s = wl(vec2(10.0, 2.0), uTime * vec2(0.055, 0.031), wGross) * ${plain ? '0.5' : '0.38 + wl(vec2(-4.0, 7.0), uTime * vec2(0.036, -0.044), wGross) * 0.32'} + wl(vec2(2.0, 3.0), uTime * vec2(-0.021, 0.028), wGross) * 0.42;
+  ${plain ? '' : 'if (far < 160.0) s += (wl(vec2(29.0, 7.0), uTime * vec2(-0.12, 0.09), wKlein) * 0.5 + wl(vec2(37.0, -33.0), uTime * vec2(0.14, 0.17), wKlein) * 0.3) * (1.0 - smoothstep(40.0, 160.0, far));'}
   wSlope = s * wind * 0.17;
   // Strömung: zwei zeitversetzte Lagen wandern mit dem Wasser und lösen sich ab
   if (sp > 0.03) {
     vec2 v = vFlow * 1.5; float a = fract(uTime / 6.0), b = fract(uTime / 6.0 + 0.5), k = abs(a - 0.5) * 2.0;
-    vec2 q = mix(wv((vPos - v * a * 6.0) / 3.0), wv((vPos - v * b * 6.0) / 3.0 + 0.37), k) * 0.6 + mix(wv((vPos - v * a * 6.0) / 8.0 + 0.2), wv((vPos - v * b * 6.0) / 8.0 + 0.71), k) * 0.6;
+    vec2 pa = vPos - v * a * 6.0, pb = vPos - v * b * 6.0 + 1.1, q = ${plain ? 'mix(wq(pa, 6.0), wq(pb, 6.0), k) * 0.85' : 'mix(wq(pa, 3.0), wq(pb, 3.0), k) * 0.6 + mix(wq(pa + 1.6, 8.0), wq(pb + 4.6, 8.0), k) * 0.6'};
     float fast = sp * (1.0 + 0.7 * (1.0 - smoothstep(0.0, 1.1, wDep))); wSlope += q * fast * 0.13;   // über flachem Grund kräuselt es sich stärker
-    ${fine ? 'wFoam = smoothstep(0.62, 0.95, q.x * 0.5 + 0.5 + fast * 0.12) * smoothstep(0.5, 0.95, sp) * 0.12;' : ''}
+    ${fine ? 'wFoam = smoothstep(0.62, 0.95, q.x * 0.5 + 0.5 + fast * 0.12) * smoothstep(0.5, 0.95, sp) * (1.0 - smoothstep(0.7, 1.9, wDep)) * 0.22;   // Schaum nur, wo es schnell über flachen Grund geht' : ''}
   }
   if (uRain > 0.02) { wSlope += wv(vPos * 1.9 + uTime * vec2(1.7, -1.3)) * wv(vPos * 1.3 - uTime * vec2(1.1, 1.9)) * uRain * 0.5 * (1.0 - smoothstep(20.0, 90.0, far)); }
   // In der Ferne gehen die Wellen in Rauigkeit über, sonst flimmert es
@@ -95,7 +102,7 @@ ${chart && !plain ? `{   // Ufer im Spiegelbild: dem gespiegelten Strahl folgen,
   }
 }` : ''}`);
     };
-    mat.customProgramCacheKey = () => 'wasser-5' + (chart ? 'n' : 'f') + (plain ? 'e' : 'v'); return mat;
+    mat.customProgramCacheKey = () => 'wasser-8' + (chart ? 'n' : 'f') + (plain ? 'e' : 'v'); return mat;
   }
 }
 

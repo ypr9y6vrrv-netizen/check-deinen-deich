@@ -167,11 +167,11 @@ export function boxRoof(H) {
     }
   }
   // ---- Gauben, Dachfenster, Solaranlage
-  if (home && plain && !curl && tan > 0.6 && hr > 2.3 && hl > 2.6) for (const L of [S0, S1]) {
+  if (home && plain && !curl && !(thatch && b.nass) && tan > 0.6 && hr > 2.3 && hl > 2.6) for (const L of [S0, S1]) {
     if (L.party) continue; const s = L.s, q = h(89 + s), f = 0.24, aM = hipped ? hl - hw * f - 1.9 : hl - 1.5; if (aM < 0) continue;
     const nd = Math.max(1, Math.min(5, Math.floor((aM * 2 + 2.2) / 4))), at = (i) => nd > 1 ? -aM + i * 2 * aM / (nd - 1) : 0, free = (a, w) => !(cross && (s < 0) === (H.front === 0) && Math.abs(a - cs) < cross + w);
     if (q < D.dorm && !(D.solar && q > 0.98)) { const art = gaube(K, h(112)); for (let i = 0; i < nd; i++) if (free(at(i), 1.3)) dormer(L, at(i), f, art); }
-    else if (q < D.dorm + (D.skylight ?? 0.34)) { for (let i = 0; i < nd; i++) if (free(at(i), 0.8) && hash32(S.a + i, S.b + s, 90) < 0.7) skylight(L, at(i)); }
+    else if (!thatch && Math.abs(b.lat ?? 90) > 23.5 && q < D.dorm + (D.skylight ?? 0.34)) { for (let i = 0; i < nd; i++) if (free(at(i), 0.8) && hash32(S.a + i, S.b + s, 90) < 0.7) skylight(L, at(i)); }
   }
   if (home && plain && !curl && !thatch && D.solar && tan < 1.2 && hl > 3) for (const L of [S0, S1]) if (!L.party && h(113 + L.s) < D.solar && !(cross && (L.s < 0) === (H.front === 0))) {
     const s = L.s, m = (hipped ? hl - hw * 0.8 : hl) * 0.78, off = 0.1, sl = Math.hypot(1, tan), N = (a, f) => { const p = P(a, s * hw * (1 - f), hr * f); return [p[0] + wx * s * off * tan / sl, p[1] + off / sl, p[2] + wz * s * off * tan / sl]; }; if (m < 1) continue;

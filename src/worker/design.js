@@ -4,7 +4,7 @@ import { hexToRgb } from './meshbuf.js';
 import { hash32 } from '../shared/geo.js';
 import { M, M_WALL, M_LAYER, FACADE0, recolor } from '../shared/surf.js';
 import { PAL, choose } from './culture.js';
-import { planFaith, planFaithPart, planTurm, planTenshu, planDenkmal } from './faith.js';
+import { planFaith, planFaithPart, planTurm, planTenshu, planDenkmal, planPfeiler, planKuppelhalle } from './faith.js';
 import { inRing } from './plots.js';
 
 const C = (l) => l.map(hexToRgb);
@@ -106,6 +106,17 @@ export function design(b, S, ctx) {
     if (!rund(b) && !schaft(b)) return 0; const e = rund(b) ? 9 : 24, L = ctx.plots.around(b.cx, b.cz, e).filter(q => q.H !== 5 && Math.hypot(q.cx - b.cx, q.cz - b.cz) < e); let w = 0, k = false; for (const q of L) if (q.minH < 16 && schaft(q)) { w = Math.max(w, breit(q)); k = k || rund(q); }
     return w && L.some(q => rund(q) && q.minH > (k ? 25 : 90) && breit(q) > w * 1.2) ? w : 0;
   }
+  // Paare gleicher Pfeiler, die für sich stehen (Brückenköpfe, Tore), sind Denkmäler und keine Kirchtürme
+  const paar = () => {
+    if (part || a > 75 || b.H > 34) return false; let r = false; for (const q of ctx.plots.around(b.cx, b.cz, 75)) {
+      if (q === b || q.skip) continue; const dx = Math.max(q.x0 - b.x1, b.x0 - q.x1, 0), dz = Math.max(q.z0 - b.z1, b.z0 - q.z1, 0), d = Math.hypot(dx, dz);
+      if (Math.abs(q.H - b.H) < 1.1 && q.minH < 1 && q.area > a * 0.66 && q.area < a * 1.5 && d > 5 && d < 70) r = true; else if (d < 2.5 && q.area > a * 0.5) return false; } return r;
+  };
+  // Große runde Hallen (Arenen, Kongresshallen, Planetarien): flache Kuppel auf niedriger Wand
+  const rundhalle = () => {
+    if (part || !known || last || b.H < 11 || b.H > 90 || a < 1300 || b.holes.length || b.outer.length < 28 || (land === 'industrial' && a < 9000) || b.H > Math.sqrt(a / Math.PI) * 1.15) return false;
+    const P = b.outer, x = (b.x0 + b.x1) / 2, z = (b.z0 + b.z1) / 2; let lo = Infinity, hi = 0; for (let i = 0; i < P.length; i += 2) { const d = Math.hypot(P[i] - x, P[i + 1] - z); lo = Math.min(lo, d); hi = Math.max(hi, d); } return hi < lo * 1.09;
+  };
   // Höhe des größeren Bauteils, aus dem dieses herausragt (Kuppel im Tambour)
   const huelle = () => { let y = 0; for (const q of ctx.plots.around(b.cx, b.cz, 1)) if (q !== b && !q.skip && q.minH < b.minH + 1 && q.H > y && q.H < b.H - 1 && q.area > b.area && inRing(q.outer, b.cx, b.cz)) y = q.H; return y; };
   // Turmhelm: Das Bauteil steckt in einer kaum breiteren Stufe desselben Turms und ragt weit daraus hervor. Liefert deren Oberkante, sonst 0
@@ -120,7 +131,8 @@ export function design(b, S, ctx) {
   let type;
   if (mark && mark.kind) type = mark.kind === 'faithpart' ? 'part' : mark.kind === 'schloss' ? 'block' : mark.kind;
   else if (part || b.H > 60 ? funkturm() : 0) type = 'funk';
-  else if (schlank()) type = 'turm';
+  else if (schlank()) type = paar() ? 'pfeiler' : 'turm';
+  else if (!b.flug && rundhalle()) type = 'rundhalle';
   else if (b.flug && (!part || b.flug === 'terminal')) type = b.flug;   // Abfertigungsgebäude und Hangars (flugfeld.js)
   else if (part) type = 'part';
   else if (known && b.H >= 36) type = b.H < Math.sqrt(a) * 0.72 ? (R.old || !K.hoch ? 'block' : 'office') : 'tower';
@@ -184,7 +196,7 @@ export function design(b, S, ctx) {
       if (!R.eu && L.length) { const s = pickBy(L, h(24)); D.up = s.up; D.wall = pal(s.pal); roofOf(s); } else if (n < 5 && a < 2600) pitched('hip', 0.8, h(6) < 0.6 ? M.TILES : M.SLATE, h(6) < 0.6 ? roofTone() : pick(PAL.slate, h(8))); break;
     }
     case 'school': { setLevels(known ? n0 : 2 + (h(3) < 0.3 ? 1 : 0), 3.5); const q = h(4); D.up = q < 0.45 ? M.F_BAND : q < 0.45 + K.br * 0.55 ? M.F_BRICK : q < 0.8 ? M.F_PLASTER : M.F_ALTBAU; if (K.blech || K.heiss) D.up = q < 0.5 ? M.F_AFRIKA : M.F_PLASTER; D.gf = M.G_OFFICE; D.ax = 3.4; D.gh = 3.6; D.wall = D.up === M.F_BRICK ? pal(PAL.klinker) : D.up === M.F_ALTBAU ? pal(PAL.altbau) : pal(PAL.plaster); if (D.up !== M.F_BAND && h(7) < 0.5) pitched('hip', K.blech ? 0.35 : 0.6, K.blech ? M.CORR : M.TILES, K.blech ? pick(PAL.wellblech, h(8)) : roofTone()); break; }
-    case 'office': case 'tower': case 'part': case 'turm': {
+    case 'office': case 'tower': case 'part': case 'turm': case 'pfeiler': case 'rundhalle': {
       const H = b.H - b.minH; const n = known ? Math.max(1, Math.round(H / 3.6)) : Math.max(2, Math.round((th || 11) / 3.66)); setLevels(n, 3.55); if (known) { D.W = Math.max(2.4, H); D.n = Math.max(1, Math.round(D.W / 3.55)); }
       const W = S.w, hw = W ? (n) => hash32(W.a, W.b, n) : h, top = W ? W.top : b.H;   // alle Teile eines Hochhauses würfeln gleich
       if (part && H < 5.5 && b.minH > 14 && a < 900) { D.up = 0; D.plain = hw(27) < 0.5 ? M.METAL : M.CONCRETE; D.wall = pick(PAL.concrete, hw(28)); break; }   // Technikaufbau
@@ -217,6 +229,8 @@ export function design(b, S, ctx) {
   else if (mark && mark.art) planDenkmal(D, b, hexToRgb(mark.farbe));
   else if (mark && mark.kind === 'faithpart') planFaithPart(D, b, K, (n) => hash32(mark.seed, 77, n), ctx.lat || 0, drauf(), huelle(), stufe());
   else if (type === 'turm') { planTurm(D, b, K, (n) => hash32(S.g, 77, n), ctx.lat || 0, drauf(), land, stufe()); D.type = type = 'part'; }
+  else if (type === 'pfeiler') { planPfeiler(D, b, K, cell); D.type = type = 'part'; }
+  else if (type === 'rundhalle') { planKuppelhalle(D, b, ctx.plots, h); D.type = type = 'part'; }
   else if (mark && mark.kind === 'schloss' && /^jp/.test(K.id) && known && b.H > 14 && a > 90 && b.rect) planTenshu(D, b, (n) => hash32(mark.seed, 77, n));
   // bekannter Baustoff eines Gotteshauses oder Turms
   if (D.cult && stoff && D.cult !== 'schlot') { const q = CULTMAT[stoff]; if (q) { D.plain = q[0]; D.wall = pick(PAL[q[1]], hash32(mark ? mark.seed : S.g, 77, 5)); } }
@@ -257,6 +271,7 @@ export function design(b, S, ctx) {
   const j = 0.95 + h(6) * 0.09; D.wall = D.wall.map(c => Math.min(1, c * j));
   D.plainC = D.raw ? D.wall : recolor(D.wall, -1, D.plain);
   if (!known && D.W > 60) D.W = 60;
+  if (K.heiss && Math.abs(b.lat ?? 90) < 23.5) D.ch = 0;   // in den Tropen gibt es keine Schornsteine
   if (D.cap && D.cap.stein) { D.cap.lay = D.plain; D.cap.col = D.wall; }   // steinerner Turmhelm
   return D;
 }

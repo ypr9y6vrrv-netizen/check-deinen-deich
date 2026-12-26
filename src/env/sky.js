@@ -307,6 +307,7 @@ const COMPOSE_FRAG = /* glsl */`
 precision highp float;
 ${SKY_GLSL}
 uniform sampler2D uClouds;
+uniform vec4 uDunst;   // Nebelfarbe der Szene (ohne Nachbearbeitung), w: an/aus
 varying vec3 vDir;
 varying vec2 vUv;
 void main() {
@@ -314,6 +315,7 @@ void main() {
   // Unter dem Horizont (dort, wo keine Kachel mehr geladen ist) geht die Dunstfarbe des Horizonts weiter: genau die Farbe,
   // in die das ferne Gelände ausläuft. Ohne das stünde dort ein dunkelblauer Streifen mit ausgefransten hellen Kanten.
   gl_FragColor = vec4(skyFinal(normalize(vec3(dir.x, max(dir.y, 0.012), dir.z)), texture(uClouds, vUv), dir.y > -0.02), 1.0);
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, uDunst.rgb, uDunst.w * (1.0 - smoothstep(0.012, 0.08, dir.y)));
 }
 `;
 const SKY_DOME_FRAG = /* glsl */`
@@ -364,7 +366,7 @@ export class SkyRenderer {
     this.cam = cam;
     this.cloudMat = new THREE.ShaderMaterial({ uniforms: { ...U, ...cam, uSteps: { value: 8 }, uLSteps: { value: 2 } }, vertexShader: DIR_VERT, fragmentShader: CLOUD_FRAG, depthTest: false, depthWrite: false });
     this.blurMat = new THREE.ShaderMaterial({ uniforms: { uTex: { value: null }, uStep: { value: new THREE.Vector2() } }, vertexShader: QUAD_VERT, fragmentShader: BLUR_FRAG, depthTest: false, depthWrite: false });
-    this.composeMat = new THREE.ShaderMaterial({ uniforms: { ...U, ...cam, uClouds: { value: null } }, vertexShader: DIR_VERT, fragmentShader: COMPOSE_FRAG, depthTest: false, depthWrite: false });
+    this.composeMat = new THREE.ShaderMaterial({ uniforms: { ...U, ...cam, uClouds: { value: null }, uDunst: { value: new THREE.Vector4() } }, vertexShader: DIR_VERT, fragmentShader: COMPOSE_FRAG, depthTest: false, depthWrite: false });
     this.quad = new FullScreenQuad(this.cloudMat);
     this.cloudRT = makeRT(); this.cloudRT2 = makeRT(); this.rt = makeRT();
     this.domeMat = new THREE.ShaderMaterial({ uniforms: U, vertexShader: SKY_DOME_VERT, fragmentShader: SKY_DOME_FRAG, side: THREE.BackSide, depthWrite: false, depthTest: false });

@@ -56,9 +56,9 @@ export function buildShore({ T, k, size, water: W, hAt, st, wide, rails, walks, 
       let next = 1; for (const p of q) if (p.d - q[0].d >= next) { next = p.d - q[0].d + (lite ? 10 : 5); if (W.at(p.x, p.z) < 0) for (const s of [-1, 1]) box(p.x - p.tz * 1.2 * s, p.z + p.tx * 1.2 * s, p.tx, p.tz, 0.11, 0.11, level(p.x, p.z) - 1.9, p.y + (s > 0 ? 0.85 : 0.12), M.WOOD, WOOD); }
     }
     for (const p of areas) {
-      let R = []; for (let i = 0; i < p.outer.length; i += 2) R.push([p.outer[i] * k, p.outer[i + 1] * k]); for (const [c, n, s] of [[0, 0, 1], [0, size, -1], [1, 0, 1], [1, size, -1]]) R = clip(R, c, n, s); if (R.length < 3) continue;
-      let A = 0, wet = 0, L0 = null; for (let i = 0, j = R.length - 1; i < R.length; j = i++) { A += R[j][0] * R[i][1] - R[i][0] * R[j][1]; if (W.at((R[i][0] + R[j][0]) / 2, (R[i][1] + R[j][1]) / 2) < -0.5) wet++; const l = level(R[i][0], R[i][1]); if (l !== null) L0 = l; } A /= 2; if (L0 === null || !wet || Math.abs(A) < 3) continue; if (A < 0) R.reverse(); A = Math.abs(A);
-      const big = A > 420, mat = big ? M.CONCRETE : M.WOOD, col = big ? CONC : PLANK, sc = big ? CONC.map(v => v * 0.8) : WOOD, th = big ? 0.7 : 0.24, up = big ? 1.15 : 0.8, T3 = earcut(R.flat()); let best = 0, ax = 1, az = 0; for (let i = 0, j = R.length - 1; i < R.length; j = i++) { const dx = R[i][0] - R[j][0], dz = R[i][1] - R[j][1], l = Math.hypot(dx, dz); if (l > best) { best = l; ax = dx / l; az = dz / l; } }
+      const Q = stegflaeche(p.outer, k, size); if (!Q) continue; const { R, A, hoch: up } = Q;
+      let wet = 0, L0 = null; for (let i = 0, j = R.length - 1; i < R.length; j = i++) { if (W.at((R[i][0] + R[j][0]) / 2, (R[i][1] + R[j][1]) / 2) < -0.5) wet++; const l = level(R[i][0], R[i][1]); if (l !== null) L0 = l; } if (L0 === null || !wet) continue;
+      const big = A > 420, mat = big ? M.CONCRETE : M.WOOD, col = big ? CONC : PLANK, sc = big ? CONC.map(v => v * 0.8) : WOOD, th = big ? 0.7 : 0.24, T3 = earcut(R.flat()); let best = 0, ax = 1, az = 0; for (let i = 0, j = R.length - 1; i < R.length; j = i++) { const dx = R[i][0] - R[j][0], dz = R[i][1] - R[j][1], l = Math.hypot(dx, dz); if (l > best) { best = l; ax = dx / l; az = dz / l; } }
       st.mat = mat; count.piers++; const ys = R.map(([x, z]) => (level(x, z) ?? L0) + up), V = R.map(([x, z], i) => st.v(x, ys[i], z, 0, 1, 0, -x * az + z * ax, x * ax + z * az, col[0], col[1], col[2])); for (let i = 0; i < T3.length; i += 3) { st.tri(V[T3[i]], V[T3[i + 1]], V[T3[i + 2]]); if (lots) lots.push(...[0, 1, 2, 2].flatMap(q => { const e = T3[i + q]; return [R[e][0], ys[e], R[e][1]]; })); }
       let d = 0, next = 1.5; for (let i = 0; i < R.length; i++) {
         const j = (i + 1) % R.length, a = R[i], b = R[j], dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz); if (l < 0.05) continue; const tx = dx / l, tz = dz / l, rim = (v, c) => Math.abs(a[c] - v) < 0.01 && Math.abs(b[c] - v) < 0.01; if (rim(0, 0) || rim(size, 0) || rim(0, 1) || rim(size, 1)) { d += l; continue; }   // an der Kachelgrenze geht der Steg weiter
@@ -144,6 +144,12 @@ export function buildShore({ T, k, size, water: W, hAt, st, wide, rails, walks, 
     for (const [a, b] of [[0, 2], [n - 2, n - 4]]) if (pipes.has(key(p[a], p[a + 1]))) { const x = p[a] * k, z = p[a + 1] * k, L = Math.hypot(p[a] - p[b], p[a + 1] - p[b + 1]) || 1, dx = (p[a] - p[b]) / L, dz = (p[a + 1] - p[b + 1]) / L; for (let d = 0; d < 7; d += 0.4) if (W.at(x + dx * d, z + dz * d) > 0) { if (d > 0) mouth(x + dx * d, z + dz * d, dx, dz, l.hw); break; } }
   }
   return count;
+}
+
+// Fläche eines Stegs, auf die Kachel zugeschnitten: { R: Ecken im Umlaufsinn, A: Fläche, hoch: Höhe des Belags über dem Wasser } oder null
+export function stegflaeche(outer, k, size) {
+  let R = []; for (let i = 0; i < outer.length; i += 2) R.push([outer[i] * k, outer[i + 1] * k]); for (const [c, n, s] of [[0, 0, 1], [0, size, -1], [1, 0, 1], [1, size, -1]]) R = clip(R, c, n, s); if (R.length < 3) return null;
+  let A = 0; for (let i = 0, j = R.length - 1; i < R.length; j = i++) A += R[j][0] * R[i][1] - R[i][0] * R[j][1]; A /= 2; if (Math.abs(A) < 3) return null; if (A < 0) R.reverse(); A = Math.abs(A); return { R, A, hoch: A > 420 ? 1.15 : 0.8 };
 }
 
 // Vieleck an einer Achse beschneiden: c Koordinate, n Grenze, s Seite, die bleibt

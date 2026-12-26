@@ -118,7 +118,7 @@ export class Environment {
     this.frame = 0;
     // Farben, die die Nachbearbeitung braucht (Nebel, Sonne)
     this.fogInfo = { sunCol: new THREE.Color(1, 1, 1), ambient: new THREE.Color(0.5, 0.6, 0.7), haze: 1, vis: 40, fogH: 900, rain: 0, wet: 0, overcast: 0, sunVis: 1 };
-    this._c = { z: [0, 0, 0], to: [0, 0, 0], side: [0, 0, 0], away: [0, 0, 0], mz: [0, 0, 0], mh: [0, 0, 0], T: [0, 0, 0], Tc: [0, 0, 0], Ti: [0, 0, 0] };
+    this._c = { z: [0, 0, 0], fog: [0, 0, 0], to: [0, 0, 0], side: [0, 0, 0], away: [0, 0, 0], mz: [0, 0, 0], mh: [0, 0, 0], T: [0, 0, 0], Tc: [0, 0, 0], Ti: [0, 0, 0] };
     this._camDir = new THREE.Vector3();
   }
 
@@ -242,15 +242,15 @@ export class Environment {
     this.hemi.color.r += this.flash * 0.8; this.hemi.color.g += this.flash * 0.85; this.hemi.color.b += this.flash;
     this.hemi.groundColor.setRGB(hor[0] * 0.35 + gsun * 0.5 + city * 6, hor[1] * 0.33 + gsun * 0.45 + city * 4, hor[2] * 0.3 + gsun * 0.35 + city * 2.5).multiplyScalar(Math.PI * hemiK * 0.6);
     this.hemi.intensity = 1 - 0.7 * tunnel;
-    // Nebel (ohne Nachbearbeitung): Horizontfarbe in Blickrichtung der Kamera
-    let fwd = 0;
+    // Nebel (ohne Nachbearbeitung): Himmelsfarbe knapp über dem Horizont, genau in Blickrichtung der Kamera
+    let phi = Math.PI / 2;
     if (camera) {
       camera.getWorldDirection(this._camDir);
       const la = Math.hypot(this._camDir.x, this._camDir.z), lb = Math.hypot(d.x, d.z);
-      if (la > 1e-4 && lb > 1e-4) fwd = (this._camDir.x * d.x + this._camDir.z * d.z) / (la * lb);
+      if (la > 1e-4 && lb > 1e-4) phi = Math.acos(clamp((this._camDir.x * d.x + this._camDir.z * d.z) / (la * lb), -1, 1));
     }
-    const wTo = Math.max(0, fwd), wAw = Math.max(0, -fwd), wSi = 1 - Math.abs(fwd);
-    const fc = [0, 1, 2].map(i => (c.to[i] * wTo + c.side[i] * wSi + c.away[i] * wAw) * sE + c.mh[i] * mE);
+    this.atmo.radiance(camAlt / 1000, alt, 0.7 * DEG, phi, c.fog);
+    const fc = [0, 1, 2].map(i => c.fog[i] * sE + c.mh[i] * mE);
     const fG = grey(fc), hz = clamp((W.mie - 1) / 3, 0, 1) * 0.6;   // ab hier wie skyAir() in sky.js, damit die Ferne genau in den Himmel ausläuft
     for (let i = 0; i < 3; i++) fc[i] += (fG[i] - fc[i]) * ov * 0.85;
     const fL = lum(fc) * 1.1; for (let i = 0; i < 3; i++) fc[i] += (fL * [1, 0.98, 0.95][i] - fc[i]) * hz + ns[i] * [5.2, 3.3, 2][i];
@@ -265,6 +265,8 @@ export class Environment {
     this.renderer.toneMappingExposure = this.exposure;
     // three.js mischt den Nebel erst nach der Belichtungskurve dazu: Farbe hier schon umrechnen, sonst wird die Ferne reinweiß
     this.fogObj.color.setRGB(...filmic(fc, this.exposure));
+    // Der Himmel läuft am Horizont in dieselbe Farbe aus, sonst stünden ferne Häuser und Bäume hell oder dunkel davor
+    this.skyR.composeMat.uniforms.uDunst.value.set(fc[0], fc[1], fc[2], this.scene.fog ? 1 : 0);
     // Werte für die Nachbearbeitung
     const fi = this.fogInfo;
     fi.sunCol.setRGB(T[0], T[1], T[2]).multiplyScalar(SKY_E * shade);

@@ -189,7 +189,8 @@ export function preparePlots(T, E, k, minArea = 0, over = null) {
     for (const [ox, oz] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r], [r * 0.7, r * 0.7], [-r * 0.7, r * 0.7], [r * 0.7, -r * 0.7], [-r * 0.7, -r * 0.7]]) { const b = at(x + ox, z + oz); if (b) return b; }
     return null;
   };
-  return { list, size, k, at, all, near, around, within, urbanAt, coverAt, typicalH, landAt, land, urban: f(total / (size * size / 1e6)), count: list.length };
+  const neu = (b) => grid.add(b.x0 - 1, b.z0 - 1, b.x1 + 1, b.z1 + 1, b);   // nach einer Änderung des Umrisses
+  return { list, umrisse: umriss.filter(b => b.hidden), neu, size, k, at, all, near, around, within, urbanAt, coverAt, typicalH, landAt, land, urban: f(total / (size * size / 1e6)), count: list.length };
 }
 
 // Straßen in der Nähe eines Punktes (Hausfront, Zufahrten)

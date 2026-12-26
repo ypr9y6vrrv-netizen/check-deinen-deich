@@ -463,11 +463,11 @@ async function buildChain(NL, tx, ty, T, ri, pi, s, onMembers, stack) {
   let hA = terr[0], hB = terr[ns - 1];
   if (!endA.branch) hA = await portalGround(NL, chain[0], E, unitM, hA);
   if (!endB.branch) hB = await portalGround(NL, chain[chain.length - 1], E, unitM, hB);
-  const pins = new Array(ns).fill(null);
+  const pins = new Array(ns).fill(null), anC = [null, null];
   for (const [br, set, fromA] of [[endA.branch, (h) => { hA = h; }, true], [endB.branch, (h) => { hB = h; }, false]]) {
     if (!br) continue;
     const other = await getChain(NL, br.tx, br.ty, br.ri, br.pi, s, stack);
-    if (!other) continue;
+    if (!other) continue; anC[fromA ? 0 : 1] = other;
     const at = chainDistance(other, br.P[0], br.P[1]);
     if (at.d2 < TOUCH2 * 4) set(profileAt(other, at.d));
     const reach = ((r.prof.width + ((other.prof0 && other.prof0.width) || r.prof.width)) / 2 - 0.4) / unitM;
@@ -484,7 +484,7 @@ async function buildChain(NL, tx, ty, T, ri, pi, s, onMembers, stack) {
   if (steg) {
     for (let i = 0; i < ns; i++) { const t = i / (ns - 1); prof[i] = Math.max(hA + (hB - hA) * t, Math.min(terr[i], ground[i]) + 0.3 * Math.sin(Math.PI * t)); }
     water = await waterAlong(pos, ns, step, E, terr); under = await crossingsAlong(NL, r, chain, cum, L, E, unitM);
-    hoehe = await stegProfil({ chain, cum, L, step, prof, ground, pos, water, under, members: visited, hA, hB, an: [!!endA.branch, !!endB.branch] }, E, unitM, s, stack);
+    hoehe = await stegProfil({ chain, cum, L, step, prof, ground, pos, water, under, members: visited, hA, hB, an: [!!endA.branch, !!endB.branch], anC }, E, unitM, s, stack);
   } else if (r.brunnel === 'bridge') {
     // Grundlinie gerade von Ende zu Ende – kein pauschaler Buckel mehr (er wirkte wie eine Rampe); nur über dem Gelände
     for (let i = 0; i < ns; i++) {
@@ -561,11 +561,23 @@ async function daneben(pos, ns, E, unitM, s, stack) {
   return { h, a, b, str };
 }
 
+// Stegnetz (Pfahldörfer, Bungalows über der Lagune, Bootshäfen): Zweigen über dem Wasser mehrere Stege ab oder hängt die Kette dort an einem niedrigen Steg, bleibt sie flach.
+// Echte Brücken von Ufer zu Ufer haben höchstens ein paar Abzweige (Passerelle des Deux Rives, Margaretenbrücke)
+async function stegnetz(q, E) {
+  const { pos, water } = q, ns = q.prof.length, nass = (d) => water.runs.some(w => w.d1 - w.d0 > 12 && d > w.d0 + 4 && d < w.d1 - 4), orte = [], tiles = new Set(); if (q.anC.some(c => c && c.hoch)) return false; if (q.anC.some((c, i) => c && c.hoch === false && water.kind[i ? ns - 1 : 0])) return true;
+  for (let i = 0; i < ns; i++) tiles.add(Math.floor(pos[i * 2] / E) + '/' + Math.floor(pos[i * 2 + 1] / E));
+  for (const k of tiles) {
+    const [tx, ty] = k.split('/').map(Number); let T; try { T = await getNetTile(tx, ty); } catch (e) { continue; } if (!T || T.extent !== E) continue;
+    for (let ri = 0; ri < T.stege.length; ri++) for (let pi = 0; pi < T.stege[ri].parts.length; pi++) { const g = T.stege[ri].parts[pi]; if (g.length < 4 || q.members.has(partKey('stege', tx, ty, ri, pi))) continue; for (const e of [0, g.length - 2]) { const c = chainDistance(q, tx * E + g[e], ty * E + g[e + 1]); if (c.d2 <= TOUCH2 && nass(c.d) && !orte.some(o => Math.abs(o - c.d) < 3)) orte.push(c.d); } }
+  }
+  return orte.length >= (q.an[0] || q.an[1] ? 2 : Math.max(4, water.runs.reduce((a, w) => a + w.d1 - w.d0, 0) / 60));
+}
+
 // Höhenverlauf einer Fußwegbrücke (schreibt q.prof): über breiten Flüssen so hoch, dass Schiffe darunter durchpassen, über Straßen und Gleisen gut 5 m,
 // neben einer Straßen- oder Bahnbrücke so hoch wie diese. Treppen dürfen steil sein. hoch: gilt für diese Brücke; sonst wölbt shore.js den Steg
 // einfach von Ufer zu Ufer (kleine Brücken, Stege am Ufer entlang, Zugänge zu Anlegern)
 async function stegProfil(q, E, unitM, s, stack) {
-  const { prof, pos, step, water, L } = q, ns = prof.length, kind = water.kind, aus = { hoch: false, treppe: null, auf: null, neben: null, spann: 0, fest: [q.an[0], q.an[1]], style: { piers: [] }, linie: null }; if (!water.runs.length) return aus;
+  const { prof, pos, step, water, L } = q, ns = prof.length, kind = water.kind, aus = { hoch: false, treppe: null, auf: null, neben: null, spann: 0, fest: [q.an[0], q.an[1]], style: { piers: [] }, linie: null }; if (!water.runs.length || await stegnetz(q, E)) return aus;
   const N = await daneben(pos, ns, E, unitM, s, stack), treppe = new Uint8Array(ns), tiles = new Map(), nass = async (gx, gy) => { const tx = Math.floor(gx / E), ty = Math.floor(gy / E), k = tx + '/' + ty; let T = tiles.get(k); if (T === undefined) { try { T = await getNetTile(tx, ty); } catch (e) { T = null; } tiles.set(k, T); } return !!(T && T.extent === E && waterKind(waterOf(T), gx - tx * E, gy - ty * E)); };
   let stufen = false; for (const m of q.members) { const z = /^f(-?\d+)\/(-?\d+):(\d+):(\d+)$/.exec(m); if (!z) continue; let T; try { T = await getNetTile(+z[1], +z[2]); } catch (e) { continue; } const f = T && T.stege[+z[3]]; if (!f || !f.prof.stufen) continue; stufen = true; const g = partGlobal(f.parts[+z[4]], +z[1], +z[2], E), a = chainDistance(q, g[0], g[1]).d, b = chainDistance(q, g[g.length - 2], g[g.length - 1]).d; for (let i = Math.max(0, Math.round(Math.min(a, b) / step)); i <= Math.min(ns - 1, Math.round(Math.max(a, b) / step)); i++) treppe[i] = 1; }
   const imWasser = (i) => { if (!kind[i]) return false; const w = water.runs[i ? water.runs.length - 1 : 0]; return w.d1 - w.d0 > 20 || !water.runs.some(v => v !== w && v.d1 - v.d0 > 40); };   // ein schmaler Streifen am Ufer zählt nicht

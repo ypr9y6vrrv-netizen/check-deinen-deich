@@ -14,22 +14,28 @@ function load() {
     const cc = String.fromCharCode(b[p++], b[p++]);
     for (let k = num(); k > 0; k--) {
       const r = []; for (let m = num(); m > 0; m--) { const i = num(), a = arcs[i < 0 ? ~i : i]; if (i < 0) for (let q = a.length - 2; q >= 0; q -= 2) r.push(a[q], a[q + 1]); else for (let q = 0; q < a.length; q++) r.push(a[q]); }
+      for (let q = 2; q < r.length; q += 2) if (r[q] - r[q - 2] > 180) r[q] -= 360; else if (r[q] - r[q - 2] < -180) r[q] += 360;   // Über die Datumsgrenze (Tschukotka) hinweg weiterzählen
       let x0 = 999, x1 = -999, y0 = 999, y1 = -999; for (let q = 0; q < r.length; q += 2) { if (r[q] < x0) x0 = r[q]; if (r[q] > x1) x1 = r[q]; if (r[q + 1] < y0) y0 = r[q + 1]; if (r[q + 1] > y1) y1 = r[q + 1]; }
       CC.push({ cc, r, x0, x1, y0, y1 });
     }
   }
 }
 const within = (r, x, y) => { let c = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if ((r[i + 1] > y) !== (r[j + 1] > y) && x < (r[j] - r[i]) * (y - r[i + 1]) / (r[j + 1] - r[i + 1]) + r[i]) c = !c; return c; };
+// Kleine Inselstaaten, die in den Umrissen fehlen: Kennung, Breite, Länge, Umkreis in Grad
+const INSELN = [['BM', 32.3, -64.8, 1], ['KY', 19.4, -80.9, 1.2], ['TC', 21.8, -72, 1], ['VI', 18.1, -64.8, 0.7], ['AI', 18.15, -63.05, 0.4], ['FK', -51.7, -59.3, 3], ['GU', 13.5, 144.8, 0.8], ['MP', 15.2, 145.7, 1.2], ['PF', -17.3, -149.5, 6], ['TO', -20.5, -175, 3.5], ['KI', 1.4, 173, 3], ['KI', 1.9, -157.4, 2],
+  ['MH', 8, 170, 4], ['FM', 7, 158.3, 2], ['FM', 7.4, 151.8, 2], ['FM', 9.5, 138.1, 2], ['NR', -0.53, 166.9, 1], ['TV', -8.5, 179.2, 3], ['CK', -21.2, -159.8, 3], ['NU', -19.05, -169.9, 1], ['AS', -14.3, -170.7, 1]];
 // Kennung des Landes (zwei Buchstaben) oder '' auf hoher See. Vor der Küste (Häfen, Inseln, Brücken) gilt das nächste Land bis 1 Grad
 export function countryAt(lon, lat) {
   if (!CC) load(); let best = '', bd = 1; const c = Math.cos(lat * Math.PI / 180);
-  const L = CC.filter(q => lon > q.x0 - 1.5 && lon < q.x1 + 1.5 && lat > q.y0 - 1.5 && lat < q.y1 + 1.5), odd = new Map();
-  for (const q of L) if (lon >= q.x0 && lon <= q.x1 && lat >= q.y0 && lat <= q.y1 && within(q.r, lon, lat)) odd.set(q.cc, (odd.get(q.cc) || 0) + 1);
+  const um = (q) => lon < q.x0 - 1.5 ? lon + 360 : lon > q.x1 + 1.5 ? lon - 360 : lon, L = CC.filter(q => { const x = um(q); return x > q.x0 - 1.5 && x < q.x1 + 1.5 && lat > q.y0 - 1.5 && lat < q.y1 + 1.5; }), odd = new Map();
+  for (const q of L) if (lat >= q.y0 && lat <= q.y1 && within(q.r, um(q), lat)) odd.set(q.cc, (odd.get(q.cc) || 0) + 1);
   for (const [cc, n] of odd) if (n % 2) return cc;
-  for (const q of L) for (let i = 0, j = q.r.length - 2; i < q.r.length; j = i, i += 2) {
-    const ax = (q.r[j] - lon) * c, ay = q.r[j + 1] - lat, dx = (q.r[i] - q.r[j]) * c, dy = q.r[i + 1] - q.r[j + 1], l2 = dx * dx + dy * dy, t = l2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0, d = Math.hypot(ax + dx * t, ay + dy * t);
+  if (lat > 53.5 && lat < 55.07 && lon > 6.6 && lon < 8.7) return 'DE';   // Nordseeinseln (Borkum liegt näher an den Niederlanden)
+  for (const q of L) for (let i = 0, j = q.r.length - 2, x = um(q); i < q.r.length; j = i, i += 2) {
+    const ax = (q.r[j] - x) * c, ay = q.r[j + 1] - lat, dx = (q.r[i] - q.r[j]) * c, dy = q.r[i + 1] - q.r[j + 1], l2 = dx * dx + dy * dy, t = l2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0, d = Math.hypot(ax + dx * t, ay + dy * t);
     if (d < bd) { bd = d; best = q.cc; }
   }
+  if (!best) for (const [cc, la, lo, r] of INSELN) if (Math.abs(lat - la) < r && Math.abs(lon - lo) * c < r) return cc;
   return best;
 }
 const LINKS = new Set('GB IE MT CY JP IN PK BD LK NP BT MV TH MY SG BN ID TL HK MO AU NZ PG FJ SB WS ZA NA BW LS SZ ZW ZM MZ MW TZ KE UG MU SC GY SR JM TT BB BS AG DM LC VC GD KN'.split(' '));
@@ -606,7 +612,7 @@ const LAENDER = {
     [5.8, 50.85, 7.12, 51.8, 'de_ruhr'], [6.9, 51.35, 7.8, 51.75, 'de_ruhr'], [6.9, 50.62, 9, 51.7, 'de_berg'], [5.9, 49.1, 7.95, 50.9, 'de_eifel'], [9.55, 47.2, 13.3, 47.95, 'de_obb'], [7.5, 47.5, 8.6, 48.86, 'de_sw'], [8.2, 47.55, 10.4, 49.33, 'de_bw'], [7.9, 49.2, 11.4, 50.7, 'de_fr'], 'de_by'],
   AT: [[16.15, 48.08, 16.6, 48.34, 'at_w'], [9.4, 46.3, 13.4, 47.9, 'alpen'], 'at'], CH: [[5.9, 45.7, 10.6, 46.95, 'ch_a'], 'ch'], NL: 'nl', BE: 'be', LU: 'lu', DK: 'dk', NO: 'no', SE: 'se', FI: 'fi', IS: 'is', FO: 'fo', GL: 'gl', IE: 'ie',
   GB: [[-8.3, 53.9, -5.35, 55.4, 'ie'], [[-9, 54.6, -3.1, 54.92, -2, 55.8, 0, 56, 0, 61, -9, 61], 'gb_sco'], [-5.5, 51.35, -3.02, 53.5, 'gb_wal'], [-6.5, 49.8, -3.2, 51.25, 'gb_sw'], [-2.7, 51.3, -1.35, 52.15, 'gb_cot'], [-0.35, 51.4, 0.08, 51.61, 'gb_lon'], [-2.6, 53.35, -1.45, 54.75, 'gb_pen'], 'gb'],
-  FR: [[7.405, 43.72, 7.442, 43.755, 'mc'], [2.2, 48.79, 2.48, 48.92, 'fr_paris'], [1.5, 48.1, 3.3, 49.2, 'fr_idf'], [1.55, 49.6, 4.3, 51.2, 'fr_n'], [-1.95, 48.3, 1.75, 50.1, 'fr_norm'], [-5.3, 47.15, -1.05, 48.95, 'fr_bre'], [6.85, 47.4, 8.4, 49.1, 'fr_als'], [5.95, 44.65, 7.2, 46.5, 'fr_alp'], [8.4, 41.2, 9.7, 43.1, 'fr_prov'], [2.95, 42.3, 7.8, 44.65, 'fr_prov'], [-2, 42.4, 3, 45.35, 'fr_sw'], [-2.4, 45.2, 3, 48.3, 'fr_loire'], 'fr_e'],
+  FR: [[7.405, 43.72, 7.442, 43.755, 'mc'], [-64, 2, -51, 19, 'kar'], [55, -21.6, 56, -20.6, 'kar'], [44.8, -13.2, 45.5, -12.5, 'oaf'], [2.2, 48.79, 2.48, 48.92, 'fr_paris'], [1.5, 48.1, 3.3, 49.2, 'fr_idf'], [1.55, 49.6, 4.3, 51.2, 'fr_n'], [-1.95, 48.3, 1.75, 50.1, 'fr_norm'], [-5.3, 47.15, -1.05, 48.95, 'fr_bre'], [6.85, 47.4, 8.4, 49.1, 'fr_als'], [5.95, 44.65, 7.2, 46.5, 'fr_alp'], [8.4, 41.2, 9.7, 43.1, 'fr_prov'], [2.95, 42.3, 7.8, 44.65, 'fr_prov'], [-2, 42.4, 3, 45.35, 'fr_sw'], [-2.4, 45.2, 3, 48.3, 'fr_loire'], 'fr_e'],
   MC: 'mc', AD: 'fr_alp', ES: [[-18.6, 27.4, -13.2, 29.6, 'es_insel'], [1, 38.5, 4.5, 40.2, 'es_insel'], [-9.4, 42, -6.7, 43.95, 'es_nw'], [-6.7, 42.72, -0.8, 43.95, 'es_n'], [-7.7, 35.8, -1.65, 38.65, 'es_and'], [-1, 37.4, 3.5, 42.95, 'es_ost'], 'es_c'], PT: 'pt', MT: 'mt',
   IT: [[10.3, 46.05, 12.6, 47.2, 'it_alp'], [6.6, 45.55, 8.45, 46.6, 'it_alp'], [7.4, 43.7, 9.85, 44.55, 'it_lig'], [6.5, 44.1, 14, 46.7, 'it_n'], [9.6, 41.5, 14.2, 44.3, 'it_c'], [15.7, 39.7, 18.7, 41.95, 'it_ap'], 'it_s'],
   GR: [[24.1, 36.2, 26.1, 37.75, 'gr_kyk'], 'gr'], CY: 'cy', HR: [[13.4, 42.3, 17.9, 45.4, 'hr_k'], 'balkan'], ME: 'hr_k', SI: 'si', BA: 'balkan', RS: 'balkan', XK: 'al', MK: 'balkan', AL: 'al', BG: 'bg', RO: [[21.8, 45.5, 26.3, 47.7, 'ro_t'], 'ro'], MD: 'ua', HU: 'hu', CZ: 'cz', SK: 'sk',
@@ -616,8 +622,8 @@ const LAENDER = {
   IN: [[74, 7.5, 77.4, 14.6, 'in_k'], 'in'], PK: 'pk', BD: 'bd', NP: 'np', BT: 'bt', LK: 'lk', MV: 'mv', MM: 'th', TH: 'th', LA: 'th', KH: 'kh', VN: 'vn', MY: 'my', BN: 'my', SG: 'sg', ID: [[114.4, -9, 115.75, -8, 'id_b'], 'id'], TL: 'id', PH: 'ph', PG: 'pg', SB: 'pg', CN: [[78, 26, 101.5, 36.2, 'cn_t'], [73, 35, 104, 50, 'cn_w'], [104, 33.6, 135.5, 54, 'cn_n'], 'cn_s'], HK: 'hk', MO: 'hk', TW: 'tw', KR: 'kr', KP: 'kr',
   JP: [[139.2, 41.35, 146.5, 45.7, 'jp_hok'], [122.5, 23.5, 131.5, 28.6, 'jp_oki'], [135.62, 34.92, 135.86, 35.12, 'jp_kyo'], 'jp'],
   US: [[-74.05, 40.55, -73.72, 40.92, 'us_nyc'], [-75.5, 39.2, -74.85, 40.15, 'us_mid'], [-77.4, 38.65, -76.3, 39.55, 'us_mid'], [-80.6, 39.65, -66.5, 47.6, 'us_ne'], [-87.65, 24.2, -79.7, 30.1, 'us_fl'], [-91.6, 28.7, -88.8, 30.9, 'us_la'], [-114.9, 31.1, -103.1, 37.1, 'us_sw'], [-106.7, 25.7, -93.6, 36.7, 'us_tx'], [-94, 29.5, -75, 38.7, 'us_s'], [-122.53, 37.6, -122.35, 37.84, 'us_sf'], [-124.6, 32.4, -114.1, 40.2, 'us_ca'], [-125, 40, -116.4, 49.2, 'us_nw'], [-161, 18.4, -154, 23, 'us_hi'], [-180, 51, -129, 72, 'us_ak'], [-117.5, 37, -102, 49.1, 'us_ro'], 'us_mw'],
-  CA: [[-79.7, 45.1, -57, 63, 'ca_qc'], [-139, 48.1, -114, 60.1, 'us_nw'], 'ca'], MX: 'mx', GT: 'mam', BZ: 'kar', HN: 'mam', SV: 'mam', NI: 'mam', CR: 'mam', PA: 'mam', CU: 'cu', JM: 'kar', HT: 'kar', DO: 'kar', PR: 'kar', BS: 'kar', BB: 'kar', TT: 'kar', AG: 'kar', DM: 'kar', LC: 'kar', VC: 'kar', GD: 'kar', KN: 'kar', AW: 'kar', CW: 'kar', GP: 'kar', GY: 'kar', SR: 'kar', VE: 'co', CO: 'co', EC: 'pe', PE: 'pe', BO: 'pe', BR: [[-58, -34.5, -48, -22.8, 'br_s'], 'br'], PY: 'br', UY: 'ar', AR: 'ar', CL: 'cl',
-  AU: [[138, -29.3, 154.5, -9, 'au_q'], 'au'], NZ: 'nz', FJ: 'paz', WS: 'paz', NC: 'paz', PW: 'paz',
+  CA: [[-79.7, 45.1, -57, 63, 'ca_qc'], [-139, 48.1, -114, 60.1, 'us_nw'], 'ca'], MX: 'mx', GT: 'mam', BZ: 'kar', HN: 'mam', SV: 'mam', NI: 'mam', CR: 'mam', PA: 'mam', CU: 'cu', JM: 'kar', HT: 'kar', DO: 'kar', PR: 'kar', BS: 'kar', BB: 'kar', TT: 'kar', AG: 'kar', DM: 'kar', LC: 'kar', VC: 'kar', GD: 'kar', KN: 'kar', AW: 'kar', CW: 'kar', GP: 'kar', BM: 'kar', KY: 'kar', TC: 'kar', VI: 'kar', AI: 'kar', GY: 'kar', SR: 'kar', VE: 'co', CO: 'co', EC: 'pe', PE: 'pe', BO: 'pe', BR: [[-58, -34.5, -48, -22.8, 'br_s'], 'br'], PY: 'br', UY: 'ar', AR: 'ar', CL: 'cl',
+  AU: [[138, -29.3, 154.5, -9, 'au_q'], 'au'], NZ: 'nz', FK: 'nz', FJ: 'paz', WS: 'paz', NC: 'paz', PW: 'paz', GU: 'paz', MP: 'paz', PF: 'paz', TO: 'paz', KI: 'paz', MH: 'paz', FM: 'paz', NR: 'paz', TV: 'paz', CK: 'paz', NU: 'paz', AS: 'paz',
 };
 K.fr_alp = K.alpen;
 const setOf = (s) => new Set(s.split(' '));

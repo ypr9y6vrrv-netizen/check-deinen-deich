@@ -11,6 +11,7 @@ import { fmtDist, fmtDur } from '../navi/icons.js';
 import { mercToLonLat } from '../shared/geo.js';
 import { SavePane } from '../save/savepane.js';
 import { RealPane, tankText } from '../real/panel.js';
+import { PLACES } from '../storm/chase.js';
 
 const el = (tag, cls, parent, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; if (parent) parent.appendChild(e); return e; };
 const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -23,7 +24,7 @@ const DRIVE = { AWD: 'Allrad', RWD: 'Hinterrad', FWD: 'Vorderrad' };
 const KIND = { ice: 'Verbrenner', hybrid: 'Hybrid', ev: 'Elektro', diesel: 'Diesel' };
 
 const TABS = [
-  ['car', 'Fahrzeug'], ['real', 'Realistisch'], ['place', 'Ort'], ['navi', 'Navi'], ['save', 'Spielstand'], ['time', 'Zeit & Verkehr'], ['settings', 'Einstellungen'], ['keys', 'Steuerung'],
+  ['car', 'Fahrzeug'], ['storm', 'Sturmjagd'], ['real', 'Realistisch'], ['place', 'Ort'], ['navi', 'Navi'], ['save', 'Spielstand'], ['time', 'Zeit & Verkehr'], ['settings', 'Einstellungen'], ['keys', 'Steuerung'],
 ];
 
 export class Menu {
@@ -56,6 +57,7 @@ export class Menu {
     for (const [id] of TABS) this.panes[id] = el('div', 'pane pane-' + id, this.body);
     this._buildCar();
     this._buildPlace();
+    this._buildStorm();
     this._buildNavi();
     this.savePane = new SavePane(this, this.panes.save);
     this._buildTime();
@@ -169,7 +171,7 @@ export class Menu {
     const list = el('div', 'car-list', p);
     this.carDetail = el('div', 'car-detail', p);
     this.carCards = {};
-    const groups = [['Hypercars', c => !c.truck && !c.formula], ['Formel 1', c => !!c.formula], ['Lkw', c => !!c.truck]];
+    const groups = [['Hypercars', c => !c.truck && !c.formula && !c.storm], ['Formel 1', c => !!c.formula], ['Lkw', c => !!c.truck], ['Sturmjagd', c => !!c.storm]];
     for (const [title, f] of groups) {
       el('div', 'group-title', list, title);
       for (const c of CARS.filter(f)) {
@@ -180,6 +182,17 @@ export class Menu {
         this.carCards[c.id] = card;
       }
     }
+  }
+
+  _buildStorm() {
+    const p = this.panes.storm, C = this.app.chase || { opts: { car: 'tiv2', ef: 'zufall', place: 'elreno' } }, o = { ...C.opts };
+    el('div', 'group-title', p, 'Sturmjagd in der Tornado Alley');
+    el('div', 'muted', p, 'Verfolge eine Superzelle mit echten Sturmjagd-Fahrzeugen. <b>Enter</b> verankert (TIV, Dominator) bzw. stellt das Radar auf (DOW7, RaXPol), <b>7</b> startet eine Sonde (Dominator 3, TIV 2), <b>8</b> vergrößert den Radarschirm. Der Wind schiebt, kippt und wirft Fahrzeuge nach Gewicht, Fläche und Auftrieb.');
+    const row = (title, key, list) => { el('div', 'group-title', p, title); const r = el('div', 'car-list', p), btns = []; for (const [v, name, sub] of list) { const b = el('button', 'car-card', r); b.innerHTML = `<span class="swatch" style="background:#c2410c"></span><span class="nm">${esc(name)}</span><span class="kv">${esc(sub || '')}</span>`; b.onclick = () => { o[key] = v; btns.forEach(([x, k]) => x.classList.toggle('sel', k === v)); }; btns.push([b, v]); b.classList.toggle('sel', o[key] === v); } };
+    row('Fahrzeug', 'car', CARS.filter(c => c.storm).map(c => [c.id, c.name, `${fmt(c.mass / 1000, 1)} t · ${fmt(c.vmax)} km/h`]));
+    row('Stärke', 'ef', [['zufall', 'Zufall', 'wie in der Natur'], ...[0, 1, 2, 3, 4, 5].map(k => [String(k), 'EF' + k, ['105–137 km/h', '138–177 km/h', '178–217 km/h', '218–266 km/h', '267–322 km/h', 'über 322 km/h'][k]])]);
+    row('Gebiet', 'place', PLACES.map(q => [q.id, q.name]));
+    const go = el('button', 'drive', p, 'Sturmjagd starten ▶'); go.onclick = () => this.app.chase.start(o);
   }
 
   _chooseCar(id) {

@@ -2,6 +2,22 @@
 
 Ein Fahrspiel im Browser: echte Hypercars, ein Formel-1-Auto der Saison 2026 (und zwei Lkw) mit echten technischen Daten auf einer 1:1-Nachbildung der Erde – mit echten Straßen, 3D-Gebäuden, Gelände, Brücken, Tunneln und KI-Verkehr. Du kannst jederzeit überallhin springen: z. B. in Hamburg vor den Elbtunnel und die A7 bis nach Italien fahren, oder mit dem Road Train durchs australische Outback. Allein gibt es dazu einen **realistischen Modus** mit Tank, Geld, Blitzern und Polizei, online **Rennen, Open World und Verstecken**.
 
+## Sturmjagd
+
+Im Menü unter **Sturmjagd**: Fahrzeug, Stärke (EF0 bis EF5 oder Zufall) und Gebiet (Oklahoma, Kansas, Nebraska) wählen.
+
+| Fahrzeug | Fähigkeiten |
+|---|---|
+| TIV 1 | Panzeraufbau, absenkbare Schürzen, IMAX-Turm |
+| TIV 2 | drei Achsen, Schürzen, zwei Erdspieße, Sonden |
+| Dominator 3 | Karosserie senkt sich, Erdspieße, Sondenraketen |
+| DOW7 | X-Band-Radar mit 0,9° Keule, 50°/s, steht auf Stützen |
+| RaXPol | X-Band-Radar mit 1° Keule, 180°/s, steht auf Stützen |
+
+Tasten: **Enter** (Gamepad: Steuerkreuz links/rechts) verankern, aufstellen, bergen · **7** Sonde · **8** Radarschirm groß. Der Radarschirm zeigt Echo (dBZ), Radialgeschwindigkeit und Korrelation (Trümmerball), mit Zoom. TIV und Dominator bekommen ein WSR-88D-Bild, das nur alle 90 s neu ist.
+
+Der Wind wirkt nach Gewicht, Fläche, Auftrieb und Verankerung: Er schiebt, kippt oder wirft Fahrzeuge. Die Eckdaten der Vorbilder stammen aus öffentlichen Quellen, soweit vorhanden; Leistung, Fahrwerte, Aerodynamik und Haltekräfte sind Schätzungen, und das Wettermodell ist stark vereinfacht. Echte Tornados sind lebensgefährlich.
+
 ## Starten
 
 **Variante 1 – ohne Installation:** `index.html` im Browser öffnen (Doppelklick). Das fertige Spiel liegt bereits in `dist/game.js`.

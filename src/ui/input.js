@@ -14,6 +14,7 @@ const ACTIONS = {
   Digit1: 'cam1', Digit2: 'cam2', Digit3: 'cam3', Digit4: 'cam4', Digit5: 'cam5', Tab: 'navi', Backquote: 'naviRepeat',
   Delete: 'naviClear', Backspace: 'naviClear',
   Enter: 'action', NumpadEnter: 'action',   // realistischer Modus: tanken, bezahlen, Pannenhilfe, Weg zur Tankstelle
+  Digit7: 'probe', Digit8: 'radarBig',   // Sturmjagd
   KeyH: 'ersToggle',   // Formel 1: ERS an/aus (sonst Hupe, die läuft über den Tastenzustand)
 };
 

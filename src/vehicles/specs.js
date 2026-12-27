@@ -52,6 +52,15 @@ function stage(blob) {
 }
 
 
+// Sturmjagd-Fahrzeuge. Gewichte und Basisfahrzeuge nach öffentlichen Angaben, soweit vorhanden; Leistung, Übersetzung und Luftwerte sind Schätzungen.
+// wind: seite = Seitenfläche (m²), grund = Grundfläche (m²), cl = Auftriebsbeiwert fahrend / verankert, halt = Haltekraft der Verankerung (kN)
+const ST = (o) => ({ id: o.id, maker: o.maker, name: o.name, year: o.year, cat: 'Sturmjagd', country: 'US', storm: o.id,
+  engine: { kind: 'diesel', layout: o.layout, displacement: o.ccm, cylinders: o.cyl, aspiration: 'Turbo', turbos: 1, maxBoost: 2.4, idle: 650, redline: 3200, limiter: 3300, powerKW: o.kw, powerRpm: 2800, peakTorque: o.nm, torqueFrom: 1600, torqueTo: 2000, spool: 0.7, naFrac: 0.45, inertia: 1.4, lowFrac: 0.55, sound: { kind: 'diesel6us', base: 1.0 } },
+  trans: { label: '6-Gang-Automatik', gears: 6, shift: 0.3, first: 24, top: o.vmax * 1.08, spread: 0.9 },
+  drive: 'AWD', mass: o.mass, wf: 0.48, wheelbase: o.wb, track: 2.1, cg: o.cg, dims: { L: o.L, W: 2.5, H: o.H },
+  tire: { r: 0.5, mu: 0.9, desc: 'Offroad-Lkw-Reifen' }, aero: { cd: 0.7, A: o.H * 2.2, clA: 0, bal: 0.5 },
+  vmax: o.vmax, vmaxNote: 'ca.', z100: o.z100, z200: '–', wind: o.wind, note: o.note, look: { style: 'storm', color: o.color, accent: '#111111' } });
+
 export const CARS = [
   H({
     id: 'chiron-ss', tf: 0.9, maker: 'Bugatti', name: 'Chiron Super Sport', year: 2021, cat: 'Hypercar', country: 'FR',
@@ -305,6 +314,16 @@ export const CARS = [
     ], cab: 'us' },
     look: { style: 'truck-us', color: '#a1161b', accent: '#e3e3e3' },
   }),
+  ST({ id: 'tiv1', maker: 'Sean Casey', name: 'TIV 1', year: 2003, layout: 'V8 Ford Power Stroke 7,3 l', ccm: 7300, cyl: 8, kw: 205, nm: 800, vmax: 130, mass: 7300, wb: 4.0, cg: 1.15, L: 6.4, H: 3.2, z100: '≈ 30 s', color: '#5a5f63',
+    wind: { seite: 13, grund: 14, cl: [0.55, 0.12], halt: 0 }, note: 'Ford-Basis mit Stahlpanzer und IMAX-Turm (rund 8 amerikanische Tonnen). Schürzen senken sich zum Boden; keine Erdspieße. Fahrwerte geschätzt.' }),
+  ST({ id: 'tiv2', maker: 'Sean Casey', name: 'TIV 2', year: 2008, layout: 'R6 Cummins 6,7 l (modifiziert)', ccm: 6700, cyl: 6, kw: 440, nm: 1700, vmax: 160, mass: 6400, wb: 4.4, cg: 1.1, L: 7.3, H: 3.3, z100: '≈ 18 s', color: '#62686c',
+    wind: { seite: 15, grund: 17, cl: [0.45, 0.05], halt: 90 }, note: 'Dodge-Ram-3500-Basis, drei Achsen, Drehturm, Schürzen und zwei hydraulische Erdspieße. Leistung und Höchsttempo geschätzt.' }),
+  ST({ id: 'dom3', maker: 'Reed Timmer', name: 'Dominator 3', year: 2013, layout: 'V8 Ford Power Stroke 6,7 l', ccm: 6700, cyl: 8, kw: 330, nm: 1200, vmax: 175, mass: 5000, wb: 4.2, cg: 0.95, L: 6.6, H: 2.45, z100: '≈ 14 s', color: '#2a2d30',
+    wind: { seite: 11, grund: 15, cl: [0.4, 0.02], halt: 80 }, note: 'Ford F-350 Super Duty (2013), rund 5 t, Allrad. Karosserie senkt sich hydraulisch ab, Erdspieße, Sondenraketen. Leistung und Höchsttempo geschätzt.' }),
+  ST({ id: 'dow7', maker: 'CSWR / FARM', name: 'DOW7 (Doppler on Wheels)', year: 2008, layout: 'R6 Diesel 7,6 l', ccm: 7600, cyl: 6, kw: 220, nm: 950, vmax: 115, mass: 13000, wb: 5.9, cg: 1.5, L: 9.5, H: 3.9, z100: '≈ 45 s', color: '#dfe2e4',
+    wind: { seite: 24, grund: 22, cl: [0.25, 0.1], halt: 30 }, note: 'Mobiles X-Band-Doppler-Radar mit zwei Sendern (je 250 kW), ca. 0,9° Keule, 50°/s, dual-polarisiert. Muss zum Messen auf Stützen stehen. Gewicht und Fahrwerte geschätzt.' }),
+  ST({ id: 'raxpol', maker: 'University of Oklahoma', name: 'RaXPol', year: 2011, layout: 'R6 Diesel 7,2 l', ccm: 7200, cyl: 6, kw: 225, nm: 900, vmax: 120, mass: 11000, wb: 5.6, cg: 1.4, L: 8.6, H: 3.7, z100: '≈ 40 s', color: '#eef0f1',
+    wind: { seite: 19, grund: 20, cl: [0.25, 0.1], halt: 30 }, note: 'Schnell drehendes X-Band-Radar: 2,4-m-Schüssel, 1° Keule, 20 kW, bis 180°/s, dual-polarisiert. Muss zum Messen auf Stützen stehen. Gewicht und Fahrwerte geschätzt.' }),
 ];
 
 // Abgeleitete Werte vorbereiten

@@ -7,6 +7,7 @@ import { Parked } from './traffic/parked.js';
 import { Signs } from './world/signs.js';
 import { Peds } from './people/peds.js';
 import { Anwohner } from './people/anwohner.js';
+import { Chase } from './storm/chase.js';
 import { Transit } from './transit/transit.js';
 import { Vehicle } from './vehicles/physics.js';
 import { buildCar } from './vehicles/models.js';
@@ -105,6 +106,7 @@ class App {
     this.post = new PostFX(r, this.env);
     this.postOn = true;
     this.rain = new RainFX(this.scene);
+    this.chase = new Chase(this);
     WET_NOISE.value = this.env.skyR.noise;
     this._camPrev = new THREE.Vector3(); this._camVel = new THREE.Vector3(); this._jetSun = new THREE.Color();
     this.traffic = new Traffic(this.scene, this.world);
@@ -300,7 +302,7 @@ class App {
     I.on('map', navOk(() => { this.openWorldMap(); }));
     I.on('lights', () => { this.lightsMode = this.lightsMode === 'auto' ? 'on' : this.lightsMode === 'on' ? 'off' : 'auto'; this.toast('Licht: ' + { auto: 'Automatik', on: 'an', off: 'aus' }[this.lightsMode]); });
     I.on('reset', () => { if (!this.battle.hold && !this.real.hold) this.resetToRoad(); });
-    I.on('action', () => this.real.action()); this.hud.real.onAction = () => this.real.action();
+    I.on('action', () => { if (this.chase.active) this.chase.toggle(); else this.real.action(); }); I.on('probe', () => this.chase.launch()); I.on('radarBig', () => this.chase.big()); this.hud.real.onAction = () => this.real.action();
     I.on('fullscreen', () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); });
     I.on('gearbox', () => { this.applySettings({ gearbox: this.settings.gearbox === 'auto' ? 'manual' : 'auto' }); this.toast('Getriebe: ' + (this.settings.gearbox === 'auto' ? 'Automatik' : 'manuell (E/Q)')); });
     I.on('mute', () => { this.audio.setMuted(!this.audio.muted); this.toast(this.audio.muted ? 'Ton aus' : 'Ton an'); });
@@ -446,6 +448,7 @@ class App {
   }
 
   async teleport(place) {
+    if (!this.chase._own) this.chase.stop();
     this.real.leave();
     this.lastPlace = place;
     this.pending = { ...place, t0: performance.now() };
@@ -754,11 +757,12 @@ class App {
       this.acc += dt;
       let n = 0;
       const shiftUp = inp.shiftUp, shiftDown = inp.shiftDown;
-      if (this.battle.hold || this.real.hold) { car.u = 0; car.v = 0; car.yawRate = 0; this.acc = 0; }   // Startaufstellung/Countdown, Polizeikontrolle: Auto steht
+      if (this.battle.hold || this.real.hold || this.chase.hold) { car.u = 0; car.v = 0; car.yawRate = 0; this.acc = 0; }   // Startaufstellung/Countdown, Polizeikontrolle: Auto steht
       while (this.acc >= PHYS_DT && n < 12) {
         const pv = this._prev || (this._prev = {});
         pv.x = car.x; pv.y = car.y; pv.z = car.z; pv.theta = car.theta; pv.pitch = car.pitch; pv.roll = car.roll; pv.ok = true;
         car.step(PHYS_DT, inp, W, opts);
+        this.chase.physics(PHYS_DT);
         inp.shiftUp = false; inp.shiftDown = false;
         for (const ev of car.events) { this.audio.event(ev); if (ev.type === 'crash') this.rig.shake = Math.max(this.rig.shake, ev.v * 0.02); }
         this.acc -= PHYS_DT; n++;
@@ -812,7 +816,7 @@ class App {
         car.x = pv.x + (sx - pv.x) * al; car.y = pv.y + (sy - pv.y) * al; car.z = pv.z + (sz - pv.z) * al;
         car.theta = st - dth * (1 - al); car.pitch = pv.pitch + (sp - pv.pitch) * al; car.roll = pv.roll + (sr - pv.roll) * al;
       }
-      this._syncModel(dt);
+      this._syncModel(dt); this.chase.pose(this.model.group);
       const mouse = this.input.takeMouse();
       if (this.camOverride) this.camOverride(this.camera, W.origin); else this.rig.update(dt, car, this.model, W, W.origin, mouse, inp.lookBack);
       if (live) { car.x = sx; car.y = sy; car.z = sz; car.theta = st; car.pitch = sp; car.roll = sr; }
@@ -821,6 +825,7 @@ class App {
       this.camera.position.set(0, 2, 0);
       this.camera.rotation.set(0.12, now * 0.00003, 0, 'YXZ');
     }
+    this.chase.update(dt);
     const inTunnel = this.started && car.onRoad && car.onRoad.brunnel === 'tunnel';
     this.tunnelF += ((inTunnel ? 1 : 0) - this.tunnelF) * Math.min(1, dt * 3);
     const focus = this.started ? { x: car.x - W.origin.x, y: car.y, z: car.z - W.origin.z } : { x: 0, y: 0, z: 0 };

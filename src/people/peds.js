@@ -109,11 +109,34 @@ export class Peds {
     if (v > 0.25) { const q = Math.min(1, dt * 7), nx = p.hx + (mx / d - p.hx) * q, nz = p.hz + (mz / d - p.hz) * q, l = Math.hypot(nx, nz); if (l > 0.05) { p.hx = nx / l; p.hz = nz / l; } else { p.hx = -p.hz; p.hz = p.hx; } }
     return true;
   }
+  // Anwohner: geradeaus von Punkt zu Punkt (Tür, Auto, Gehweg); am Ziel entscheidet go.done, ob die Person bleibt
+  _go(p, dt) {
+    const G = p.go, q = G.pts[G.i]; if (G.stop && G.stop()) return false; const dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz), step = p.v0 * dt;
+    if (d <= step + 0.02) { p.x = q.x; p.y = q.y; p.z = q.z; if (++G.i < G.pts.length) return true; p.go = null; return G.done ? G.done(p) : false; }
+    p.x += dx / d * step; p.z += dz / d * step; p.y += (q.y - p.y) * Math.min(1, step / d); p.hx = dx / d; p.hz = dz / d; p.v = p.vis = p.v0; return true;
+  }
+  // Neue Person an einem Punkt, die die Wegpunkte pts abläuft
+  send(tc, t, from, pts, done, stop) {
+    const L = this._look(tc), p = Object.assign(L, { t, l: 0, s: 0, dir: 1, w: 0, off: 0, offT: 0, v0: L.f.v * (0.9 + Math.random() * 0.2), v: 0, ph: Math.random() * 6.28, amp: 0, x: from.x, y: from.y, z: from.z, hx: 0, hz: 1, jx: 0, jz: 0, jvx: 0, jvz: 0, scare: 0, pause: 0, pose: 0, pose0: 0, head: 0, headT: 0, tick: 2, mate: null, born: this.t, go: { pts, i: 0, done, stop } });
+    this._rain(p, tc); this.list.push(p); return p;
+  }
+  // Person zurück auf das Wegenetz setzen
+  join(p, a) { p.t = a.t; p.l = a.l; p.s = a.s; p.dir = Math.random() < 0.5 ? 1 : -1; p.v = p.v0; this._side(p); return true; }
+  // Nächster Punkt des Wegenetzes im Umkreis r
+  nearWalk(t, x, z, r) {
+    const N = this._net(t); if (!N) return null; const W = N.W, lx = x - t.ox, lz = z - t.oz; let best = null, bd = r * r;
+    for (let l = 0; l < N.n; l++) { if (N.len[l] < 3 || W.meta[l * 2 + 1] <= 0) continue; for (let i = W.off[l] + 1; i < W.off[l + 1]; i++) {
+      const ax = W.pts[i * 3 - 3], az = W.pts[i * 3 - 1], vx = W.pts[i * 3] - ax, vz = W.pts[i * 3 + 2] - az, u = clamp(((lx - ax) * vx + (lz - az) * vz) / (vx * vx + vz * vz || 1), 0, 1), dx = ax + vx * u - lx, dz = az + vz * u - lz, d = dx * dx + dz * dz;
+      if (d < bd) { bd = d; const y0 = W.pts[i * 3 - 2]; best = { t, l, s: N.cum[i - 1] + (N.cum[i] - N.cum[i - 1]) * u, x: t.ox + ax + vx * u, y: y0 + (W.pts[i * 3 + 1] - y0) * u, z: t.oz + az + vz * u }; }
+    } }
+    return best;
+  }
+
   // Aneinander vorbei: nach rechts ausweichen, hinter Langsameren bleiben
   _avoid(dt) {
     const G = this.grid; G.clear(); for (const p of this.list) { const k = Math.floor(p.x / 2.5) * 65536 + Math.floor(p.z / 2.5), q = G.get(k); if (q) q.push(p); else G.set(k, [p]); }
     for (const p of this.list) {
-      if (p.wait !== undefined || p.mate) continue; const i = Math.floor(p.x / 2.5), j = Math.floor(p.z / 2.5);
+      if (p.wait !== undefined || p.mate || p.go) continue; const i = Math.floor(p.x / 2.5), j = Math.floor(p.z / 2.5);
       for (let a = i - 1; a <= i + 1; a++) for (let b = j - 1; b <= j + 1; b++) { const q = G.get(a * 65536 + b); if (q) for (const o of q) { if (o === p || o.mate === p) continue; const dx = o.x + o.jx - p.x, dz = o.z + o.jz - p.z, f = dx * p.hx + dz * p.hz, r = -dx * p.hz + dz * p.hx; if (f <= 0.05 || f > 2.2 || Math.abs(r) > 0.52) continue; const same = o.hx * p.hx + o.hz * p.hz > 0.2 && o.v > 0.2; if (p.w > 0.35) p.offT = clamp(p.offT + (r > 0 ? -1 : 1) * p.dir * dt * 2.4, -p.w - 0.1, p.w + 0.1); if (f < 0.9 && (same || p.w <= 0.35)) p.slow = 0.3; } }
     }
   }
@@ -152,8 +175,8 @@ export class Peds {
       const h = tc.hour ?? 12, a = DAY[Math.floor(h) % 24], b = DAY[(Math.floor(h) + 1) % 24], act = (a + (b - a) * (h % 1)) * (1 - 0.45 * Math.min(1, tc.rain || 0)), want = Math.min(this.cap, Math.round((this.sum || 0) * 0.03 * act * this.density)); this.want = want;
       const L = this.list, R = this.range * 1.18;
       for (let i = L.length - 1; i >= 0; i--) {
-        const p = L[i], d = Math.hypot(p.x - P.x, p.z - P.z); let ok = d < R && p.t.state === 'ready'; if (ok && p.wait !== undefined) { p.life -= dt; p.vis = 0; if (p.life < 0 && d > 45 && !this._inView(p, cam)) ok = false; p.tick -= dt; if (p.tick < 0) { p.tick = 1 + Math.random() * 4; p.headT = (Math.random() - 0.5) * 1.8; if (Math.random() < 0.15) p.pose = p.pose === 1 ? p.pose0 : 1; } } else if (ok) ok = this._walk(p, dt);
-        if (ok && L.length > want * 1.2 + 4 && d > 60 && !p.mate && !this._inView(p, cam) && Math.random() < dt) ok = false;
+        const p = L[i], d = Math.hypot(p.x - P.x, p.z - P.z); let ok = d < R && p.t.state === 'ready'; if (ok && p.wait !== undefined) { p.life -= dt; p.vis = 0; if (p.life < 0 && d > 45 && !this._inView(p, cam)) ok = false; p.tick -= dt; if (p.tick < 0) { p.tick = 1 + Math.random() * 4; p.headT = (Math.random() - 0.5) * 1.8; if (Math.random() < 0.15) p.pose = p.pose === 1 ? p.pose0 : 1; } } else if (ok) ok = p.go ? this._go(p, dt) : this._walk(p, dt);
+        if (ok && L.length > want * 1.2 + 4 && d > 60 && !p.mate && !p.go && !this._inView(p, cam) && Math.random() < dt) ok = false;
         if (((this.nr = (this.nr || 0) + 1) & 31) === 0) this._rain(p, tc);
         if (!ok) { p.gone = true; L[i] = L[L.length - 1]; L.pop(); }
       }

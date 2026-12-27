@@ -6,6 +6,7 @@ import { Traffic, trafficFactor } from './traffic/traffic.js';
 import { Parked } from './traffic/parked.js';
 import { Signs } from './world/signs.js';
 import { Peds } from './people/peds.js';
+import { Anwohner } from './people/anwohner.js';
 import { Transit } from './transit/transit.js';
 import { Vehicle } from './vehicles/physics.js';
 import { buildCar } from './vehicles/models.js';
@@ -109,6 +110,7 @@ class App {
     this.traffic = new Traffic(this.scene, this.world);
     this.parked = new Parked(this.scene, this.world);
     this.peds = new Peds(this.scene, this.world);
+    this.anwohner = new Anwohner(this.world, this.peds, this.parked, () => this.traffic);
     this.transit = new Transit(this.scene, this.world);
     this.luft = new Luft(this.scene, this.world);
     this.schiffe = new Schiffe(this.scene, this.world);
@@ -450,7 +452,7 @@ class App {
     if (place.car && place.car !== this.carId) this.toast('Tipp: Für diese Strecke passt der ' + carById(place.car).name + ' (Menü → Fahrzeug).');
     if (this.menu && this.menu.isOpen) this.closeMenu();
     else if (this.started) { this.audio.start(); this.resumeFromMap(); }
-    this.traffic.clear(); this.transit.clear(); this.parked.clear(); this.peds.clear(); this.luft.clear(); this.schiffe.clear();
+    this.traffic.clear(); this.transit.clear(); this.anwohner.clear(); this.parked.clear(); this.peds.clear(); this.luft.clear(); this.schiffe.clear();
     this.hud.setLoading(true, 'Verbinde mit Kartenserver …', 0);
     await this.worldReady;
     if (this.worldError) { this.hud.setLoading(true, 'Fehler: ' + this.worldError.message + ' – Internetverbindung prüfen und Seite neu laden.', 0); return; }
@@ -476,7 +478,7 @@ class App {
     const dx = p.x - ox, dz = p.z - oz;
     this.car.x += dx; this.car.z += dz;
     for (const t of this.car.trailers) { t.ax += dx; t.az += dz; t.hx += dx; t.hz += dz; }
-    this.traffic.clear(); this.transit.clear(); this.parked.clear(); this.peds.clear(); this.luft.clear(); this.schiffe.clear();
+    this.traffic.clear(); this.transit.clear(); this.anwohner.clear(); this.parked.clear(); this.peds.clear(); this.luft.clear(); this.schiffe.clear();
     this.env.setViewDistance(this.world.tileW * (this.settings.radius + 0.2));
     this.freeze = { t0: performance.now(), msg };
   }
@@ -667,7 +669,7 @@ class App {
     this.transit.update(dt, pl, tctx, O, N);
     this.traffic.blockers = this.transit.closed; this.traffic.busService = this.transit.enabled; this.traffic.busShare = this.transit.density;
     setView(this.camera); this.traffic.update(dt, pl, tctx, O, N);
-    if (!document.hidden) { this.parked.update(dt, pl, tctx, O, this.camera); this._updatePeds(dt, true); }
+    if (!document.hidden) { this.anwohner.update(dt, pl, { ...tctx, month: this.time.mo, rain: this.env.fogInfo.rain || 0 }); this.traffic.obstacles = this.anwohner.cars; this.parked.update(dt, pl, tctx, O, this.camera); this._updatePeds(dt, true); }
     this.signals.update(dt, c.x, c.z, O, this.traffic.lht);
     this.battle.traffic.after(dt);
   }

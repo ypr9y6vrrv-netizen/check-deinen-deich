@@ -49,8 +49,9 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
   const mb = new MeshBuf(), dt = new MeshBuf(), rl = new MeshBuf();
   const coll = [], collOff = [], collH = [];
   const signs = [];
+  const tueren = [];   // Haus- und Ladentüren für die Anwohner: x, y, z, Normale nx, nz, Art (1 Laden)
   const L = plots.list, ctx = { plots, R, K, lat, roads, shops, marks, viertel: viertelIn(plots) };
-  if (!L.length) return { mb, dt, rl, count: 0, coll: { pts: coll, off: collOff, h: collH }, signs };
+  if (!L.length) return { mb, dt, rl, count: 0, coll: { pts: coll, off: collOff, h: collH }, signs, tueren: [] };
 
   // Fahrbahn näher als m am Punkt?
   const onLane = wide && !far ? (x, z, m) => { let hit = false; wide.each(x, z, (e, i, u, d) => { if (e.brunnel !== 'bridge' && d < e.prof.width / 2 + m) hit = true; }); return hit; } : null;
@@ -428,6 +429,10 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
     };
     if (!D.ersatz || far) walls(ring, n, party, cover, yt, true);
     if (H.doors.length && FN) b.doorF = 1 - H.doors[0][0] / FN.l;
+    if (!far && !b.nass && FN) {
+      const m = marks && marks.get(b.i), laden = !!(m && (m.kind === 'market' || m.kind === 'kiosk')) || !!D.shop;
+      if (H.doors.length || laden) { const p = FN.at(H.doors.length ? H.doors[0][0] : FN.l / 2, 0.35, yg); tueren.push(p[0], p[1], p[2], FN.nx, FN.nz, laden ? 1 : 0); }
+    }
     const rc = mul(D.roofCol, 0.93 + h(81) * 0.12), flatC = pick(PAL.flat, h(82)), mans = D.roof === 'mansard' && (roof === 'mansard' || roof === 'skirt');
     const skirt = roof === 'skirt' ? skirtRoof() : null, hy = skirt ? skirt.h : 0;
     for (const hr of b.holes) walls(hr, hr.length / 2, null, hidden(hr, hr.length / 2), yt + hy, false);
@@ -557,6 +562,6 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
   }
 
   return {
-    mb, dt, rl, count, signs, coll: { pts: coll, off: collOff, h: collH },   // Puffer: places.js und yards.js ergänzen sie noch
+    mb, dt, rl, count, signs, tueren, coll: { pts: coll, off: collOff, h: collH },   // Puffer: places.js und yards.js ergänzen sie noch
   };
 }

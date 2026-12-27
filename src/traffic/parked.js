@@ -17,7 +17,7 @@ export class Parked {
     this.near = 20; this.far = 56; this.range = 320;          // volle Details bis …, vereinfacht bis …, Fernmodell bis … (m)
     this.capNear = 12; this.capFar = 60; this.cap = 520;      // höchstens so viele je Stufe bzw. insgesamt
     this.group = new THREE.Group(); scene.add(this.group); this.sets = new Map(); this.build = 3; this.buildT = 0;
-    this.shadows = contactList(this.group); this.sel = []; this.loose = []; this.hits = []; this.ref = { x: 0, z: 0 }; this.at = { x: 1e9, z: 1e9 }; this.dirty = true; this.count = 0;
+    this.shadows = contactList(this.group); this.drivers = []; this.sel = []; this.loose = []; this.hits = []; this.ref = { x: 0, z: 0 }; this.at = { x: 1e9, z: 1e9 }; this.dirty = true; this.count = 0;
     this._m = new THREE.Matrix4(); this._mS = new THREE.Matrix4(); this._e = new THREE.Euler(0, 0, 0, 'YXZ'); this._q = new THREE.Quaternion(); this._p = new THREE.Vector3(); this._1 = new THREE.Vector3(1, 1, 1); this._s = new THREE.Vector3(); this._g = {};
     world.on('tileAdded', () => { this.dirty = true; });
     world.on('tileRemoved', (t) => { this.dirty = true; if (this.loose.length) this.loose = this.loose.filter(o => o.tile !== t); });
@@ -68,6 +68,7 @@ export class Parked {
       if (lod < 2 && Number.isNaN(s.q.sl)) s.q.sl = this._slope(x, y, z, P[o + 3]); this._put(s.q, S, x - this.ref.x, y, z - this.ref.z, P[o + 3], s.q.sl || 0, lod, lod < 2);
     }
     for (const o of this.loose) { const S = this._set(o.q); if (!S) continue; const d = (o.x - this.at.x) ** 2 + (o.z - this.at.z) ** 2; this._put(o.q, S, o.x - this.ref.x, o.y, o.z - this.ref.z, o.rot, o.sl, d < n2 ? 0 : d < f2 ? 1 : 2, d < f2); }
+    for (const o of this.drivers) { const S = this._set(o.q); if (!S) continue; const d = (o.x - this.at.x) ** 2 + (o.z - this.at.z) ** 2; this._put(o.q, S, o.x - this.ref.x, o.y, o.z - this.ref.z, o.rot, o.sl, d < n2 ? 0 : d < f2 ? 1 : 2, d < f2); }
     for (const S of this.sets.values()) S.flush(); if (this.shadows) this.shadows.flush(); this.count = this.sel.length + this.loose.length;
   }
 
@@ -88,6 +89,7 @@ export class Parked {
     const pr = P.w / 2, A = [], B = this._cb || (this._cb = []), R = P.len / 2 + 9, R2 = R * R; for (const s of spine(P.len, P.w)) A.push(P.x + P.hx * s, P.z + P.hz * s, pr);
     const hit = (T, x, y, z, rot, get) => { if (Math.abs(y - P.y) > 2.2) return; const h = this._touch(A, this._circles(x, z, rot, T, B)); if (!h) return; const v = { type: { name: 'geparkt', mass: T.mass || 1450 }, hx: 0, hz: 0, v: 0, crashed: 0, push: (dx, dz) => { if (dx * dx + dz * dz > 0.03) { const c = get(); this._kick(c, dx, dz, h.cx, h.cz); this.moving = true; } } }; h.v = v; this.hits.push(h); };
     this._around(P.x, P.z, R, (t, i, x, y, z, rot) => { const dx = x - P.x, dz = z - P.z; if (dx * dx + dz * dz < R2) hit(this._dims(this._car(t, i, tc)), x, y, z, rot, () => this._free(t, i, tc)); });
+    for (const c of this.drivers) { const dx = c.x - P.x, dz = c.z - P.z; if (dx * dx + dz * dz < R2) { const T = this._dims(c.q); hit(T, c.x, c.y, c.z, c.rot, () => (c.v = 0, { vx: 0, vz: 0, w: 0, x: c.x, z: c.z, T })); } }
     for (const c of this.loose) { const dx = c.x - P.x, dz = c.z - P.z; if (dx * dx + dz * dz < R2) hit(c.T, c.x, c.y, c.z, c.rot, () => c); }
   }
   _move(dt, P, tc) {
@@ -120,7 +122,8 @@ export class Parked {
   place(P, tc, origin, cam, live = false) {
     if (!this.enabled) return; let cx = P.x, cz = P.z; if (cam) { const x = cam.position.x + origin.x, z = cam.position.z + origin.z; if (Math.hypot(x - cx, z - cz) < 600) { cx = x; cz = z; } }
     const moved = Math.hypot(cx - this.at.x, cz - this.at.z), step = Math.max(5, Math.abs(P.speed || 0) * 0.1);
-    if (moved > step || (this.dirty && (this.build > 0 || this.sel.length === 0))) { this._select(cx, cz, tc); this._write(); } else if (live) this._write();
+    if (moved > step || (this.dirty && (this.build > 0 || this.sel.length === 0))) { this._select(cx, cz, tc); this._write(); } else if (live || this.drivers.length || this.changed) this._write();
+    this.changed = false;
     this.group.position.set(this.ref.x - origin.x, 0, this.ref.z - origin.z);
   }
 }

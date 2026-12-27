@@ -394,7 +394,7 @@ export class World {
     this._dropEdges(t);
     this.veg.removeTile(t);
     t.segGrid = new CellGrid(24); t.bGrid = new CellGrid(20);
-    t.lots = t.parked = t.signs = t.walks = t.fuel = t.cams = t.air = t.stege = null;
+    t.lots = t.parked = t.tueren = t.signs = t.walks = t.fuel = t.cams = t.air = t.stege = null;
     t.far = true; t.stale = true;
   }
 
@@ -485,7 +485,7 @@ export class World {
     if (d.lights) addNet(g, d.lights, this.mats.lights);
     if (d.pave) addNet(g, d.pave, this.mats.pave, { name: 'pave', receiveShadow: true });
     if (d.flugfeld) addNet(g, d.flugfeld, this.mats.flug, { name: 'flugfeld', receiveShadow: true, renderOrder: 1 }); tile.air = d.air || null;   // Flughafen: Bahnen und Vorfelder; Standplätze, Rollwege, Lampen (air/air.js)
-    tile.walks = d.walks; tile.parked = d.parked; tile.parkIdx = d.parkIdx; tile.signs = d.signs; tile.land = d.land; tile.fuel = d.fuel; tile.cams = d.cams;   // Wegenetz der Fußgänger, geparkte Autos, Schilder
+    tile.walks = d.walks; tile.tueren = d.tueren; tile.parked = d.parked; tile.parkIdx = d.parkIdx; tile.signs = d.signs; tile.land = d.land; tile.fuel = d.fuel; tile.cams = d.cams;   // Wegenetz der Fußgänger, geparkte Autos, Schilder
     tile.banks = d.banks; tile.bankIdx = d.bankIdx; tile.bankN = d.bankN;   // hohe Straßendämme und Bahndämme (die ersten bankN massiv, danach Brückendecks)
     tile.cuts = d.cuts; tile.cutIdx = d.cutIdx;   // Einschnitte vor Tunneln und unter Brücken (Boden und Böschungen)
     tile.lots = d.lots; tile.lotIdx = d.lotIdx;   // befahrbare Plätze (Parkplätze, Tankstellen, Busbahnhöfe)

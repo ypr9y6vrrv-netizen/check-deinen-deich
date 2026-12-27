@@ -66,7 +66,7 @@ export class Traffic {
     this._m4 = new THREE.Matrix4(); this._mS = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._e = new THREE.Euler(0, 0, 0, 'YXZ'); this._p = new THREE.Vector3(); this._s = new THREE.Vector3(1, 1, 1); this._dir = new THREE.Vector3(); this._sc = new THREE.Vector3();
     this._a = {}; this._b = {}; this._c = {};
     // Online: others = Autos der Mitspieler, um die herum dieser Rechner mitrechnet; puppets = Fahrzeuge kommen vom Gastgeber (battle/shared.js)
-    this.others = []; this.puppets = null; this.turn = 0; this.crowd = 1;
+    this.others = []; this.obstacles = []; this.puppets = null; this.turn = 0; this.crowd = 1;
     this.extra = [];   // Streifenwagen der Verfolgung (real/police.js): fahren selbst, werden hier nur gezeichnet und auf Zusammenstöße geprüft
     const gone = (t) => { for (const v of this.vehicles) if (v.e && v.e.tile === t) v.dead = true; }; world.on('tileRemoved', gone); world.on('netRemoved', gone);
   }
@@ -332,7 +332,7 @@ export class Traffic {
     this.spawnTimer -= dt; if (this.spawnTimer <= 0) { this.spawnTimer = 0.25 / this.foci.length; this._fill(player, tc); }
     // Raster für Nachbarn, Listen je Kante, Anmeldung an den Kreuzungen
     const H = this.hash, stamp = ++this.stamp; H.clear(); const put = (o) => { const k = Math.floor(o.x / CELL) * HASH + Math.floor(o.z / CELL), a = H.get(k); if (a) a.push(o); else H.set(k, [o]); };
-    const PL = this.foci.map(f => ({ x: f.x, z: f.z, hx: f.hx, hz: f.hz, v: f.speed, len: f.len, w: f.w, isPlayer: true })); for (const c of this.extra) { PL.push({ x: c.x, z: c.z, hx: c.hx, hz: c.hz, v: c.v, len: c.len, w: c.w, isPlayer: true, siren: c.blue }); } PL.forEach(put);
+    const PL = this.foci.map(f => ({ x: f.x, z: f.z, hx: f.hx, hz: f.hz, v: f.speed, len: f.len, w: f.w, isPlayer: true })); for (const c of this.extra) { PL.push({ x: c.x, z: c.z, hx: c.hx, hz: c.hz, v: c.v, len: c.len, w: c.w, isPlayer: true, siren: c.blue }); } for (const c of this.obstacles) PL.push({ x: c.x, z: c.z, hx: -Math.sin(c.rot), hz: -Math.cos(c.rot), v: c.v, len: 4.5, w: 1.9, isPlayer: true }); PL.forEach(put);
     this._makeWay(dt);
     // Anhänger des Spielers als Kette kurzer Hindernisse, so zählen sie auch quer auf der Kreuzung
     for (const T of player.trail || []) { const n = Math.ceil(T.len / 2.8), l = T.len / n; for (let i = 0; i < n; i++) { const q = (i + 0.5) * l - T.len / 2; put({ x: T.x + T.hx * q, z: T.z + T.hz * q, hx: T.hx, hz: T.hz, v: player.speed, len: l, w: T.w, isPlayer: true }); } }

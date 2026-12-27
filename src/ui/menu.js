@@ -186,12 +186,13 @@ export class Menu {
 
   _buildStorm() {
     const p = this.panes.storm, C = this.app.chase || { opts: { car: 'tiv2', ef: 'zufall', place: 'elreno' } }, o = { ...C.opts };
-    el('div', 'group-title', p, 'Sturmjagd in der Tornado Alley');
+    el('div', 'group-title', p, OFFLINE ? 'Sturmjagd' : 'Sturmjagd in der Tornado Alley');
     el('div', 'muted', p, 'Verfolge eine Superzelle mit echten Sturmjagd-Fahrzeugen. <b>Enter</b> verankert (TIV, Dominator) bzw. stellt das Radar auf (DOW7, RaXPol), <b>7</b> startet eine Sonde (Dominator 3, TIV 2), <b>8</b> vergrößert den Radarschirm. Der Wind schiebt, kippt und wirft Fahrzeuge nach Gewicht, Fläche und Auftrieb.');
     const row = (title, key, list) => { el('div', 'group-title', p, title); const r = el('div', 'car-list', p), btns = []; for (const [v, name, sub] of list) { const b = el('button', 'car-card', r); b.innerHTML = `<span class="swatch" style="background:#c2410c"></span><span class="nm">${esc(name)}</span><span class="kv">${esc(sub || '')}</span>`; b.onclick = () => { o[key] = v; btns.forEach(([x, k]) => x.classList.toggle('sel', k === v)); }; btns.push([b, v]); b.classList.toggle('sel', o[key] === v); } };
     row('Fahrzeug', 'car', CARS.filter(c => c.storm).map(c => [c.id, c.name, `${fmt(c.mass / 1000, 1)} t · ${fmt(c.vmax)} km/h`]));
     row('Stärke', 'ef', [['zufall', 'Zufall', 'wie in der Natur'], ...[0, 1, 2, 3, 4, 5].map(k => [String(k), 'EF' + k, ['105–137 km/h', '138–177 km/h', '178–217 km/h', '218–266 km/h', '267–322 km/h', 'über 322 km/h'][k]])]);
-    row('Gebiet', 'place', PLACES.map(q => [q.id, q.name]));
+    if (!OFFLINE) row('Gebiet', 'place', PLACES.map(q => [q.id, q.name]));
+    else el('div', 'muted offline-note', p, `Diese Fassung enthält nur ${esc(OFFLINE.name)} – der Sturm zieht dort auf.`);
     const go = el('button', 'drive', p, 'Sturmjagd starten ▶'); go.onclick = () => this.app.chase.start(o);
   }
 

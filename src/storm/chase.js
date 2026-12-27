@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { Storm, EF, efOf } from './model.js';
 import { StormView } from './view.js';
 import { RadarScreen, RADARS, MODES } from './radar.js';
+import { OFFLINE } from '../offline.js';
 
 export const PLACES = [
   { id: 'elreno', name: 'El Reno, Oklahoma', lat: 35.5122, lon: -97.9856 },
@@ -30,8 +31,8 @@ export class Chase {
     this.stop(true); this.active = true; this.score = 0; this._reset();
     A.selectCar(this.opts.car, true);
     A.time.hour = 17.6; A.setWeather('sturm', true);
-    const P = PLACES.find(p => p.id === this.opts.place) || PLACES[0];
-    this._ui(); this._own = true; await A.teleport({ ...P, id: 'sturm', heading: 90, desc: 'Sturmjagd' }); this._own = false;
+    const P = OFFLINE ? A.defaultPlace() : PLACES.find(p => p.id === this.opts.place) || PLACES[0];   // Einzeldatei: nur der eingebettete Ausschnitt
+    this._ui(); this._own = true; await A.teleport({ ...P, id: 'sturm', heading: OFFLINE ? P.heading : 90, desc: 'Sturmjagd' }); this._own = false;
     this.radar = new RadarScreen(); this.radar.set(this._radarType()); this.view = new StormView(A.scene, A.settings.perf);
     A.toast('Sturmjagd: Die Superzelle zieht aus Südwesten heran. Enter verankert bzw. stellt auf, 7 startet eine Sonde.', 8000);
   }

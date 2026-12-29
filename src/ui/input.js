@@ -83,7 +83,7 @@ export class Input {
     const k = this.keys, s = this.state;
     // Menü offen oder pausiert: der Controller bedient das Menü, das Auto steht still
     if (!this.enabled || this.menuOpen()) {
-      s.throttle = 0; s.brake = 0; s.steer = 0; s.handbrake = false; s.shiftUp = false; s.shiftDown = false; s.horn = false; s.lookBack = false;
+      s.throttle = 0; s.brake = 0; s.steer = 0; s.handbrake = false; s.shiftUp = false; s.shiftDown = false; s.horn = false; s.lookBack = false; s.nos = false;
       this._shiftUpQ = this._shiftDownQ = false;
       this._padMenuPoll(this._pad());
       return s;
@@ -100,6 +100,7 @@ export class Input {
     s.analog = false;
     s.handbrake = k.has('Space');
     s.horn = k.has('KeyH');
+    s.nos = k.has('Comma') || k.has('NumpadDecimal');   // NO₂-Boost, solange gehalten
     s.lookBack = k.has('KeyB');
     s.shiftUp = this._shiftUpQ; s.shiftDown = this._shiftDownQ;
     this._shiftUpQ = false; this._shiftDownQ = false;

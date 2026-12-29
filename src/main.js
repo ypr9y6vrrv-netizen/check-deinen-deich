@@ -750,6 +750,13 @@ class App {
     }
     const opts = { autoGear: this.settings.gearbox === 'auto' || car.ev, tc: this.settings.tc, esc: this.settings.esc, abs: this.settings.abs, limitKmh: this.limitKmh || 0, rails: this.settings.rails, collide: this.settings.collide, ers: this.settings.ers !== false, secret: this.secret && (!this.battle.active || this.battle.race.phase === 'free') ? this.secret : 0 };
     const inp = this.input.poll(dt); this.real.input(inp, opts);
+    // NO₂: lädt in 10 s von 0 auf 100 %, eine volle Flasche reicht für 30 s Boost
+    const N = this.nos || (this.nos = { level: 0, on: false });
+    if (this.started && !this.pending && !this.freeze && !this.paused) {
+      N.on = !!inp.nos && N.level > 0 && !(this.battle.hold || this.real.hold || this.chase.hold);
+      if (N.on) N.level = Math.max(0, N.level - dt / 30); else if (!inp.nos) N.level = Math.min(1, N.level + dt / 10);
+    } else N.on = false;
+    opts.nos = N.on;
     const running = this.started && !this.pending && !this.freeze, active = running && !this.paused, shared = this.battle.traffic;
     shared.before(dt);
     if (active) {
@@ -870,7 +877,7 @@ class App {
     { const vis = this.started && this.settings.hud && !this.menu.isOpen; this.quick.btn.style.display = vis ? '' : 'none'; if (!vis && this.quick.open) this.quick.toggle(false); }
     if (this.started && this.settings.hud && !this.menu.isOpen) {
       this.hud.update(car, {
-        opts, lights: lightsOn, road: this.cache.road, place: this.cache.place, lat: this.cache.lat, lon: this.cache.lon,
+        nos: this.nos, opts, lights: lightsOn, road: this.cache.road, place: this.cache.place, lat: this.cache.lat, lon: this.cache.lon,
         hour: this.time.hour, weekday: this._weekday(), dateText: this.timeInfo().dateText, timeScale: this.time.scale,
         trafficOn: this.traffic.enabled, trafficCount: this.traffic.vehicles.length, fps: this.fps, res: Math.round((this.resScale || 1) * 100), world: W, traffic: this.traffic,
         surfaceText: car.surface === 'grass' ? 'Gelände' : car.surface === 'gravel' ? 'Schotter' : '',

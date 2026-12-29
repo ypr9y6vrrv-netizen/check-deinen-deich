@@ -326,6 +326,10 @@ export const CARS = [
     wind: { seite: 19, grund: 20, cl: [0.25, 0.1], halt: 30 }, note: 'Schnell drehendes X-Band-Radar: 2,4-m-Schüssel, 1° Keule, 20 kW, bis 180°/s, dual-polarisiert. Muss zum Messen auf Stützen stehen. Gewicht und Fahrwerte geschätzt.' }),
 ];
 
+// NO₂-Boost: Lkw und schwere Jagdwagen erreichen ihr Datenblatt-Tempo nicht ganz; Zielwert = 130 % des im Spiel gefahrenen Höchsttempos (km/h)
+const NOS_TOP = { roadtrain: 84, tiv1: 152, dom3: 216, dow7: 130, raxpol: 138 };
+for (const c of CARS) if (NOS_TOP[c.id]) c.nosTop = NOS_TOP[c.id];
+
 // Abgeleitete Werte vorbereiten
 for (const c of CARS) {
   const e = c.engine;

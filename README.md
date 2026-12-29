@@ -2,6 +2,10 @@
 
 Ein Fahrspiel im Browser: echte Hypercars, ein Formel-1-Auto der Saison 2026 (und zwei Lkw) mit echten technischen Daten auf einer 1:1-Nachbildung der Erde – mit echten Straßen, 3D-Gebäuden, Gelände, Brücken, Tunneln und KI-Verkehr. Du kannst jederzeit überallhin springen: z. B. in Hamburg vor den Elbtunnel und die A7 bis nach Italien fahren, oder mit dem Road Train durchs australische Outback. Allein gibt es dazu einen **realistischen Modus** mit Tank, Geld, Blitzern und Polizei, online **Rennen, Open World und Verstecken**.
 
+## NO₂-Boost
+
+**,** (Komma, auch auf dem Ziffernblock) gedrückt halten: in jedem Fahrzeug rund 30 % höheres Höchsttempo und kräftigerer Schub. Die Anzeige unten lädt in 10 s von 0 auf 100 %, eine volle Ladung reicht 30 s. Geladen wird, solange die Taste nicht gedrückt ist.
+
 ## Sturmjagd
 
 Im Menü unter **Sturmjagd**: Fahrzeug, Stärke (EF0 bis EF5 oder Zufall) und Gebiet (Oklahoma, Kansas, Nebraska) wählen.

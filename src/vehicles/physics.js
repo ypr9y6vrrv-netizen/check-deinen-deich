@@ -10,6 +10,8 @@ const BRAKE_GRIP = 1.3;   // Längsreibung beim Bremsen relativ zur Reifenhaftun
 const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
+const NOS = 0.3;   // NO₂-Boost: 30 % mehr Schub und 30 % höheres Höchsttempo
+
 export class Vehicle {
   constructor(spec) {
     this.spec = spec;
@@ -210,6 +212,7 @@ export class Vehicle {
     if (engRpm >= e.limiter) { Te = Math.min(Te, -e.peakTorque * 0.1); this.limiterHit = true; }
     const vmax = (SX ? SX.vmax : s.vmax) / 3.6;
     if (this.u > vmax && this.gear > 0) Te = Math.min(Te, 0);
+    if (opts.nos && this.gear > 0) Te = Math.max(Te, 0);   // NO₂: keine Motorbremse am Begrenzer
     if (this.u < -9 && this.gear < 0) Te = Math.min(Te, 0);
     this.engT = clutch ? Te - Math.max(0, TeK) : 0;   // Moment des Motors ohne MGU-K: nur zum Ablesen (Verbrauch im realistischen Modus)
     if (clutch === 0) {
@@ -373,7 +376,8 @@ export class Vehicle {
     let Fy = FxF * sd + FyF * cd + FyR;
     let Mz = this.a * (FxF * sd + FyF * cd) - this.b * FyR;
     if (this.airborne) { Fx = -drag; Fy = 0; Mz = 0; }
-
+    // NO₂-Boost (Taste Komma): 30 % mehr Schub; nahe der Höchstgeschwindigkeit zusätzlich der Luft- und Rollwiderstand, bis 130 % erreicht sind
+    else if (opts.nos && this.gear > 0 && this.brake < 0.05 && !hb) Fx += (NOS * Math.max(0, FxF + FxR) + smooth(vmax * 0.6, vmax * 0.9, this.u) * (drag + roll) + this.m * (0.2 + 0.8 * smooth(vmax * 0.85, vmax, this.u))) * clamp(((s.nosTop ? s.nosTop / 3.6 : vmax * (1.03 + NOS)) - this.u) / (vmax * 0.04), 0, 1);
     // --- ESP: Giermoment durch gezieltes Abbremsen einzelner Räder + Leistungsreduktion
     this.escActive = false;
     let cut = 0;

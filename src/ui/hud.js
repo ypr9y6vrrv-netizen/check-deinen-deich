@@ -88,6 +88,17 @@ export class HUD {
     this.lastSpec = null;
   }
 
+  _nos(n) {
+    if (!n) return;
+    if (!this.nos) {
+      const d = this.nos = document.createElement('div'); d.style.cssText = 'position:absolute;left:50%;bottom:14px;transform:translateX(-50%);width:180px;padding:5px 8px;border-radius:8px;background:rgba(8,12,16,.75);color:#e8eef2;font:600 12px system-ui,sans-serif;text-align:center;pointer-events:none';
+      d.innerHTML = '<span></span><div style="height:7px;margin-top:4px;border-radius:4px;background:#26313a;overflow:hidden"><i style="display:block;height:100%;width:0"></i></div>'; this.root.appendChild(d);
+    }
+    const p = Math.round(n.level * 100), bar = this.nos.querySelector('i');
+    this.nos.firstChild.textContent = n.on ? `NO₂ BOOST ${Math.ceil(n.level * 30)} s` : p >= 100 ? 'NO₂ 100 % · Taste ,' : `NO₂ ${p} %`;
+    bar.style.width = p + '%'; bar.style.background = n.on ? '#ff7a1a' : p >= 100 ? '#36e27a' : '#36c5ff';
+  }
+
   setVisible(v) { this.visible = v; this.root.style.display = v ? '' : 'none'; }
 
   toast(msg, ms = 2600) {
@@ -103,6 +114,7 @@ export class HUD {
   }
 
   update(car, info) {
+    this._nos(info.nos);
     this.frame++;
     if (!this.visible) return;
     const spec = car.spec;

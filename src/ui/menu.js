@@ -801,7 +801,7 @@ export class Menu {
       ['T', 'Verkehr an / aus'], ['M', 'Weltkarte – überallhin teleportieren'], ['R', 'Zurück auf die Straße'],
       ['Enter', 'Realistischer Modus: tanken, bezahlen, Pannenhilfe, Weg zur Tankstelle'],
       ['Tab', 'Navi: Ziel eingeben, Route, Wegbeschreibung'], ['^', 'Navi-Ansage wiederholen'], ['Entf', 'Navi-Ziel löschen'], ['Strg + S', 'Schnellspeichern (Spielstand)'],
-      ['L', 'Licht'], ['H', 'Hupe (Formel 1: ERS an/aus)'], ['J', 'Traktionskontrolle (TC) an/aus'], ['X', 'ESP an/aus'], ['I', 'ABS an/aus'], ['V', 'Geschwindigkeitsbegrenzer (LIM) setzen/aus (realistischer Modus: folgt den Schildern)'], ['G', 'Getriebe Automatik/manuell'], ['Z', 'Schnellmenü Zeit & Verkehr'], ['N', 'Zeitraffer umschalten'],
+      ['L', 'Licht'], ['H', 'Hupe (Formel 1: ERS an/aus)'], [', (Komma)', 'NO₂-Boost, solange gehalten (lädt in 10 s, reicht 30 s)'], ['J', 'Traktionskontrolle (TC) an/aus'], ['X', 'ESP an/aus'], ['I', 'ABS an/aus'], ['V', 'Geschwindigkeitsbegrenzer (LIM) setzen/aus (realistischer Modus: folgt den Schildern)'], ['G', 'Getriebe Automatik/manuell'], ['Z', 'Schnellmenü Zeit & Verkehr'], ['N', 'Zeitraffer umschalten'],
       ['U', 'km/h ↔ mph'], ['K', 'Ton aus/an'], ['O', 'HUD ein/aus'], ['F', 'Vollbild'], ['Esc / P', 'Menü (Pause)'],
     ];
     const t = el('table', 'keys', p);

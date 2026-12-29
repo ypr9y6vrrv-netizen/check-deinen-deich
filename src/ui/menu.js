@@ -63,7 +63,7 @@ export class Menu {
     this._buildTime();
     this._buildSettings();
     this._buildKeys();
-    this.footer = el('div', 'menu-foot', root, (OFFLINE ? esc(OFFLINE.note) + ' · ' : '') + 'Kartendaten © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap-Mitwirkende</a> · Kacheln: <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> / OpenMapTiles · Höhen: AWS Terrain Tiles (SRTM, GMTED u. a.)' + (OFFLINE ? '' : ' · Suche: Photon / Nominatim'));
+    this.footer = el('div', 'menu-foot', root, (OFFLINE ? esc(OFFLINE.note) + ' · ' : '') + 'Live-Wetter: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo.com</a> · Kartendaten © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap-Mitwirkende</a> · Kacheln: <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> / OpenMapTiles · Höhen: AWS Terrain Tiles (SRTM, GMTED u. a.)' + (OFFLINE ? '' : ' · Suche: Photon / Nominatim'));
     this.show('car');
   }
 

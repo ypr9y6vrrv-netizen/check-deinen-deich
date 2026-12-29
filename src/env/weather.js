@@ -19,7 +19,7 @@ export const WEATHER_LIST = [
 ];
 export const WEATHER_KEYS = WEATHER_LIST.map(w => w.key);
 // Auswahl in Menüs: alle festen Wetter plus „Wechselnd“
-export const WEATHER_CHOICES = [...WEATHER_LIST.filter(w => !w.hidden).map(w => [w.key, w.name, w.short]), ['wechselnd', 'Wechselnd', 'Wechselnd']];
+export const WEATHER_CHOICES = [...WEATHER_LIST.filter(w => !w.hidden).map(w => [w.key, w.name, w.short]), ['wechselnd', 'Wechselnd', 'Wechselnd'], ['live', 'Live (echtes Wetter)', 'Live']];
 export const WEATHER_CHOICE_KEYS = WEATHER_CHOICES.map(w => w[0]);
 export const weatherName = (k) => (WEATHER_CHOICES.find(w => w[0] === k) || [k, k])[1];
 
@@ -54,7 +54,8 @@ export class WeatherState {
     if (this.choice === 'wechselnd') {
       if (!WEATHER_KEYS.includes(this.target.key)) this.target = byKey('leicht');
       this.nextChange = 600 + this._rnd() * 900;
-    } else this.target = byKey(this.choice);
+    } else if (this.choice === 'live') this.target = this.live || this.target;   // bis Daten da sind, bleibt das bisherige
+    else this.target = byKey(this.choice);
     if (immediate) {
       for (const f of FIELDS) this.cur[f] = this.target[f];
       this.wet = this.target.rain > 0 ? 0.9 : 0;
@@ -62,6 +63,8 @@ export class WeatherState {
   }
 
   get key() { return this.target.key; }
+
+  setLive(target, immediate = false) { this.live = target; if (this.choice === 'live') this.set('live', immediate); }
 
   _rnd() { this.seed = (this.seed * 16807) % 2147483647; return this.seed / 2147483647; }
 

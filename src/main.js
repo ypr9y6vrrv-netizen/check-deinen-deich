@@ -8,6 +8,7 @@ import { Signs } from './world/signs.js';
 import { Peds } from './people/peds.js';
 import { Anwohner } from './people/anwohner.js';
 import { Chase } from './storm/chase.js';
+import { LiveWeather } from './env/live.js';
 import { Transit } from './transit/transit.js';
 import { Vehicle } from './vehicles/physics.js';
 import { buildCar } from './vehicles/models.js';
@@ -107,6 +108,7 @@ class App {
     this.postOn = true;
     this.rain = new RainFX(this.scene);
     this.chase = new Chase(this);
+    this.live = new LiveWeather(this);
     WET_NOISE.value = this.env.skyR.noise;
     this._camPrev = new THREE.Vector3(); this._camVel = new THREE.Vector3(); this._jetSun = new THREE.Color();
     this.traffic = new Traffic(this.scene, this.world);
@@ -832,7 +834,7 @@ class App {
       this.camera.position.set(0, 2, 0);
       this.camera.rotation.set(0.12, now * 0.00003, 0, 'YXZ');
     }
-    this.chase.update(dt);
+    this.chase.update(dt); this.live.update(dt);
     const inTunnel = this.started && car.onRoad && car.onRoad.brunnel === 'tunnel';
     this.tunnelF += ((inTunnel ? 1 : 0) - this.tunnelF) * Math.min(1, dt * 3);
     const focus = this.started ? { x: car.x - W.origin.x, y: car.y, z: car.z - W.origin.z } : { x: 0, y: 0, z: 0 };
@@ -878,7 +880,7 @@ class App {
     if (this.started && this.settings.hud && !this.menu.isOpen) {
       this.hud.update(car, {
         nos: this.nos, opts, lights: lightsOn, road: this.cache.road, place: this.cache.place, lat: this.cache.lat, lon: this.cache.lon,
-        hour: this.time.hour, weekday: this._weekday(), dateText: this.timeInfo().dateText, timeScale: this.time.scale,
+        hour: this.time.hour, weekday: this._weekday(), dateText: this.timeInfo().dateText + (this.live.active && this.live.text ? ' · Live: ' + this.live.text : ''), timeScale: this.time.scale,
         trafficOn: this.traffic.enabled, trafficCount: this.traffic.vehicles.length, fps: this.fps, res: Math.round((this.resScale || 1) * 100), world: W, traffic: this.traffic,
         surfaceText: car.surface === 'grass' ? 'Gelände' : car.surface === 'gravel' ? 'Schotter' : '',
         navi: this.navi.hudInfo(this.time.hour, this.time.scale), naviMap: this.navi.mapData(), naviLock: this.naviLocked(), battle: this.battle.hudMarkers(), zone: this.battle.hudZone(), real: this.real.hudInfo(), marks: this.real.marks(), pad: this.input.padIndex >= 0,

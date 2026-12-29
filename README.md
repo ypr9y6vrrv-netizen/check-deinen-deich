@@ -2,6 +2,10 @@
 
 Ein Fahrspiel im Browser: echte Hypercars, ein Formel-1-Auto der Saison 2026 (und zwei Lkw) mit echten technischen Daten auf einer 1:1-Nachbildung der Erde – mit echten Straßen, 3D-Gebäuden, Gelände, Brücken, Tunneln und KI-Verkehr. Du kannst jederzeit überallhin springen: z. B. in Hamburg vor den Elbtunnel und die A7 bis nach Italien fahren, oder mit dem Road Train durchs australische Outback. Allein gibt es dazu einen **realistischen Modus** mit Tank, Geld, Blitzern und Polizei, online **Rennen, Open World und Verstecken**.
 
+## Wetter-App
+
+Im Menü (**Esc**) unter **Wetter**: Wetter am Standort des Autos mit aktuellen Werten, Regen der nächsten 2 Stunden, 24-Stunden- und 10-Tage-Vorhersage, Regenradar der letzten 2 Stunden, Luftqualität, Pollen und (in Deutschland) amtlichen DWD-Warnungen. Braucht Internet.
+
 ## Live-Wetter
 
 Unter **Zeit & Verkehr** (oder Taste Z) als Wetter **Live** wählen: Wolken, Regen, Gewitter, Nebel, Sicht und Wind folgen dem echten Wetter am Ort des Autos (alle 10 Minuten oder nach 10 km neu, Daten von [Open-Meteo](https://open-meteo.com), CC BY 4.0). Dafür gehen die gerundeten Koordinaten des Autos an diesen Dienst. Schnee wird nur angezeigt, nicht dargestellt; die Uhrzeit bleibt die des Spiels. In der Artefakt-Ansicht sind fremde Server gesperrt.

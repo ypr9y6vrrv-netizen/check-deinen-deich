@@ -12,6 +12,7 @@ import { mercToLonLat } from '../shared/geo.js';
 import { SavePane } from '../save/savepane.js';
 import { RealPane, tankText } from '../real/panel.js';
 import { PLACES } from '../storm/chase.js';
+import { WeatherApp } from './weatherapp.js';
 
 const el = (tag, cls, parent, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; if (parent) parent.appendChild(e); return e; };
 const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -24,7 +25,7 @@ const DRIVE = { AWD: 'Allrad', RWD: 'Hinterrad', FWD: 'Vorderrad' };
 const KIND = { ice: 'Verbrenner', hybrid: 'Hybrid', ev: 'Elektro', diesel: 'Diesel' };
 
 const TABS = [
-  ['car', 'Fahrzeug'], ['storm', 'Sturmjagd'], ['real', 'Realistisch'], ['place', 'Ort'], ['navi', 'Navi'], ['save', 'Spielstand'], ['time', 'Zeit & Verkehr'], ['settings', 'Einstellungen'], ['keys', 'Steuerung'],
+  ['car', 'Fahrzeug'], ['meteo', 'Wetter'], ['storm', 'Sturmjagd'], ['real', 'Realistisch'], ['place', 'Ort'], ['navi', 'Navi'], ['save', 'Spielstand'], ['time', 'Zeit & Verkehr'], ['settings', 'Einstellungen'], ['keys', 'Steuerung'],
 ];
 
 export class Menu {
@@ -58,6 +59,7 @@ export class Menu {
     this._buildCar();
     this._buildPlace();
     this._buildStorm();
+    this.meteo = new WeatherApp(this.app, this.panes.meteo);
     this._buildNavi();
     this.savePane = new SavePane(this, this.panes.save);
     this._buildTime();
@@ -76,13 +78,14 @@ export class Menu {
     if (id === 'save') this.savePane.refresh();
     if (id === 'real' && this.app.real) { if (!this.realPane) this.realPane = new RealPane(this.app, this.panes.real); this.realPane.refresh(); }   // erst beim Öffnen gebaut
     if (id === 'car') this._renderCarDetail(this.selCar);
+    if (id === 'meteo') this.meteo.refresh();
   }
 
   // Online: Navi, Einstellungen und Steuerung; in der Open World zusätzlich das Fahrzeug.
   // Ort, Spielstand sowie Zeit und Wetter gehören dem Raum (der Gastgeber stellt sie ein).
   onlineTabs() {
     const B = this.app.battle;
-    return B && B.active && B.race && B.roaming ? (B.race.phase === 'free' ? ['car', 'real', 'navi', 'settings', 'keys'] : ['car', 'navi', 'settings', 'keys']) : ['navi', 'settings', 'keys'];
+    return B && B.active && B.race && B.roaming ? (B.race.phase === 'free' ? ['car', 'meteo', 'real', 'navi', 'settings', 'keys'] : ['car', 'meteo', 'navi', 'settings', 'keys']) : ['navi', 'meteo', 'settings', 'keys'];
   }
 
   setOnline(on) {

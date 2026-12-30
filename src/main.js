@@ -9,6 +9,7 @@ import { Peds } from './people/peds.js';
 import { Anwohner } from './people/anwohner.js';
 import { Chase } from './storm/chase.js';
 import { LiveWeather } from './env/live.js';
+import { RouteLoader } from './world/routeload.js';
 import { Transit } from './transit/transit.js';
 import { Vehicle } from './vehicles/physics.js';
 import { buildCar } from './vehicles/models.js';
@@ -109,6 +110,7 @@ class App {
     this.rain = new RainFX(this.scene);
     this.chase = new Chase(this);
     this.live = new LiveWeather(this);
+    this.routeLoad = new RouteLoader(this);
     WET_NOISE.value = this.env.skyR.noise;
     this._camPrev = new THREE.Vector3(); this._camVel = new THREE.Vector3(); this._jetSun = new THREE.Color();
     this.traffic = new Traffic(this.scene, this.world);
@@ -834,7 +836,7 @@ class App {
       this.camera.position.set(0, 2, 0);
       this.camera.rotation.set(0.12, now * 0.00003, 0, 'YXZ');
     }
-    this.chase.update(dt); this.live.update(dt);
+    this.chase.update(dt); this.live.update(dt); if (this.started) this.routeLoad.update(dt);
     const inTunnel = this.started && car.onRoad && car.onRoad.brunnel === 'tunnel';
     this.tunnelF += ((inTunnel ? 1 : 0) - this.tunnelF) * Math.min(1, dt * 3);
     const focus = this.started ? { x: car.x - W.origin.x, y: car.y, z: car.z - W.origin.z } : { x: 0, y: 0, z: 0 };

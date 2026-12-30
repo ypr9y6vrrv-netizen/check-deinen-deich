@@ -8,6 +8,7 @@ import { handleRouteMessage } from '../navi/router.js';
 import { paintLayer } from './paint/index.js';
 import { rollwege } from './rollwege.js';
 import { einebnen } from './flugfeld.js';
+import { putPrefetch, clearPrefetch } from '../shared/prefetch.js';
 
 // Nächste Tankstellen aus den Kartenpunkten: Ring für Ring, einer über den ersten Treffer hinaus (der Nächste kann in der Nachbarkachel liegen)
 async function findFuel(x, y) {
@@ -32,6 +33,10 @@ self.onmessage = (ev) => {
     setTileUrl(m.tileUrl, m.tileBounds);
     setDemUrl(m.demUrl, m.demBounds);
     self.postMessage({ type: 'ready' });
+  } else if (m.type === 'prefetch') {
+    putPrefetch(m.items);
+  } else if (m.type === 'prefetchClear') {
+    clearPrefetch();
   } else if (m.type === 'route') {
     handleRouteMessage(m, (msg, transfer) => self.postMessage(msg, transfer || []));
   } else if (m.type === 'fuel') {

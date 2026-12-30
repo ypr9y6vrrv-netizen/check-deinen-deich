@@ -7,6 +7,7 @@ import { TILE_Z, TILE_M, mercToLonLat } from '../shared/geo.js';
 import { railSystem } from '../transit/cities.js';
 import { unwrapTile, packBlob, hasPack } from '../offline.js';
 import { dikeName } from './dikes.js';
+import { getPrefetch } from '../shared/prefetch.js';
 
 let TILE_URL = null, BOUNDS = null;
 // bounds: nur diese Kacheln existieren (Offline-Ausschnitt), alles außerhalb gilt als leer
@@ -45,6 +46,8 @@ async function fetchTile(x, y) {
     const pk = packBlob(`t/${x}_${y}`);
     return pk ? unwrapTile(await pk.arrayBuffer()) : null;
   }
+  const pre = getPrefetch(`t/${x}_${y}`);
+  if (pre !== undefined) return pre ? unwrapTile(await pre.arrayBuffer()) : null;
   const url = TILE_URL.replace('{z}', TILE_Z).replace('{x}', x).replace('{y}', y);
   let lastErr;
   for (let attempt = 0; attempt < 3; attempt++) {

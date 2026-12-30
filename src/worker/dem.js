@@ -2,6 +2,7 @@
 import { EARTH_CIRC, DEM_Z } from '../shared/geo.js';
 import { DEM_PACK, packBlob, hasPack, maybeGunzip } from '../offline.js';
 import { patience } from './tolerant.js';
+import { getPrefetch } from '../shared/prefetch.js';
 
 export let DEM_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 let BOUNDS = null;
@@ -42,10 +43,14 @@ async function fetchDem(x, y) {
   const url = DEM_URL.replace('{z}', DEM_Z).replace('{x}', x).replace('{y}', y);
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const res = await fetch(url, { mode: 'cors', signal: patience() });
-      if (res.status === 404) return null;
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const blob = await res.blob();
+      let blob = getPrefetch(`d/${x}_${y}`);
+      if (blob === null) return null;
+      if (!blob) {
+        const res = await fetch(url, { mode: 'cors', signal: patience() });
+        if (res.status === 404) return null;
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        blob = await res.blob();
+      }
       const bmp = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
       const cv = new OffscreenCanvas(SIZE, SIZE);
       const ctx = cv.getContext('2d', { willReadFrequently: true });

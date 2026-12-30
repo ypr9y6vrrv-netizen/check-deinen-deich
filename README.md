@@ -4,7 +4,7 @@ Ein Fahrspiel im Browser: echte Hypercars, ein Formel-1-Auto der Saison 2026 (un
 
 ## Route vorladen
 
-Sobald im Navi ein Ziel steht, lädt das Spiel die Karte entlang der Route (5 Kacheln breit, samt Höhen) im Voraus in den Arbeitsspeicher; unten steht der Fortschritt. So muss unterwegs nicht auf den Kartenserver gewartet werden. Sehr lange Routen werden abschnittsweise nachgeladen. Beim Neuladen der Seite wird neu geladen.
+Sobald im Navi ein Ziel steht, lädt das Spiel die Karte entlang der Route (5 Kacheln breit, samt Höhen) im Voraus in den Arbeitsspeicher; unten steht der Fortschritt. So muss unterwegs nicht auf den Kartenserver gewartet werden. Die Kacheln entlang des Fahrwegs werden zuerst gebaut; kommt der Rechner trotzdem nicht nach, nimmt das Spiel sanft Tempo heraus, statt einen Ladebildschirm zu zeigen. Sehr lange Routen werden abschnittsweise nachgeladen. Beim Neuladen der Seite wird neu geladen.
 
 ## Wetter-App
 

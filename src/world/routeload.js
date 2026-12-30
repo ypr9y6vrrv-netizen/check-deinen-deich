@@ -27,6 +27,19 @@ export function routeKeys(R, from = 0) {
   return keys;
 }
 
+// Fahrweg voraus als Punktfolge (Weltkoordinaten): entlang der Route, solange das Auto auf ihr ist, sonst geradeaus
+export function drivePath(car, navi, step) {
+  const sp = Math.abs(car.u), len = Math.min(5000, Math.max(1800, sp * 20)), out = [], R = navi && navi.R;
+  if (R && R.wx && navi.status === 'active' && Math.abs(navi.lateral || 0) < 40) {
+    for (let d = (navi.pd || 0) + step; d < Math.min(R.len, (navi.pd || 0) + len); d += step) out.push(navi._pointAt(R, d));
+    if (out.length) return out;
+  }
+  if (sp < 8) return out;
+  const v = Math.hypot(car.vx, car.vz) || 1;
+  for (let d = step; d < len * 0.7; d += step) out.push({ x: car.x + car.vx / v * d, z: car.z + car.vz / v * d });
+  return out;
+}
+
 export class RouteLoader {
   constructor(app) { this.app = app; this.have = new Set(); this.bytes = 0; this.queue = []; this.running = 0; this.total = 0; this.done = 0; this.failed = 0; this.route = 0; this.t = 0; this.shown = 0; }
 

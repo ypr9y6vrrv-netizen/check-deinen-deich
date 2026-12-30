@@ -245,9 +245,9 @@ export class World {
 
   _planTiles(focus, vel, ctx, cty, R, Rn, TW, nowT) {
     const want = new Map();
-    const add = (tx, ty, pri) => {
+    const add = (tx, ty, pri, near = false) => {
       const k = this.tileKey(tx, ty); const o = want.get(k);
-      const far = Math.max(Math.abs(tx - ctx), Math.abs(ty - cty)) > Rn;
+      const far = !near && Math.max(Math.abs(tx - ctx), Math.abs(ty - cty)) > Rn;
       if (!o || o.pri > pri) want.set(k, { tx, ty, pri, far: o ? (o.far && far) : far });
       else if (!far) o.far = false;
     };
@@ -269,6 +269,8 @@ export class World {
         }
       }
     }
+    // Fahrweg voraus (Navi-Route bzw. Fahrtrichtung): diese Kacheln voll und vor allen anderen bauen, auch außerhalb des Detail-Rings
+    if (this.path) for (let i = 0; i < this.path.length; i++) add(Math.floor(this.path[i].x / TW), Math.floor(this.path[i].z / TW), TW * 0.2 + i, true);
     // Entladen; Detail-Kacheln, die weit hinter den Detail-Ring gerutscht sind, werden zu Fern-Kacheln zurückgestuft
     for (const t of [...this.tiles.values()]) {
       const ring = Math.max(Math.abs(t.x - ctx), Math.abs(t.y - cty));
@@ -290,8 +292,11 @@ export class World {
       return w.far ? !!t.stale : t.far;   // Fern → Detail (Annäherung) bzw. zurückgestufte Kachel neu als Fern-Kachel
     }).sort((a, b) => a.pri - b.pri);
     const maxInFlight = this.workers.length * 2;
+    // solange nahe Kacheln fehlen, höchstens zwei Fern-Kacheln gleichzeitig: sie dürfen den Fahrweg nicht aufhalten
+    const urgent = list.some(w => !w.far); let farBusy = 0; for (const p of this.pending.values()) { const t = !p.net && this.tiles.get(p.key); if (t && t.far) farBusy++; }
     for (const w of list) {
       if (this.pending.size >= maxInFlight) break;
+      if (urgent && w.far && farBusy++ >= 2) continue;
       this._request(w.tx, w.ty, w.far);
     }
     if (this.foci.length || this.net.size) this._planNet(maxInFlight, nowT);
@@ -638,6 +643,17 @@ export class World {
 
   // Ist die Karte an dieser Stelle fertig (Kachel mit Straßen)? Solange sie noch lädt, gibt es dort keinen Boden zum Fahren
   loadedAt(x, z) { const t = this.tileAt(x, z); return !!t && !t.far; }
+
+  // Meter entlang des Fahrwegs bis zur ersten noch nicht fertigen Kachel (Infinity: alles fertig)
+  clearAhead(x, z) {
+    let d = 0, px = x, pz = z;
+    for (const p of this.path || []) {
+      const l = Math.hypot(p.x - px, p.z - pz), n = Math.max(1, Math.ceil(l / 40));
+      for (let i = 1; i <= n; i++) if (!this.loadedAt(px + (p.x - px) * i / n, pz + (p.z - pz) * i / n)) return d + l * (i - 1) / n;
+      d += l; px = p.x; pz = p.z;
+    }
+    return Infinity;
+  }
 
   // Fahrbahnoberfläche/Gelände unter einem Punkt
   // out.bad: Dort kann nichts fahren – 1 im Erdreich, 2 im Straßenkörper (unter einer Straße, die weder Brücke noch Tunnel ist),

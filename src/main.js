@@ -9,7 +9,7 @@ import { Peds } from './people/peds.js';
 import { Anwohner } from './people/anwohner.js';
 import { Chase } from './storm/chase.js';
 import { LiveWeather } from './env/live.js';
-import { RouteLoader } from './world/routeload.js';
+import { RouteLoader, drivePath } from './world/routeload.js';
 import { Transit } from './transit/transit.js';
 import { Vehicle } from './vehicles/physics.js';
 import { buildCar } from './vehicles/models.js';
@@ -443,6 +443,21 @@ class App {
   }
 
   // ------------------------------------------------------------ Ort / Teleport
+  // Nie in eine ungebaute Kachel rasen: Fahrweg voraus melden (wird zuerst gebaut) und notfalls sanft Tempo herausnehmen.
+  // Statt eines Ladebildschirms gibt es während der Fahrt nur einen kleinen Hinweis.
+  _keepAhead(car, W, dt) {
+    W.path = drivePath(car, this.navi, W.tileW / 3);
+    let slow = false;
+    if (car.u > 12 && !car.airborne) {
+      const free = W.clearAhead(car.x, car.z), safe = Math.max(12, free / 6);   // 6 s Vorlauf
+      if (car.u > safe) { car.u = Math.max(safe, car.u - 30 * dt); slow = true; }
+    }
+    this._slowT = slow || car.wait > 0.35 ? 1 : Math.max(0, (this._slowT || 0) - dt);
+    let e = this._mapNote;
+    if (!e && this._slowT) { e = this._mapNote = document.createElement('div'); e.style.cssText = 'position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:5;padding:4px 10px;border-radius:8px;background:rgba(8,12,16,.75);color:#e8eef2;font:600 12px system-ui,sans-serif;pointer-events:none'; document.body.appendChild(e); }
+    if (e) { e.style.display = this._slowT && !this.menu.isOpen ? '' : 'none'; const text = car.wait > 12 ? 'Karte voraus nicht erreichbar – umdrehen oder warten' : 'Karte lädt nach – Tempo wird angepasst'; if (e.textContent !== text) e.textContent = text; }
+  }
+
   position() {
     if (this.started && this.world.s) {
       return { lat: this.cache.lat, lon: this.cache.lon, place: this.cache.place };
@@ -782,7 +797,7 @@ class App {
       if (this.acc > PHYS_DT * 12) this.acc = 0;
       if (car.risen) { car.risen = false; this.rig.snap(); }
       // Schneller gefahren, als die Karte lädt: Der Wagen wartet am Rand der nächsten Kachel
-      if (car.wait > 0.35) { const p = W.progress || { loaded: 0, total: 1 }; this._mapHint = true; this.hud.setLoading(true, car.wait > 12 ? 'Karte voraus nicht erreichbar – umdrehen oder warten' : 'Karte voraus wird geladen …', p.loaded / Math.max(1, p.total)); } else if (this._mapHint) { this._mapHint = false; this.hud.setLoading(false); }
+      this._keepAhead(car, W, dt);
       // Absturz ins Bodenlose verhindern
       if (car.y < -500 || !isFinite(car.x)) this.resetToRoad();
       // Ins tiefe Wasser gefahren: nach einem Moment zurück auf die Straße

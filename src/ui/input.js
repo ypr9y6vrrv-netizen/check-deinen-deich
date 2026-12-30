@@ -1,11 +1,11 @@
-import { codeHash } from '../shared/secret.js';
+import { codeHash, slowHash } from '../shared/secret.js';
 // Tastatur- und Gamepad-Eingabe
 // Geheimcodes (nicht in der Steuerungsübersicht). Im Quelltext steht nur der Prüfwert (codeHash), nicht der Code.
 // n: Anzahl der Ziffern. Bindestriche, Kommas und Punkte werden ignoriert.
 const SECRET_CODES = [
-  { n: 3, h: '2gbl61vprlm', ev: 'secret600' },     // Stufe 600: 6-0-0
-  { n: 3, h: 'pe3bx4gy35', ev: 'secret800' },        // Stufe 800: 8-0-0
-  { n: 6, h: '80hfmk34qu', ev: 'secret1000' },        // Stufe 1000: 6-1-7-9-8-2
+  { n: 3, h: '2gbl61vprlm', ev: 'secret600' },     // Stufe 600
+  { n: 3, h: 'pe3bx4gy35', ev: 'secret800' },        // Stufe 800
+  { n: 12, slow: true, h: '0954a0bcb4db835feef94ada309e2da594a61f5dc730706bd471f0855af437f9', ev: 'secret1000' },   // Stufe 1000
 ];
 
 const ACTIONS = {
@@ -63,14 +63,14 @@ export class Input {
     this.keys.add(e.code);
     // Geheimcodes während der Fahrt, schnell hintereinander (Ziffernreihe oder Ziffernblock): Ziffern und das Komma
     // (auch das Komma des Ziffernblocks) zählen, andere Tasten (Lenken, Gas …) stören nicht
-    // Trennzeichen (Komma, Punkt) werden ignoriert, damit man 6,18,03,5 oder 6.18.03.5 eingeben kann
+    // Trennzeichen (Komma, Punkt) werden ignoriert, damit man Ziffern in Gruppen eingeben kann
     const tok = /^(Digit|Numpad)[0-9]$/.test(e.code) ? e.code.slice(-1) : '';
     if (tok && this.enabled) {
       const now = e.timeStamp || performance.now();   // Zeitpunkt des Tastendrucks (auch wenn ein Bild länger dauert)
       if (now - (this._codeT || 0) > 2000) this._code = '';
       this._codeT = now; this._code = ((this._code || '') + tok).slice(-12);
-      for (const { n, h, ev } of SECRET_CODES) {
-        if (this._code.length >= n && codeHash(this._code.slice(-n)) === h) { this._code = ''; this._emit(ev); break; }
+      for (const { n, h, ev, slow } of SECRET_CODES) {
+        if (this._code.length >= n && (slow ? slowHash : codeHash)(this._code.slice(-n)) === h) { this._code = ''; this._emit(ev); break; }
       }
     }
     if (e.code === 'KeyE' || e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'PageUp') this._shiftUpQ = true;

@@ -1,5 +1,5 @@
 # Netzbau: Flächenstücke mit umgelegten Rändern, Profile entlang von Linien, Drehkörper
-import numpy as np, triangle as tr
+import numpy as np, triangle as tr, shapely
 from shapely.geometry import Polygon, LineString, MultiPolygon, MultiLineString, Point
 from shapely.ops import unary_union
 nz = lambda v: v / (np.linalg.norm(v, axis=-1, keepdims=True) + 1e-12)
@@ -31,7 +31,7 @@ def fine(S, Q, tol, off, lmax=.16, it=7):
         if not bad.any(): break
         i = np.where(bad)[0]; Q = np.insert(Q, i + 1, M[i], axis=0)
     return Q
-def patch(out, mat, S, outer, holes=(), creases=(), aniso=1., tol=2.5e-4, off=0., gap=.0035, r=.0018, wall=.009, wmat='dark', floor=0., side='B', steps=1, hmax=None, uv=None, clip=None, ang=18, flip=False, simp=2.2e-4, ntol=1.8):
+def patch(out, mat, S, outer, holes=(), creases=(), aniso=1., tol=2.5e-4, off=0., gap=.0035, r=.0018, wall=.009, wmat='dark', floor=0., side='B', steps=1, hmax=None, uv=None, clip=None, ang=18, flip=False, simp=2.2e-4, ntol=1.8, hmin=.004):
     """Flächenstück. outer/holes: Liste von (Punkte, Art); Art 'g' = Fuge mit umgelegtem Rand, 'k' = glatte Kante ohne Umschlag, ('g', radius, spalt) für eigene Maße"""
     segs = []; ring = lambda L: np.concatenate([np.asarray(p, float)[:, :2] for p, *_ in L]); kind = lambda k: (k if isinstance(k, tuple) else (k, r, gap))
     P0 = Polygon(ring(outer), [ring(h) for h in holes]).buffer(0)
@@ -41,28 +41,40 @@ def patch(out, mat, S, outer, holes=(), creases=(), aniso=1., tol=2.5e-4, off=0.
     cut = [l.buffer(k[2] / 2 + k[1]) for l, k in segs if k[0] == 'g' and k[2] / 2 + k[1] > 0]
     P1 = P0.difference(unary_union(cut)) if cut else P0; sc = np.array([1 / aniso, 1.])
     for poly in polys(P1.simplify(simp)):
-        V, E, H = [], [], []
+        LS, H = [], []
         def loop(R):
-            R = np.array(R.coords)[:-1]; keep = np.linalg.norm(R - np.roll(R, 1, 0), axis=1) > 1e-5; R = R[keep]; Q = fine(S, np.r_[R, R[:1]], tol, off)[:-1]
-            n0 = len(V); V.extend(Q); E.extend([(n0 + i, n0 + (i + 1) % len(Q)) for i in range(len(Q))])
+            R = np.array(R.coords)[:-1]; keep = np.linalg.norm(R - np.roll(R, 1, 0), axis=1) > 1e-5; R = R[keep]; LS.append(LineString(fine(S, np.r_[R, R[:1]], tol, off)))
         loop(poly.exterior)
         for h in poly.interiors: loop(h); H.append(Polygon(h).representative_point().coords[0])
+        nb = len(LS)
         for c, w in creases:
             c = LineString(np.asarray(c, float)[:, :2]).simplify(simp)
             for l in ([c] if not w else [c.offset_curve(w), c.offset_curve(-w)]):
-                g = l.intersection(poly.buffer(4e-4))
+                g = l.intersection(poly.buffer(1e-4))
                 for q in getattr(g, 'geoms', [g]):
                     if q.is_empty or q.length < .004: continue
-                    Q = fine(S, np.array(q.coords), tol, off)
-                    n0 = len(V); V.extend(Q); E.extend([(n0 + i, n0 + i + 1) for i in range(len(Q) - 1)])
-        d = dict(vertices=np.array(V) * sc, segments=np.array(E))
+                    LS.append(LineString(fine(S, np.array(q.coords), tol, off)))
+        # alle Zwangslinien sauber an ihren Schnittpunkten teilen
+        if len(LS) > nb: U = shapely.union_all(LS, grid_size=2e-5); U = [np.array(g.coords) for g in getattr(U, 'geoms', [U])]
+        else: U = [np.array(g.coords) for g in LS]
+        ix, V, E = {}, [], set(); pb = poly.buffer(5e-5)
+        def vid(p):
+            k = (round(p[0], 6), round(p[1], 6))
+            if k not in ix: ix[k] = len(V); V.append(p)
+            return ix[k]
+        for g in U:
+            for p, r_ in zip(g[:-1], g[1:]):
+                if len(LS) > nb and not pb.contains(Point((p + r_) / 2)): continue
+                i, j = vid(p), vid(r_)
+                if i != j: E.add((min(i, j), max(i, j)))
+        d = dict(vertices=np.array(V) * sc, segments=np.array(sorted(E)))
         if H: d['holes'] = np.array(H) * sc
         T = tr.triangulate(d, f'pq{ang}')
         for it in range(7):
             v = T['vertices'] / sc; f = T['triangles']; X = S(v[:, 0], v[:, 1], off, True); m = [(v[f[:, i]] + v[f[:, (i + 1) % 3]]) / 2 for i in range(3)] + [v[f].mean(1)]; e = np.zeros(len(f)); s_ = [(X[f[:, i]] + X[f[:, (i + 1) % 3]]) / 2 for i in range(3)] + [X[f].mean(1)]
             nv = S(v[:, 0], v[:, 1], off)[1]; nm = [(nv[f[:, i]] + nv[f[:, (i + 1) % 3]]) for i in range(3)] + [nv[f].sum(1)]; le = np.sqrt(np.abs(np.linalg.norm(np.cross(X[f[:, 1]] - X[f[:, 0]], X[f[:, 2]] - X[f[:, 0]]), axis=1)))
             for a, b, nn in zip(m, s_, nm): Xm, nt = S(a[:, 0], a[:, 1], off); e = np.maximum(e, np.linalg.norm(Xm - b, axis=1)); e = np.maximum(e, tol * np.degrees(np.arccos(np.clip((nz(nn) * nt).sum(1), -1, 1))) / (ntol * np.maximum(1, .02 / np.maximum(le, 1e-4))))
-            A = np.abs(np.cross(np.c_[(v[f[:, 1]] - v[f[:, 0]]) * sc, np.zeros(len(f))], np.c_[(v[f[:, 2]] - v[f[:, 0]]) * sc, np.zeros(len(f))])[:, 2]) / 2; bad = e > tol
+            A = np.abs(np.cross(np.c_[(v[f[:, 1]] - v[f[:, 0]]) * sc, np.zeros(len(f))], np.c_[(v[f[:, 2]] - v[f[:, 0]]) * sc, np.zeros(len(f))])[:, 2]) / 2; bad = (e > tol) & (le > hmin)
             if hmax: bad |= A > hmax ** 2 / 2 / aniso
             if not bad.any() or it == 6: break
             T = tr.triangulate(dict(vertices=T['vertices'], segments=T['segments'], triangles=f, triangle_max_area=np.where(bad, A / np.clip(e / tol, 2, 6), -1)[:, None], **({'holes': d['holes']} if H else {})), f'rpq{ang}a')
@@ -160,3 +172,6 @@ def strip(out, mat, S, A, B, prof, n=80, side='B', sharp=(), k=.06, uv=None, end
         for e in (0, -1):
             c = R[:, e]; t = nz(R[:, 0] - R[:, 1]).mean(0) if e == 0 else nz(R[:, -1] - R[:, -2]).mean(0); lo = c - m[e] * ends; G = np.array([c, lo]); grid(out, mat, G, side, ref=t)
     return R
+def backing(out, S, P, w=.006, d=.0085, n=None, mat='dark', side='B'):
+    """dunkler Streifen hinter einer Fuge, damit man nicht hindurchsieht"""
+    P = np.asarray([p[:2] for p in P], float); L = np.linalg.norm(np.diff(P, axis=0), axis=1).sum(); Q = resamp(P, n or max(3, int(L / .035)), .03); t = nz(np.gradient(Q, axis=0)); o = np.c_[-t[:, 1], t[:, 0]]; A, B = Q + o * w, Q - o * w; m = S(Q[:, 0], Q[:, 1])[1]; grid(out, mat, np.array([S(q[:, 0], q[:, 1], 0, True) - m * d for q in (A, B)]), side, ref=lambda g: np.broadcast_to(m, g.shape))

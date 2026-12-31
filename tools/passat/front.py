@@ -8,13 +8,20 @@ WBOT = Fn([(0, .3500), (.25, .3510), (.405, .3520), (.45, .3420), (.4995, .3288)
 WTOP = [(.9475, .3150), (.9398, .3192), (.9154, .3180), (.85, .3159), (.802, .3138), (.76, .3134), (.735, .3150), (.70, .3243), (.65, .3394), (.60, .3520), (.575, .3575), (.54, .3625), (.495, .3680), (.432, .3715), (.281, .3715), (0, .3715)]
 BEVO = [(0, .4110), (.281, .4110), (.40, .4100), (.477, .4110), (.52, .4205), (.55, .4310), (.60, .4423), (.65, .4495), (.75, .4549), (.85, .4625), (.869, .4612), (.886, .4528), (.9007, .4360), (.925, .3850), (.9430, .3400), (.9535, .3130)]      # Beginn der Fase oben und außen
 BLKO = [(0, .4040), (.281, .4040), (.40, .4022), (.477, .4022), (.52, .4095), (.55, .4179), (.60, .4276), (.65, .4343), (.75, .4419), (.85, .4507), (.869, .4499), (.886, .4423), (.8965, .4297), (.9112, .3982), (.9238, .3667), (.9364, .3373), (.9414, .3215)]
-LTOP = Fn([(0, .2424), (.2025, .2464), (.405, .2509), (.55, .2533), (.62, .2554), (.70, .2575), (.844, .2630), (.9406, .2659), (.957, .2700), (.975, .2752), (1.0, .2768), (1.054, .2865), (1.0915, .2893)])
-LCRE = Fn([(0, .2352), (.2025, .2375), (.405, .2375), (.55, .2344), (.75, .2394), (.85, .2428), (.949, .2436), (1.0, .2462), (1.05, .2512), (1.0915, .2564)])
-LBOT = Fn([(0, .2244), (.20, .2266), (.405, .2293), (.45, .2253), (.50, .2127), (.55, .2071), (.60, .1974), (.65, .1882), (.682, .1840), (.7516, .1827), (.85, .1806), (.949, .1777), (1.05, .1769), (1.081, .1798)])
+LTOP = Fn([(0, .2417), (.12, .2424), (.20, .2430), (.29, .2443), (.37, .2470), (.44, .2498), (.505, .2525), (.566, .2547), (.6275, .2560), (.6888, .2571), (.75, .2590), (.844, .2630), (.9406, .2659), (.957, .2700), (.975, .2752), (1.0, .2768), (1.054, .2865), (1.0915, .2893)])      # Oberkante der Lippe
+LMID = Fn([(0, .2330), (.12, .2333), (.20, .2339), (.29, .2353), (.37, .2387), (.44, .2413), (.507, .2441), (.5675, .2461), (.628, .2477), (.6886, .2487), (.75, .2508), (.85, .2552), (.93, .2600), (.957, .2655), (.98, .2715), (1.0, .2735), (1.054, .2830), (1.0915, .2858)])     # helle Oberseite endet
+LCRE = Fn([(0, .2262), (.12, .2268), (.20, .2275), (.29, .2289), (.37, .2318), (.44, .2342), (.5065, .2362), (.5673, .2377), (.628, .2388), (.6885, .2397), (.75, .2403), (.85, .2428), (.949, .2438), (1.0, .2462), (1.05, .2512), (1.0915, .2564)])     # Kante über der seitlichen Fläche
+LBOT = Fn([(0, .2232), (.12, .2238), (.20, .2245), (.29, .2259), (.37, .2285), (.42, .2300), (.4414, .2302), (.47, .2270), (.5031, .2215), (.5625, .2090), (.624, .1963), (.6884, .1846), (.71, .1838), (.7516, .1827), (.85, .1806), (.949, .1777), (1.05, .1769), (1.081, .1798)])
 _lt = ln(-.03, 1.13, 90); _la = np.abs(_lt); _dt = _US(_lt, Dfen(_la, FLD['ring'].bq[1](_la) - .0015), s=90 * (4e-4) ** 2); _db = _US(_lt, Dfen(_la, FLD['ring'].bq[0](_la)), s=90 * (4e-4) ** 2)
+def _lipK(t):
+    """Stützstellen des Querschnitts: (Höhe, Abstand, halbe Rundung) von unten nach oben"""
+    a, m, c, b0, r1 = LTOP(t), LMID(t), LCRE(t), FLD['ring'].bq[0](t), FLD['ring'].bq[1](t); w = ss(.55, .98, t); Dt, Db = _dt(t), _db(t); ch = Db + (Dt - Db) * (c - b0) / (r1 - b0) + .0045; Dk = (Dt + .0060) * (1 - w) + ch * w; Dm = (Dt + .0065) * (1 - w) + (Dk * .15 + (Dt + .0005) * .85) * w
+    k = np.interp(t, [0, .60, .72, 1.1], [0, 0, 1, 1]); s = .79 * (1 - k) + k * (Dk - Db) / np.maximum(c - b0, .02); return [(c - .05, Dk - .05 * s, 0), (c, Dk, .0020), (m, Dm, .0014), (a + .004, Dt - (.004) * (Dm - Dt) / (a - m), 0)]
 def Dlip(t, y):
-    """Lippe: Fase oben, Kante, darunter schräg nach hinten bis zur Unterkante"""
-    t, y = np.broadcast_arrays(np.asarray(t, float), np.asarray(y, float)); a, c, b = LTOP(t), LCRE(t), FLD['ring'].bq[0](t); r1 = FLD['ring'].bq[1](t); Dc = _db(t) + (_dt(t) - _db(t)) * (c - b) / (r1 - b) + .0045; s1 = (_dt(t) - .0045 - Dc) / (a - c); s0 = (Dc - _db(t)) / (c - b); u = y - c; w = .0022; return Dc + s0 * u + (s1 - s0) * np.where(u <= -w, 0, np.where(u >= w, u, (u + w) ** 2 / (4 * w)))
+    """Lippe: helle Oberseite, schmale senkrechte Fläche, Kante, darunter schräg nach hinten"""
+    t, y = np.broadcast_arrays(np.asarray(t, float), np.asarray(y, float)); K = _lipK(t); g = [(q[1] - p_[1]) / (q[0] - p_[0]) for p_, q in zip(K, K[1:])]; D = K[0][1] + g[0] * (y - K[0][0])
+    for (yk, _, w), s0, s1 in zip(K[1:-1], g, g[1:]): u = y - yk; D = D + (s1 - s0) * np.where(u <= -w, 0, np.where(u >= w, u, (u + w) ** 2 / (4 * w)))
+    return D
 lipS = Surf(lambda t, y: PATH.pos(t, Dlip(t, y), y), onorm)
 def loft2(out, mat, S, A, B, prof, n=40, side='B', sharp=(), k=.03, eye=EYE2, ref=None, uv=None):
     """Band zwischen zwei Linien in Flächenkoordinaten; prof = [(Anteil, Tiefe)], Tiefe auf den Sehstrahlen des Fotos"""
@@ -32,7 +39,9 @@ def front(out, q=1.):
     loft2(out, 'paint', fend, bo, sp(BLKO, .008), [(0, 0), (.12, .0006), (.88, .0085), (1, .0105), (1, .024)], n=84, sharp=(3,))
     # --- Lippe
     x = ln(0, 1.0915, 90); lt = np.c_[x, LTOP(x)]; lbo = LBOT.pts(0, 1.081, 60); ae = [(1.0915, .2893), (1.0925, .2806), (1.0918, .2554), (1.0897, .2470), (1.0850, .2100), (1.081, .1798)]
-    patch(out, 'paint', lipS, [(lt, ('g', .0016, .0004, .012, 'dark', 0)), (np.array(ae), ('g', .003, 0., .022, 'paint', 0)), (lbo[::-1], ('g', .004, 0., .02, 'matt', 0)), (np.array([(0, .2244), (0, .2424)]), 'k')], creases=[(LCRE.pts(0, 1.09, 60) + [0, o], 0) for o in (-.0022, .0022)], aniso=3, **pk)
+    patch(out, 'paint', lipS, [(lt, ('g', .0016, .0004, .012, 'dark', 0)), (np.array(ae), ('g', .003, 0., .022, 'paint', 0)), (lbo[::-1], ('g', .0014, 0., .02, 'matt', 0)), (np.array([(0, .2244), (0, .2424)]), 'k')], creases=[(LCRE.pts(0, 1.09, 60) + [0, o], 0) for o in (-.0020, .0020)] + [(LMID.pts(0, 1.09, 60) + [0, o], 0) for o in (-.0014, .0014)], aniso=5, **pk)
+    # schwarze Unterlippe aus Kunststoff
+    lbk = LBOT.pts(0, 1.081, 60); loft2(out, 'matt', lipS, lbk + [0, .0030], lbk - [0, .0046], [(0, .0024), (.75, .0022), (1, .0034), (1, .030)], n=60, sharp=(2,), k=0)
     backing(out, fend, GROOVE, .006, .010); backing(out, fend, bt, .008, .008); backing(out, fend, lam[i0 - 40:i1 + 1], .007, .012); backing(out, fend, L.SEAMF, .006, .009)
     # --- schwarze Öffnung: Nebelleuchte im Trichter, Schlitz bis hinter das Kennzeichen
     seg = lambda P, a, b: P[(P[:, 0] >= a) & (P[:, 0] <= b)]; bl = sp(BLKO, .006); j = np.argmin(np.hypot(*(bl - (.869, .4499)).T)); topO = np.r_[[(.528, .4118)], bl[:j + 1][bl[:j + 1, 0] > .530]]; outO = bl[j:]; botO = wt[wt[:, 0] > .528]; fg = sp(FOGL, .006); a_, b_ = (int(np.argmin(np.hypot(*(fg - p).T))) for p in ((.848, .410), (.8666, .3375)))
@@ -50,7 +59,7 @@ def front(out, q=1.):
     loft2(out, 'black', fend, np.array([(.7560, .3930), (.7730, .3935)]), np.array([(.7560, .3760), (.7730, .3760)]), [(0, .060), (1, .060)], n=3)
     ringdecal(out, 'black', dp2(.0205), (.6046, .3580), .0, .0042, off=.0006, n=12)
     # Schlitz: Rückwand, Böden, zwei Stege
-    st, sb = seg(bl, 0, .528), seg(wt, 0, .528)[::-1]; st = np.r_[st, [(.528, .4118)]]; loft2(out, 'matt', fend, st, np.c_[st[:, 0], np.interp(st[:, 0], [0, .54], [.401, .403])], [(0, .0105), (1, .055)], n=16, ref=lambda g: np.broadcast_to([0, -1., 0], g.shape)); loft2(out, 'matt', fend, sb, np.c_[sb[:, 0], sb[:, 1] + .006], [(0, .004), (1, .055)], n=16, ref=lambda g: np.broadcast_to([0, 1., 0], g.shape)); loft2(out, 'black', fend, np.array([(0, .409), (.56, .415)]), np.array([(0, .365), (.56, .352)]), [(0, .055), (1, .055)], n=12)
+    st, sb = seg(bl, 0, .528), seg(wt, 0, .528)[::-1]; st = np.r_[st, [(.528, .4118)]]; loft2(out, 'matt', fend, st, np.c_[st[:, 0], np.interp(st[:, 0], [0, .54], [.401, .403])], [(0, .0105), (1, .055)], n=16, ref=lambda g: np.broadcast_to([0, -1., 0], g.shape)); loft2(out, 'matt', fend, sb, np.c_[sb[:, 0], sb[:, 1] + .006], [(0, .004), (1, .055)], n=16, ref=lambda g: np.broadcast_to([0, 1., 0], g.shape)); loft2(out, 'black', fend, np.array([(0, .409), (.52, .413), (.66, .440)]), np.array([(0, .365), (.52, .356), (.66, .330)]), [(0, .055), (1, .055)], n=14)
     for t0 in (.417, .530): loft2(out, 'matt', fend, np.array([(t0, .4040), (t0 + .004, .4042)]), np.array([(t0 + .003, .3650), (t0 + .007, .3650)]), [(0, .024), (1, .024)], n=2); loft2(out, 'matt', fend, np.array([(t0 + .004, .4040), (t0 + .003, .4040)]), np.array([(t0 + .007, .3650), (t0 + .006, .3650)]), [(0, .024), (1, .050)], n=2)
     lowgrille(out, tol, fend); plateF(out)
     for c in ((.3024, .466), (.793, .518)): ringdecal(out, 'dark', fend, c, .0078, .0089, n=18)
@@ -63,20 +72,21 @@ def bowl(out, mat, S, Q, depth, nu, nv, facet=0, side='B', eye=EYE2):
     m = S(*((A + C) / 2)[:, None])[1][0]; grid(out, mat, np.array(G), side, ref=lambda g: np.broadcast_to(m, g.shape))
 def lowgrille(out, tol, S):
     """unterer Lufteinlass: Rahmen, Lamellen mit Chromleiste, Stege"""
-    x = ln(0, .955, 44); up, lo = np.c_[x, WBOT(x)], np.c_[x, LTOP(x)]; d = np.interp(x, [0, .55, .80, .955], [.090, .085, .050, .012]); dn = lambda f: d * f
+    x = np.r_[ln(0, .4125, 20), ln(.4126, .955, 24)]; up, lo = np.c_[x, WBOT(x)], np.c_[x, LTOP(x)]; d = np.interp(x, [0, .4125, .4126, .70, .80, .955], [.095, .095, .036, .034, .026, .010]); dn = lambda f: d * f
     grid_ = lambda A, B, prof, mat, ref, n=44: loft2(out, mat, S, A, B, prof, n=n, ref=ref, k=0)
-    A = np.c_[x, WBOT(x) - .0005]; B = np.c_[x, LTOP(x) + .001]; Dp = lambda P, d_: (lambda X, N: X + nz(X - EYE2) * (d_ / np.maximum(-(nz(X - EYE2) * N).sum(1), .3))[:, None])(*S(P[:, 0], P[:, 1]))
-    grid(out, 'matt', np.array([Dp(A, dn(.08)), Dp(A - [0, .001], dn(1.))]), ref=(0, -1, 0)); grid(out, 'matt', np.array([Dp(B, dn(.12)), Dp(B + np.c_[0 * x, .010 * np.minimum(1, (A - B)[:, 1] / .05)], dn(1.))]), ref=(0, 1, 0)); grid(out, 'black', np.array([Dp(A + [0, .012], d + .002), Dp(B - [0, .004], d + .002)]), ref=(-.4, 0, -1))
+    A = np.c_[x, WBOT(x) - .0005]; B = np.c_[x, LTOP(x) + .001]; Dp = lambda P, d_: (lambda X, N: X + nz(X - EYE2) * (d_ / np.maximum(-(nz(X - EYE2) * N).sum(1), .3))[:, None])(S(P[:, 0], P[:, 1])[0], onorm(P[:, 0], P[:, 1]))
+    grid(out, 'matt', np.array([Dp(A + [0, .003], 0 * x + .003), Dp(A - [0, .001], dn(1.))]), ref=(0, -1, 0)); grid(out, 'matt', np.array([Dp(B - [0, .0035], 0 * x + .0035), Dp(B + [0, .0005], 0 * x + .006), Dp(B + np.c_[0 * x, .010 * np.minimum(1, (A - B)[:, 1] / .05)], dn(1.))]), ref=(0, 1, 0)); [grid(out, m_, np.array([Dp((A + [0, .012])[i], (d + .002)[i]), Dp((B - [0, .004])[i], (d + .002)[i])]), ref=(-.4, 0, -1)) for m_, i in (('black', slice(0, 20)), ('matt', slice(20, None)))]
+    e_ = lambda v, d_: Dp(np.array([(.4125, v)]), np.array([d_]))[0]; ya, yb = float(WBOT(.4125)) + .012, float(LTOP(.4125)) - .004; grid(out, 'matt', np.array([[e_(ya, .036), e_(ya, .097)], [e_(yb, .036), e_(yb, .097)]]), ref=(1, 0, 0))
     # mittlere Lamelle mit Chromstreifen
-    c = np.array([(0, .3040), (.14, .3040), (.28, .3050), (.42, .3065), (.55, .3080), (.574, .3048)]); xs = ln(0, .5765, 40); yc = np.interp(xs, c[:, 0], c[:, 1]); h = np.interp(xs, [0, .50, .5765], [.0030, .0026, .0004]); P = lambda dy, dd: Dp(np.c_[xs, yc + dy], np.full(40, dd))
-    R = [P(-h, .020), P(-h, .0135), P(-h * .2, .0125), P(h * .6, .0130), P(h, .0145), P(h, .021)]; grid(out, 'chrome', np.array(R), sharp=(1, 4), ref=(-.3, 0, -1)); grid(out, 'matt', np.array([P(h, .0200), P(h + .004, .075)]), ref=(0, 1, 0)); grid(out, 'matt', np.array([P(-h, .0200), P(-h - .003, .075)]), ref=(0, -1, 0))
+    c = np.array([(0, .3040), (.14, .3040), (.28, .3050), (.42, .3065), (.55, .3080), (.574, .3048)]); xs = ln(0, .5765, 40); yc = np.interp(xs, c[:, 0], c[:, 1]); h = np.interp(xs, [0, .50, .5765], [.0030, .0026, .0004]); P = lambda dy, dd: Dp(np.c_[xs, yc + dy], np.broadcast_to(dd, 40)); PD = np.interp(xs, [0, .41, .415, .58], [.075, .075, .037, .036])
+    R = [P(-h, .020), P(-h, .0135), P(-h * .2, .0125), P(h * .6, .0130), P(h, .0145), P(h, .021)]; grid(out, 'chrome', np.array(R), sharp=(1, 4), ref=(-.3, 0, -1)); grid(out, 'matt', np.array([P(h, .0200), P(h + .004, PD)]), ref=(0, 1, 0)); grid(out, 'matt', np.array([P(-h, .0200), P(-h - .003, PD)]), ref=(0, -1, 0))
     # Stege
-    for y0, y1, ts in ((.3485, .3085, (.0250, .1580, .2900, .4110)), (.3010, .2560, (.0210, .1530, .2870, .4090, .5280, .6530))):
+    for y0, y1, ts in ((.3485, .3085, (.0250, .1580, .2900, .4110)), (.3010, .2560, (.0210, .1530, .2870, .4090, .5280, .6500))):
         for t in ts:
             a = min(y0, float(WBOT(t)) - .001); b = max(y1, float(LTOP(t)) + .003)
             if a - b < .012: continue
             q = lambda t_, y_, dd: Dp(np.array([(t_, y_)]), np.array([dd]))[0]; f = [[q(t - .0018, a, .030), q(t + .0018, a, .030)], [q(t - .0018, b, .026), q(t + .0018, b, .026)]]; grid(out, 'matt', np.array(f), ref=(-.3, 0, -1))
-            for s in (-1, 1): grid(out, 'matt', np.array([[q(t + .0018 * s, a, .030), q(t + .0018 * s, a, .080)], [q(t + .0018 * s, b, .026), q(t + .0018 * s, b, .080)]]), ref=(-s, 0, 0))
+            for s in (-1, 1): grid(out, 'matt', np.array([[q(t + .0018 * s, a, .030), q(t + .0018 * s, a, .080 if t < .42 else .038)], [q(t + .0018 * s, b, .026), q(t + .0018 * s, b, .080 if t < .42 else .038)]]), ref=(-s, 0, 0))
 def plateF(out, z=-2.2855):
     """vorderes Kennzeichen mit schwarzem Halter"""
     to = lambda p, h: np.c_[-p[:, 0], p[:, 1], np.full(len(p), z) + (p[:, 1] - .42) * -.02 - h]; rr = lambda x, y0, y1, r: np.array(Polygon([(-x + r, y0 + r), (x - r, y0 + r), (x - r, y1 - r), (-x + r, y1 - r)]).buffer(r, quad_segs=3).exterior.coords)[:-1]

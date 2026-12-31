@@ -28,6 +28,15 @@ def Dring(t, y):
     b = BLf(t); return Dfen(t, y) - np.clip((4.60 - t) / .15, 0, 1) * .0028 * np.clip((y - (b - .013)) / .013, 0, 1.3) ** 2 * np.clip((b + .06 - y) / .05, 0, 1)
 def onorm(t, y): c, n = PATH.at(t); return np.stack([-n[..., 0], 0 * n[..., 0], n[..., 1]], -1)
 ring = Surf(lambda t, y: PATH.pos(t, Dring(t, y), y), onorm); fend = Surf(lambda t, y: PATH.pos(t, Dfen(t, y), y), onorm)
+# Griffmulden in den Türen (Lage aus p02 und p03 gemittelt)
+_q = FLD['ring'].line(5, 1.7, 4.9, 400, 0); TOR = Fn(np.asarray(_q))      # Charakterlinie
+HND = [(2.7735, 3.0200), (3.7695, 4.0200)]      # Griff vorn / hinten: Anfang und Ende (t)
+REC = [(2.8950, .8700), (3.8865, .9172)]        # Mitte der Mulden
+def recO(i, r=1., n=64): th = np.linspace(0, 2 * np.pi, n + 1); c, s = np.cos(th), np.sin(th); e = 2 / 2.3; x = .0675 * r * np.sign(c) * np.abs(c) ** e; return np.c_[REC[i][0] + x, REC[i][1] + x * .030 + .0433 * r * np.sign(s) * np.abs(s) ** e]
+def recess(out, i):
+    R = []
+    for r, d in ((1.03, .0016), (1.004, .0), (.992, .0001), (.972, .0010), (.950, .0030), (.925, .0062), (.88, .0104), (.80, .0148), (.68, .0184), (.52, .0208), (.34, .0222), (.16, .0228), (.0, .0230)): q = recO(i, max(r, 1e-4)); R.append(ring(q[:, 0], q[:, 1], -d, True))
+    grid(out, 'paint', np.array(R), ref=lambda g: np.broadcast_to(onorm(np.array([REC[i][0]]), np.array([REC[i][1]]))[0], g.shape))
 # Leiste und Schweller: stückweise gerade Querschnitte mit gerundeten Kanten
 def Dlow(t, y):
     t, y = np.broadcast_arrays(np.asarray(t, float), np.asarray(y, float)); K = [(SCU(t), dSCU(t), 0), (SCO(t) + .001, dSCO(t), .004), (KNI(t), dKNI(t), .0019), (LEI(t) - .0052, dLEI(t), .0016), (LEI(t) + .0048, dLEI(t) - .0095, .0)]
@@ -50,9 +59,10 @@ def side(out, q=1., A=6., ang=8, As=16.):
     patch(out, 'paint', fend, [(hg, 'g'), (aps, 'g'), (fr, 'g'), (top, 'g'), (line(gr, 1.9555, 1.8580, 12), ('g', .002, .002)), (np.r_[[(1.8580, gr(1.858))], arF[1:]], ('g', .003, 0., .022, 'paint', 0)), (sp(L.SEAMF[::-1], .01), 'g'), (np.r_[lam[i0:i1 + 1][::-1]], 'g')], creases=rows(5, 1.62, 1.97, .0026) + rows(1, 1.93, 1.96, 0) + [(LineString(sp(L.BANDF, .008)).offset_curve(o).coords, 0) for o in (-.0035, .0035)], **{**pk, 'aniso': 1.7})
     # --- Türen
     dt = lambda a, b, n=40: line(BLf, a, b, n, -.0016)
-    patch(out, 'paint', ring, [(top[::-1], 'g'), (dt(1.9695, 3.0612), ('g', .0015, .0015)), (gb[::-1][gb[::-1][:, 1] > gr(3.04)], 'g'), (line(gr, 3.0405, 1.9555, 30), ('g', .002, .002))], creases=rows(5, 1.96, 3.06, .0026) + rows(1, 1.95, 3.045, .0012) + [(line(BLf, 1.97, 3.06, 40, -.0135), 0)], **pk)
+    patch(out, 'paint', ring, [(top[::-1], 'g'), (dt(1.9695, 3.0612), ('g', .0015, .0015)), (gb[::-1][gb[::-1][:, 1] > gr(3.04)], 'g'), (line(gr, 3.0405, 1.9555, 30), ('g', .002, .002))], holes=[[(recO(0), 'k')]], creases=rows(5, 1.96, 3.06, .0026) + rows(1, 1.95, 3.045, .0012) + [(line(BLf, 1.97, 3.06, 40, -.0135), 0)], **pk)
     c1 = cut(gcl, gr(3.716), .3865); gcu = np.r_[c1[::-1], gc]; gcu = gcu[np.argsort(gcu[:, 1])]
-    patch(out, 'paint', ring, [(gb[gb[:, 1] > gr(3.04)], 'g'), (dt(3.0612, 4.1245), ('g', .0015, .0015)), (gcu[::-1], 'g'), (line(gr, 3.715, 3.0405, 20), ('g', .002, .002))], creases=rows(5, 3.03, 4.13, .0026) + rows(1, 3.03, 3.75, .0012) + [(line(BLf, 3.06, 4.13, 40, -.0135), 0)], **pk)
+    patch(out, 'paint', ring, [(gb[gb[:, 1] > gr(3.04)], 'g'), (dt(3.0612, 4.1245), ('g', .0015, .0015)), (gcu[::-1], 'g'), (line(gr, 3.715, 3.0405, 20), ('g', .002, .002))], holes=[[(recO(1), 'k')]], creases=rows(5, 3.03, 4.13, .0026) + rows(1, 3.03, 3.75, .0012) + [(line(BLf, 3.06, 4.13, 40, -.0135), 0)], **pk)
+    recess(out, 0); recess(out, 1)
     # --- Seitenteil hinten
     cor = sp(L.COR, .006); n2 = nz(np.c_[-np.gradient(cor[:, 1]), np.gradient(cor[:, 0])]); rear = cor + n2 * .0058; tgu = ty(CUR['tgGapU']); tgu = tgu[np.argsort(tgu[:, 1])]; tl = sp(L.TL_O, .005); j0, j1, j2 = (np.argmin(np.hypot(*(tl - p).T)) for p in ((4.967, .9615), (5.1775, .999), (5.045, .848)))
     lamp = np.r_[tl[j0:j1 + 1][::-1], tl[j2:][::-1][:-1] if False else np.zeros((0, 2)), tl[j2:][::-1]]; arR = sp(L.ARR, .006); tg = tgu[(tgu[:, 1] > .9995) & (tgu[:, 1] < 1.352)]

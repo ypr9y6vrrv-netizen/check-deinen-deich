@@ -42,27 +42,34 @@ def ring_c(it=6):
         if k in (0, it - 1): [print('  Umriss', n, 'mm', np.round(a[:, 3] * 1000).astype(int).tolist()) for n, a in new.items() if len(a)]
     return f
 GOFF = {'A': -.0015, 'B': .003, 'C': -.005}   # absolute Tiefe je Fuge: amtliche Breite 1832 mm, bauchige Seite
-GAPS = {k: [v[0], v[1], [d + GOFF[k] for d in v[3]]] for k, v in json.load(open('gapx.json')).items()}
+# hinten nach oben hin ohne Abzug: Türgriff und Mulde liegen in p02, p03 und p12 übereinstimmend weiter außen
+goff = lambda k, y: GOFF[k] if k != 'C' else float(np.interp(y, [.66, .84], [-.0046, -.0002]))
+GAPS = {k: [v[0], v[1], [d + goff(k, y) for d, y in zip(v[3], v[0])]] for k, v in json.load(open('gapx.json')).items()}
+GRIFF = [(3.8865, .9602, .8544), (3.822, .940, .8655), (3.945, .946, .8610), (3.860, .8755, .8738), (3.915, .8755, .8742), (3.775, .915, .8725), (4.018, .922, .8705)]
 KEY = [rB, rG, rC, lambda t: rD(t) - np.interp(t, [1.6, 1.9, 3, 4.1], [.028, .026, .030, .032]), rD, rE]
 def prof(f, G, a, sig=.004):
     """Querschnitt bei t=a aus den gemessenen Schnitten A, B, C (Höhen über die Merkmalslinien angeglichen)"""
     kn = lambda t: np.array([float(k(np.clip(t, k.x[0], k.x[-1]) if hasattr(k, 'x') else t)) for k in KEY]); u = np.linspace(.04, 4.9, 46); D = []
     for k in ('AB' if a < 3.05 else 'BC'):
         t, y, x = G[k]; o = np.argsort(y); ya = np.array([np.interp(q, np.arange(6), kn(np.interp(.6, y[o], t[o]) if q < 3 else np.interp(.9, y[o], t[o]))) for q in u]); D.append(np.interp(ya, y[o], gaussian_filter1d(x[o], 6)))
-    w = (a - 1.945) / (3.035 - 1.945) if a < 3.05 else (a - 3.035) / (3.9 - 3.035); d = D[0] * (1 - w) + D[1] * w; ya = np.interp(u, np.arange(6), kn(a)); f.pin(np.full(len(u), a), ya, d, sig, 'schnitt')
+    ya = np.interp(u, np.arange(6), kn(a)); tg = [np.interp(ya, G[k][1][np.argsort(G[k][1])], G[k][0][np.argsort(G[k][1])]) for k in ('AB' if a < 3.05 else 'BC')]
+    # Anteil je Höhe (die Fugen laufen schräg) und Wölbung der Tür in der Draufsicht (Pfeilhöhe aus Charakterlinie, Brüstung und Griffen)
+    w = np.clip((a - tg[0]) / (tg[1] - tg[0]), 0, 1.15); yc = kn(a)[4]; sg = np.interp(ya, [.36, .5, .65, yc - .03, yc, 1.03], [0, .0025, .0040, .0050, .0060, .0024] if a > 3.05 else [0, .0012, .0020, .0022, .0024, .0018])
+    d = D[0] * (1 - w) + D[1] * w + 4 * sg * w * (1 - w); f.pin(np.full(len(u), a), ya, d, sig * (2.5 if a > 3.7 else 1), 'schnitt')
 from scipy.ndimage import gaussian_filter1d
 def ring(quiet=False, mu=12., extra={}):
     f = FoldField(TT, ROWS, SUB, CREASE); f.bend(mu); f.fair(np.interp(TT, [0, 1.0, 1.35, 1.75, 2.05, 4.25, 4.55, 4.9, 5.1, L], [.002, .002, .05, .5, 60, 60, 1., .05, .002, .002]))
     def pin(P, s, name): t, y, d = td(P); f.pin(t, y, d, s, name)
     G = {k: (np.array(v[1]), np.array(v[0]), np.array(v[2])) for k, v in GAPS.items()}
-    a, y, d = td(R['tor']); d = d + PchipInterpolator([1.6, 1.955, 3.05, 4.095, 4.6], [0, -.0015, .003, .0039, 0])(np.clip(a, 1.6, 4.6)); f.pin(a, y, d, np.where((a > 2.05) & (a < 4.0) & (np.abs(a - 3.05) > .13), .009, .0025), 'tornado')
+    a, y, d = td(R['tor']); d = d + PchipInterpolator([1.6, 1.955, 3.05, 4.095, 4.6], [0, -.0015, .003, .0039, 0])(np.clip(a, 1.6, 4.6)); f.pin(a, y, d, np.where((a > 2.05) & (a < 4.0) & (np.abs(a - 3.05) > .13), .006, .0025), 'tornado')
     b2 = R['belt2'].copy(); b2[:, 0] = np.interp(b2[:, 2], [-.93, -.5, 0, 9], [-.817, -.8215, -.8185, -.8185]) * (b2[:, 2] < 0) + b2[:, 0] * (b2[:, 2] >= 0); pin(b2, .003, 'belt'); pin(R['hoodGap'][R['hoodGap'][:, 2] < -1.07], .002, 'hoodGap'); 
     for k in 'ABC':
         a, y, x = G[k]; m = np.ones(len(a), bool)
         for q in {'A': [(0, .322), (.823, .858)], 'B': [(0, .322), (.344, .357)], 'C': [(0, .384)]}[k]: m &= ~((y > q[0]) & (y < q[1]))
         f.pin(a[m][::14], y[m][::14], gaussian_filter1d(x, 10)[m][::14], .0030, 'gap' + k)
+    a, y, x = np.array(GRIFF).T; pin(np.c_[-x, y, a - 2.872], .0012, 'griffH')
     # Querschnitt der Türen zwischen den Fugen: Reihenprofil glatt überblenden
-    for a in (2.15, 2.4, 2.65, 2.85, 3.25, 3.45, 3.62):
+    for a in (2.15, 2.4, 2.65, 2.85, 3.25, 3.45, 3.62, 3.80, 3.95):
         prof(f, G, a)
     pin(R['rbE'][td(R['rbE'])[0] > 5.24], .0015, 'rbEdge'); pin(R['strT'][6:], .006, 'strT'); pin(R['kan'], .002, 'kante'); pin(R['scu'], .003, 'sillU')
     pin(R['fog'][1:], .003, 'fog'); pin([X[k] for k in ('seamF', 'seamR', 'hlOut', 'hlBot', 'tlOut', 'tlTop', 'tlBot')], .002, 'Punkte'); pin([E[k] for k in ('sensO', 'towUL', 'towLR', 'hlLowOut')], .003, 'Punkte2'); pin([X['hlInTop'], X['hlTip'], X['gapHood']], .003, 'Lampe')

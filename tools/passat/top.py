@@ -15,8 +15,10 @@ _be = sp(L.CO, .01); _n = nz(np.c_[-np.gradient(_be[:, 1]), np.gradient(_be[:, 0
 JL = [(4.30, 1.3712), (4.40, 1.3655), (4.50, 1.3585), (4.62, 1.3525), (4.75, 1.3495), (4.858, 1.3492)]
 E0 = np.r_[[(2.0415, .9975)], _bT[::3], JL]; E0 = E0[np.argsort(E0[:, 0])]; E0y = PchipInterpolator(*E0[np.r_[True, np.diff(E0[:, 0]) > 1e-4]].T)
 T0, T1 = 2.0415, 4.8605
-we = CUR['wsEdge']; we = we[np.argsort(we[:, 2])]; weX = PchipInterpolator(we[:, 2], -we[:, 0]); weY = PchipInterpolator(we[:, 2], we[:, 1])
-RAILX = PchipInterpolator([-.293, -.25, -.19, -.15, 0, .3, .8, 1.3, 1.65, 1.856], [.613, .588, .562, .547, .545, .550, .535, .505, .484, .500])
+we = CUR['wsEdge']; we = we[np.argsort(we[:, 2])]; _wT = nz(np.gradient(we, axis=0)); _wN = nz(np.cross(_wT, [1., 0, 0])); _wN *= np.sign(_wN[:, 1:2]); _wU = nz(np.cross(_wN, _wT)); _wU *= np.sign(-_wU[:, :1]); _wf = np.clip((-.292 - we[:, 2]) / .10, 0, 1); _wf = .45 + .55 * (_wf * _wf * (3 - 2 * _wf))[:, None]; _ws = np.linspace(-1, 1, len(we))[:, None]
+WE1 = we + (_wU * (-15.8 + 7.7 * _ws) + _wN * (17.4 - 3.2 * _ws)) * 1e-3 * (.35 + .65 * _wf); WE2 = we + (_wU * (7.3 + 3.8 * _ws) + _wN * (5.7 - 1.5 * _ws)) * 1e-3 * _wf    # Wasserfangleiste: Innenkante / Säulenkante (aus p02, p23)
+weX = PchipInterpolator(WE2[:, 2], -WE2[:, 0]); weY = PchipInterpolator(WE2[:, 2], WE2[:, 1])
+RAILX = PchipInterpolator([-.293, -.25, -.19, -.15, 0, .3, .8, 1.3, 1.65, 1.856], [.6176, .5905, .563, .5475, .545, .550, .535, .505, .484, .500])
 ZMAP = PchipInterpolator([2.0415, 2.30, 2.55, 2.72, 2.872, 3.4, 4.50, 4.8605], [-.862, -.566, -.293, -.150, 0., .528, 1.628, 1.856])
 def upper(t):
     z = ZMAP(t); a = z < -.293; x = np.where(a, weX(np.clip(z, we[0, 2], -.293)), RAILX(np.clip(z, -.293, 1.856))); yr = ROOF(z, x); yw = weY(np.clip(z, we[0, 2], we[-1, 2])); w = np.clip((z + .36) / .10, 0, 1); w = w * w * (3 - 2 * w); return np.stack([-x, yw * (1 - w) + yr * w, z], -1), w
@@ -46,10 +48,16 @@ def top(out, q=1.):
     patch(out, 'paint', roofS, [(ws + [.004, 0], ('g', .002, .0)), (side_, 'k'), (rear[rear[:, 1] < .502], 'g'), (np.array([(rear[-1][0], 0.), (ws[0][0], 0.)]), 'k')], aniso=2.2, tol=tol, ang=14)
     # Motorhaube
     hf = [(-2.123, 0), (-2.123, .30), (-2.1225, .44), (-2.1185, .505), (-2.096, .55), (-2.051, .622), (-2.0015, .6895), (-1.9655, .73), (-1.945, .7365)]; gp = [(-1.945, .7365), (-1.898, .7440), (-1.799, .7606), (-1.70, .7738), (-1.601, .7835), (-1.502, .7935), (-1.439, .7985), (-1.304, .8020), (-1.205, .8035), (-1.133, .8030), (-1.088, .7993), (-1.034, .7894), (-1.007, .784), (-.9935, .775), (-.982, .7525), (-.980, .736), (-.984, .724), (-1.007, .712), (-1.019, .685), (-1.025, .64), (-1.034, .559), (-1.0475, .433), (-1.0655, .28), (-1.079, .154), (-1.0925, .064), (-1.095, 0)]
-    cr = FLD['hood'].line(2, -2.115, -.99, 60); patch(out, 'paint', hoodS, [(sp(hf, .008), ('g', .0025, .003)), (sp(gp, .008), 'g'), (np.array([(-1.095, 0), (-2.123, 0)]), 'k')], creases=[(np.c_[cr[:, 0], cr[:, 1] + o], 0) for o in (-.005, 0, .005)], aniso=2., tol=tol, ang=12)
+    cr = FLD['hood'].line(2, -2.115, -.99, 60); patch(out, 'paint', hoodS, [(sp(hf, .008), ('g', .0042, .001, .012, 'dark', 0)), (sp(gp, .008), 'g'), (np.array([(-1.095, 0), (-2.123, 0)]), 'k')], creases=[(np.c_[cr[:, 0], cr[:, 1] + o], 0) for o in (-.005, 0, .005)], aniso=2., tol=tol, ang=12)
     # Frontscheibe: schwarzer Rand und klares Glas
     w = sp(WSIDE, .012); f = sp(FRIT, .012); wo = np.r_[w, [w[0]]]
     patch(out, 'gloss', windS, [(w, 'k'), (np.r_[[w[-1]], f[::-1][:1]], 'k'), (f[::-1], 'k'), (np.r_[f[:1], w[:1]], 'k')], aniso=1.4, tol=tol, off=-.0035, ang=14)
     patch(out, 'glass', windS, [(f, 'k'), (np.r_[f[-1:], f[:1]], 'k')], aniso=1.4, tol=tol * 1.5, off=-.0035, ang=14)
     # Gummilippe zwischen Scheibe und Blech, dunkler Grund
     e = w[(w[:, 1] > -.96)]; X, n = windS(e[:, 0], e[:, 1], -.0045); sweep(out, 'seal', X, n, [(-.0045, 0), (-.003, .0018), (.0035, .0012), (.006, -.006)], 'B')
+    leiste(out)
+def leiste(out):
+    """erhabene Wasserfangleiste zwischen Scheibe und A-Säule"""
+    A, B = Curve3(WE2), Curve3(WE1); u = np.linspace(-.012, 1.0, 40); P, Q = A(u), B(u); T = nz(A(u, 1)); W = Q - P; w = np.linalg.norm(W, axis=1); W = nz(W); M = nz(np.cross(T, W)); M *= np.sign(M[:, 1:2]); k = np.clip((1 - u) / .10, .25, 1)
+    pr = [(0, .0004, -.0040), (0, .0004, -.0003), (.25, 0, .0004), (.55, 0, .0008), (1, -.0068, .0004), (1, -.0061, -.0008), (1, -.0053, .0002), (1, -.0032, .0012), (1, -.0010, .0006), (1, 0, -.0016), (1, .0002, -.0070), (1, -.0012, -.0200)]
+    grid(out, 'trim', np.array([P + W * (a * w + b)[:, None] + M * (h * k)[:, None] for a, b, h in pr]), sharp=(1, 5, 9), ref=lambda g: np.broadcast_to(M, g.shape))

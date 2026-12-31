@@ -8,6 +8,9 @@ const SECRET_CODES = [
   { n: 12, slow: true, h: '0954a0bcb4db835feef94ada309e2da594a61f5dc730706bd471f0855af437f9', ev: 'secret1000' },   // Stufe 1000
 ];
 
+// Offener Code des Hilti-Passat
+const WARP_CODE = '1234';
+
 const ACTIONS = {
   KeyC: 'camera', KeyT: 'traffic', KeyM: 'map', KeyL: 'lights', KeyR: 'reset', Escape: 'menu', KeyP: 'menu',
   KeyF: 'fullscreen', KeyG: 'gearbox', KeyK: 'mute', KeyJ: 'tc', KeyU: 'units', KeyO: 'hud', KeyN: 'timeFast', KeyB: 'look', KeyZ: 'quick', KeyX: 'esc', KeyI: 'abs', KeyV: 'limit', KeyY: 'quick',
@@ -69,6 +72,7 @@ export class Input {
       const now = e.timeStamp || performance.now();   // Zeitpunkt des Tastendrucks (auch wenn ein Bild länger dauert)
       if (now - (this._codeT || 0) > 2000) this._code = '';
       this._codeT = now; this._code = ((this._code || '') + tok).slice(-12);
+      if (this._code.endsWith(WARP_CODE)) { this._code = ''; this._emit('warp'); return; }
       for (const { n, h, ev, slow } of SECRET_CODES) {
         if (this._code.length >= n && (slow ? slowHash : codeHash)(this._code.slice(-n)) === h) { this._code = ''; this._emit(ev); break; }
       }

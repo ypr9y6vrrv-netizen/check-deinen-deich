@@ -6,6 +6,10 @@ Ein Fahrspiel im Browser: echte Hypercars, ein Formel-1-Auto der Saison 2026 (un
 
 Sobald im Navi ein Ziel steht, lädt das Spiel die Karte entlang der Route (5 Kacheln breit, samt Höhen) im Voraus in den Arbeitsspeicher; unten steht der Fortschritt. So muss unterwegs nicht auf den Kartenserver gewartet werden. Die Kacheln entlang des Fahrwegs werden zuerst gebaut; kommt der Rechner trotzdem nicht nach, nimmt das Spiel sanft Tempo heraus, statt einen Ladebildschirm zu zeigen. Sehr lange Routen werden abschnittsweise nachgeladen. Beim Neuladen der Seite wird neu geladen.
 
+## Hilti-Passat
+
+In der Fahrzeugauswahl unter „Firmenwagen“. Während der Fahrt **1-2-3-4** tippen: Warp bis 50.000 km/h (nochmal tippen schaltet ab). Gas beschleunigt, Bremse verzögert. Im Warp hebt der Wagen ab, und die Karte wird erst beim Langsamerwerden wieder geladen. Nicht im Rennen und nicht im realistischen Modus.
+
 ## Wetter-App
 
 Im Menü (**Esc**) unter **Wetter**: Wetter am Standort des Autos mit aktuellen Werten, Regen der nächsten 2 Stunden, 24-Stunden- und 10-Tage-Vorhersage, Regenradar der letzten 2 Stunden, Luftqualität, Pollen und (in Deutschland) amtlichen DWD-Warnungen. Braucht Internet.

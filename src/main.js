@@ -297,6 +297,7 @@ class App {
     I.on('naviClear', () => this.clearNavi());
     this.hud.onNaviClear = () => this.clearNavi();
     I.on('ersToggle', () => this.toggleErs());
+    I.on('warp', () => this.toggleWarp());
     I.on('secret600', () => this.toggleSecret(600));
     I.on('secret800', () => this.toggleSecret(800));
     I.on('secret1000', () => this.toggleSecret(1000));
@@ -353,6 +354,14 @@ class App {
 
   // Geheimmodus (Codes in input.js): RB22 bis 600 bzw. 800 km/h, Energie unbegrenzt – nicht gespeichert.
   // Derselbe Code nochmal schaltet aus, der andere wechselt die Stufe.
+  // Hilti-Passat: 1-2-3-4 schaltet den Warp bis 50.000 km/h ein und aus
+  toggleWarp() {
+    if (!this.car.spec.warp) return;
+    if (this.real.live || (this.battle.active && this.battle.race.phase !== 'free')) { this.toast('Hier nicht verfügbar'); return; }
+    this.warp = !this.warp; this.rig.set(0); if (!this.warp) this.car.u = Math.min(this.car.u, 60);   // die Zifferntasten haben nebenbei die Kamera umgestellt
+    this.toast(this.warp ? '🔴 Hilti-Warp an: bis 50.000 km/h · Gas beschleunigt, Bremse verzögert · 1-2-3-4 schaltet ab' : 'Hilti-Warp aus', 5000);
+  }
+
   toggleSecret(level = 600) {
     if (this.real.live) { this.toast('Im realistischen Modus nicht verfügbar'); return; }
     // Im Rennen gesperrt (fair bleibt), in der Open World (online) erlaubt
@@ -736,14 +745,14 @@ class App {
         W.update(p, null);
         this._trySpawn();
       } else if (this.started) {
-        W.update({ x: car.x, z: car.z }, { x: car.vx, z: car.vz });
+        if (!(car.warping && car.speed > 550)) W.update({ x: car.x, z: car.z }, { x: car.vx, z: car.vz });   // im Warp ist nichts nachzuladen
       }
     }
     const tB = performance.now(); P.world = P.world * 0.9 + (tB - tA) * 0.1;
     // Regionswechsel (Breitengrad-Maßstab)
     if (this.started && !this.pending && !this.freeze && this.frame % 60 === 0) {
       const lat = this.cache.lat;
-      if (Math.abs(Math.cos(lat * RAD) / W.s - 1) > 0.03) this._reloadRegion('Neue Region – lade Kartendaten …');
+      if (!(this.car.warping && this.car.speed > 550) && Math.abs(Math.cos(lat * RAD) / W.s - 1) > 0.03) this._reloadRegion('Neue Region – lade Kartendaten …');
     }
     // Offline-Ausschnitt: Hinweis am Kartenrand. Dahinter gibt es keine Straßen und Häuser mehr, ein Stück weiter auch kein Gelände: zurück auf die Straße
     if (OFFLINE && this.started && !this.pending && this.cache.lat) {
@@ -776,6 +785,7 @@ class App {
       if (N.on) N.level = Math.max(0, N.level - dt / 30); else if (!inp.nos) N.level = Math.min(1, N.level + dt / 10);
     } else N.on = false;
     opts.nos = N.on;
+    opts.warp = !!this.warp && !!car.spec.warp && !this.real.live && !(this.battle.active && this.battle.race.phase !== 'free');
     const running = this.started && !this.pending && !this.freeze, active = running && !this.paused, shared = this.battle.traffic;
     shared.before(dt);
     if (active) {
@@ -797,7 +807,7 @@ class App {
       if (this.acc > PHYS_DT * 12) this.acc = 0;
       if (car.risen) { car.risen = false; this.rig.snap(); }
       // Schneller gefahren, als die Karte lädt: Der Wagen wartet am Rand der nächsten Kachel
-      this._keepAhead(car, W, dt);
+      if (car.warping) { W.path = null; this._slowT = 0; if (this._mapNote) this._mapNote.style.display = 'none'; this.rig.snap(); } else this._keepAhead(car, W, dt);
       // Absturz ins Bodenlose verhindern
       if (car.y < -500 || !isFinite(car.x)) this.resetToRoad();
       // Ins tiefe Wasser gefahren: nach einem Moment zurück auf die Straße
@@ -809,7 +819,7 @@ class App {
       P.traffic = P.traffic * 0.9 + (performance.now() - tC) * 0.1;
       this._trafficCollisions();
       this.odo += Math.abs(car.u) * dt;
-      this.navi.update(dt);
+      if (!(car.warping && car.u > 150)) this.navi.update(dt);
       this.save.update(dt);
       this.audio.horn(inp.horn && !car.ers);   // Formel 1: keine Hupe – H schaltet dort das ERS
       this.audio.update(dt, car, { dead: this.real.live && this.real.empty, tunnel: this.tunnelF > 0.5, rain: this.env.fogInfo.rain, wetRoad: this.env.fogInfo.wet });

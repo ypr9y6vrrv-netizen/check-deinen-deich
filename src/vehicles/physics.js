@@ -105,6 +105,8 @@ export class Vehicle {
   step(dt, inp, world, opts) {
     const s = this.spec, e = s.engine, tr = s.trans;
     this.events.length = 0;
+    if (opts.warp && s.warp) { this._warp(dt, inp, world, s.warp / 3.6); return; }
+    if (this.warping) { this.warping = false; this.u = Math.min(this.u, 60); this._ok = null; }
     if (world && this._awaitMap(world, dt)) return;
     // Geheimmodus (nur Fahrzeuge mit spec.secret): eigene Übersetzung, mehr Leistung, Energie unbegrenzt.
     // opts.secret: 600 → Stufe 600 (spec.secret), 800 → spec.secret800, 1000 → spec.secret1000
@@ -607,6 +609,24 @@ export class Vehicle {
     const p = (out - inn) / 1000;
     this.ersP += (p - this.ersP) * Math.min(1, dt * 10);
     if (this.secretOn) this.soc = cap;   // Geheimmodus: Energie unbegrenzt – das Tempo bleibt
+  }
+
+  // ---------- Warp (Hilti-Passat): weit schneller, als sich eine Karte laden lässt. Keine Reifenphysik, keine Hindernisse;
+  // mit wachsendem Tempo hebt der Wagen ab. Gas beschleunigt, Bremse verzögert, Lenken dreht
+  _warp(dt, inp, world, vmax) {
+    this.warping = true;
+    let u = Math.max(-8, this.u);
+    u += (inp.throttle * (60 + u * 0.6) - inp.brake * (40 + Math.max(0, u) * 1.5) - (inp.throttle ? 0 : u * 0.03)) * dt;
+    if (inp.brake && !inp.throttle && this.u <= 0.5) u = Math.max(-8, this.u - 4 * dt);
+    this.u = Math.min(vmax, u); this.v = 0; this.yawRate = -inp.steer * 0.7 * Math.min(1, Math.abs(u) / 8);
+    this.theta += this.yawRate * dt;
+    this.x += this.vx * dt; this.z += this.vz * dt;
+    const g = world ? world.groundAt(this.x, this.z, this.y + 2, this._gnd || (this._gnd = {}), null) : null;
+    if (g && g.known) this._floor = g.bad ? g.top : g.h;
+    const alt = Math.min(350, Math.max(0, this.u - 110) * 0.6), want = (this._floor ?? this.y) + alt;
+    this.y += (want - this.y) * Math.min(1, dt * 4); this.vy = 0; this.pitch = 0; this.roll = 0;
+    this.airborne = alt > 1; this.onRoad = null; this.wait = 0; this.wade = 0; this.sink = 0; this._ok = null;
+    this.throttle = inp.throttle; this.brake = inp.brake; this.rpm = 900 + 3800 * inp.throttle; this.gear = this.u < -0.5 ? -1 : 7;
   }
 
   // ---------- Nie unter die Karte

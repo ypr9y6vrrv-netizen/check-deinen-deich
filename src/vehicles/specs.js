@@ -282,6 +282,22 @@ export const CARS = [
     look: { style: 'f1', color: '#1f3fa0', accent: '#e8112d', rim: '#14161a' },
   }),
   H({
+    id: 'hilti-passat', maker: 'Volkswagen', name: 'Hilti Passat Variant', year: 2020, cat: 'Firmenwagen', country: 'DE',
+    engine: { kind: 'diesel', layout: 'R4 2.0 TDI', displacement: 1968, cylinders: 4, aspiration: 'Turbo (VTG)', turbos: 1, maxBoost: 2.4,
+      idle: 800, redline: 4800, limiter: 5000, powerKW: 147, powerRpm: 4000, peakTorque: 400, torqueFrom: 1900, torqueTo: 3300, spool: 0.5, naFrac: 0.45, inertia: 0.25, lowFrac: 0.55,
+      sound: { kind: 'diesel6', base: 1.6 } },
+    trans: { label: '7-Gang-DSG', gears: 7, shift: 0.12, first: 48, top: 245 },
+    drive: 'FWD', mass: 1650, wf: 0.58, wheelbase: 2.79, track: 1.58, cg: 0.58,
+    dims: { L: 4.77, W: 1.83, H: 1.5 },
+    tire: { r: 0.32, mu: 1.0, desc: '215/55 R17' },
+    aero: { cd: 0.29, A: 2.25, clA: 0, bal: 0.5 },
+    vmax: 232, vmaxNote: 'Serie', z100: '≈ 8 s', z200: '≈ 40 s',
+    // Geheimcode 1-2-3-4: Warp bis zu diesem Tempo (km/h), siehe physics.js
+    warp: 50000,
+    note: 'Der Firmenwagen. Wer 1-2-3-4 tippt, hat es sehr eilig.',
+    look: { style: 'passat', color: '#d2051e', accent: '#ffffff' },
+  }),
+  H({
     id: 'actros', maker: 'Mercedes-Benz', name: 'Actros 1863 LS Sattelzug', year: 2023, cat: 'Lkw (40 t)', country: 'DE',
     engine: { kind: 'diesel', layout: 'R6 OM 473 (15,6 l)', displacement: 15600, cylinders: 6, aspiration: 'Turbo + Turbo-Compound', turbos: 1, maxBoost: 2.8,
       idle: 550, redline: 1800, limiter: 1900, powerKW: 460, powerRpm: 1600, peakTorque: 3000, torqueFrom: 1100, torqueTo: 1300, spool: 1.0, naFrac: 0.45, inertia: 3.2, lowFrac: 0.55,

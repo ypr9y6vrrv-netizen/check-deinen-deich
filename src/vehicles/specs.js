@@ -292,9 +292,9 @@ export const CARS = [
     tire: { r: 0.32, mu: 1.0, desc: '215/55 R17' },
     aero: { cd: 0.29, A: 2.25, clA: 0, bal: 0.5 },
     vmax: 232, vmaxNote: 'Serie', z100: '≈ 8 s', z200: '≈ 40 s',
-    // Geheimcode 1-2-3-4: Warp bis zu diesem Tempo (km/h), siehe physics.js
+    // Geheimcode 1-2-3-4-5: Warp bis zu diesem Tempo (km/h), siehe physics.js
     warp: 50000,
-    note: 'Der Firmenwagen. Wer 1-2-3-4 tippt, hat es sehr eilig.',
+    note: 'Der Firmenwagen. Wer 1-2-3-4-5 tippt, hat es sehr eilig.',
     look: { style: 'passat', color: '#d2051e', accent: '#ffffff' },
   }),
   H({

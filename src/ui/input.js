@@ -9,7 +9,7 @@ const SECRET_CODES = [
 ];
 
 // Offener Code des Hilti-Passat
-const WARP_CODE = '1234';
+const WARP_CODE = '12345';
 
 const ACTIONS = {
   KeyC: 'camera', KeyT: 'traffic', KeyM: 'map', KeyL: 'lights', KeyR: 'reset', Escape: 'menu', KeyP: 'menu',

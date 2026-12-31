@@ -1,4 +1,4 @@
-// Hilti-Passat: VW Passat Variant (B8) im roten Firmenkleid, vereinfacht nachgebaut
+// Hilti-Passat: VW Passat Variant (B8) im roten Firmenkleid
 import * as THREE from 'three';
 import { wheel } from './parts.js';
 import { mergeTinted } from './body.js';
@@ -12,28 +12,72 @@ export function buildPassat(spec) {
   const W = spec.dims.W, L = spec.dims.L, zF = -L / 2, zR = L / 2, WR = 0.32, axles = [[-1.45, true], [1.34, false]];
   const add = (m) => { m.castShadow = m.receiveShadow = true; body.add(m); return m; };
   const box = (mat, w, h, d, x, y, z, rx = 0) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.rotation.x = rx; return add(m); };
-  // Seitenprofil [z, y], vorn = −z
-  const extrude = (mat, shape, w, bevel) => { const g = new THREE.ExtrudeGeometry(shape, { depth: w - 2 * bevel, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 3, curveSegments: 16 }); g.rotateY(Math.PI / 2); g.translate(-w / 2 + bevel, 0, 0); return add(new THREE.Mesh(g, mat)); };
-  const path = (pts) => { const s = new THREE.Shape(); pts.forEach(([z, y], i) => i ? s.lineTo(-z, y) : s.moveTo(-z, y)); return s; };
-  // Unterkörper mit Radausschnitten
-  const low = new THREE.Shape(); low.moveTo(2.32, 0.28);
-  for (const [z] of axles) { low.lineTo(-z + 0.4, 0.28); low.absarc(-z, WR, 0.4, 0, Math.PI, false); low.lineTo(-z - 0.4, 0.28); }
-  for (const [z, y] of [[2.33, 0.34], [2.37, 0.9], [2.2, 1.0], [-0.95, 0.99], [-2.15, 0.82], [-2.33, 0.66], [-2.32, 0.34]]) low.lineTo(-z, y);
-  extrude(paint, low, W, 0.05);
-  // Kombi-Dach, Fensterband, B- und C-Säule
-  extrude(glass, path([[-0.95, 0.98], [-0.15, 1.4], [1.75, 1.39], [2.22, 0.99]]), W - 0.22, 0.04);
-  extrude(paint, path([[-0.2, 1.38], [0.1, 1.46], [1.6, 1.45], [2.0, 1.36], [1.75, 1.38]]), W - 0.2, 0.03);
+  // Karosserie aus Querschnitten (vorn = −z), Maße nach dem Passat Variant B8
+  // Verlauf über z: [z, Wert] …, weich interpoliert
+  const curve = (pts) => (z) => { if (z <= pts[0][0]) return pts[0][1]; for (let i = 1; i < pts.length; i++) if (z <= pts[i][0]) { const [a, va] = pts[i - 1], [b, vb] = pts[i]; return va + (vb - va) * (z - a) / (b - a); } return pts[pts.length - 1][1]; };
+  const half = curve([[-2.385, 0.66], [-2.3, 0.79], [-2.1, 0.865], [-1.7, 0.91], [-0.5, 0.916], [1.5, 0.916], [2.05, 0.88], [2.28, 0.82], [2.385, 0.72]]);
+  const belt = curve([[-2.385, 0.62], [-2.3, 0.72], [-2.05, 0.8], [-1.5, 0.89], [-0.95, 0.96], [0, 0.98], [1.6, 1.03], [2.25, 1.02], [2.385, 0.9]]);
+  const sill = curve([[-2.385, 0.34], [-2.25, 0.23], [-1.9, 0.19], [1.9, 0.2], [2.2, 0.28], [2.385, 0.44]]);
+  const ARCH = 0.385, floor = (z) => { let y = sill(z); for (const [a] of axles) if (Math.abs(z - a) < ARCH) y = Math.max(y, WR + Math.sqrt(ARCH * ARCH - (z - a) ** 2)); return y; };
+  const zs = (a, b, extra = []) => [...new Set([...Array.from({ length: Math.ceil((b - a) / 0.05) + 1 }, (_, i) => Math.min(b, a + i * 0.05)), ...extra.filter(z => z >= a && z <= b)].map(z => +z.toFixed(3)))].sort((p, q) => p - q);
+  // Fläche über die Querschnitte: sec(z) liefert Punkte [x, y] der rechten Seite; links wird gespiegelt
+  const loft = (mat, list, sec) => {
+    for (const s of [1, -1]) {
+      const pos = [], ix = []; let n = 0;
+      for (const z of list) { const pts = sec(z); n = pts.length; for (const [x, y] of pts) pos.push(s * x, y, z); }
+      for (let i = 0; i < list.length - 1; i++) for (let j = 0; j < n - 1; j++) { const p = i * n + j, q = p + n; if (s > 0) ix.push(p, p + 1, q, q, p + 1, q + 1); else ix.push(p, q, p + 1, q, q + 1, p + 1); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(ix); g.computeVertexNormals();
+      add(new THREE.Mesh(g, mat));
+    }
+  };
+  for (const m of [paint, glass, black]) m.side = THREE.DoubleSide;
+  // Unterkörper: Schweller, gewölbte Flanke, Charakterkante, Schulter, Haube/Ladekante
+  const lower = (z) => { const w = half(z), y0 = floor(z), t = Math.max(belt(z), y0 + 0.08), m = (k) => y0 + (t - y0) * k; return [[0, y0], [w - 0.14, y0], [w - 0.03, y0 + 0.03], [w, m(0.3)], [w - 0.006, m(0.66)], [w + 0.004, m(0.72)], [w - 0.03, m(0.9)], [w - 0.09, t], [w * 0.55, t + 0.035], [0, t + 0.05]]; };
+  const bodyZ = zs(zF, zR, axles.flatMap(([a]) => [a - ARCH, a - ARCH + 0.001, a + ARCH - 0.001, a + ARCH]));
+  loft(paint, bodyZ, lower);
+  for (const z of [zF, zR]) { const half2 = lower(z), sh = new THREE.Shape(); half2.forEach(([x, y], i) => i ? sh.lineTo(x, y) : sh.moveTo(x, y)); [...half2].reverse().forEach(([x, y]) => sh.lineTo(-x, y)); const m = new THREE.Mesh(new THREE.ShapeGeometry(sh), paint); m.position.z = z; add(m); }
+  // Kanzel: Frontscheibe, langes Kombidach, steile Heckscheibe
+  const roof = curve([[-1.0, 0.985], [-0.7, 1.17], [-0.35, 1.37], [-0.05, 1.45], [0.4, 1.49], [1.0, 1.49], [1.6, 1.45], [1.95, 1.39], [2.3, 1.05]]);
+  const base = (z) => half(z) - 0.095, top = (z) => Math.max(roof(z), belt(z) + 0.01), inw = (z) => base(z) - (top(z) - belt(z)) * 0.36;
+  const side = (z) => [[base(z), belt(z)], [inw(z), top(z) - 0.035]];
+  const cap = (z) => [[inw(z), top(z) - 0.035], [inw(z) - 0.07, top(z)], [inw(z) * 0.5, top(z) + 0.022], [0, top(z) + 0.028]];
+  loft(glass, zs(-1.0, 2.3), side);
+  loft(glass, zs(-1.0, -0.12), cap); loft(paint, zs(-0.12, 1.98), cap); loft(glass, zs(1.98, 2.3), cap);
+  // B-, C- und D-Säule, Dachholm, Fensterleiste, Reling
+  const onSide = (a, b, k0, k1, out) => (z) => [k0, k1].map(k => [base(z) + (inw(z) - base(z)) * k + out, belt(z) + (top(z) - 0.035 - belt(z)) * k]);
+  loft(black, zs(0.4, 0.5), onSide(0.4, 0.5, 0, 1, 0.004)); loft(black, zs(1.3, 1.37), onSide(1.3, 1.37, 0, 1, 0.004));
+  loft(paint, zs(1.95, 2.28), onSide(1.95, 2.28, 0, 1, 0.006));
+  const tube = (mat, r, pts) => { for (const s of [1, -1]) add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(([x, y, z]) => new THREE.Vector3(s * x, y, z))), 48, r, 8), mat)); };
+  const edge = (a, b, n = 14) => Array.from({ length: n }, (_, i) => { const z = a + (b - a) * i / (n - 1); return [inw(z) + 0.004, top(z) - 0.035, z]; });
+  tube(paint, 0.028, edge(-1.0, 2.28, 30));
+  tube(chrome, 0.011, zs(-0.95, 2.2).filter((_, i) => i % 5 === 0).map(z => [base(z) + 0.006, belt(z) + 0.008, z]));
+  tube(chrome, 0.014, edge(-0.1, 1.8).map(([x, y, z], i, l) => [x - 0.06, y + (i && i < l.length - 1 ? 0.085 : 0.035), z]));
+  // Außenspiegel, Türgriffe, Fugen, Seitenleiste, Radhäuser
   for (const s of [1, -1]) {
-    for (const z of [0.42, 1.38]) box(paint, 0.03, 0.42, 0.09, s * (W / 2 - 0.1), 1.19, z);
-    box(chrome, 0.02, 0.03, 2.7, s * (W / 2 - 0.085), 1.0, 0.62); box(black, 0.04, 0.16, 2.1, s * (W / 2 + 0.005), 0.36, -0.05);
-    box(chrome, 0.02, 0.02, 1.5, s * (W / 2 - 0.2), 1.51, 0.85);
-    box(paint, 0.2, 0.12, 0.16, s * (W / 2 + 0.08), 1.04, -0.68);   // Außenspiegel
-    for (const z of [0.05, 1.0]) box(chrome, 0.02, 0.03, 0.15, s * (W / 2 + 0.006), 0.87, z);
+    box(black, 0.14, 0.05, 0.07, s * 0.87, 1.0, -0.72);
+    const mir = new THREE.Mesh(new THREE.SphereGeometry(0.1, 20, 12), paint); mir.scale.set(1.15, 0.72, 0.6); mir.position.set(s * 0.985, 1.045, -0.72); add(mir);
+    for (const z of [0.2, 1.15]) box(chrome, 0.02, 0.028, 0.15, s * (half(z) + 0.004), 0.845, z);
+    for (const z of [-0.86, 0.45, 1.42]) box(black, 0.004, 0.6, 0.008, s * (half(z) + 0.0045), 0.6, z);
+    box(chrome, 0.012, 0.022, 1.95, s * (half(0) + 0.004), 0.34, -0.05);
+    for (const [a] of axles) { const arc = new THREE.Mesh(new THREE.TorusGeometry(ARCH, 0.018, 8, 40, Math.PI), black); arc.rotation.y = Math.PI / 2; arc.position.set(s * (half(a) - 0.012), WR, a); add(arc); box(black, 0.02, 0.3, 0.7, s * 0.6, WR + 0.12, a); }
   }
-  box(black, 1.1, 0.16, 0.05, 0, 0.66, zF - 0.03); for (const y of [0.62, 0.69]) box(chrome, 1.12, 0.015, 0.05, 0, y, zF - 0.04);
-  box(black, 1.4, 0.2, 0.05, 0, 0.4, zF - 0.01);
+  // Front: breiter Grill mit Chromlamellen, unterer Lufteinlass; Heck: Stoßfänger und Auspuffblenden
+  box(black, 0.68, 0.17, 0.03, 0, 0.62, zF - 0.008); for (const y of [0.56, 0.6, 0.64, 0.685]) box(chrome, 0.68, 0.012, 0.02, 0, y, zF - 0.026);
+  box(black, 1.1, 0.13, 0.03, 0, 0.42, zF - 0.008);
+  box(black, 1.36, 0.14, 0.03, 0, 0.5, zR + 0.008);
+  for (const s of [1, -1]) box(chrome, 0.24, 0.06, 0.03, s * 0.46, 0.47, zR + 0.02);
+  // VW-Zeichen
+  const logo = (y, z, ry) => {
+    if (typeof document === 'undefined') return;
+    const c = document.createElement('canvas'); c.width = c.height = 128; const q = c.getContext('2d');
+    q.fillStyle = '#0c2d5e'; q.beginPath(); q.arc(64, 64, 62, 0, 7); q.fill(); q.strokeStyle = '#eef2f6'; q.lineWidth = 8; q.lineJoin = 'round'; q.beginPath(); q.arc(64, 64, 56, 0, 7); q.stroke();
+    q.beginPath(); q.moveTo(45, 14); q.lineTo(64, 56); q.lineTo(83, 14); q.moveTo(16, 40); q.lineTo(45, 108); q.lineTo(64, 70); q.lineTo(83, 108); q.lineTo(112, 40); q.stroke();
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    const m = new THREE.Mesh(new THREE.CircleGeometry(0.075, 32), new THREE.MeshStandardMaterial({ map: t, roughness: 0.3, metalness: 0.4 })); m.position.set(0, y, z); m.rotation.y = ry; body.add(m);
+  };
+  logo(0.625, zF - 0.042, Math.PI); logo(0.87, zR + 0.03, 0);
   const head = std(0x1b1d20, { emissive: new THREE.Color('#fff3da'), emissiveIntensity: 1 }), tail = std(0x300505, { emissive: new THREE.Color('#ff1010'), emissiveIntensity: 0.6 });
-  for (const s of [1, -1]) { box(head, 0.36, 0.09, 0.08, s * (W / 2 - 0.26), 0.69, zF - 0.02); box(tail, 0.32, 0.14, 0.06, s * (W / 2 - 0.22), 0.86, zR + 0.03); }
+  for (const s of [1, -1]) { box(head, 0.26, 0.07, 0.05, s * 0.49, 0.65, zF - 0.008); box(chrome, 0.27, 0.014, 0.03, s * 0.49, 0.697, zF - 0.012); box(tail, 0.3, 0.13, 0.04, s * 0.55, 0.84, zR + 0.006); }
   // Beschriftung und Kennzeichen
   const label = (text, fg, bg, w, h, x, y, z, ry) => {
     if (typeof document === 'undefined') return;
@@ -43,10 +87,10 @@ export function buildPassat(spec) {
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: t, transparent: true, roughness: 0.5 })); m.position.set(x, y, z); m.rotation.y = ry; body.add(m);
   };
-  for (const s of [1, -1]) label('HILTI', '#ffffff', null, 1.5, 0.38, s * (W / 2 + 0.012), 0.72, -0.05, s * Math.PI / 2);
-  label('HILTI', '#ffffff', null, 0.8, 0.2, 0, 0.78, zR + 0.05, 0);
-  label('HI LT 1234', '#111111', '#f2f2f2', 0.52, 0.12, 0, 0.55, zR + 0.05, 0);
-  label('HI LT 1234', '#111111', '#f2f2f2', 0.52, 0.12, 0, 0.52, zF - 0.05, Math.PI);
+  for (const s of [1, -1]) label('HILTI', '#ffffff', null, 1.5, 0.38, s * (W / 2 + 0.006), 0.64, -0.2, s * Math.PI / 2);
+  label('HILTI', '#ffffff', null, 0.5, 0.125, 0, 0.73, zR + 0.05, 0);
+  label('HI LT 12345', '#111111', '#f2f2f2', 0.52, 0.12, 0, 0.6, zR + 0.03, 0);
+  label('HI LT 12345', '#111111', '#f2f2f2', 0.52, 0.12, 0, 0.48, zF - 0.03, Math.PI);
   // Räder
   const tireM = std(0x15151a, { roughness: 0.95, metalness: 0, vertexColors: true }), rimM = std(0xb4bac0, { roughness: 0.3, metalness: 0.9, vertexColors: true });
   for (const [z, front] of axles) for (const s of [1, -1]) {

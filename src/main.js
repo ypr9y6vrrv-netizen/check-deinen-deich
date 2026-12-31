@@ -354,12 +354,12 @@ class App {
 
   // Geheimmodus (Codes in input.js): RB22 bis 600 bzw. 800 km/h, Energie unbegrenzt – nicht gespeichert.
   // Derselbe Code nochmal schaltet aus, der andere wechselt die Stufe.
-  // Hilti-Passat: 1-2-3-4 schaltet den Warp bis 50.000 km/h ein und aus
+  // Hilti-Passat: 1-2-3-4-5 schaltet den Warp bis 50.000 km/h ein und aus
   toggleWarp() {
     if (!this.car.spec.warp) return;
     if (this.real.live || (this.battle.active && this.battle.race.phase !== 'free')) { this.toast('Hier nicht verfügbar'); return; }
     this.warp = !this.warp; this.rig.set(0); if (!this.warp) this.car.u = Math.min(this.car.u, 60);   // die Zifferntasten haben nebenbei die Kamera umgestellt
-    this.toast(this.warp ? '🔴 Hilti-Warp an: bis 50.000 km/h · Gas beschleunigt, Bremse verzögert · 1-2-3-4 schaltet ab' : 'Hilti-Warp aus', 5000);
+    this.toast(this.warp ? '🔴 Hilti-Warp an: bis 50.000 km/h · Gas beschleunigt, Bremse verzögert · 1-2-3-4-5 schaltet ab' : 'Hilti-Warp aus', 5000);
   }
 
   toggleSecret(level = 600) {

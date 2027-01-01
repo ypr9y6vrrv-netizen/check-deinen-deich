@@ -87,8 +87,8 @@ def patch(out, mat, S, outer, holes=(), creases=(), aniso=1., tol=2.5e-4, off=0.
         for i, (l, k) in enumerate(segs): dd = np.array([l.distance(Point(p)) for p in md]) - (k[2] / 2 + k[1] if k[0] == 'g' else 0); q = np.abs(dd) < best - 1e-7; best[q] = np.abs(dd)[q]; kd[q] = i
         for rk in {segs[i][1] for i in kd}:
             if rk[0] != 'g': continue
-            b = B[[segs[i][1] == rk for i in kd]]; hem(out, mat, X, n, b, rk[1], wall if len(rk) < 4 else rk[3], wmat if len(rk) < 5 else rk[4], floor if len(rk) < 6 else rk[5], side, steps)
-def hem(out, mat, X, n, B, r, wall, wmat, floor, side, steps=2):
+            b = B[[segs[i][1] == rk for i in kd]]; hem(out, mat, X, n, b, rk[1], wall if len(rk) < 4 else rk[3], wmat if len(rk) < 5 else rk[4], floor if len(rk) < 6 else rk[5], side, steps, v)
+def hem(out, mat, X, n, B, r, wall, wmat, floor, side, steps=2, uv=None):
     """Rand entlang der gerichteten Kanten B (Fläche links davon) um 90 Grad nach innen legen"""
     d = nz(X[B[:, 1]] - X[B[:, 0]]); o = np.zeros_like(X); oe = nz(np.cross(d, (n[B[:, 0]] + n[B[:, 1]]) / 2)); np.add.at(o, B[:, 0], oe); np.add.at(o, B[:, 1], oe); u = np.unique(B); ix = -np.ones(len(X), int); ix[u] = np.arange(len(u)); P, N, O = X[u], n[u], nz(o[u] - n[u] * (o[u] * n[u]).sum(1, keepdims=True)); e = ix[B]; m = len(u)
     # Gehrung an Ecken
@@ -97,7 +97,8 @@ def hem(out, mat, X, n, B, r, wall, wmat, floor, side, steps=2):
     if r > 0:
         for i in range(1, steps + 1): a = np.pi / 2 * i / steps; Vs.append(P + O * c * r * np.sin(a) - N * r * (1 - np.cos(a))); Ns.append(nz(N * np.cos(a) + O * np.sin(a)))
         out.add(mat, np.concatenate(Vs), np.concatenate(Ns), quads(e, m, steps), side)
-    if wall > 0:
+    if callable(wall): wall = np.asarray(wall(uv[u]), float)[:, None]      # Wandtiefe je Ort
+    if np.max(wall) > 0:
         W = [Vs[-1], Vs[-1] - N * wall]; NN = [O, O]
         out.add(wmat, np.concatenate(W), np.concatenate(NN), quads(e, m, 1), side)
         if floor: W2 = [W[1], W[1] + O * c * floor]; out.add(wmat, np.concatenate(W2), np.concatenate([N, N]), quads(e, m, 1), side)

@@ -38,10 +38,14 @@ _ha, _hr = np.array(L.HKA), np.array(L.HRA); HKY, HKD, HRY, HRD = Fn(_ha[:, :2])
 def spitze(t, y, w=.0022):
     """Oberseite der Kotflügelspitze zwischen Haube, Scheibe und A-Säule: flache Fläche über einer Kante"""
     k, e = HKY(t), HKD(t); b = np.maximum(HRY(t) - k, .012); u = y - k; g = (HRD(t) - e) / b; r = np.where(u <= -w, 0, np.where(u >= w, u, (u + w) ** 2 / (4 * w))); m = np.clip((t - 1.870) / .012, 0, 1) * np.clip((2.10 - t) / .04, 0, 1); return m * (e * np.exp(-(np.minimum(u, 0) / .030) ** 2) + g * np.minimum(r, b * 1.35))
+_lp = json.load(open(os.path.join(HERE, 'lippe.json'))); _un = PchipInterpolator(*np.array(_lp['unten']).T)
+def unten(t, y):
+    """unterster Streifen des vorderen Stoßfängers (unterhalb der aus der Schattierung bestimmten Form): Umriss aus dem Heckfoto"""
+    u = np.clip((.345 - y) / .055, 0, 1); return _un(np.clip(t, .5, 1.12)) * u * u * (3 - 2 * u) * (t < 1.12)
 _hgt = np.array([q[:2] for q in L.HGAP if q[0] <= 1.89]); _hgy = PchipInterpolator(_hgt[:, 0], _hgt[:, 1])
 def Dfen(t, y, form=1.):
     """Haut ohne Türkanten-Rolle; form=0: ohne die aus der Schattierung bestimmte Feinform"""
-    t, y = np.broadcast_arrays(np.asarray(t, float), np.asarray(y, float)); D = FLD['ring'](t, y) + fold(t, y) + (korr(t, y) * form if form else 0.); m = (t > 1.87) & (t < 2.10) & (y > .90) & (y < 1.08)
+    t, y = np.broadcast_arrays(np.asarray(t, float), np.asarray(y, float)); D = FLD['ring'](t, y) + fold(t, y) + (korr(t, y) * form + unten(t, y) if form else 0.); m = (t > 1.87) & (t < 2.10) & (y > .90) & (y < 1.08)
     if m.any(): D = D.copy(); D[m] += spitze(t[m], y[m])
     o = (t > 1.70) & (t < 1.887) & (y > .86)        # am Bogen der Haubenfuge 4 mm flacher (aus p02, p00 und p23)
     if o.any(): D = D.copy(); q = np.clip((y[o] - _hgy(t[o]) + .045) / .045, 0, 1); D[o] -= .004 * np.interp(t[o], [1.70, 1.76, 1.80, 1.86, 1.887], [0, .5, 1, 1, 0]) * q * q * (3 - 2 * q)
@@ -100,29 +104,34 @@ line = lambda f, a, b, n=60, off=0.: np.c_[np.linspace(a, b, n), f(np.linspace(a
 rows = lambda k, a, b, w, n=90: [(FLD['ring'].line(k, a, b, n, o), 0) for o in ((-w, 0, w) if w else (0,))]
 TANK = [(4.4395,1.0079), (4.4308,1.012), (4.4193,1.0138), (4.3985,1.0145), (4.3586,1.0135), (4.3184,1.0119), (4.2904,1.01), (4.2712,1.0065), (4.2553,1.0003), (4.2389,0.9894), (4.2236,0.9773), (4.2095,0.9643), (4.1997,0.953), (4.1953,0.9458), (4.1942,0.9415), (4.1937,0.9328), (4.1922,0.9203), (4.1911,0.9083), (4.194,0.8973), (4.1957,0.8832), (4.1988,0.874), (4.2054,0.8677), (4.2172,0.8638), (4.2369,0.8626), (4.2731,0.8635), (4.3144,0.865), (4.3438,0.8664), (4.3658,0.8685), (4.3841,0.873), (4.3979,0.8794), (4.4105,0.8897), (4.4233,0.9039), (4.4368,0.9205), (4.4479,0.9299), (4.452,0.9401), (4.4534,0.9522), (4.451,0.9618), (4.4498,0.9734), (4.4487,0.9878), (4.4469,0.9981)]
 NUT = lambda t: LEI(t) + np.interp(t, [2.05, 3.04, 3.66], [.0058, .0066, .0070])      # Mitte der Nut zwischen Türunterkante und Leiste (p02 und p03, nutkante.py)
+E1 = lambda t: LEI(t) + np.interp(t, [2.05, 3.04, 3.66], [.0096, .0108, .0119])      # untere Kante von Kotflügel und Türen; darunter eine schräge Lackfläche bis an die Leiste (p02, p03)
+def unterseite(out, a, b, n):
+    t = np.linspace(a, b, n); yo, yu = E1(t), NUT(t) - .0009; D0, D1 = Dfen(t, yo + .0003), Dlow(t, NUT(t) - .0026, 1.) + .0006; P = [PATH.pos(t, D0 - .0002, yo + .0005), PATH.pos(t, Dfen(t, yo) - .0003, yo - .0003), PATH.pos(t, D1, yu), PATH.pos(t, D1 - .0012, yu - .0004), PATH.pos(t, D1 - .016, yu + .002)]
+    R = lambda g: onorm(t, 0 * t)[None] + [0, -.8, 0]; grid(out, 'paint', np.array(P[1:3]), ref=R); grid(out, 'dark', np.array(P[2:]), sharp=(1,), ref=R)
+UMF = lambda q: np.interp(q[:, 1], [.42, .565, .605], [.0085, .0085, .0022])      # Tiefe des lackierten Umschlags am vorderen Radlauf (p02, p03)
 def side(out, q=1., A=6., ang=8, As=16.):
     tol = 2.8e-4 * q; pk = dict(aniso=A, tol=tol, ang=ang); gr = NUT; nu = ('g', .0040, .0025, .010, 'paint', 0)      # Mitte der Nut unter der Türkante; Türunterkante mit 4 mm Rundung
     _g = rng(GA, .35, .925); ga = sp(_g[:-10:4] + _g[-10::2] + [(1.9742, .9285)], .006); ga = ga[np.argsort(ga[:, 1])]; gal = sp(L.GA_LOW, .004); _g = rng(GB, .34, .992); gb = sp(_g[:-12:3] + _g[-12::2] + [(3.0905, BLf(3.0905) - .001)], .006); gb = gb[np.argsort(gb[:, 1])]; gcl = sp(L.GC_LOW, .004); gc = sp(rng(GC, .39, 1.04)[::3] + [(4.1095, BLf(4.1095) - .001)], .006); gc = gc[np.argsort(gc[:, 1])]
     cut = lambda P, y0, y1: np.array([p for p in P if y0 < p[1] < y1])
     be = sp(L.CO, .01); n = nz(np.c_[-np.gradient(be[:, 1]), np.gradient(be[:, 0])]); bodyT = be + n * .0068; bodyT = bodyT[bodyT[:, 0] > 2.0448]    # Blechkante über dem Chrom
     # --- Kotflügel vorn
-    k0 = gr(1.9597); arF = sp(L.ARF, .006); lam = sp(L.LAMP_O, .004); i0 = np.argmin(np.hypot(*(lam - (.852, .7425)).T)); i1 = np.argmin(np.hypot(*(lam - (1.036, .6535)).T)); hg = sp(L.HGAP, .008); aps = sp(L.APS, .004); fr = np.r_[[aps[-1]], [(2.0418, .9965)], (be + n * .0068)[(be[:, 0] < 2.048)][::-1], [(1.9742, .9285)]]
-    _af = np.r_[[(1.8580, gr(1.858))], arF[1:]]; _ia = np.argmax(_af[:, 1] >= .4212) - 1; _ib, _ic = np.argmax(_af[:, 1] >= .470), np.argmax(_af[:, 1] >= .540)      # lackierter Umschlag nur oberhalb von 0,42 m, darunter reicht die schwarze Radhausschale bis an die Kante (p02)
+    k0 = E1(1.9597); arF = sp(L.ARF, .006); lam = sp(L.LAMP_O, .004); i0 = np.argmin(np.hypot(*(lam - (.852, .7425)).T)); i1 = np.argmin(np.hypot(*(lam - (1.036, .6535)).T)); hg = sp(L.HGAP, .008); aps = sp(L.APS, .004); fr = np.r_[[aps[-1]], [(2.0418, .9965)], (be + n * .0068)[(be[:, 0] < 2.048)][::-1], [(1.9742, .9285)]]
+    _af = np.r_[[(1.8556, E1(1.8556))], arF[1:]]; _ia = np.argmax(_af[:, 1] >= .4212)      # lackierter Umschlag nur oberhalb von 0,42 m, darunter reicht die schwarze Radhausschale bis an die Kante (p02)
     top = np.r_[ga[::-1], cut(gal, k0, .352)]; _kt = np.linspace(1.882, 2.045, 40); _ih = np.argmin(np.hypot(*(hg - (1.9070, .9946)).T))
-    patch(out, 'paint', fend, [(hg[:_ih + 1], 'g'), (hg[_ih:], ('g', .0015, -.0030)), (aps, 'g'), (fr, 'g'), (top, 'g'), (line(gr, 1.9598, 1.8580, 12), nu), (_af[_af[:, 1] < .4212], ('g', .003, 0., .030, 'liner', 0)), (_af[_ia:_ib + 1], ('g', .003, 0., .0105, 'paint', 0)), (_af[_ib:_ic + 1], ('g', .003, 0., .0065, 'paint', 0)), (_af[_ic:], ('g', .003, 0., .0022, 'paint', 0)), (sp(L.SEAMF[::-1], .01), 'g'), (np.r_[lam[i0:i1 + 1][::-1]], 'g')], creases=rows(5, 1.62, 1.97, .0026) + rows(1, 1.93, 1.96, 0) + [(np.c_[_kt, HKY(_kt) + o], 0) for o in (-.0022, .0022)] + [(LineString(sp(L.BANDF, .008)).offset_curve(o).coords, 0) for o in (-.0042, 0., .0042)], **{**pk, 'aniso': 1.7})
+    patch(out, 'paint', fend, [(hg[:_ih + 1], 'g'), (hg[_ih:], ('g', .0015, -.0030)), (aps, 'g'), (fr, 'g'), (top, 'g'), (line(E1, 1.9598, 1.8556, 12), 'k'), (_af[:_ia + 1], ('g', .0008, 0., .030, 'liner', 0)), (_af[_ia:], ('g', .0025, 0., UMF, 'paint', 0)), (sp(L.SEAMF[::-1], .01), 'g'), (np.r_[lam[i0:i1 + 1][::-1]], 'g')], creases=rows(5, 1.62, 1.97, .0026) + rows(1, 1.93, 1.96, 0) + [(np.c_[_kt, HKY(_kt) + o], 0) for o in (-.0022, .0022)] + [(LineString(sp(L.BANDF, .008)).offset_curve(o).coords, 0) for o in (-.0042, 0., .0042)], **{**pk, 'aniso': 1.7})
     # --- Türen
     dt = lambda a, b, n=40: line(BLf, a, b, n, -.0016)
-    patch(out, 'paint', ring, [(top[::-1], 'g'), (dt(1.9742, 3.0905), ('g', .0015, .0015)), (gb[::-1][gb[::-1][:, 1] > gr(3.04)], 'g'), (line(gr, 3.0387, 1.9598, 30), nu)], holes=[[(recO(0), 'k')]], creases=rows(5, 1.96, 3.06, .0026) + rows(1, 1.95, 3.045, .0012) + [(line(BLf, 1.97, 3.06, 40, -.0135), 0)], **pk)
+    patch(out, 'paint', ring, [(top[::-1], 'g'), (dt(1.9742, 3.0905), ('g', .0015, .0015)), (gb[::-1][gb[::-1][:, 1] > E1(3.04)], 'g'), (line(E1, 3.0387, 1.9598, 30), 'k')], holes=[[(recO(0), 'k')]], creases=rows(5, 1.96, 3.06, .0026) + rows(1, 1.95, 3.045, .0012) + [(line(BLf, 1.97, 3.06, 40, -.0135), 0)], **pk)
     c1 = cut(gcl, gr(3.7218), .3880); gcu = np.r_[c1[::-1], gc]; gcu = gcu[np.argsort(gcu[:, 1])]
-    patch(out, 'paint', ring, [(gb[gb[:, 1] > gr(3.04)], 'g'), (dt(3.0905, 4.1095), ('g', .0015, .0015)), (gcu[::-1], 'g'), (line(gr, 3.7218, 3.0387, 20), nu)], holes=[[(recO(1), 'k')]], creases=rows(5, 3.03, 4.13, .0026) + rows(1, 3.03, 3.75, .0012) + [(line(BLf, 3.06, 4.13, 40, -.0135), 0)], **pk)
-    recess(out, 0); recess(out, 1)
+    patch(out, 'paint', ring, [(gb[gb[:, 1] > E1(3.04)], 'g'), (dt(3.0905, 4.1095), ('g', .0015, .0015)), (gcu[gcu[:, 1] > E1(3.7218)][::-1], 'g'), (line(E1, 3.7218, 3.0387, 20), 'k')], holes=[[(recO(1), 'k')]], creases=rows(5, 3.03, 4.13, .0026) + rows(1, 3.03, 3.75, .0012) + [(line(BLf, 3.06, 4.13, 40, -.0135), 0)], **pk)
+    recess(out, 0); recess(out, 1); unterseite(out, 1.8575, 1.9576, 8); unterseite(out, 1.9620, 3.0365, 40); unterseite(out, 3.0409, 3.7196, 28)
     # --- Seitenteil hinten
     cor = sp(L.COR, .006); n2 = nz(np.c_[-np.gradient(cor[:, 1]), np.gradient(cor[:, 0])]); rear = cor + n2 * .0058; tgu = ty(CUR['tgGapU']); tgu = tgu[np.argsort(tgu[:, 1])]; tl = sp(L.TL_O, .005); j0, j1, j2 = (np.argmin(np.hypot(*(tl - p).T)) for p in ((4.967, .9615), (5.1775, .999), (5.045, .848)))
     lamp = np.r_[tl[j0:j1 + 1][::-1], tl[j2:][::-1][:-1] if False else np.zeros((0, 2)), tl[j2:][::-1]]; arR = sp(L.ARR, .006); tg = tgu[(tgu[:, 1] > .9995) & (tgu[:, 1] < 1.352)]
     J = sp([(4.30, 1.3712), (4.40, 1.3655), (4.50, 1.3585), (4.62, 1.3525), (4.75, 1.3495), (4.8605, 1.3492)], .02)
     ow = np.r_[dt(4.1095, 4.46, 14), rear[::-1][:-1]]; k = np.argmin(np.abs(rear[:, 0] - 4.50)); ow = np.r_[dt(4.1095, 4.46, 14), rear[k:][::-1]]
     # Umriss der Tankklappe (nur rechts), aus p20 und p24 räumlich gemessen; echte Fuge
-    fq = [(gcu, 'g'), (ow, ('g', .0015, .0015)), (np.r_[[ow[-1]], J[J[:, 0] > ow[-1][0] + .01]], 'k'), (tg[::-1], 'g'), (lamp, 'g'), (sp(L.SEAMR[::-1], .008), 'g'), (arR[::-1], ('g', .003, 0., .030, 'liner', 0)), (line(gr, 3.8777, 3.7218, 10), nu)]; fc = rows(5, 4.10, 4.96, .0026) + rows(1, 3.715, 3.875, .0012) + [(LineString(sp(L.BANDR, .008)).offset_curve(o).coords, 0) for o in (-.0042, 0., .0042)]; fl = sp(TANK + TANK[:1], .005)
+    fq = [(gcu, 'g'), (ow, ('g', .0015, .0015)), (np.r_[[ow[-1]], J[J[:, 0] > ow[-1][0] + .01]], 'k'), (tg[::-1], 'g'), (lamp, 'g'), (sp(L.SEAMR[::-1], .008), 'g'), (arR[::-1], ('g', .0025, 0., .0016, 'paint', 0)), (line(gr, 3.8777, 3.7218, 10), nu)]; fc = rows(5, 4.10, 4.96, .0026) + rows(1, 3.715, 3.875, .0012) + [(LineString(sp(L.BANDR, .008)).offset_curve(o).coords, 0) for o in (-.0042, 0., .0042)]; fl = sp(TANK + TANK[:1], .005)
     patch(out, 'paint', ring, fq, creases=fc, side='C', **{**pk, 'aniso': 1.7})
     patch(out, 'paint', ring, fq, holes=[[(fl, ('g', .0013, .0030))]], creases=fc, side='R', **{**pk, 'aniso': 1.7}); patch(out, 'paint', ring, [(fl, ('g', .0013, .0030))], creases=rows(5, 4.18, 4.46, .0026), side='R', **{**pk, 'aniso': 1.7})
     # --- Leiste an Kotflügel und Türen, Schweller mit Seitenteil

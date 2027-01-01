@@ -110,7 +110,7 @@ export class Vehicle {
     if (world && this._awaitMap(world, dt)) return;
     // Geheimmodus (nur Fahrzeuge mit spec.secret): eigene Übersetzung, mehr Leistung, Energie unbegrenzt.
     // opts.secret: 600 → Stufe 600 (spec.secret), 800 → spec.secret800, 1000 → spec.secret1000
-    const SX = opts.secret === 1000 && s.secret1000 ? s.secret1000 : opts.secret === 800 && s.secret800 ? s.secret800 : opts.secret && s.secret ? s.secret : null;
+    const SX = opts.secret === 2000 && s.secret2000 ? s.secret2000 : opts.secret === 1000 && s.secret1000 ? s.secret1000 : opts.secret === 800 && s.secret800 ? s.secret800 : opts.secret && s.secret ? s.secret : null;
     this.secretOn = !!SX; this.SX = SX;
 
     // --- Eingaben
@@ -123,7 +123,7 @@ export class Vehicle {
     const uAbs = Math.abs(this.u);
     // Formel 1: mehr Seitenhaftung (spec.grip bzw. gripSecret in den Geheimstufen), weich ab Schritttempo eingeblendet.
     // Die Reifen bauen sie über etwas mehr Schräglauf auf (gB), damit das Auto gutmütig bleibt.
-    const gLat = s.grip ? 1 + ((SX ? s.gripSecret : s.grip) - 1) * smooth(3, 9, uAbs) : 1, gB = Math.sqrt(gLat);
+    const gLat = (SX && SX.gripSecret ? SX.gripSecret : s.grip) ? 1 + ((SX && SX.gripSecret ? SX.gripSecret : s.grip) - 1) * smooth(3, 9, uAbs) : 1, gB = Math.sqrt(gLat);
     const muEff = this.mu * this.latMu * gLat * (1 + this.fdPrev / (this.m * G));
     const kL = this.f1 ? 0.95 : 1.0;
     const dLim = Math.min(this.maxSteer, Math.atan(this.L * kL * muEff * G / Math.max(1, uAbs * uAbs)) + ALPHA_PEAK * gB * 0.95);
@@ -303,13 +303,14 @@ export class Vehicle {
     const qF = Math.abs(pf), qR = Math.abs(pr);
 
     // --- Antriebskräfte pro Achse
-    const frontShare = s.drive === 'AWD' ? (s.front || 0.35) : s.drive === 'FWD' ? 1 : 0;
+    const drv = (SX && SX.drive) || s.drive;   // Geheimstufe kann den Antrieb ändern (1-2-3-4: Allrad)
+    const frontShare = drv === 'AWD' ? (s.front || 0.35) : drv === 'FWD' ? 1 : 0;
     // Geheimstufen: Beschleunigung gedrosselt (höchstens spec.secretAcc in g, bei hohem Tempo etwas weniger)
     if (SX && s.secretAcc) Fdrive = Math.min(Fdrive, this.m * G * (s.secretAcc - 0.3 * smooth(80, SX.vmax / 3.6, uAbs)) + 0.5 * RHO * cdA * this.u * this.u);
     let FdF = Fdrive * frontShare, FdR = Fdrive * (1 - frontShare);
     if (this.escCut > 0 && Fdrive > 0) { FdF *= 1 - this.escCut; FdR *= 1 - this.escCut; } // ESP nimmt Leistung zurück
     this.tcActive = false;
-    const muL = muS * 1.12 * (s.tf || 1);           // Längsreibung (Reifen + Launch-Control)
+    const muL = muS * 1.12 * ((SX && SX.tf) || s.tf || 1);           // Längsreibung (Reifen + Launch-Control)
     // Bremsen: eigene, höhere Längsreibung (unabhängig von der Launch-Abstimmung tf) – außer Formel 1
     const muB = this.f1 ? muL : muS * 1.12 * BRAKE_GRIP;
     const limF = muS * this.latMu * gLat * Fzf, limR = muS * this.latMu * this.gripR * gLat * (1 + 0.1 * (gLat - 1)) * Fzr;   // Heck etwas mehr: ruhiges Fahrverhalten
@@ -319,7 +320,7 @@ export class Vehicle {
     const capF = opts.tc ? limFL * Math.sqrt(Math.max(0.1, 1 - (qF * 0.9) ** 2)) : limFL;
     const capR = opts.tc ? limRL * Math.sqrt(Math.max(0.1, 1 - (qR * 0.95) ** 2)) : limRL;
     let spinF = false, spinR = false;
-    if (s.drive === 'AWD') {
+    if (drv === 'AWD') {
       // Allrad: Überschuss einer Achse an die andere weitergeben (Mittendifferenzial/Torque-Vectoring)
       if (Math.abs(FdF) > capF && Math.abs(FdR) < capR) { const over = Math.abs(FdF) - capF; FdF = Math.sign(FdF) * capF; FdR += Math.sign(FdR || FdF) * Math.min(over, capR - Math.abs(FdR)); }
       else if (Math.abs(FdR) > capR && Math.abs(FdF) < capF) { const over = Math.abs(FdR) - capR; FdR = Math.sign(FdR) * capR; FdF += Math.sign(FdF || FdR) * Math.min(over, capF - Math.abs(FdF)); }
@@ -421,7 +422,7 @@ export class Vehicle {
       const fdA = Math.min(0.5 * RHO * clAS * this.u * this.u, s.fdMaxG ? s.fdMaxG * this.m * G : Infinity);
       const dFzS = this.m * this.axS * s.cg / this.L;
       const zF = Math.max(mg * s.wf - dFzS + fdA * balS, mg * 0.08), zR = Math.max(mg * (1 - s.wf) + dFzS + fdA * (1 - balS), mg * 0.08);
-      const capS = muL * (s.drive === 'AWD' ? zF + zR : s.drive === 'FWD' ? zF : zR) * (opts.tc ? 0.98 : 0.85);
+      const capS = muL * (drv === 'AWD' ? zF + zR : drv === 'FWD' ? zF : zR) * (opts.tc ? 0.98 : 0.85);
       const fdS = Fdrive > 0 ? Math.min(Fdrive, capS) : Fdrive;
       const cdAS = act ? (A.cd + ((SX ? SX.cd : act.cd) - A.cd) * this.aeroOpenS) * A.A : cdA;
       holdRef = (fdS - FbF - FbR - 0.5 * RHO * cdAS * this.u * this.u - roll - grade) / this.m;

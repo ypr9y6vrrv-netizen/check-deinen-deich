@@ -294,6 +294,9 @@ export const CARS = [
     vmax: 232, vmaxNote: 'Serie', z100: '≈ 8 s', z200: '≈ 40 s',
     // Geheimcode 1-2-3-4-5: Warp bis zu diesem Tempo (km/h), 1-2-3-4: dasselbe bis 2000 km/h; siehe physics.js
     warp: 50000,
+    // 1-2-3-4: normale Straßenfahrt bis 2.000 km/h wie beim F1 (Stufe mit eigener Übersetzung und Motorleistung, siehe physics.js)
+    secretAcc: 1.35,
+    secret2000: { vmax: 2000, iceMul: 3000, tf: 10, gripSecret: 2.4, drive: 'AWD', trans: (() => { const t = gearbox(7, 48, 2000, 4800, 0.325, 1.0, 0.86); return { ...t, gears: 7, shift: 0.12, reverse: t.ratios[0] * 1.05 }; })() },
     note: 'Der Firmenwagen. Wer 1-2-3-4 tippt, hat es eilig – mit 5 hinterher sehr eilig.',
     look: { style: 'passat', color: '#d2051e', accent: '#ffffff' },
   }),

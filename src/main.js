@@ -779,7 +779,8 @@ class App {
         W.rebase(car.x, car.z); this.rig.snap();
       }
     }
-    const opts = { autoGear: this.settings.gearbox === 'auto' || car.ev, tc: this.settings.tc, esc: this.settings.esc, abs: this.settings.abs, limitKmh: this.limitKmh || 0, rails: this.settings.rails, collide: this.settings.collide, ers: this.settings.ers !== false, secret: this.secret && (!this.battle.active || this.battle.race.phase === 'free') ? this.secret : 0 };
+    const wl = car.spec.warp && !this.real.live && !(this.battle.active && this.battle.race.phase !== 'free') ? this.warp || 0 : 0;
+    const opts = { autoGear: this.settings.gearbox === 'auto' || car.ev, tc: this.settings.tc, esc: this.settings.esc, abs: this.settings.abs, limitKmh: this.limitKmh || 0, rails: this.settings.rails, collide: this.settings.collide, ers: this.settings.ers !== false, secret: wl === 2000 && car.spec.secret2000 ? 2000 : this.secret && (!this.battle.active || this.battle.race.phase === 'free') ? this.secret : 0 };
     const inp = this.input.poll(dt); this.real.input(inp, opts);
     // NO₂: lädt in 10 s von 0 auf 100 %, eine volle Flasche reicht für 30 s Boost
     const N = this.nos || (this.nos = { level: 0, on: false });
@@ -788,7 +789,7 @@ class App {
       if (N.on) N.level = Math.max(0, N.level - dt / 30); else if (!inp.nos) N.level = Math.min(1, N.level + dt / 10);
     } else N.on = false;
     opts.nos = N.on;
-    opts.warp = car.spec.warp && !this.real.live && !(this.battle.active && this.battle.race.phase !== 'free') ? this.warp || 0 : 0;
+    opts.warp = wl === car.spec.warp ? wl : 0;   // nur der volle Warp (12345) hebt ab; 1-2-3-4 fährt normal auf der Straße
     const running = this.started && !this.pending && !this.freeze, active = running && !this.paused, shared = this.battle.traffic;
     shared.before(dt);
     if (active) {

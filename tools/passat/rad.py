@@ -53,7 +53,7 @@ def reifen(out, seg=72):
     C0 = np.zeros(3); Z, Y = np.array([0, 0, 1.]), np.array([0, 1., 0]); m = -.0825                                                  # Radmitte liegt 82,5 mm hinter dem Horn
     fl = [(.2165, .0790), (.2200, .0850), (.2262, .0925), (.2290, .0928), (.2300, .0950), (.2390, .1020), (.2410, .1016), (.2425, .1034), (.2600, .1085), (.2740, .1100), (.2765, .1092), (.2785, .1096), (.2920, .1068), (.3040, .1005), (.3130, .0915), (.3195, .0850), (.3245, .0780)]
     tr_ = [(.3270, .0700), (.3290, .0585), (.3225, .0560), (.3225, .0490), (.3303, .0465), (.3318, .0210), (.3240, .0190), (.3240, .0100), (.3322, .0080), (.3322, 0)]
-    h = fl + tr_; pr = [(r, m + z) for r, z in h] + [(r, m - z) for r, z in h[-2::-1]]; revolve(out, 'tire', pr, C0, Z, Y, seg=seg, side='C', ang=32)
+    h = fl + tr_; inn = tr_[-2::-1] + [(.3245, .0780), (.3130, .0915), (.2920, .1068), (.2740, .1100), (.2425, .1034), (.2290, .0928), (.2165, .0790)]; pr = [(r, m + z) for r, z in h] + [(r, m - z) for r, z in inn]; revolve(out, 'tire', pr, C0, Z, Y, seg=seg, side='C', ang=32)
 def alle(out, q=1.): speichen(out); felge(out); ventil(out)
 def scheibe(out, R=.156):
     """Bremsscheibe mit Topf (dreht mit)"""
@@ -80,3 +80,5 @@ def einbauen(out, hoch=(0., 0.), lenk=0., dreh=(0., 0.)):
                         out.add(m, T(V, True), T(N, False), F, 'C', uv)
 def test(out): einbauen(out)
 def test_uu(out): einbauen(out, hoch=(0., 0.))
+def scheibe2(out): scheibe(out, .136)
+def sattel2(out): sattel(out, .136)

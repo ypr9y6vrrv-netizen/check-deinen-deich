@@ -113,13 +113,16 @@ def konsole(out):
     plate(out, 'seal', np.array([(-.070, -.335), (.075, -.335), (.075, -.165), (-.070, -.165)]), -.002, .0015, f, 'C'); plate(out, DUNKEL, np.array([(-.016, -.325), (.072, -.325), (.072, -.168), (-.016, -.168)]), 0, .0035, f, 'C', bevel=.001); plate(out, SILBER, np.array([(-.012, -.332), (.068, -.332), (.068, -.322), (-.012, -.322)]), 0, .0065, f, 'C', bevel=.001); plate(out, SILBER, np.array([(-.064, -.318), (-.030, -.318), (-.030, -.300), (-.064, -.300)]), 0, .0060, f, 'C', bevel=.001)
 # --- Türen, Säulen, Himmel ------------------------------------------------------------------------------------------------
 GURT = lambda z: np.interp(z, [-.872, -.752, -.672, -.572, -.372, .198, .628, 1.228, 1.728], [.9443, .9531, .9582, .965, .9777, 1.0106, 1.0315, 1.0578, 1.079]) - .0015
+def radhaus(G):
+    # Punkte der Türverkleidung aus dem hinteren Radhaus schieben
+    G = np.array(G, float); c = np.array((.335, 1.393)); d = G[..., 1:] - c; l = np.linalg.norm(d, axis=-1); m = l < .445; G[m, 1:] = c + d[m] / l[m][:, None] * .445; return G
 def tueren(out):
     for z0, z1, n in ((-.865, .185, 16), (.300, 1.215, 14)):
         z = np.linspace(z0, z1, n); by = GURT(z); k = by - .985; xg = np.array([glassS(np.array([a + 2.872]), np.array([b]), -.018)[0][0] for a, b in zip(z, by)]); xg = np.ravel(xg)[:0] if False else np.array([np.ravel(glassS(np.array([a + 2.872]), np.array([b]), -.008))[0] for a, b in zip(z, by)]); X0 = np.maximum(xg, -.790)
         r = lambda x, y, f=1.: np.c_[np.broadcast_to(x, n) , np.broadcast_to(y, n) + k * f, z]
         a_ = weich(np.minimum(z - z0, z1 - z), .05, .22); arm = -.700 + .060 * a_
         grid(out, DUNKEL, [r(X0, .985), r(X0 + .010, .9905), r(X0 + .026, .986), r(X0 + .036, .972), r(-.735, .938, .8), r(-.726, .912, .6)], 'B', ref=(1., .3, 0)); grid(out, SILBER, [r(-.726, .912, .6), r(-.7195, .9085, .6), r(-.7185, .890, .5), r(-.7235, .874, .5)], 'B', ref=(1., 0, 0))
-        grid(out, DUNKEL, [r(-.7235, .874, .5), r(-.716, .850, .4), r(-.708, .800, .2), r(-.704, .762, 0), r(arm - .010, .742, 0), r(arm, .730, 0), r(arm - .004, .700, 0), r(-.690, .655, 0), r(-.700, .600, 0), r(-.706, .48, 0), r(-.690, .470, 0), r(-.680, .40, 0), r(-.706, .33, 0), r(-.735, .31, 0)], 'B', sharp=(3, 9), ref=(1., .2, 0))
+        grid(out, DUNKEL, radhaus([r(-.7235, .874, .5), r(-.716, .850, .4), r(-.708, .800, .2), r(-.704, .762, 0), r(arm - .010, .742, 0), r(arm, .730, 0), r(arm - .004, .700, 0), r(-.690, .655, 0), r(-.700, .600, 0), r(-.706, .48, 0), r(-.690, .470, 0), r(-.680, .40, 0), r(-.706, .33, 0), r(-.735, .31, 0)]), 'B', sharp=(3, 9), ref=(1., .2, 0))
         # Türöffner und Zuziehgriff
         zg = z0 + (.34 if z0 < 0 else .25); sweep(out, SILBER, np.array([(-.708, .812, zg - .06), (-.694, .815, zg - .045), (-.692, .816, zg + .03), (-.708, .813, zg + .05)]), np.broadcast_to(X_, (4, 3)), [(-.006, -.002), (.006, -.002), (.006, .002), (-.006, .002)], ring=True)
 def bahn(t, y, d): return np.array([np.ravel(glassS(np.array([a]), np.array([b]), -c)[0]) for a, b, c in zip(*np.broadcast_arrays(t, y, d))])

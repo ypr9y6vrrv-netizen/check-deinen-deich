@@ -1,127 +1,163 @@
-// Hilti-Passat: VW Passat Variant (B8) im roten Firmenkleid
+// Hilti-Passat: VW Passat Variant (B8, Modelljahr 2020) im roten Firmenkleid. Das Netz wurde aus Messfotos rekonstruiert
+// (tools/passat) und liegt gepackt in passat-mesh.js; hier wird es ausgepackt und bekommt Stoffe, Räder und Licht.
 import * as THREE from 'three';
-import { wheel } from './parts.js';
-import { mergeTinted } from './body.js';
-import { contactShadowMesh } from './textures.js';
+import { unzlibSync } from 'three/examples/jsm/libs/fflate.module.js';
+import { STOFFE, TEILE, SCHILD, DATEN } from './passat-mesh.js';
+import { contactShadowMesh, glowTexture, plateTexture } from './textures.js';
 
-export function buildPassat(spec) {
-  const group = new THREE.Group(), body = new THREE.Group(), wheels = []; group.add(body);
-  const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.2, ...o });
-  const paint = new THREE.MeshPhysicalMaterial({ color: spec.look.color, roughness: 0.32, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08 });
-  const glass = new THREE.MeshPhysicalMaterial({ color: 0x0b1218, roughness: 0.05, metalness: 0.2, clearcoat: 1 }), black = std(0x121316, { roughness: 0.8 }), chrome = std(0xc9ced3, { roughness: 0.25, metalness: 0.9 });
-  const W = spec.dims.W, L = spec.dims.L, zF = -L / 2, zR = L / 2, WR = 0.335, axles = [[-1.45, true], [1.34, false]];
-  const add = (m) => { m.castShadow = m.receiveShadow = true; body.add(m); return m; };
-  const box = (mat, w, h, d, x, y, z, rx = 0) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.rotation.x = rx; return add(m); };
-  // Karosserie aus Querschnitten (vorn = −z), Maße nach dem Passat Variant B8
-  // Verlauf über z: [z, Wert] …, weich interpoliert
-  const curve = (pts) => (z) => { if (z <= pts[0][0]) return pts[0][1]; for (let i = 1; i < pts.length; i++) if (z <= pts[i][0]) { const [a, va] = pts[i - 1], [b, vb] = pts[i]; return va + (vb - va) * (z - a) / (b - a); } return pts[pts.length - 1][1]; };
-  const half = curve([[-2.385, 0.66], [-2.3, 0.79], [-2.1, 0.865], [-1.7, 0.91], [-0.5, 0.916], [1.5, 0.916], [2.05, 0.88], [2.28, 0.82], [2.385, 0.72]]);
-  const belt = curve([[-2.385, 0.62], [-2.3, 0.72], [-2.05, 0.8], [-1.5, 0.89], [-0.95, 0.96], [0, 0.98], [1.6, 1.03], [2.25, 1.02], [2.385, 0.9]]);
-  const sill = curve([[-2.385, 0.34], [-2.25, 0.23], [-1.9, 0.19], [1.9, 0.2], [2.2, 0.28], [2.385, 0.44]]);
-  const ARCH = 0.4, floor = (z) => { let y = sill(z); for (const [a] of axles) if (Math.abs(z - a) < ARCH) y = Math.max(y, WR + Math.sqrt(ARCH * ARCH - (z - a) ** 2)); return y; };
-  const zs = (a, b, extra = []) => [...new Set([...Array.from({ length: Math.ceil((b - a) / 0.05) + 1 }, (_, i) => Math.min(b, a + i * 0.05)), ...extra.filter(z => z >= a && z <= b)].map(z => +z.toFixed(3)))].sort((p, q) => p - q);
-  // Fläche über die Querschnitte: sec(z) liefert Punkte [x, y] der rechten Seite; links wird gespiegelt
-  const loft = (mat, list, sec) => {
-    for (const s of [1, -1]) {
-      const pos = [], ix = []; let n = 0;
-      for (const z of list) { const pts = sec(z); n = pts.length; for (const [x, y] of pts) pos.push(s * x, y, z); }
-      for (let i = 0; i < list.length - 1; i++) for (let j = 0; j < n - 1; j++) { const p = i * n + j, q = p + n; if (s > 0) ix.push(p, p + 1, q, q, p + 1, q + 1); else ix.push(p, q, p + 1, q, q + 1, p + 1); }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(ix); g.computeVertexNormals();
-      add(new THREE.Mesh(g, mat));
+// Farbe (sRGB), Rauheit, Metall je Stoff
+const FARBE = {
+  dark: [0x0a0a0b, 0.9, 0], chrome: [0xe3e6ea, 0.1, 1], seal: [0x0e0e0f, 0.7, 0], gloss: [0x060607, 0.07, 0], inner: [0x19191b, 0.8, 0], matt: [0x1c1c1e, 0.66, 0], black: [0x121214, 0.45, 0],
+  lampD: [0x0c0c0e, 0.3, 0], lampW: [0xe9ebed, 0.3, 0], mirror: [0xd8dbdf, 0.1, 1], lampG: [0x6d7076, 0.35, 0.4], silver: [0xc6cad0, 0.25, 0.9], lampK2: [0x33363b, 0.3, 0.5], comb: [0xa4a9b1, 0.2, 0.6], amber: [0xd07a1c, 0.3, 0],
+  trim: [0x1d1d1f, 0.55, 0], mglas: [0xbcc4cc, 0.03, 1], reflex: [0xa60d14, 0.18, 0], lampK: [0x17050a, 0.3, 0], liner: [0x0b0b0c, 0.95, 0], iSitz: [0x2c2c2f, 0.9, 0], iDunkel: [0x262628, 0.75, 0], iTeppich: [0x171718, 1, 0],
+  iSilber: [0xb9bdc2, 0.35, 0.6], iHell: [0xcbcac5, 0.9, 0], muff: [0x7f8082, 0.45, 0.7], white: [0xffffff, 0.42, 0], rim: [0xc6cacf, 0.27, 0.72], bolzen: [0x1d1e20, 0.45, 0.4], tire: [0x19191a, 0.86, 0], disc: [0xa6a8aa, 0.3, 0.9], sattel: [0x8a8c8f, 0.5, 0.5],
+  tail: [0xff2a1c, 0.3, 0], tail2: [0xff3a22, 0.3, 0], tail3: [0x6a0a10, 0.3, 0],
+};
+
+// ---------- Netz auspacken (einmal für alle Wagen)
+let NETZ = null;
+function netz() {
+  if (NETZ) return NETZ; NETZ = {};
+  const bin = typeof atob === 'function' ? Uint8Array.from(atob(DATEN), (c) => c.charCodeAt(0)) : Uint8Array.from(Buffer.from(DATEN, 'base64')), d = unzlibSync(bin), C = new THREE.Color();
+  const pal = STOFFE.map((n) => { const f = FARBE[n]; if (!f) return null; C.set(f[0]); return [C.r * 255, C.g * 255, C.b * 255, f[1] * 255, f[2] * 255]; });
+  for (const t of TEILE) {
+    const n = t.v, k = t.b ? 2 : 1, pos = new Float32Array(n * 3 * k), nor = new Float32Array(n * 3 * k), ix = new Uint32Array(t.f * 3 * k); let o = t.o;
+    const reihe = () => { const r = new Int16Array(n); let v = 0; for (let i = 0; i < n; i++) { const z = d[o + i] | d[o + n + i] << 8; v = (v + ((z & 1) ? -(z >> 1) - 1 : z >> 1)) << 16 >> 16; r[i] = v; } o += 2 * n; return r; };
+    for (let c = 0; c < 3; c++) { const r = reihe(); for (let i = 0; i < n; i++) pos[i * 3 + c] = r[i] * t.s; }
+    const q = (1 << (t.q - 1)) - 1, U = reihe(), V = reihe();
+    for (let i = 0; i < n; i++) { let x = U[i] / q, y = V[i] / q; const z = 1 - Math.abs(x) - Math.abs(y), e = Math.max(-z, 0); x -= x >= 0 ? e : -e; y -= y >= 0 ? e : -e; const l = 1 / Math.hypot(x, y, z); nor[i * 3] = x * l; nor[i * 3 + 1] = y * l; nor[i * 3 + 2] = z * l; }
+    const g = new THREE.BufferGeometry();
+    if (t.a) {
+      const a = new Uint8Array(n); let v = 0; for (let i = 0; i < n; i++) a[i] = v = (v + d[o + i]) & 255; o += n;
+      const rma = new Uint8Array(n * 4 * k), col = t.m ? new Uint8Array(n * 4 * k) : null;
+      for (let i = 0; i < n; i++) { const p = col ? pal[d[o + i]] : null; for (let j = 0; j < k; j++) { const m = (i + j * n) * 4; rma[m] = p ? p[3] : 255; rma[m + 1] = p ? p[4] : 255; rma[m + 2] = a[i]; rma[m + 3] = 255; if (p) { col[m] = p[0] + 0.5; col[m + 1] = p[1] + 0.5; col[m + 2] = p[2] + 0.5; col[m + 3] = 255; } } }
+      if (t.m) o += n; g.setAttribute('rma', new THREE.BufferAttribute(rma, 4, true)); if (col) g.setAttribute('color', new THREE.BufferAttribute(col, 4, true));
     }
+    if (t.u) { const u = reihe(), v = reihe(), w = new Float32Array(n * 2); for (let i = 0; i < n; i++) { w[i * 2] = u[i] / 4096; w[i * 2 + 1] = v[i] / 4096; } g.setAttribute('uv', new THREE.BufferAttribute(w, 2)); }
+    let hi = 0; const m = t.f * 3;
+    for (let i = 0; i < m; i++) { let c = 0, s = 0, b; do { b = d[o++]; c |= (b & 127) << s; s += 7; } while (b > 127); ix[i] = hi - c; if (!c) hi++; }
+    if (k === 2) {   // linke Hälfte spiegeln
+      for (let i = 0, e = n * 3; i < e; i++) { const s = i % 3 ? 1 : -1; pos[e + i] = pos[i] * s; nor[e + i] = nor[i] * s; }
+      for (let i = 0; i < m; i += 3) { ix[m + i] = ix[i] + n; ix[m + i + 1] = ix[i + 2] + n; ix[m + i + 2] = ix[i + 1] + n; }
+    }
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setIndex(new THREE.BufferAttribute(ix, 1)); g.computeBoundingSphere();
+    (NETZ[t.n] || (NETZ[t.n] = [])).push(g);
+  }
+  return NETZ;
+}
+
+// Umgebungslicht nach gebackener Verdeckung dämpfen (Sonne und Lampen bleiben, sie haben ihre eigenen Schatten);
+// Rauheit und Metall je Eckpunkt, Leuchtfarbe wahlweise je Eckpunkt
+function gebacken(m, key, { leucht = false } = {}) {
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 rma;\nvarying vec3 vRma;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRma = rma.xyz;');
+    let f = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vRma;')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor *= vRma.x;').replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= vRma.y;')
+      .replace('#include <aomap_fragment>', `{
+        float ao = vRma.z, nv = saturate(dot(geometryNormal, geometryViewDir));
+        reflectedLight.indirectDiffuse *= ao; reflectedLight.indirectSpecular *= computeSpecularOcclusion(nv, ao, material.roughness);
+        #ifdef USE_CLEARCOAT
+          clearcoatSpecularIndirect *= computeSpecularOcclusion(nv, ao, material.clearcoatRoughness);
+        #endif
+      }`);
+    if (leucht) f = f.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vColor.rgb;');
+    sh.fragmentShader = f;
   };
-  for (const m of [paint, glass, black]) m.side = THREE.DoubleSide;
-  // Unterkörper: Schweller, gewölbte Flanke, Charakterkante, Schulter, Haube/Ladekante
-  const lower = (z) => { const w = half(z), y0 = floor(z), t = Math.max(belt(z), y0 + 0.08), m = (k) => y0 + (t - y0) * k; return [[0, y0], [w - 0.14, y0], [w - 0.03, y0 + 0.03], [w, m(0.3)], [w - 0.006, m(0.66)], [w + 0.004, m(0.72)], [w - 0.03, m(0.9)], [w - 0.09, t], [w * 0.55, t + 0.035], [0, t + 0.05]]; };
-  const bodyZ = zs(zF, zR, axles.flatMap(([a]) => [a - ARCH, a - ARCH + 0.001, a + ARCH - 0.001, a + ARCH]));
-  loft(paint, bodyZ, lower);
-  for (const z of [zF, zR]) { const half2 = lower(z), sh = new THREE.Shape(); half2.forEach(([x, y], i) => i ? sh.lineTo(x, y) : sh.moveTo(x, y)); [...half2].reverse().forEach(([x, y]) => sh.lineTo(-x, y)); const m = new THREE.Mesh(new THREE.ShapeGeometry(sh), paint); m.position.z = z; add(m); }
-  // Kanzel: Frontscheibe, langes Kombidach, steile Heckscheibe
-  const roof = curve([[-1.02, 0.985], [-0.7, 1.17], [-0.32, 1.38], [0.02, 1.455], [0.45, 1.49], [0.95, 1.485], [1.5, 1.45], [1.95, 1.385], [2.1, 1.3], [2.33, 1.04]]);
-  const base = (z) => half(z) - 0.095, top = (z) => Math.max(roof(z), belt(z) + 0.01), inw = (z) => base(z) - (top(z) - belt(z)) * 0.36;
-  const side = (z) => [[base(z), belt(z)], [inw(z), top(z) - 0.035]];
-  const cap = (z) => [[inw(z), top(z) - 0.035], [inw(z) - 0.07, top(z)], [inw(z) * 0.5, top(z) + 0.022], [0, top(z) + 0.028]];
-  loft(glass, zs(-1.0, 2.3), side);
-  loft(glass, zs(-1.0, -0.12), cap); loft(paint, zs(-0.12, 1.98), cap); loft(glass, zs(1.98, 2.3), cap);
-  // B-, C- und D-Säule, Dachholm, Fensterleiste, Reling
-  const onSide = (a, b, k0, k1, out) => (z) => [k0, k1].map(k => [base(z) + (inw(z) - base(z)) * k + out, belt(z) + (top(z) - 0.035 - belt(z)) * k]);
-  loft(black, zs(0.42, 0.53), onSide(0.42, 0.53, 0, 1, 0.004)); loft(black, zs(1.36, 1.43), onSide(1.36, 1.43, 0, 1, 0.004));
-  // D-Säule: breit und schräg in Wagenfarbe; das hintere Seitenfenster läuft nach hinten spitz zu
-  const pillar = (z) => Math.max(0, Math.min(0.97, 1 - (z - 1.62) / 0.42));
-  loft(paint, zs(1.62, 2.31), (z) => [pillar(z), 1].map(k => [base(z) + (inw(z) - base(z)) * k + 0.006, belt(z) + (top(z) - 0.035 - belt(z)) * k]));
-  const tube = (mat, r, pts) => { for (const s of [1, -1]) add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(([x, y, z]) => new THREE.Vector3(s * x, y, z))), 48, r, 8), mat)); };
-  const edge = (a, b, n = 14) => Array.from({ length: n }, (_, i) => { const z = a + (b - a) * i / (n - 1); return [inw(z) + 0.004, top(z) - 0.035, z]; });
-  tube(paint, 0.028, edge(-1.0, 2.3, 30));
-  tube(black, 0.016, edge(-0.95, 1.7, 24).map(([x, y, z]) => [x + 0.008, y - 0.028, z]));
-  tube(chrome, 0.011, zs(-0.95, 2.2).filter((_, i) => i % 5 === 0).map(z => [base(z) + 0.006, belt(z) + 0.008, z]));
-  tube(chrome, 0.016, edge(-0.15, 1.95, 20).map(([x, y, z], i, l) => [x - 0.06, y + (i && i < l.length - 1 ? 0.085 : 0.035), z]));
-  // Außenspiegel, Türgriffe, Fugen, Seitenleiste, Radhäuser
-  for (const s of [1, -1]) {
-    box(black, 0.14, 0.05, 0.07, s * 0.87, 1.0, -0.72); box(black, 0.19, 0.035, 0.11, s * 0.985, 0.985, -0.72);
-    const mir = new THREE.Mesh(new THREE.SphereGeometry(0.1, 20, 12), paint); mir.scale.set(1.15, 0.72, 0.6); mir.position.set(s * 0.985, 1.045, -0.72); add(mir);
-    for (const z of [0.2, 1.15]) box(chrome, 0.02, 0.028, 0.15, s * (half(z) + 0.004), 0.845, z);
-    for (const z of [-0.86, 0.45, 1.42]) box(black, 0.004, 0.6, 0.008, s * (half(z) + 0.0045), 0.6, z);
-    box(chrome, 0.012, 0.022, 1.95, s * (half(0) + 0.004), 0.34, -0.05);
-    for (const [a] of axles) { const arc = new THREE.Mesh(new THREE.TorusGeometry(ARCH, 0.018, 8, 40, Math.PI), black); arc.rotation.y = Math.PI / 2; arc.position.set(s * (half(a) - 0.012), WR, a); add(arc); box(black, 0.02, 0.3, 0.7, s * 0.6, WR + 0.12, a); }
-  }
-  // Front: breiter Grill mit Chromlamellen, unterer Lufteinlass; Heck: Stoßfänger und Auspuffblenden
-  box(black, 0.68, 0.17, 0.03, 0, 0.62, zF - 0.008); for (const y of [0.56, 0.6, 0.64, 0.685]) box(chrome, 0.68, 0.012, 0.02, 0, y, zF - 0.026);
-  box(black, 1.1, 0.13, 0.03, 0, 0.42, zF - 0.008);
-  box(black, 1.36, 0.14, 0.03, 0, 0.5, zR + 0.008);
-  for (const s of [1, -1]) box(chrome, 0.24, 0.06, 0.03, s * 0.46, 0.47, zR + 0.02);
-  // VW-Zeichen
-  const logo = (y, z, ry) => {
-    if (typeof document === 'undefined') return;
-    const c = document.createElement('canvas'); c.width = c.height = 128; const q = c.getContext('2d');
-    q.fillStyle = '#0c2d5e'; q.beginPath(); q.arc(64, 64, 62, 0, 7); q.fill(); q.strokeStyle = '#eef2f6'; q.lineWidth = 8; q.lineJoin = 'round'; q.beginPath(); q.arc(64, 64, 56, 0, 7); q.stroke();
-    q.beginPath(); q.moveTo(45, 14); q.lineTo(64, 56); q.lineTo(83, 14); q.moveTo(16, 40); q.lineTo(45, 108); q.lineTo(64, 70); q.lineTo(83, 108); q.lineTo(112, 40); q.stroke();
-    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-    const m = new THREE.Mesh(new THREE.CircleGeometry(0.075, 32), new THREE.MeshStandardMaterial({ map: t, roughness: 0.3, metalness: 0.4 })); m.position.set(0, y, z); m.rotation.y = ry; body.add(m);
+  m.customProgramCacheKey = () => 'passat-' + key; return m;
+}
+// Glas: Farbe und Durchsicht getrennt von der Spiegelung, flach angeschaut dichter
+function scheibe(color, opacity, key, o = {}) {
+  const m = new THREE.MeshPhysicalMaterial({ color, metalness: 0, roughness: 0.03, transparent: true, opacity, premultipliedAlpha: true, envMapIntensity: 1.15, ...o });
+  m.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <opaque_fragment>', 'float gNV = saturate(abs(dot(normalize(normal), normalize(vViewPosition))));\ngl_FragColor = vec4(outgoingLight, mix(diffuseColor.a, 1.0, pow(1.0 - gNV, 5.0)));')
+      .replace('#include <fog_fragment>', `#ifdef USE_FOG
+          #ifdef FOG_EXP2
+            float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
+          #else
+            float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
+          #endif
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor * gl_FragColor.a, fogFactor);
+        #endif`).replace('#include <premultiplied_alpha_fragment>', '');
   };
-  logo(0.625, zF - 0.042, Math.PI); logo(0.87, zR + 0.03, 0);
-  const head = std(0x1b1d20, { emissive: new THREE.Color('#fff3da'), emissiveIntensity: 1 }), tail = std(0x2a0306, { roughness: 0.15, emissive: new THREE.Color('#d80a14'), emissiveIntensity: 0.35 });
-  // Ausschnitt der Flanke zwischen zwei Höhenanteilen, knapp vor dem Blech
-  const flank = (k0, k1) => (z) => { const w = half(z), y0 = floor(z), t = Math.max(belt(z), y0 + 0.08); return [k0, (k0 + k1) / 2, k1].map(k => [w - (k > 0.72 ? 0.03 * (k - 0.72) / 0.18 : 0) + 0.006, y0 + (t - y0) * k]); };
-  head.side = tail.side = THREE.DoubleSide;
-  loft(head, zs(zF, -2.08), flank(0.72, 0.9)); loft(tail, zs(2.02, zR), flank(0.68, 0.93));
-  for (const s of [1, -1]) {
-    box(head, 0.3, 0.07, 0.04, s * 0.5, 0.65, zF - 0.006); box(chrome, 0.31, 0.012, 0.03, s * 0.5, 0.694, zF - 0.012);
-    box(tail, 0.4, 0.14, 0.03, s * 0.5, 0.82, zR + 0.006); box(black, 0.2, 0.025, 0.035, s * 0.46, 0.82, zR + 0.008);
+  m.customProgramCacheKey = () => 'passat-glas-' + key; return m;
+}
+
+// ---------- Zeichenflächen
+const hatDOM = typeof document !== 'undefined'; let BLUR = null, DISP = null;
+const sm = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+// verwischte Felge: Nabe frei, Doppelspeichen halb deckend, Felgenring voll
+function blurTexture() {
+  if (BLUR || !hatDOM) return BLUR;
+  const N = 256, cv = document.createElement('canvas'); cv.width = cv.height = N; const q = cv.getContext('2d'), im = q.createImageData(N, N);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const r = Math.hypot((x + 0.5) / N * 2 - 1, (y + 0.5) / N * 2 - 1), i = (y * N + x) * 4, ring = sm(0.86, 0.91, r), l = 0.62 + 0.38 * ring - 0.16 * sm(0.3, 0.6, r) * (1 - ring) + 0.03 * Math.sin(r * 60);
+    im.data[i] = im.data[i + 1] = im.data[i + 2] = 255 * l; im.data[i + 3] = 255 * sm(0.3, 0.38, r) * (1 - sm(0.97, 1, r));
   }
-  box(black, 0.32, 0.02, 0.1, 0, 1.33, 2.14, 0.55); box(tail, 0.22, 0.022, 0.03, 0, 1.3, 2.185, 0.55);   // Dachspoiler mit drittem Bremslicht
-  box(black, 0.02, 0.02, 0.42, 0.12, 1.14, 2.31, 0.9);   // Heckwischer
-  // Beschriftung und Kennzeichen
-  const label = (text, fg, bg, w, h, x, y, z, ry) => {
-    if (typeof document === 'undefined') return;
-    const c = document.createElement('canvas'); c.width = 512; c.height = 128; const q = c.getContext('2d');
-    if (bg) { q.fillStyle = bg; q.fillRect(0, 0, 512, 128); }
-    q.fillStyle = fg; q.font = '900 92px Arial, sans-serif'; q.textAlign = 'center'; q.textBaseline = 'middle'; q.translate(256, 70); q.scale(500 / q.measureText(text).width, 1); q.fillText(text, 0, 0);
-    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: t, transparent: true, roughness: 0.5 })); m.position.set(x, y, z); m.rotation.y = ry; body.add(m);
+  q.putImageData(im, 0, 0); BLUR = new THREE.CanvasTexture(cv); BLUR.colorSpace = THREE.SRGBColorSpace; return BLUR;
+}
+// linke Hälfte: digitale Instrumente, rechte Hälfte: Bildschirm in der Mittelkonsole
+function dispTexture() {
+  if (DISP || !hatDOM) return DISP;
+  const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 256; const q = cv.getContext('2d'); q.fillStyle = '#05080d'; q.fillRect(0, 0, 1024, 256);
+  const uhr = (x, y, r, n, txt) => {
+    q.strokeStyle = '#dfe6ee'; q.lineWidth = 3; q.beginPath(); q.arc(x, y, r, Math.PI * 0.8, Math.PI * 2.2); q.stroke(); q.fillStyle = '#dfe6ee'; q.font = '15px Arial, sans-serif'; q.textAlign = 'center'; q.textBaseline = 'middle';
+    for (let i = 0; i <= n * 2; i++) { const a = Math.PI * (0.8 + 1.4 * i / (n * 2)), c = Math.cos(a), s = Math.sin(a), l = i % 2 ? 6 : 12; q.beginPath(); q.moveTo(x + c * r, y + s * r); q.lineTo(x + c * (r - l), y + s * (r - l)); q.stroke(); if (!(i % 2)) q.fillText(txt(i / 2), x + c * (r - 25), y + s * (r - 25)); }
+    q.strokeStyle = '#e02020'; q.lineWidth = 4; q.beginPath(); q.moveTo(x, y); q.lineTo(x + Math.cos(Math.PI * 0.8) * (r - 16), y + Math.sin(Math.PI * 0.8) * (r - 16)); q.stroke();
   };
-  for (const s of [1, -1]) {
-    label('HILTI', '#ffffff', null, 0.98, 0.3, s * (W / 2 + 0.007), 0.73, -0.24, s * Math.PI / 2);
-    label('0800-888 55 22', '#ffffff', null, 0.7, 0.175, s * (W / 2 + 0.007), 0.78, 0.9, s * Math.PI / 2);
-    label('www.hilti.de', '#ffffff', null, 0.62, 0.155, s * (W / 2 + 0.007), 0.66, 0.9, s * Math.PI / 2);
+  uhr(118, 138, 92, 6, (i) => i); uhr(394, 138, 92, 7, (i) => i * 40); q.fillStyle = '#9fb2c6'; q.font = '20px Arial, sans-serif'; q.textAlign = 'center'; q.fillText('0 km/h', 256, 120); q.fillText('P', 256, 160);
+  q.save(); q.translate(512, 0); q.fillStyle = '#0a1018'; q.fillRect(6, 6, 500, 244); q.fillStyle = '#8b98a6'; q.font = '13px Arial, sans-serif'; ['MENU', 'HOME', '⏻', '+', '–'].forEach((t, i) => q.fillText(t, 38, 40 + i * 42));
+  q.fillStyle = '#16212d'; q.fillRect(78, 20, 410, 216); q.strokeStyle = '#3d5166'; q.lineWidth = 7; q.beginPath(); q.moveTo(90, 210); q.bezierCurveTo(200, 120, 250, 200, 480, 60); q.stroke(); q.strokeStyle = '#5f7a94'; q.lineWidth = 4; q.beginPath(); q.moveTo(150, 24); q.bezierCurveTo(180, 120, 330, 110, 350, 232); q.stroke(); q.fillStyle = '#4aa3ff'; q.beginPath(); q.moveTo(262, 140); q.lineTo(274, 168); q.lineTo(262, 161); q.lineTo(250, 168); q.fill(); q.restore();
+  DISP = new THREE.CanvasTexture(cv); DISP.colorSpace = THREE.SRGBColorSpace; DISP.anisotropy = 8; return DISP;
+}
+function schild(P, hinten) {
+  const g = new THREE.BufferGeometry(), x = P.map((p) => p[0]), y = P.map((p) => p[1]), a = Math.min(...x), b = Math.max(...x), c = Math.min(...y), e = Math.max(...y);
+  const Q = [[a, c], [b, c], [b, e], [a, e]].map(([u, v]) => P.reduce((r, p) => Math.hypot(p[0] - u, p[1] - v) < Math.hypot(r[0] - u, r[1] - v) ? p : r));
+  g.setAttribute('position', new THREE.Float32BufferAttribute(Q.flat(), 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(hinten ? [0, 0, 1, 0, 1, 1, 0, 1] : [1, 0, 0, 0, 0, 1, 1, 1], 2)); g.setIndex(hinten ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]); g.computeVertexNormals(); return g;
+}
+
+const SPUR = [1.584, 1.568], ACHSE = 1.393, NABE = 0.322, HORN = 0.0825;
+export function buildPassat(spec) {
+  const G = netz(), group = new THREE.Group(), body = new THREE.Group(), wheels = []; group.name = spec.name; group.add(body);
+  // Modellmitte liegt zwischen den Achsen, der Ursprung des Spiels im Schwerpunkt
+  const off = spec.wheelbase * spec.wf - ACHSE; body.position.z = off;
+  // Firmenrot: etwas dunkler als die Hausfarbe, damit es nach der Belichtung des Spiels so aussieht wie auf dem Foto
+  const lack = spec.look.color === '#d2051e' ? (globalThis.__LACK || '#ad041a') : spec.look.color, D = THREE.DoubleSide, paint = gebacken(new THREE.MeshPhysicalMaterial({ color: lack, roughness: 0.42, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.1 }), 'lack');
+  const stoff = gebacken(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1, side: D }), 'stoff');
+  const head = gebacken(new THREE.MeshStandardMaterial({ color: 0xdfe5ea, roughness: 0.25, emissive: 0xfff6e6, emissiveIntensity: 0.8, side: D }), 'led');
+  const rueck = gebacken(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, emissive: 0xffffff, side: D }), 'rueck', { leucht: true });
+  const brems = gebacken(new THREE.MeshPhysicalMaterial({ color: 0x7a060c, roughness: 0.12, metalness: 0, clearcoat: 1, emissive: 0xff1a10, emissiveIntensity: 0, side: D }), 'brems');
+  const glas = scheibe(0x050807, 0.24, 'g', { side: D }), klar = scheibe(0x020202, 0.03, 'k', { envMapIntensity: 0.6 }), rot = scheibe(0x2c0104, 0.55, 'r', { envMapIntensity: 0.8 });
+  const disp = gebacken(new THREE.MeshStandardMaterial({ color: 0x050608, roughness: 0.12, metalness: 0, emissive: 0xffffff, emissiveMap: dispTexture(), emissiveIntensity: hatDOM ? 0.5 : 0 }), 'disp');
+  const nk = plateTexture('HI LT 12345'), kz = new THREE.MeshStandardMaterial({ color: nk ? 0xffffff : 0xe8e8e4, map: nk, roughness: 0.4, metalness: 0 });
+  const add = (n, m, schatten, ord) => { for (const g of G[n] || []) { const o = new THREE.Mesh(g, m); o.castShadow = schatten; o.receiveShadow = true; if (ord) o.renderOrder = ord; body.add(o); } };
+  add('lack', paint, true); add('stoff', stoff, true); add('led', head, false); add('rueck', rueck, false); add('brems', brems, false); add('disp', disp, false); add('klar', klar, false, 2); add('rotglas', rot, false, 2); add('glas', glas, false, 1);
+  for (const [k, h] of [['plateF', false], ['plateR', true]]) { const o = new THREE.Mesh(schild(SCHILD[k], h), kz); o.receiveShadow = true; body.add(o); }
+  // Rückleuchten: ein Regler für Schlusslicht und Bremslicht; die dritte Bremsleuchte geht nur beim Bremsen an
+  let hell = 0.4; Object.defineProperty(rueck, 'emissiveIntensity', { get: () => hell > 0.5 ? hell : 0.02, set: (v) => { hell = v; brems.emissiveIntensity = v > 4 ? v * 0.8 : 0.01; }, configurable: true });
+  // ---------- Räder: 16-Zoll-Felge mit fünf Doppelspeichen, 215/60 R16; der Sattel dreht nicht mit
+  const unsch = new THREE.MeshStandardMaterial({ color: 0xa9adb2, map: blurTexture(), transparent: true, opacity: 0, depthWrite: false, roughness: 0.35, metalness: 0.7 }); unsch.visible = false; const blur = new THREE.CircleGeometry(0.206, 48).translate(0, 0, -0.006);
+  for (const i of [0, 1]) for (const s of [1, -1]) {
+    const pivot = new THREE.Group(), spin = new THREE.Group(), fest = new THREE.Group(); pivot.position.set(s * SPUR[i] / 2, NABE, (i ? ACHSE : -ACHSE) + off);
+    const put = (ziel, g, m, cast) => { const o = new THREE.Mesh(g, m); o.position.x = s * HORN; o.rotation.y = s * Math.PI / 2; o.castShadow = cast; o.receiveShadow = true; ziel.add(o); return o; };
+    for (const n of ['rad_f', 'rad_r', i ? 'rad_b2' : 'rad_b']) put(spin, G[n][0], stoff, n !== 'rad_b' && n !== 'rad_b2');
+    const sa = put(fest, G[i ? 'rad_s2' : 'rad_s'][0], stoff, false); sa.rotation.set(0, s * Math.PI / 2, 0); if ((s > 0) !== (i === 1)) sa.rotateZ(Math.PI);
+    put(fest, blur, unsch, false); pivot.add(spin, fest); group.add(pivot); wheels.push({ pivot, spin, front: !i, side: s });
   }
-  label('HILTI', '#ffffff', null, 0.46, 0.115, 0.34, 0.715, zR + 0.03, 0);
-  label('PASSAT', '#d7dce0', null, 0.34, 0.085, 0, 0.75, zR + 0.03, 0);
-  label('HI LT 12345', '#111111', '#f2f2f2', 0.52, 0.12, 0, 0.6, zR + 0.03, 0);
-  label('HI LT 12345', '#111111', '#f2f2f2', 0.52, 0.12, 0, 0.48, zF - 0.03, Math.PI);
-  // Räder
-  const tireM = std(0x15151a, { roughness: 0.95, metalness: 0, vertexColors: true }), silver = std(0xc4c9ce, { roughness: 0.28, metalness: 0.9 });
-  for (const [z, front] of axles) for (const s of [1, -1]) {
-    const tire = wheel(WR, 0.23, 0, 0, 0, s, 0, { fine: true }).filter(g => g.userData.tint !== 3);
-    const pivot = new THREE.Group(), spin = new THREE.Group(); pivot.position.set(s * spec.track / 2, WR, z);
-    const geo = mergeTinted(tire); geo.deleteAttribute('tint'); const q = new THREE.Mesh(geo, tireM); q.castShadow = true; spin.add(q);
-    const part = (g, m, x) => { const o = new THREE.Mesh(g, m); o.position.x = s * x; spin.add(o); return o; };
-    part(new THREE.CylinderGeometry(0.235, 0.235, 0.14, 32).rotateZ(Math.PI / 2), black, 0.02);
-    part(new THREE.TorusGeometry(0.228, 0.016, 10, 40).rotateY(Math.PI / 2), silver, 0.112);
-    for (let i = 0; i < 5; i++) for (const d of [-0.14, 0.14]) { const a = i * Math.PI * 2 / 5 + d, o = part(new THREE.BoxGeometry(0.02, 0.205, 0.032), silver, 0.108); o.position.y = Math.cos(a) * 0.125; o.position.z = Math.sin(a) * 0.125; o.rotation.x = a; }
-    part(new THREE.CylinderGeometry(0.06, 0.06, 0.03, 20).rotateZ(Math.PI / 2), silver, 0.11);
-    pivot.add(spin); group.add(pivot); wheels.push({ pivot, spin, front, side: s });
-  }
-  const spot = new THREE.SpotLight(0xfff4e0, 0, 120, 0.5, 0.45, 1.4); spot.position.set(0, 0.7, zF); spot.target.position.set(0, 0, zF - 30); body.add(spot, spot.target);
-  const sh = contactShadowMesh(W, zF, zR, axles.flatMap(([z]) => [[spec.track / 2, z, 0.4], [-spec.track / 2, z, 0.4]])); if (sh) group.add(sh);
-  return { group, wheels, wing: null, headMat: head, tailMat: tail, markMat: null, bodyMat: paint, lights: { spot }, len: L, zF: zF - 0.05, zR, mid: 0, trailers: [], cams: { hood: { pos: [0, 1.35, -0.55] } } };
+  // ---------- Licht
+  const zF = -2.285 + off, zR = 2.511 + off, spot = new THREE.SpotLight(0xfff4e0, 0, 120, 0.5, 0.45, 1.4); spot.position.set(0, 0.7, zF); spot.target.position.set(0, 0, zF - 30); group.add(spot, spot.target);
+  const tex = glowTexture(), p_ = new THREE.Vector3(), c_ = new THREE.Vector3(), f_ = new THREE.Vector3(), hof = (x, y, z, w, h, farbe, dir) => {
+    const ctl = { level: 0, L: [] }; if (!tex) return ctl;
+    for (const s of [1, -1]) {
+      const m = new THREE.SpriteMaterial({ color: farbe, map: tex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: true }), sp = new THREE.Sprite(m); sp.scale.set(w, h, 1); sp.position.set(s * x, y, z + off); sp.renderOrder = 3; sp.visible = false;
+      sp.onBeforeRender = (r, sc, cam) => { sp.getWorldPosition(p_); c_.setFromMatrixPosition(cam.matrixWorld).sub(p_).normalize(); f_.set(0, 0, dir).transformDirection(sp.matrixWorld); m.opacity = ctl.level * sm(0, 0.55, c_.dot(f_)); };
+      group.add(sp); ctl.L.push(sp);
+    }
+    return ctl;
+  };
+  const gV = hof(0.68, 0.655, -2.22, 0.62, 0.34, 0xfff1d8, -1), gH = hof(0.62, 0.91, 2.42, 0.7, 0.34, 0xff2a14, 1), stell = (c, v) => { c.level = v; for (const s of c.L) s.visible = v > 0.01; };
+  const syncGlow = (dark = 1) => { stell(gV, 0.85 * sm(1.2, 5, head.emissiveIntensity) * (0.12 + 0.88 * dark)); stell(gH, 0.9 * sm(0.3, 5.5, hell) * (0.3 + 0.7 * dark)); };
+  const setWheelBlur = (f) => { unsch.opacity = f * 0.94; unsch.visible = f > 0.02; };
+  const sh = contactShadowMesh(1.832, zF, zR, [0, 1].flatMap((i) => [1, -1].map((s) => [s * SPUR[i] / 2, (i ? ACHSE : -ACHSE) + off, 0.215]))); if (sh) group.add(sh);
+  return { group, wheels, wing: null, headMat: head, tailMat: rueck, markMat: null, bodyMat: paint, lights: { spot }, len: spec.dims.L, zF, zR, mid: 0, trailers: [], setWheelBlur, syncGlow, cams: { hood: { pos: [0, 1.36, -0.5] } } };
 }

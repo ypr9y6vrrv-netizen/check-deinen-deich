@@ -24,14 +24,24 @@ def roof(quiet=False, mu=14., rc=None):
     f = Field(z, np.array([0 * z, rx * .5, rx, ex, ex + .03]), [8, 8, 8, 2], np.zeros((5, len(z)))); f.bend(mu)
     pins(f, ct, .002, 'chrom', 2, 0, 1); pins(f, WT, .003, 'scheibe', 2, 0, 1); pins(f, ROOFC if rc is None else rc, .003, 'mitte', 2, 0, 1); q = rl.copy(); q[:, 0] = -np.interp(q[:, 2], z, rx); q[:, 1] -= .003; pins(f, q, .004, 'reling', 2, 0, 1); pins(f, R['roofEnd'], .002, 'ende', 2, 0, 1)
     f.slope(z, 0, 0 * z, .004, 1); f.slope(z[z > .1], 3, -1.05 + 0 * z[z > .1], .12, -1); return f.solve(quiet=quiet)
+def zeichen():
+    """Blech rund um das VW-Zeichen (Rand liegt 1 mm vor dem Blech) und unter dem Schriftzug (Buchstaben 3 mm stark), aus p03 und p11 räumlich bestimmt"""
+    a = np.linspace(-np.pi / 2, np.pi / 2, 9); C0, T, B = np.array([0, .9002, 2.4404]), np.array([0, .958, 2.431]), np.array([0, .845, 2.445]); v = (T - B) / np.linalg.norm(T - B); k = np.radians(.85); n = np.array([0, -v[2], v[1]]); v = v * np.cos(k) - n * np.sin(k); n = np.array([0, -v[2], v[1]])
+    r = C0 - n * .0010 + .0585 * (np.cos(a)[:, None] * np.array([1., 0, 0]) + np.sin(a)[:, None] * v); q = np.array([(.0347, .8310, 2.4513), (.0708, .8317, 2.4500), (.1014, .8307, 2.4493), (.1252, .8310, 2.4478), (.0346, .8148, 2.4518), (.0585, .8146, 2.4501), (.0830, .8148, 2.4498), (.1215, .8140, 2.4474)]) - [0, 0, .003]
+    return np.r_[r, q]
+def trenn_ring():
+    """Ringfläche auf der Trennfuge der Rückleuchte: dort müssen Klappe und Seitenteil bündig sein"""
+    r = pickle.load(open('ring.pkl', 'rb')); S = np.array([(5.3106, .9934), (5.3180, .9850), (5.3225, .9771), (5.3240, .9700), (5.3262, .9600), (5.3290, .9450), (5.3320, .9300), (5.3360, .9100), (5.3400, .8900), (5.3440, .8700), (5.3478, .8560)]); import re
+    L = np.array(eval(re.search(r'^SPL *= *(\[.*?\])', open('gen/lampr.py').read(), re.M).group(1))); o = np.argsort(L[:, 1]); y = np.r_[np.linspace(.856, .96, 8), .9665, .972, .9771, .982, .988, .9934]; t = np.interp(y, L[o, 1], L[o, 0]); return PATH.pos(t, r.val(t, y), y) * [-1, 1, 1]
 def tail(quiet=False, mu=14.):
     x = np.linspace(0, .75, 76); gb = PchipInterpolator([0, .194, .389, .583, .75], [1.048, 1.046, 1.046, 1.049, 1.052])(x); cr = PchipInterpolator([0, .3, .6, .75], [.803, .802, .800, .798])(x)
-    f = Field(x, np.array([0 * x + .57, cr, gb, 0 * x + 1.40]), [12, 13, 18], np.array([0 * x, 0 * x + 1, 0 * x + .9, 0 * x])); f.bend(mu)
+    kn = PchipInterpolator([0, .35, .50, .6176, .75], [.9795, .9795, .9785, .9775, .9765])(x)
+    f = Field(x, np.array([0 * x + .57, cr, kn, gb, 0 * x + 1.40]), [12, 10, 5, 18], np.array([0 * x, 0 * x + 1, 0 * x + 1, 0 * x + .9, 0 * x])); f.bend(mu)
     P = lambda k, s, n: pins(f, k, s, n, 0, 1, 2)
     S3 = {n: np.array(v) for n, v in json.load(open('sym3.json')).items()}
     for n, lo in (('fuge o', .0015), ('fuge u', .0018), ('fuge m', .0025), ('kante', .0015), ('kante m', .0030)):
         for v in S3[n][::2]: f.pin(v[:1], v[1:2], v[2:3], max(lo, v[3]), n)
-    P([E['creG']], .002, 'leuchte'); P(json.load(open('sym_split.json')), .0018, 'trennfuge'); B = np.array(json.load(open('sym_lampe.json'))[1]); [f.pin(v[:1], v[1:2], v[2:3] + .0012, max(.0018, 1.0 * w), 'lampe') for v, w in zip(B[::3], np.interp(np.arange(len(B))[::3], [0, 20, 30, 59], [.006, .002, .0018, .0025]))]; P(R['creR'][1:], .003, 'knick'); P(R['glBot'][np.abs(R['glBot'][:, 0]) < .56], .003, 'glas u'); P(R['tgGapU'], .003, 'spalt o'); P([(0, .901, 2.427), (0, .958, 2.421), (0, .845, 2.437), (.127, .831, 2.445)], .003, 'zeichen'); P([E['recT']], .002, 'mulde')
+    P([E['creG']], .002, 'leuchte'); P([q for q in json.load(open('sym_split.json')) if q[1] < .93], .0018, 'trennfuge'); P(trenn_ring(), .0015, 'ring/fuge'); B = np.array(json.load(open('sym_lampe.json'))[1]); [f.pin(v[:1], v[1:2], v[2:3] + .0012, max(.0018, 1.0 * w), 'lampe') for v, w in zip(B[::3], np.interp(np.arange(len(B))[::3], [0, 20, 30, 59], [.006, .002, .0018, .0025]))]; P(R['creR'][1:], .003, 'knick'); P(R['glBot'][np.abs(R['glBot'][:, 0]) < .56], .003, 'glas u'); P(R['tgGapU'], .003, 'spalt o'); P(zeichen(), .0015, 'zeichen'); P([E['recT']], .002, 'mulde')
     P([(0, 1.36, 2.03), (.3, 1.36, 2.01)], .02, 'glas o'); f.slope(x[:1], 0, [0], 1, 1)
     for i in range(f.nv): f._add(np.array([[i, f.nv + i]]), np.array([[-1, 1.]]) / .0004, 0.)
     return f.solve(quiet=quiet)

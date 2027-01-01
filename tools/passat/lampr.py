@@ -28,7 +28,7 @@ def lampr(out, q=1.):
         return [(c[:n], ('g', .0026, .0036, .014, 'lampD', 0)), (np.r_[c[n - 1:], c[:1]], ('g', .0016, .0032, .012, 'lampD', 0))]
     patch(out, 'lensR', fend, og(outer, cut), creases=[(FLD['ring'].line(5, 4.98, 5.33, 40, o), 0) for o in (-.0026, .0026)], aniso=1.6, tol=tol, ang=12)
     # innerer Umriss: Lampenkontur in der Klappe, Trennfuge zur Seitenleuchte als Gerade der Klappenkante
-    sx = sp(SPLX, .006); li = np.r_[inn[1:-1], sx[::-1]]; Li = Polygon(li).buffer(0); patch(out, 'lensR', tailS, og(Li, sx), aniso=1.4, tol=tol, ang=12)
+    sx = sp(SPLX, .006); li = np.r_[inn[1:-1], sx[::-1]]; Li = Polygon(li).buffer(0); patch(out, 'lensR', tailS, og(Li, sx), creases=[(FLD['tail'].line(2, .40, .6175, 30, o), 0) for o in (-.0026, .0026)], aniso=1.4, tol=tol, ang=12)
     # Rückwand
     for S, P in ((fend, outer), (tailS, Li)): patch(out, 'lampK', S, [(np.array(P.buffer(.001).exterior.coords), 'k')], tol=tol * 5, off=-.026, ang=8)
     # --- äußerer Teil: Rippenfeld, glatte Fläche darüber, dunkle Zone, schräger Balken

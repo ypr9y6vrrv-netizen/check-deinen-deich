@@ -2,6 +2,8 @@
 import numpy as np, json, pickle, sys
 from ba import *
 S = pickle.load(open('s2.pkl', 'rb')); C = S['C']; X = S['X']
+import os as _os
+C['p11'] = np.load(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'kam_p11.npy'))
 def ray(cam, uv):
     uv = np.atleast_2d(uv); x = (uv - cam[7:9]) / cam[6]; r2 = (x ** 2).sum(1)
     for _ in range(3): x = (uv - cam[7:9]) / cam[6] / (1 + cam[9] * (x ** 2).sum(1))[:, None]

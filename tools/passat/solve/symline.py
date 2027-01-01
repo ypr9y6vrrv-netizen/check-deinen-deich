@@ -1,3 +1,4 @@
+import os
 # Symmetrische Linie auf dem Heck räumlich bestimmen: links und rechts, aus mehreren Fotos
 import sys,json; sys.path.insert(0,'gen')
 import numpy as np, cv2
@@ -10,6 +11,7 @@ IM={}
 def img(p):
     if p not in IM: IM[p]=cv2.cvtColor(cv2.imread(f'ref/{p}_1920.jpg'),cv2.COLOR_BGR2GRAY).astype(float)
     return IM[p]
+C['p11']=np.load(os.path.join(os.path.dirname(os.path.abspath(__file__)),'kam_p11.npy'))
 def resample(P,n):
     P=np.asarray(P,float)[:,:2]; s=np.r_[0,np.cumsum(np.linalg.norm(np.diff(P,axis=0),axis=1))]; u=np.linspace(0,s[-1],n); Q=np.c_[np.interp(u,s,P[:,0]),np.interp(u,s,P[:,1])]; t=np.gradient(Q,axis=0); t/=np.linalg.norm(t,axis=1)[:,None]; return Q,np.c_[t[:,1],-t[:,0]],t,u
 def find(p,side,Q,N,T,S,mode='dark',w=.014,pre=0.,sig=.0012,L=.008):

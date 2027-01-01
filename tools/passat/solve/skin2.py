@@ -28,7 +28,10 @@ def tail(quiet=False, mu=14.):
     x = np.linspace(0, .75, 76); gb = PchipInterpolator([0, .194, .389, .583, .75], [1.048, 1.046, 1.046, 1.049, 1.052])(x); cr = PchipInterpolator([0, .3, .6, .75], [.803, .802, .800, .798])(x)
     f = Field(x, np.array([0 * x + .57, cr, gb, 0 * x + 1.40]), [12, 13, 18], np.array([0 * x, 0 * x + 1, 0 * x + .9, 0 * x])); f.bend(mu)
     P = lambda k, s, n: pins(f, k, s, n, 0, 1, 2)
-    P(R['tgL'][5:], .002, 'spalt u'); P([X['tlInTop'], X['tlTip'], X['tlTop'], X['tlBot'], E['creG'], [-.597, .702, 2.37]], .002, 'leuchte'); P(R['creR'][1:], .003, 'knick'); P(R['glBot'][np.abs(R['glBot'][:, 0]) < .56], .003, 'glas u'); P(R['tgGapU'], .003, 'spalt o'); P([(0, .901, 2.427), (0, .958, 2.421), (0, .845, 2.437), (.127, .831, 2.445)], .003, 'zeichen'); P([E['recT']], .002, 'mulde')
+    S3 = {n: np.array(v) for n, v in json.load(open('sym3.json')).items()}
+    for n, lo in (('fuge o', .0015), ('fuge u', .0018), ('fuge m', .0025), ('kante', .0015), ('kante m', .0030)):
+        for v in S3[n][::2]: f.pin(v[:1], v[1:2], v[2:3], max(lo, v[3]), n)
+    P([E['creG']], .002, 'leuchte'); P(json.load(open('sym_split.json')), .0018, 'trennfuge'); B = np.array(json.load(open('sym_lampe.json'))[1]); [f.pin(v[:1], v[1:2], v[2:3] + .0012, max(.0018, 1.0 * w), 'lampe') for v, w in zip(B[::3], np.interp(np.arange(len(B))[::3], [0, 20, 30, 59], [.006, .002, .0018, .0025]))]; P(R['creR'][1:], .003, 'knick'); P(R['glBot'][np.abs(R['glBot'][:, 0]) < .56], .003, 'glas u'); P(R['tgGapU'], .003, 'spalt o'); P([(0, .901, 2.427), (0, .958, 2.421), (0, .845, 2.437), (.127, .831, 2.445)], .003, 'zeichen'); P([E['recT']], .002, 'mulde')
     P([(0, 1.36, 2.03), (.3, 1.36, 2.01)], .02, 'glas o'); f.slope(x[:1], 0, [0], 1, 1)
     for i in range(f.nv): f._add(np.array([[i, f.nv + i]]), np.array([[-1, 1.]]) / .0004, 0.)
     return f.solve(quiet=quiet)

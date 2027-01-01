@@ -3,6 +3,7 @@ from scipy.interpolate import UnivariateSpline
 from base import *; from dat import *; from onring import path_td
 np.set_printoptions(suppress=True, precision=3, linewidth=170)
 def td(P): P = np.atleast_2d(P); t, d = path_td(P[:, 0], P[:, 2]); return t, P[:, 1], d
+R['tor'][:, 1] += .0011 * np.interp(td(R['tor'])[0], [4.1, 4.2, 4.6, 4.75], [0, 1, 1, 0])   # Schulterkante über dem Hinterrad (Mittel aus p03, p12, p20)
 def rowfn(pts, extra=()):
     """y(t) einer Reihe aus 3D-Punkten und (t,y)-Paaren"""
     q = [np.c_[td(p)[0], td(p)[1]] for p in pts if len(p)] + ([np.array(extra, float)] if len(extra) else []); q = np.concatenate(q); q = q[np.argsort(q[:, 0])]; k = np.r_[True, np.diff(q[:, 0]) > .004]; q = q[k]; return PchipInterpolator(q[:, 0], q[:, 1], extrapolate=False), q
@@ -61,7 +62,9 @@ def ring(quiet=False, mu=12., extra={}):
     f = FoldField(TT, ROWS, SUB, CREASE); f.bend(mu); f.fair(np.interp(TT, [0, 1.0, 1.35, 1.75, 2.05, 4.25, 4.55, 4.9, 5.1, L], [.002, .002, .05, .5, 60, 60, 1., .05, .002, .002]))
     def pin(P, s, name): t, y, d = td(P); f.pin(t, y, d, s, name)
     G = {k: (np.array(v[1]), np.array(v[0]), np.array(v[2])) for k, v in GAPS.items()}
-    a, y, d = td(R['tor']); d = d + PchipInterpolator([1.6, 1.955, 3.05, 4.095, 4.6], [0, -.0015, .003, .0039, 0])(np.clip(a, 1.6, 4.6)); f.pin(a, y, d, np.where((a > 2.05) & (a < 4.0) & (np.abs(a - 3.05) > .13), .006, .0025), 'tornado')
+    a, y, d = td(R['tor']); d = d + PchipInterpolator([1.6, 1.955, 3.05, 4.095, 4.6], [0, -.0015, .003, .0039, 0])(np.clip(a, 1.6, 4.6)); m = (a < 4.13) | (a > 4.80); f.pin(a[m], y[m], d[m], np.where((a > 2.05) & (a < 4.0) & (np.abs(a - 3.05) > .13), .006, .0025)[m], 'tornado')
+    # Seitenteil hinten: Rand des Tankdeckels, aus p20 und p24 räumlich bestimmt
+    q = np.array(json.load(open('tank.json'))); q = q[1:] if q[0, 1] > 1.01 else q; f.pin(q[:, 0], q[:, 1], q[:, 2], .0022, 'tank')
     b2 = R['belt2'].copy(); b2[:, 0] = np.interp(b2[:, 2], [-.93, -.5, 0, 9], [-.817, -.8215, -.8185, -.8185]) * (b2[:, 2] < 0) + b2[:, 0] * (b2[:, 2] >= 0); pin(b2, .003, 'belt'); pin(R['hoodGap'][R['hoodGap'][:, 2] < -1.07], .002, 'hoodGap'); 
     for k in 'ABC':
         a, y, x = G[k]; m = np.ones(len(a), bool)
@@ -87,6 +90,8 @@ def ring(quiet=False, mu=12., extra={}):
     # Seitenscheiben und Dachkante
     ct = R['chrTop'].copy(); ct = ct[td(ct)[0] > 2.82]; ct[:, 0] += np.interp(td(ct)[0], [2.8, 3.0, 3.17], [.009, .004, 0]); pin(ct, .002, 'chromO'); pa = np.array(json.load(open('pillar.json'))); f.pin(pa[:, 0], pa[:, 1], pa[:, 2], .002, 'chromA'); tg = R['tgGapU']; pin(tg, .002, 'tgGapU')
     for n, a in extra.items(): f.pin(a[:, 0], a[:, 1], a[:, 2], .003, n)
+    # Klappenfuge: dieselben Raumpunkte wie auf der Heckklappe
+    q = np.array(json.load(open('sym_split.json'))); pin(q * [-1, 1, 1], .0018, 'leuchtenfuge'); S3 = json.load(open('sym3.json')); q = np.array(S3['fuge o'])[1::3, :3]; pin(q * [-1, 1, 1], .0025, 'klappenfuge')
     return f.solve(quiet=quiet, iters=2 if quiet else 3)
 if __name__ == '__main__':
     import time; t0 = time.time(); f = ring_c(); print('Zeit', round(time.time() - t0, 1)); pickle.dump(f, open('ring.pkl', 'wb'))

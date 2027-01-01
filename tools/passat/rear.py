@@ -71,7 +71,7 @@ def rear(out, q=1.):
     tol = 2.8e-4 * q; ln = np.linspace; pk = dict(tol=tol, ang=12)
     tq = lambda P: (lambda A: np.c_[A[:, 0], y2q(A[:, 0], A[:, 1])])(np.asarray([p[:2] for p in P], float))
     # --- Hauptteil
-    seam = sp(L.SEAMR, .006); ar = sp(L.ARR2, .008); tl = sp(L.TL_O, .006); lb = tl[(tl[:, 0] > 5.046) & (tl[:, 0] < 5.3475) & (tl[:, 1] < .853)]; lb = lb[np.argsort(lb[:, 0])]; g = GTY[(GTY[:, 1] < .8505)][:, :2]; ge = np.r_[[(5.3480, .8520)], g[::2], [(TE, .5965)]]; k = ge[:, 1] >= .697; gq = np.r_[np.c_[ge[k, 0], y2q(ge[k, 0], ge[k, 1])], np.c_[ge[~k, 0], np.full((~k).sum(), QH)]]
+    seam = sp(L.SEAMR, .006); ar = sp(L.ARR2, .008); tl = sp(L.TL_O, .006); lb = tl[(tl[:, 0] > 5.046) & (tl[:, 0] < 5.3490) & (tl[:, 1] < .8542)]; lb = lb[np.argsort(lb[:, 0])]; g = GTY[(GTY[:, 1] < .8505)][:, :2]; ge = np.r_[[(5.3493, .8526)], g[::2], [(TE, GAPL[-1][1])]]; k = ge[:, 1] >= .697; gq = np.r_[np.c_[ge[k, 0], y2q(ge[k, 0], ge[k, 1])], np.c_[ge[~k, 0], np.full((~k).sum(), QH)]]
     s1 = np.c_[ln(4.6530, TE, 70), ST1(ln(4.6530, TE, 70))]; ar1 = ar[ar[:, 1] > .4075]; bc = [(4.7145, .4460), (4.7185, .4300), (4.7300, .4240), (4.80, .4262), (4.95, .4372), (5.10, .4490)]
     cr = lambda o: (np.c_[ln(5.02, TE, 60), np.full(60, o)], 0); fo = np.array(M['folds'][0][0])
     patch(out, 'paint', bmpS, [(tq(seam), 'g'), (tq(lb), 'g'), (gq, ('g', .0022, .0045, .012, 'dark', 0)), (np.array([(TE, QH), (TE, float(ST1(TE) - F3(TE)))]), 'k'), (tq(s1[::-1]), ('g', .0022, .0008, .008, 'dark', 0)), (tq(ar1[::-1]), ('g', .003, 0., .022, 'paint', 0))], creases=[cr(-.0035), cr(0), cr(.0035), (tq(fo[2:-2]), 0)] + [(tq(LineString(sp(L.BANDR, .008)).offset_curve(o).coords), 0) for o in (-.0035, .0035)], aniso=1.8, **pk)

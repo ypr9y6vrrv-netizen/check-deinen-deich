@@ -2,18 +2,20 @@
 from rear import *; import front as F_
 ln = np.linspace
 def floorS(z): return np.interp(z, [-2.25, -1.95, -1.0, 1.0, 1.75, 2.0, 2.45], [.236, .208, .210, .222, .290, .322, .326])
-ARCH = ([(1.869, .192), (1.8700, .25)] + L.ARF + L.ARF2[1:] + [(1.0880, .25), (1.0815, .182)], [(3.8985, .2345), (3.8800, .290), (3.8740, .340)] + L.ARR + L.ARR2[1:])
+ARCH = ([(1.8690, .192), (1.8664, .2297), (1.8640, .2519), (1.8612, .2725), (1.8592, .2929)] + L.ARF + L.ARF2[1:] + [(1.0880, .25), (1.0815, .182)], [(3.8665, .236), (3.8700, .2620), (3.8711, .300), (3.8711, .3363), (3.8750, .3580)] + L.ARR + L.ARR2[1:])
 def liner(out, P, zc, xi, yc=.345):
     """Radhausschale: von der umgelegten Radlaufkante nach innen auf einen Zylinder, innen geschlossen"""
-    P = sp(P, .02); X = PATH.pos(P[:, 0], Dfen(P[:, 0], P[:, 1]), P[:, 1]); n = onorm(P[:, 0], P[:, 1]); A = X - n * .0165; a = np.unwrap(np.arctan2(A[:, 1] - yc, A[:, 2] - zc)); r0 = np.hypot(A[:, 1] - yc, A[:, 2] - zc); R = [A + np.c_[0 * r0, np.sin(a) * .0015, np.cos(a) * .0015]]
+    P = sp(P, .02); X = PATH.pos(P[:, 0], Dfen(P[:, 0], P[:, 1]), P[:, 1]); n = onorm(P[:, 0], P[:, 1]); A = X - n * .0040; a = np.unwrap(np.arctan2(A[:, 1] - yc, A[:, 2] - zc)); r0 = np.hypot(A[:, 1] - yc, A[:, 2] - zc); A = A + np.c_[0 * r0, np.sin(a) * .0015, np.cos(a) * .0015]; B = A - n * .032; B[:, 0] = np.minimum(B[:, 0], -.846); R = [A, B]      # ebener Rand, 36 mm breit (p02)
     for x, r in ((.835, .400), (.77, .408), (.66, .410), (xi + .03, .408), (xi, .385), (xi, .20), (xi, .02)): w = 1. if x < .8 else .6; rr = r0 * (1 - w) + np.maximum(r, r0) * w if x > .7 else np.full(len(a), r); R.append(np.c_[np.full(len(a), -x), yc + np.sin(a) * rr, zc + np.cos(a) * rr])
-    c = np.array([-.80, yc, zc]); grid(out, 'liner', np.array(R), sharp=(5,), ref=lambda g: c - g)
+    c = np.array([-.80, yc, zc]); grid(out, 'liner', np.array(R), sharp=(1, 6), ref=lambda g: c - g)
 def under(out, q=1.):
     # --- Bodenplatte innerhalb des Umrisses, Radhäuser ausgespart
     t = ln(0, TE, 220); d = np.zeros(220); f, s, r = t < 1.082, (t > 1.875) & (t < 3.90), t > 4.69; d[f] = F_.Dlip(t[f], F_.LBOT(t[f])) - .027; d[s] = dSCU(t[s]) - .003; rb = Fn([(4.69, .2645), (4.80, .2725), (4.90, .2822), (5.0, .2912), (5.0815, .2985)] + DBOT[1:]); d[r] = Dlw(t[r], rb(t[r])) - .012; m = f | s | r; d = np.interp(t, t[m], d[m]); c, n = PATH.at(t); O = c + n * d[:, None]
     pg = Polygon(np.r_[O, [(0, O[-1, 1]), (0, O[0, 1])]]).buffer(0); hz = lambda zc, xi: Polygon([(xi, zc - .40), (1, zc - .40), (1, zc + .40), (xi, zc + .40)]); pg = pg.difference(hz(-1.393, .47)).difference(hz(1.393, .56)); fl = Surf(lambda x, z: np.stack([-np.asarray(x, float), floorS(z), np.asarray(z, float)], -1), lambda a, b: np.broadcast_to([0, -1., 0], np.shape(np.asarray(a, float) + 0) + (3,)))
     for p in polys(pg): patch(out, 'dark', fl, [(np.array(p.exterior.coords), 'k')], tol=6e-3, ang=5, ntol=90, simp=2e-3)
     liner(out, ARCH[0], -1.393, .47); liner(out, ARCH[1], 1.393, .56)
+    # Schrauben der Radhausschale hinten im vorderen Radlauf (Lage und Größe aus p02)
+    for c, r in (((-.8847, .4065, -1.0226), .0105), ((-.8682, .2656, -1.0024), .0105), ((-.8803, .2804, -1.0024), .0050)): revolve(out, 'matt', [(r, .0002), (r, .0012), (r * .75, .0022), (r * .28, .0024), (r * .22, .0006), (0, .0006)], np.array(c), np.array([0, 0, -1.]), np.array([0, 1., 0]), seg=16, side='B', flip=True)
     # --- Endschalldämpfer quer hinten links (Umriss aus p03), Rohr nach vorn
     u = ln(-1, 1, 15); w = np.sqrt(np.maximum(0, 1 - np.abs(u) ** 5)); th = ln(0, 2 * np.pi, 25); G = np.array([np.c_[np.full(25, -.553 + .205 * a), .345 + np.sin(th) * .112 * b, 2.035 + np.cos(th) * .165 * b] for a, b in zip(u, w)]); grid(out, 'muff', G, 'C', ref=lambda g: g - np.array([-.553, .345, 2.035])); 
     P = np.array([(-.40, .34, 1.95), (-.20, .335, 1.80), (-.06, .30, 1.45), (-.03, .255, .9), (-.03, .245, -.6)]); k = Curve3(P); th = ln(0, 2 * np.pi, 11); sweep(out, 'muff', k(ln(0, 1, 16)), [0, 1., 0], np.c_[np.cos(th), np.sin(th)][:-1] * .030, 'C', ring=True, caps=False, ang=60)

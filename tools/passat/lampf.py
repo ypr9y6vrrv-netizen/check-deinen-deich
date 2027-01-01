@@ -1,6 +1,7 @@
 # LED-Hauptscheinwerfer: Lichtscheibe, Blende, Tagfahrlicht mit Zähnen, drei Reflektorkammern, Chromlinie, Blinker
 from front import *
 from shapely.geometry import box
+dp2 = lambda d, S=None: deep(S or fendU, d, EYE2)      # Linien der Leuchte sind in Koordinaten des Messfotos angegeben
 import json as _json, os as _os
 SCH = _json.load(open(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'schein.json')))      # Umrisse aus dem Messfoto (scheinbild.py)
 DRLO = Fn([(.523, .6938), (.55, .6969), (.70, .7114), (.80, .7224), (.90, .7309), (1.0, .7386), (1.10, .7454), (1.120, .7448)]); DRLU = Fn([(.523, .6890), (.55, .6918), (.70, .7054), (.80, .7165), (.90, .7258), (1.0, .7343), (1.10, .7420), (1.120, .7442)])

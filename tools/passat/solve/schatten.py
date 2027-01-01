@@ -22,6 +22,7 @@ def sh3(n): x,y,z=n.T; return np.c_[sh(n),x*y*z,y*(5*y*y-3),x*(5*y*y-1),z*(5*y*y
 X=np.c_[sh(Nn),sh3(R)*Fr[:,None]]; L=g.ravel()[ok]; er=cv2.erode(ok.reshape(H,W).astype(np.uint8),np.ones((5,5),np.uint8)).ravel()[ok]>0; w=er*(L<.97)*1.; lam=1e-3*np.trace(X.T@X)/len(X)*np.eye(X.shape[1])*len(X)*1e-3
 for k in range(12): a=np.linalg.solve((X*w[:,None]).T@X+lam,(X*w[:,None]).T@L); r=L-X@a; sg=1.48*np.median(abs(r[w>0])); w=er*(L<.97)/np.maximum(1,(abs(r)/(1.5*sg))**2)
 pred=X@a; print(ph,'Punkte',ok.sum(),'Streuung',round(sg,4),'mittlere Helligkeit',round(np.median(L),3))
-full=lambda v,b=0.: (lambda z: (z.__setitem__(ok,v),z.reshape(H,W))[1])(np.full(H*W,b)); np.savez('sch_'+ph,ok=ok.reshape(H,W),pred=full(pred),L=g,N=Nn,P=P,a=a,sg=sg)
+al=pr>=0; Ta=F[pr[al]]; ua,va=uv[al].T; Pa=np.zeros((H*W,3),np.float32); Pa[al]=V[Ta[:,0]]*(1-ua-va)[:,None]+V[Ta[:,1]]*ua[:,None]+V[Ta[:,2]]*va[:,None]; mi=np.full(H*W,-1,np.int16); mi[al]=M[pr[al]]
+full=lambda v,b=0.: (lambda z: (z.__setitem__(ok,v),z.reshape(H,W))[1])(np.full(H*W,b)); np.savez('sch_'+ph,ok=ok.reshape(H,W),pred=full(pred),L=g,N=Nn,P=P,a=a,sg=sg,Pa=Pa.reshape(H,W,3),mi=mi.reshape(H,W),mats=np.array(mats),R=R,Fr=Fr,d=d,w=w)
 enc=lambda l: np.clip(np.where(l<=.0031308,l*12.92,1.055*np.maximum(l,1e-6)**(1/2.4)-.055),0,1)*255
 A=enc(g); B=enc(full(pred)); Dl=np.where(ok.reshape(H,W),128+(enc(g)-enc(full(pred)))*4,90); cv2.imwrite(f'sch_{ph}.png',np.vstack([A,B,np.clip(Dl,0,255)]).astype(np.uint8))

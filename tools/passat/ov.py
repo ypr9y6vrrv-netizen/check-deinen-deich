@@ -1,9 +1,9 @@
 # Linien (3D) auf Foto legen: ov.py aus foto x0 y0 x1 y1 k modul:ausdruck;...   Ausdruck liefert Nx3-Punkte
-import sys, os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path.append('/tmp/claude-0/s/647633779765/scratchpad/passat')
+import sys, os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path.append('./')
 import numpy as np, cv2; from side import *; from top import *
 from tri import C, project
 def ov(ph, box, k, Ls, both=True):
-    x0, y0, x1, y1 = box; p = f'/tmp/claude-0/s/647633779765/scratchpad/passat/ref/{ph}_3840.jpg'; q = 2.
+    x0, y0, x1, y1 = box; p = f'./ref/{ph}_3840.jpg'; q = 2.
     if not os.path.exists(p): p = p.replace('3840', '1920'); q = 1.
     im = cv2.imread(p); a = cv2.warpAffine(im, np.float32([[k / q, 0, -x0 * k], [0, k / q, -y0 * k]]), (int((x1 - x0) * k), int((y1 - y0) * k)), flags=cv2.INTER_CUBIC); col = [(0, 0, 255), (0, 220, 0), (255, 80, 0), (220, 0, 220), (0, 170, 255), (200, 200, 0)]
     for i, P in enumerate(Ls):

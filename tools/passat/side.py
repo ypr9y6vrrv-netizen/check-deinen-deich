@@ -48,6 +48,7 @@ GA, GB, GC = (CUR[k] for k in ('gapA', 'gapB', 'gapC'))
 rng = lambda G, a, b: [tuple(p) for p in G if a < p[1] < b]
 line = lambda f, a, b, n=60, off=0.: np.c_[np.linspace(a, b, n), f(np.linspace(a, b, n)) + off]
 rows = lambda k, a, b, w, n=90: [(FLD['ring'].line(k, a, b, n, o), 0) for o in ((-w, 0, w) if w else (0,))]
+TANK = [(4.4395,1.0079), (4.4308,1.012), (4.4193,1.0138), (4.3985,1.0145), (4.3586,1.0135), (4.3184,1.0119), (4.2904,1.01), (4.2712,1.0065), (4.2553,1.0003), (4.2389,0.9894), (4.2236,0.9773), (4.2095,0.9643), (4.1997,0.953), (4.1953,0.9458), (4.1942,0.9415), (4.1937,0.9328), (4.1922,0.9203), (4.1911,0.9083), (4.194,0.8973), (4.1957,0.8832), (4.1988,0.874), (4.2054,0.8677), (4.2172,0.8638), (4.2369,0.8626), (4.2731,0.8635), (4.3144,0.865), (4.3438,0.8664), (4.3658,0.8685), (4.3841,0.873), (4.3979,0.8794), (4.4105,0.8897), (4.4233,0.9039), (4.4368,0.9205), (4.4479,0.9299), (4.452,0.9401), (4.4534,0.9522), (4.451,0.9618), (4.4498,0.9734), (4.4487,0.9878), (4.4469,0.9981)]
 def side(out, q=1., A=6., ang=8, As=16.):
     tol = 2.8e-4 * q; pk = dict(aniso=A, tol=tol, ang=ang); gr = lambda t: LEI(t) + .0062      # Grund der Nut unter der Türkante
     ga = sp(rng(GA, .35, .925)[::4] + [(1.9695, .9285)], .01); ga = ga[np.argsort(ga[:, 1])]; gal = sp(L.GA_LOW, .004); gb = np.array(rng(GB, .29, .999))[::3]; gb = np.r_[gb, [(3.0612, BLf(3.0612) - .001)]]; gcl = sp(L.GC_LOW, .004); gc = np.array(rng(GC, .39, 1.04))[::3]; gc = np.r_[gc, [(4.1245, BLf(4.1245) - .001)]]
@@ -68,7 +69,10 @@ def side(out, q=1., A=6., ang=8, As=16.):
     lamp = np.r_[tl[j0:j1 + 1][::-1], tl[j2:][::-1][:-1] if False else np.zeros((0, 2)), tl[j2:][::-1]]; arR = sp(L.ARR, .006); tg = tgu[(tgu[:, 1] > .9995) & (tgu[:, 1] < 1.352)]
     J = sp([(4.30, 1.3712), (4.40, 1.3655), (4.50, 1.3585), (4.62, 1.3525), (4.75, 1.3495), (4.8605, 1.3492)], .02)
     ow = np.r_[dt(4.1245, 4.46, 14), rear[::-1][:-1]]; k = np.argmin(np.abs(rear[:, 0] - 4.50)); ow = np.r_[dt(4.1245, 4.46, 14), rear[k:][::-1]]
-    patch(out, 'paint', ring, [(gcu, 'g'), (ow, ('g', .0015, .0015)), (np.r_[[ow[-1]], J[J[:, 0] > ow[-1][0] + .01]], 'k'), (tg[::-1], 'g'), (lamp, 'g'), (sp(L.SEAMR[::-1], .008), 'g'), (arR[::-1], ('g', .003, 0., .022, 'paint', 0)), (line(gr, 3.8777, 3.716, 10), ('g', .002, .002))], creases=rows(5, 4.10, 4.96, .0026) + rows(1, 3.715, 3.78, .0012) + [(LineString(sp(L.BANDR, .008)).offset_curve(o).coords, 0) for o in (-.0035, .0035)], **{**pk, 'aniso': 1.7})
+    # Umriss der Tankklappe (nur rechts), aus p20 und p24 räumlich gemessen; echte Fuge
+    fq = [(gcu, 'g'), (ow, ('g', .0015, .0015)), (np.r_[[ow[-1]], J[J[:, 0] > ow[-1][0] + .01]], 'k'), (tg[::-1], 'g'), (lamp, 'g'), (sp(L.SEAMR[::-1], .008), 'g'), (arR[::-1], ('g', .003, 0., .022, 'paint', 0)), (line(gr, 3.8777, 3.716, 10), ('g', .002, .002))]; fc = rows(5, 4.10, 4.96, .0026) + rows(1, 3.715, 3.78, .0012) + [(LineString(sp(L.BANDR, .008)).offset_curve(o).coords, 0) for o in (-.0035, .0035)]; fl = sp(TANK + TANK[:1], .005)
+    patch(out, 'paint', ring, fq, creases=fc, side='C', **{**pk, 'aniso': 1.7})
+    patch(out, 'paint', ring, fq, holes=[[(fl, ('g', .0013, .0030))]], creases=fc, side='R', **{**pk, 'aniso': 1.7}); patch(out, 'paint', ring, [(fl, ('g', .0013, .0030))], creases=rows(5, 4.18, 4.46, .0026), side='R', **{**pk, 'aniso': 1.7})
     # --- Leiste an Kotflügel und Türen, Schweller mit Seitenteil
     tp = lambda a, b, n=30: line(LEI, a, b, n, .0040); bt = lambda a, b, n=30: line(SCO, a, b, n); hk = ('g', .0014, .0030); hl = ('g', .0014, .002); gl = cut(gal, 0, LEI(1.956) + .0042); lk = dict(aniso=As, tol=tol, r=.0014, gap=.003, ang=ang)
     cr = lambda a, b: [(line(KNI, a, b, 40, o), 0) for o in (-.0019, 0, .0019)] + [(line(LEI, a, b, 40, o), 0) for o in (-.0068, -.0036)]

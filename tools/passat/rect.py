@@ -1,9 +1,9 @@
 # Foto auf eine Fläche entzerren: rect.py aus modul.fläche a0 a1 b0 b1 mm fotos [linien] [raster]; foto mit '+' = rechte Fahrzeugseite
-import sys, os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path.append('/tmp/claude-0/s/647633779765/scratchpad/passat')
+import sys, os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path.append('./')
 import numpy as np, cv2, importlib, geo
 def rect(S, a0, a1, b0, b1, mm, ph, Ls=(), grid=.05, off=0., flip=True, side=1):
     from tri import C, project
-    n = ph.rstrip('+'); p = f'/tmp/claude-0/s/647633779765/scratchpad/passat/ref/{n}_3840.jpg'; k = 2.
+    n = ph.rstrip('+'); p = f'./ref/{n}_3840.jpg'; k = 2.
     if not os.path.exists(p): p = p.replace('3840', '1920'); k = 1.
     im = cv2.imread(p); w, h = int((a1 - a0) * 1000 / mm), int((b1 - b0) * 1000 / mm); A, B = np.meshgrid(a0 + (np.arange(w) + .5) * mm / 1000, (b1 - (np.arange(h) + .5) * mm / 1000) if flip else b0 + (np.arange(h) + .5) * mm / 1000)
     X = S(A.ravel(), B.ravel(), off, True).copy(); X = X * [-1, 1, 1] if ph.endswith('+') else X; uv, z = project(C[n], X); uv = (uv + .5) * k - .5; o = cv2.remap(im, uv[:, 0].reshape(h, w).astype(np.float32), uv[:, 1].reshape(h, w).astype(np.float32), cv2.INTER_CUBIC)

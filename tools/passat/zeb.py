@@ -1,4 +1,4 @@
-import sys, os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path.append('/tmp/claude-0/s/647633779765/scratchpad/passat')
+import sys, os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path.append('./')
 import numpy as np, cv2, pickle, mesh, view
 from view import *
 def orth(out, name, eye, look, w, h, k, zebra=False, up=(0, 1, 0)):
@@ -11,4 +11,4 @@ def orth(out, name, eye, look, w, h, k, zebra=False, up=(0, 1, 0)):
     if zebra: g = (np.sin(np.arctan2(R[:, 1], np.hypot(R[:, 0], R[:, 2])) * 45) > 0) * .55 + .2; col = np.repeat(g[:, None], 3, 1); m = S.m[q] != S.names.index('paint'); col[m] *= .3
     else: c = np.array([MAT.get(x, (.5, .5, .5)) for x in S.names])[S.m[q]]; E = env(R)[:, None]; L = np.array([.35, .85, -.25]); L /= np.linalg.norm(L); fr = .05 + .95 * (1 - np.clip(-(n * dh).sum(1), 0, 1)) ** 5; col = c * (.35 + .25 * n[:, 1] + .55 * np.clip(n @ L, 0, 1))[:, None] + fr[:, None] * E
     img = np.ones((W * H, 3)) * .85; img[hit] = col; cv2.imwrite(name, (np.clip(img.reshape(H, W, 3)[:, :, ::-1], 0, 1) ** (1 / 1.6) * 255).astype(np.uint8))
-if __name__ == '__main__': orth('/tmp/claude-0/s/647633779765/scratchpad/passat/out.pkl', sys.argv[1], (-6, 1.6, .2), (0, .75, .2), 4.7, 1.45, 330, zebra=len(sys.argv) > 2)
+if __name__ == '__main__': orth('./out.pkl', sys.argv[1], (-6, 1.6, .2), (0, .75, .2), 4.7, 1.45, 330, zebra=len(sys.argv) > 2)

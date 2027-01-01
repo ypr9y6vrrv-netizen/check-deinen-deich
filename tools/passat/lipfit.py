@@ -1,4 +1,4 @@
-from front import *; sys_ = __import__('sys'); sys_.path.append('/tmp/claude-0/s/647633779765/scratchpad/passat')
+from front import *; sys_ = __import__('sys'); sys_.path.append('./')
 from tri import C, ray
 import front as FR
 from scipy.interpolate import UnivariateSpline

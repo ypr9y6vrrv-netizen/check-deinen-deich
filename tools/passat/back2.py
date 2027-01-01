@@ -43,6 +43,10 @@ for k, (q, V, F, M) in T.items():
         for n_, w_ in (('comb', .66), ('lampG', .60), ('lampK2', .58), ('lampS', .50), ('silver', .76), ('mirror', .70), ('lampB', .62), ('white', .95)):
             if n_ in ST: m = (M == ST.index(n_)) & (V[:, 2] < -1.70); AO[k][m] = w_
         if 'trich' in ST: m = M == ST.index('trich'); AO[k][m] = .46 + .06 * AO[k][m]
+# Hinter Kennzeichenhalter und Schild liegende Lackpunkte wären fast schwarz gebacken und würden als Flecken über große Dreiecke verschmieren
+for k, (q, V, F, M) in T.items():
+    if k in AO and 'paint' in ST:
+        m = (M == ST.index('paint')) & (np.abs(V[:, 2]) > 2.15) & (np.abs(V[:, 0]) < .40) & (V[:, 1] > np.where(V[:, 2] > 0, .66, .34)) & (V[:, 1] < np.where(V[:, 2] > 0, .84, .58)); AO[k][m] = np.maximum(AO[k][m], .74)
 K = 6
 for t, ii in (('rad_f', (0, 1)), ('rad_r', (0, 1)), ('rad_b', (0,)), ('rad_b2', (1,)), ('rad_s', (0,)), ('rad_s2', (1,))):
     _, V, F, M = T[t + '_stoff_C']; A = np.zeros(len(V)); ph = [0.] if 'rad_s' in t else np.arange(K) * 2 * np.pi / K + .1

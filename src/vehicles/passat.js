@@ -10,7 +10,7 @@ const FARBE = {
   dark: [0x0a0a0b, 0.9, 0, 0.3], chrome: [0xe3e6ea, 0.1, 1], seal: [0x0e0e0f, 0.72, 0, 0.5], gloss: [0x060607, 0.07, 0], inner: [0x141416, 0.85, 0, 0.4], matt: [0x28282b, 0.68, 0, 0.6], black: [0x1c1c1f, 0.6, 0, 0.5],
   lampD: [0x141416, 0.35, 0, 0.8], lampW: [0xd9dbde, 0.35, 0], mirror: [0xd0c8bc, 0.45, 0.55], lampG: [0x8c867c, 0.55, 0], silver: [0xd8d2c8, 0.32, 0.5], lampK2: [0x4a4744, 0.5, 0], comb: [0xb0a99c, 0.55, 0], amber: [0xd07a1c, 0.3, 0],
   trim: [0x121214, 0.7, 0, 0.4], mglas: [0xbcc4cc, 0.03, 1], reflex: [0xa60d14, 0.18, 0], lampK: [0x4a080e, 0.35, 0], lampKi: [0x6e222b, 0.45, 0], lampKd: [0x1c0205, 0.4, 0, 0.6], lampW2: [0xb9bbbd, 0.4, 0], lampB: [0x37373b, 0.4, 0], lampS: [0x232327, 0.45, 0, 0.7], trich: [0x565458, 0.62, 0, 0.7], liner: [0x0b0b0c, 0.95, 0, 0.3], iSitz: [0x1f1f22, 0.92, 0, 0.4], iDunkel: [0x1c1c1e, 0.78, 0, 0.5], iTeppich: [0x111112, 1, 0, 0.2],
-  iSilber: [0xb9bdc2, 0.35, 0.6], iHell: [0xbfbeb8, 0.92, 0, 0.4], muff: [0x7f8082, 0.45, 0.7], white: [0xffffff, 0.42, 0], rim: [0xc6cacf, 0.27, 0.72], bolzen: [0x1d1e20, 0.45, 0.4], tire: [0x303032, 0.9, 0, 0.5], disc: [0xa6a8aa, 0.3, 0.9], sattel: [0x8a8c8f, 0.5, 0.5],
+  iSilber: [0xb9bdc2, 0.35, 0.6], iHell: [0xbfbeb8, 0.92, 0, 0.4], muff: [0x7f8082, 0.45, 0.7], white: [0xffffff, 0.42, 0], rim: [0xc6cacf, 0.27, 0.72], bolzen: [0x1d1e20, 0.45, 0.4], tire: [0x4a4a4d, 0.86, 0, 0.55], disc: [0xa6a8aa, 0.3, 0.9], sattel: [0x8a8c8f, 0.5, 0.5],
   tail: [0xff2010, 0.3, 0], tail2: [0xff2c14, 0.3, 0], tail3: [0x6c0306, 0.3, 0],
 };
 
@@ -140,7 +140,7 @@ export function buildPassat(spec) {
   // Modellmitte liegt zwischen den Achsen, der Ursprung des Spiels im Schwerpunkt
   const off = spec.wheelbase * spec.wf - ACHSE; body.position.z = off;
   // Firmenrot: etwas dunkler als die Hausfarbe, damit es nach der Belichtung des Spiels so aussieht wie auf dem Foto
-  const lack = spec.look.color === '#d2051e' ? (globalThis.__LACK || '#ad041a') : spec.look.color, D = THREE.DoubleSide, paint = gebacken(new THREE.MeshPhysicalMaterial({ color: lack, roughness: 0.42, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.1, side: D }), 'lack');
+  const lack = spec.look.color === '#d2051e' ? '#ad041a' : spec.look.color, D = THREE.DoubleSide, paint = gebacken(new THREE.MeshPhysicalMaterial({ color: lack, roughness: 0.42, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.1, side: D }), 'lack');
   const stoff = gebacken(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1, side: D }), 'stoff');
   const head = gebacken(new THREE.MeshStandardMaterial({ color: 0xdfe5ea, roughness: 0.25, emissive: 0xfff6e6, emissiveIntensity: 0.8, side: D }), 'led');
   const rueck = gebacken(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, emissive: 0xffffff, side: D }), 'rueck', { leucht: true });
@@ -152,7 +152,7 @@ export function buildPassat(spec) {
   add('lack', paint, true); add('stoff', stoff, true); add('led', head, false); add('rueck', rueck, false); add('brems', brems, false); add('disp', disp, false); add('klar', klar, false, 2); add('rotglas', rot, false, 2); add('glas', glas, false, 1);
   for (const [k, h] of [['plateF', false], ['plateR', true]]) { const o = new THREE.Mesh(schild(SCHILD[k], h), kz); o.receiveShadow = true; body.add(o); }
   // Rückleuchten: ein Regler für Schlusslicht und Bremslicht; die dritte Bremsleuchte geht nur beim Bremsen an
-  let hell = 0.4; Object.defineProperty(rueck, 'emissiveIntensity', { get: () => hell > 0.5 ? hell : 0.42, set: (v) => { hell = v; brems.emissiveIntensity = v > 4 ? v * 0.8 : 0.01; }, configurable: true });
+  let hell = 0.4; Object.defineProperty(rueck, 'emissiveIntensity', { get: () => hell > 0.5 ? hell : 0.42, set: (v) => { hell = v; brems.emissiveIntensity = v > 4 ? v * 0.3 : 0.01; }, configurable: true });
   // ---------- Räder: 16-Zoll-Felge mit fünf Doppelspeichen, 215/60 R16; der Sattel dreht nicht mit
   const unsch = new THREE.MeshStandardMaterial({ color: 0xa9adb2, map: blurTexture(), transparent: true, opacity: 0, depthWrite: false, roughness: 0.35, metalness: 0.7 }); unsch.visible = false; const blur = new THREE.CircleGeometry(0.206, 48).translate(0, 0, -0.006);
   for (const i of [0, 1]) for (const s of [1, -1]) {

@@ -287,9 +287,9 @@ export const CARS = [
       idle: 800, redline: 4800, limiter: 5000, powerKW: 147, powerRpm: 4000, peakTorque: 400, torqueFrom: 1900, torqueTo: 3300, spool: 0.5, naFrac: 0.45, inertia: 0.25, lowFrac: 0.55,
       sound: { kind: 'diesel6', base: 1.6 } },
     trans: { label: '7-Gang-DSG', gears: 7, shift: 0.12, first: 48, top: 245 },
-    drive: 'FWD', mass: 1650, wf: 0.58, wheelbase: 2.79, track: 1.58, cg: 0.58,
-    dims: { L: 4.77, W: 1.83, H: 1.5 },
-    tire: { r: 0.335, mu: 1.0, desc: '215/55 R17' },
+    drive: 'FWD', mass: 1650, wf: 0.58, wheelbase: 2.786, track: 1.58, cg: 0.58,
+    dims: { L: 4.773, W: 1.832, H: 1.516 },
+    tire: { r: 0.325, mu: 1.0, desc: '215/60 R16' },
     aero: { cd: 0.29, A: 2.25, clA: 0, bal: 0.5 },
     vmax: 232, vmaxNote: 'Serie', z100: '≈ 8 s', z200: '≈ 40 s',
     // Geheimcode 1-2-3-4-5: Warp bis zu diesem Tempo (km/h), siehe physics.js

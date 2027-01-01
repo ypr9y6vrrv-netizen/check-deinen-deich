@@ -13,6 +13,15 @@ def wsplit(s, dy=0.):
     for _ in range(40): m = (lo + hi) / 2; P = shell(s, m); f = P[:, 1] < YS(P[:, 0]) + dy; lo, hi = np.where(f, m, lo), np.where(f, hi, m)
     return (lo + hi) / 2
 def rs3(P, n): P = np.asarray(P, float); u = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]; t = np.linspace(0, u[-1], n); return np.stack([np.interp(t, u, P[:, j]) for j in range(3)], 1)
+def kappenrand(out, ot):
+    """Lackierter Rand der Kappe, von hinten neben dem schwarzen Rahmen sichtbar; nach vorn versetzt, damit der Umriss von vorn bleibt"""
+    ot = np.roll(ot, -int(np.argmin(ot[:, 1])), axis=0); c = ot[:, :2].mean(0); d = ot[:, :2] - c; n = d / np.linalg.norm(d, axis=1)[:, None]; s_ = (ot[:, 0] - _r[0]) / (_r[1] - _r[0])
+    weich = lambda v, a, b: (lambda t: t * t * (3 - 2 * t))(np.clip((v - a) / (b - a), 0, 1))
+    o = np.minimum((.012 * weich(n[:, 0] * np.sign(_r[1] - _r[0]), .2, .85) + .0042 * weich(n[:, 1], .3, .9) * weich(s_, .15, .45)) * weich(n[:, 1], -.4, 0.), .014)
+    g_ = np.exp(-.5 * (np.arange(-9, 10) / 3.5) ** 2); o = np.convolve(np.pad(o, 9, 'edge'), g_ / g_.sum(), 'valid'); i = np.where(o > .0003)[0]; i0, i1 = max(i[0] - 1, 0), min(i[-1] + 1, len(o) - 1); G = []
+    for f, z in ((0., .0004), (.72, -.006), (1., -.018), (.72, -.032), (-.3, -.043)):
+        P = ot.copy(); P[:, :2] += n * (o * f)[:, None]; P[:, 2] += z; G.append(P[i0:i1 + 1])
+    m = np.r_[c, ot[:, 2].mean() - .018]; grid(out, 'paint', np.array(G), ref=lambda g: g - m)
 def mirror(out, q=1.):
     sg = np.r_[0, .008, .02, .035, .05, np.linspace(.08, .90, max(8, int(16 / q))), .93, .955, .975, .99, 1.]; C0 = shell(np.array([.45]), np.array([0.]))[0] + [0, 0, .05]; ref = lambda g: g - C0
     ws = wsplit(sg); g_ = .0022
@@ -31,6 +40,7 @@ def mirror(out, q=1.):
     grid(out, 'lampW', np.array(G), sharp=(1, 5), ref=ref)
     # Blende um das Glas: Ring am hinteren Rand, Glas etwas zurückgesetzt
     ot = np.r_[shell(sg, 1.), shell(1., np.linspace(1, -1, 13))[1:-1], shell(sg[::-1], -1.), shell(0., np.linspace(-1, 1, 13))[1:-1]]; ot = np.c_[ot[:, :2], _zr((ot[:, 0] - _r[0]) / (_r[1] - _r[0]))]; ot = rs3(np.r_[ot, ot[:1]], 121)[:-1]
+    kappenrand(out, ot)
     g = _J['glas']
     g = np.array(g); g = np.c_[sp(np.r_[g[:, :2], g[:1, :2]], .004), np.zeros(len(sp(np.r_[g[:, :2], g[:1, :2]], .004)))][:-1]; g[:, 2] = _zr((g[:, 0] - _r[0]) / (_r[1] - _r[0])) - .012; c = g.mean(0); an = lambda P: np.arctan2(P[:, 1] - c[1], P[:, 0] - c[0]); o = np.argsort(an(ot)); i = np.argsort(an(g)); ot, g = ot[o], g[i]; th = np.linspace(-np.pi, np.pi, 73)[:-1]; per = lambda P: np.stack([np.interp(th, an(P), P[:, j], period=2 * np.pi) for j in range(3)], 1); ot, g = per(ot), per(g)
     zv = np.array([0, 0, 1.]); mid = ot + (g - ot) * .75; rows = [ot, ot + zv * .0022 + (g - ot) * .10, ot + (g - ot) * .55 + zv * .0012, g + (ot - g) * .10 + zv * .004, g + zv * 0]; cl = lambda P: np.r_[P, P[:1]]

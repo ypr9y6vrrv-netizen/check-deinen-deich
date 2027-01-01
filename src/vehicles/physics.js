@@ -105,7 +105,7 @@ export class Vehicle {
   step(dt, inp, world, opts) {
     const s = this.spec, e = s.engine, tr = s.trans;
     this.events.length = 0;
-    if (opts.warp && s.warp) { this._warp(dt, inp, world, s.warp / 3.6); return; }
+    if (opts.warp && s.warp) { this._warp(dt, inp, world, opts.warp / 3.6); return; }
     if (this.warping) { this.warping = false; this.u = Math.min(this.u, 60); this._ok = null; }
     if (world && this._awaitMap(world, dt)) return;
     // Geheimmodus (nur Fahrzeuge mit spec.secret): eigene Übersetzung, mehr Leistung, Energie unbegrenzt.

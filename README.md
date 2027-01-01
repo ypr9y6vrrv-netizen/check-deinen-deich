@@ -8,7 +8,7 @@ Sobald im Navi ein Ziel steht, lädt das Spiel die Karte entlang der Route (5 Ka
 
 ## Hilti-Passat
 
-In der Fahrzeugauswahl unter „Firmenwagen“. Während der Fahrt **1-2-3-4-5** tippen: Warp bis 50.000 km/h (nochmal tippen schaltet ab). Gas beschleunigt, Bremse verzögert. Im Warp hebt der Wagen ab, und die Karte wird erst beim Langsamerwerden wieder geladen. Nicht im Rennen und nicht im realistischen Modus.
+In der Fahrzeugauswahl unter „Firmenwagen“. Während der Fahrt **1-2-3-4** tippen: bis 2.000 km/h. **1-2-3-4-5**: Warp bis 50.000 km/h. Derselbe Code nochmal schaltet ab. Gas beschleunigt, Bremse verzögert. Im Warp hebt der Wagen ab, und die Karte wird erst beim Langsamerwerden wieder geladen. Nicht im Rennen und nicht im realistischen Modus.
 
 ## Wetter-App
 

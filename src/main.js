@@ -297,7 +297,7 @@ class App {
     I.on('naviClear', () => this.clearNavi());
     this.hud.onNaviClear = () => this.clearNavi();
     I.on('ersToggle', () => this.toggleErs());
-    I.on('warp', () => this.toggleWarp());
+    I.on('warp', () => this.toggleWarp()); I.on('warp2000', () => this.toggleWarp(2000));
     I.on('secret600', () => this.toggleSecret(600));
     I.on('secret800', () => this.toggleSecret(800));
     I.on('secret1000', () => this.toggleSecret(1000));
@@ -354,12 +354,15 @@ class App {
 
   // Geheimmodus (Codes in input.js): RB22 bis 600 bzw. 800 km/h, Energie unbegrenzt – nicht gespeichert.
   // Derselbe Code nochmal schaltet aus, der andere wechselt die Stufe.
-  // Hilti-Passat: 1-2-3-4-5 schaltet den Warp bis 50.000 km/h ein und aus
-  toggleWarp() {
+  // Hilti-Passat: 1-2-3-4 schaltet bis 2.000 km/h ein und aus, 1-2-3-4-5 den Warp bis 50.000 km/h.
+  // Wer 12345 tippt, löst unterwegs auch 1234 aus – deshalb merkt sich 1234 den Stand davor
+  toggleWarp(level = this.car.spec.warp) {
     if (!this.car.spec.warp) return;
     if (this.real.live || (this.battle.active && this.battle.race.phase !== 'free')) { this.toast('Hier nicht verfügbar'); return; }
-    this.warp = !this.warp; this.rig.set(0); if (!this.warp) this.car.u = Math.min(this.car.u, 60);   // die Zifferntasten haben nebenbei die Kamera umgestellt
-    this.toast(this.warp ? '🔴 Hilti-Warp an: bis 50.000 km/h · Gas beschleunigt, Bremse verzögert · 1-2-3-4-5 schaltet ab' : 'Hilti-Warp aus', 5000);
+    const full = this.car.spec.warp;
+    if (level !== full && this.warp === full) return;   // 1-2-3-4 ist der Anfang von 12345: Im Vollwarp bleibt es dabei
+    this.warp = this.warp === level ? 0 : level; this.rig.set(0); if (!this.warp) this.car.u = Math.min(this.car.u, 60);   // die Zifferntasten haben nebenbei die Kamera umgestellt
+    this.toast(this.warp ? `🔴 Hilti-${level === full ? 'Warp' : 'Turbo'} an: bis ${level.toLocaleString('de-DE')} km/h · Gas beschleunigt, Bremse verzögert · ${level === full ? '1-2-3-4-5' : '1-2-3-4'} schaltet ab` : 'Hilti-Warp aus', 5000);
   }
 
   toggleSecret(level = 600) {
@@ -745,14 +748,14 @@ class App {
         W.update(p, null);
         this._trySpawn();
       } else if (this.started) {
-        if (!(car.warping && car.speed > 550)) W.update({ x: car.x, z: car.z }, { x: car.vx, z: car.vz });   // im Warp ist nichts nachzuladen
+        if (!(car.warping && car.speed > 600)) W.update({ x: car.x, z: car.z }, { x: car.vx, z: car.vz });   // im Warp ist nichts nachzuladen
       }
     }
     const tB = performance.now(); P.world = P.world * 0.9 + (tB - tA) * 0.1;
     // Regionswechsel (Breitengrad-Maßstab)
     if (this.started && !this.pending && !this.freeze && this.frame % 60 === 0) {
       const lat = this.cache.lat;
-      if (!(this.car.warping && this.car.speed > 550) && Math.abs(Math.cos(lat * RAD) / W.s - 1) > 0.03) this._reloadRegion('Neue Region – lade Kartendaten …');
+      if (!(this.car.warping && this.car.speed > 600) && Math.abs(Math.cos(lat * RAD) / W.s - 1) > 0.03) this._reloadRegion('Neue Region – lade Kartendaten …');
     }
     // Offline-Ausschnitt: Hinweis am Kartenrand. Dahinter gibt es keine Straßen und Häuser mehr, ein Stück weiter auch kein Gelände: zurück auf die Straße
     if (OFFLINE && this.started && !this.pending && this.cache.lat) {
@@ -785,7 +788,7 @@ class App {
       if (N.on) N.level = Math.max(0, N.level - dt / 30); else if (!inp.nos) N.level = Math.min(1, N.level + dt / 10);
     } else N.on = false;
     opts.nos = N.on;
-    opts.warp = !!this.warp && !!car.spec.warp && !this.real.live && !(this.battle.active && this.battle.race.phase !== 'free');
+    opts.warp = car.spec.warp && !this.real.live && !(this.battle.active && this.battle.race.phase !== 'free') ? this.warp || 0 : 0;
     const running = this.started && !this.pending && !this.freeze, active = running && !this.paused, shared = this.battle.traffic;
     shared.before(dt);
     if (active) {

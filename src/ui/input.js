@@ -9,7 +9,7 @@ const SECRET_CODES = [
 ];
 
 // Offener Code des Hilti-Passat
-const WARP_CODE = '12345';
+const WARP_CODE = '12345', WARP2000_CODE = '1234';
 
 const ACTIONS = {
   KeyC: 'camera', KeyT: 'traffic', KeyM: 'map', KeyL: 'lights', KeyR: 'reset', Escape: 'menu', KeyP: 'menu',
@@ -73,6 +73,7 @@ export class Input {
       if (now - (this._codeT || 0) > 2000) this._code = '';
       this._codeT = now; this._code = ((this._code || '') + tok).slice(-12);
       if (this._code.endsWith(WARP_CODE)) { this._code = ''; this._emit('warp'); return; }
+      if (this._code.endsWith(WARP2000_CODE)) this._emit('warp2000');   // Ziffern bleiben stehen: Eine 5 danach ergibt den vollen Warp
       for (const { n, h, ev, slow } of SECRET_CODES) {
         if (this._code.length >= n && (slow ? slowHash : codeHash)(this._code.slice(-n)) === h) { this._code = ''; this._emit(ev); break; }
       }

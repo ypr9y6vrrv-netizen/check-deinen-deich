@@ -1,5 +1,5 @@
 # Prüfansicht: Strahlenverfolgung (Embree) mit den gelösten Kameras, Lack-Spiegelung, Kantenüberlagerung auf dem Foto
-import numpy as np, cv2, pickle
+import numpy as np, cv2, pickle, os
 from embreex import rtcore_scene as rs
 from embreex.mesh_construction import TriangleMesh
 from tri import ray, C as CAM
@@ -27,6 +27,7 @@ def render(S, cam, x0, y0, x1, y1, k=1., zebra=False):
     metal = np.isin(S.m[q], [i for i, x in enumerate(S.names) if x in ('chrome', 'rim')]); matt = np.isin(S.m[q], [i for i, x in enumerate(S.names) if x in ('tire', 'black')])
     if zebra: g = (np.sin(r[:, 1] * 40) > 0).astype(float); col = np.repeat(g[:, None], 3, 1) * .9
     else: E = env(r)[:, None]; col = np.where(metal[:, None], c * E * 1.1, c * dif[:, None] + np.where(matt, .15, 1.)[:, None] * fr[:, None] * E)
+    if os.environ.get('RUECK'): gn = np.cross(S.v[T[:, 1]] - S.v[T[:, 0]], S.v[T[:, 2]] - S.v[T[:, 0]]); zw = np.isin(S.m[q], [i for i, x in enumerate(S.names) if x in ('gloss', 'black', 'seal', 'matt', 'dark', 'liner', 'inner', 'trim', 'lampD', 'lampK', 'lampK2', 'lampG', 'lampW', 'led', 'comb', 'silver', 'tail', 'tail2', 'tail3', 'glass', 'clear', 'lens', 'mglas')]); col[((gn * dh).sum(1) > 0) & ~zw] = (0, 1, 0); g_ = ((gn * dh).sum(1) > 0) & ~zw; X_ = o[hit][g_] + dh[g_] * t[hit][g_][:, None]; m_ = S.m[q][g_]; print('RUECKLISTE', cam if isinstance(cam, str) else '', {S.names[i]: (int((m_ == i).sum()), np.median(X_[m_ == i], 0).round(3).tolist()) for i in np.unique(m_)})
     img[hit] = col; N[hit] = n; mid[hit] = S.m[q]; dep = np.where(hit, t, 50.); return (np.clip(img, 0, 1) ** (1 / 1.6)).reshape(h, w, 3), N.reshape(h, w, 3), mid.reshape(h, w), dep.reshape(h, w)
 def edges(N, mid, dep):
     e = np.zeros(mid.shape, bool)

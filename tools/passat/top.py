@@ -67,8 +67,8 @@ def top(out, q=1.):
     # Dach
     z1 = ZMAP(u(tc, T1, 60)); side_ = np.c_[z1, RAILX(z1) + .0015]; re = CUR['roofEnd']; rear = np.c_[re[:, 2], -re[:, 0]]; rear = rear[np.argsort(-rear[:, 1])]; ws = np.array([(z, x) for x, z in sp(WSIDE, .01) if z > -.45 and x < .6135]); ws = ws[np.argsort(ws[:, 1])]
     patch(out, 'paint', roofS, [(ws + [.004, 0], ('g', .002, .0)), (side_, 'k'), (rear[rear[:, 1] < .502], 'g'), (np.array([(rear[-1][0], 0.), (ws[0][0], 0.)]), 'k')], aniso=2.2, tol=tol, ang=14)
-    # Motorhaube
-    hf = [(-2.123, 0), (-2.123, .30), (-2.1225, .44), (-2.1185, .505), (-2.096, .55), (-2.051, .622), (-2.0015, .6895), (-1.9655, .73), (-1.945, .7365)]; _hh = sp([q for q in L.HGAP if .860 < q[0] <= 1.8879], .006); _hp = PATH.pos(_hh[:, 0], Dfen(_hh[:, 0], _hh[:, 1]), _hh[:, 1]); gp = np.r_[np.c_[_hp[:, 2], -_hp[:, 0]], np.array([(-.9683, .7398)])]; _hk = _he[::-1, ::-1]; hf = [q for q in hf if q[0] < _hp[0, 2] - .012] + [tuple(gp[0])]
+    # Motorhaube (Fugenbreite entlang der geneigten Fläche gemessen: Inset entlang der Seitenkante)
+    hf = [(-2.123, 0), (-2.123, .30), (-2.1225, .44), (-2.1185, .505), (-2.096, .55), (-2.051, .622), (-2.0015, .6895), (-1.9655, .73), (-1.945, .7365)]; _hh = sp([q for q in L.HGAP if .860 < q[0] <= 1.8879], .006); _hp = PATH.pos(_hh[:, 0], Dfen(_hh[:, 0], _hh[:, 1]), _hh[:, 1]); gp = np.r_[np.c_[_hp[:, 2], -_hp[:, 0]], np.array([(-.9683, .7398)])]; _nn = hoodS(gp[:, 0], gp[:, 1])[1]; gp = gp + np.c_[0 * gp[:, 0], np.r_[.00355 * (1 - np.clip(_nn[:-1, 1] / np.hypot(_nn[:-1, 0], _nn[:-1, 1]), .3, 1)), 0]]; _hk = _he[::-1, ::-1]; hf = [q for q in hf if q[0] < _hp[0, 2] - .012] + [tuple(gp[0])]
     cr = HOOD.line(2, -2.115, -.99, 60); patch(out, 'paint', hoodS, [(sp(hf, .008), ('g', .0042, .001, .012, 'dark', 0)), (gp, 'g'), (_hk, ('g', .0018, -.0036, .012)), (np.array([(-1.095, 0), (-2.123, 0)]), 'k')], creases=[(np.c_[cr[:, 0], cr[:, 1] + o], 0) for o in (-.005, 0, .005)], aniso=2., tol=tol, ang=12)
     # Frontscheibe: schwarzer Rand und klares Glas
     w = sp(WSIDE, .012); f = sp(FRIT, .012); wo = np.r_[w, [w[0]]]

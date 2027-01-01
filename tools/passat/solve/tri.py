@@ -6,6 +6,8 @@ import os as _os
 C['p11'] = np.load(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'kam_p11.npy'))
 _u = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'kam_uu.npy')
 if _os.path.exists(_u): C['uu'] = np.load(_u)      # Nutzerfoto, 5,517-fach vergrößert
+_u = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'kam_p39.npy')
+if _os.path.exists(_u): C['p39'] = np.load(_u)     # Cockpitfoto
 def ray(cam, uv):
     uv = np.atleast_2d(uv); x = (uv - cam[7:9]) / cam[6]; r2 = (x ** 2).sum(1)
     for _ in range(3): x = (uv - cam[7:9]) / cam[6] / (1 + cam[9] * (x ** 2).sum(1))[:, None]

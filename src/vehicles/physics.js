@@ -124,7 +124,7 @@ export class Vehicle {
     // Formel 1: mehr Seitenhaftung (spec.grip bzw. gripSecret in den Geheimstufen), weich ab Schritttempo eingeblendet.
     // Die Reifen bauen sie über etwas mehr Schräglauf auf (gB), damit das Auto gutmütig bleibt.
     const gLat = (SX && SX.gripSecret ? SX.gripSecret : s.grip) ? 1 + ((SX && SX.gripSecret ? SX.gripSecret : s.grip) - 1) * smooth(3, 9, uAbs) : 1, gB = Math.sqrt(gLat);
-    const muEff = this.mu * this.latMu * gLat * (1 + this.fdPrev / (this.m * G));
+    const muEff = (SX && SX.mu ? SX.mu : this.mu) * this.latMu * gLat * (1 + this.fdPrev / (this.m * G));
     const kL = this.f1 ? 0.95 : 1.0;
     const dLim = Math.min(this.maxSteer, Math.atan(this.L * kL * muEff * G / Math.max(1, uAbs * uAbs)) + ALPHA_PEAK * gB * 0.95);
     const target = clamp(inp.steer, -1, 1);
@@ -236,7 +236,7 @@ export class Vehicle {
     const gnd = world ? world.groundAt(this.x, this.z, this.y, this._gnd || (this._gnd = {}), this.onRoad) : { h: 0, known: true, edge: null };
     const onRoad = gnd.edge;
     this.onRoad = onRoad;
-    let muS = this.mu;
+    let muS = SX && SX.mu ? SX.mu : this.mu;   // Geheimstufe: Reifenhaftung wie beim F1
     if (!onRoad && gnd.paved) { this._offT = 0; this.surface = 'road'; }   // Parkplatz, Tankstelle
     else if (!onRoad && (this._offT = (this._offT || 0) + dt) > 0.4) { muS *= this.isTruck ? 0.7 : 0.75; this.surface = 'grass'; }
     else if (!onRoad) this.surface = 'road';
@@ -274,7 +274,7 @@ export class Vehicle {
       this.aeroOpenS = clamp(this.aeroOpenS + clamp(this.aeroModeS - this.aeroOpenS, -dt / 0.12, dt / 0.4), 0, 1);
     }
     const ko = act ? this.aeroOpen : 0;
-    const clA = A.clA + (act ? (act.clA - A.clA) * ko : 0);
+    const clA = SX && SX.clA !== undefined ? SX.clA : A.clA + (act ? (act.clA - A.clA) * ko : 0);   // Geheimstufe: Abtrieb wie beim F1
     // Geheimmodus mit eigener Abtriebsverteilung (800 km/h: mehr Abtrieb hinten, damit das Heck bei diesem Tempo ruhig bleibt)
     const bal = SX && SX.bal !== undefined ? SX.bal : A.bal + (act ? (act.bal - A.bal) * ko : 0);
     const cdA = A.cd * A.A + (act ? ((SX ? SX.cd : act.cd) - A.cd) * A.A * ko : 0);
@@ -418,7 +418,7 @@ export class Vehicle {
     const sp0 = Math.hypot(this.u, this.v);
     if (s.cornerHold && !this.airborne && this.u > 5 && brake < 0.05 && this.gear > 0 && !hb) {
       // Achslasten wie geradeaus: Abtrieb der Geraden-Klappenstellung, Gewichtsverlagerung aus der Geraden-Beschleunigung
-      const clAS = act ? A.clA + (act.clA - A.clA) * this.aeroOpenS : clA, balS = act ? A.bal + (act.bal - A.bal) * this.aeroOpenS : bal;
+      const clAS = SX && SX.clA !== undefined ? SX.clA : act ? A.clA + (act.clA - A.clA) * this.aeroOpenS : clA, balS = act ? A.bal + (act.bal - A.bal) * this.aeroOpenS : bal;
       const fdA = Math.min(0.5 * RHO * clAS * this.u * this.u, s.fdMaxG ? s.fdMaxG * this.m * G : Infinity);
       const dFzS = this.m * this.axS * s.cg / this.L;
       const zF = Math.max(mg * s.wf - dFzS + fdA * balS, mg * 0.08), zR = Math.max(mg * (1 - s.wf) + dFzS + fdA * (1 - balS), mg * 0.08);

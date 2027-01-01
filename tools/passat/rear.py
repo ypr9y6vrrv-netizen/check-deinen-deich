@@ -26,10 +26,49 @@ def y2q(t, y):
     return q
 # Oberteil über der Schulterkante als glattes Raster, Kante selbst als Rundung zwischen beiden Teilen
 _tg = np.linspace(4.44, TE + .03, 150); _qg = np.r_[np.linspace(0, QH, 22), np.linspace(QH, .275, 26)[1:]]; _TT, _QQ = np.meshgrid(_tg, _qg, indexing='ij'); _uy, _uD = shell(np.minimum(_TT, 2 * TE - _TT), _QQ + 1e-5); _sy = RectBivariateSpline(_tg, _qg, _uy, s=0); _sD = RectBivariateSpline(_tg, _qg, _uD, s=len(_tg) * len(_qg) * (1.5e-4) ** 2)
-_up = lambda t, q: PATH.pos(t, _sD.ev(t, q), _sy.ev(t, q)); _lo = lambda t, q: (lambda y: PATH.pos(t, Dfen(t, y), y))(F3(t) + q)
+# Hintere Ecke: glatte Flächen zwischen den im Foto gemessenen Kanten (Plattenausgleich mit Gelenken an den Kanten)
+KKA = np.array([(5.1262, .290), (5.1228, .275), (5.1194, .2582), (5.1085, .2204), (5.0982, .1889), (5.0885, .1566), (5.0783, .1251), (5.0735, .1080), (5.0738, .1000), (5.0826, .0873), (5.0994, .0700), (5.1242, .0479), (5.1507, .0274), (5.1771, .0109), (5.2027, .0010), (5.2268, -.0020), (5.2580, -.0030), (5.2900, -.0028), (5.3677, -.0012), (5.4478, 0), (5.70, 0), (TE + .05, 0)])
+KKB = np.array([(5.0737, .1030), (5.1178, .0995), (5.1675, .0985), (5.2172, .1000), (5.2676, .1015), (5.3189, .1030), (5.3605, .1045), (5.3720, .1060)]); KKC = np.array([(5.1939, .2078), (5.2524, .2094), (5.3036, .2098), (5.3525, .2103), (5.3600, .2103)])
+def _dpl(P, t, q):
+    A, B = P[:-1], P[1:]; d = B - A; Q = np.stack([t, q], -1)[..., None, :]; u = np.clip(((Q - A) * d).sum(-1) / (d * d).sum(-1), 0, 1); return np.linalg.norm(Q - A - d * u[..., None], axis=-1).min(-1)
+def _heckglatt(h=.0025):
+    import hashlib, os, scipy.sparse as sps; from scipy.sparse.linalg import spsolve; from scipy.ndimage import gaussian_filter
+    t = np.arange(4.60, TE + .03, h); q = np.arange(-.11, .2801, h); T, Q = np.meshgrid(t, q, indexing='ij'); n, m = T.shape; Tm = np.minimum(T, 2 * TE - T); D0 = np.where(Q <= 0, Dfen(Tm, F3(Tm) + np.minimum(Q, 0)), shell(Tm, np.maximum(Q, 0) + 1e-5)[1])
+    key = hashlib.md5(np.round(D0, 6).tobytes() + KKA.tobytes() + KKB.tobytes() + KKC.tobytes() + b'v5').hexdigest(); fn = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'heckglatt.npz')
+    if os.path.exists(fn):
+        z = np.load(fn)
+        if str(z['key']) == key: return t, q, z['D'], D0
+    def cross(A, B):       # schneidet die Gitterkante A-B eine der Kanten? -> Nummer, Lage
+        hit = np.full(len(A), -1); lam = np.zeros(len(A))
+        for k, P in enumerate((KKA, KKB, KKC)):
+            for a, b in zip(P[:-1], P[1:]):
+                i = np.where((np.minimum(A, B) <= np.maximum(a, b) + 1e-9).all(1) & (np.maximum(A, B) >= np.minimum(a, b) - 1e-9).all(1))[0]
+                if not len(i): continue
+                r, s_ = B[i] - A[i], b - a; den = r[:, 0] * s_[1] - r[:, 1] * s_[0]; w = a - A[i]; den = np.where(np.abs(den) < 1e-15, np.nan, den); u = (w[:, 0] * s_[1] - w[:, 1] * s_[0]) / den; v = (w[:, 0] * r[:, 1] - w[:, 1] * r[:, 0]) / den; ok = (u >= 0) & (u < 1) & (v >= 0) & (v <= 1); hit[i[ok]] = k; lam[i[ok]] = u[ok]
+        return hit, lam
+    G = np.stack([T, Q], -1); ix = np.arange(n * m).reshape(n, m); cx, lx = (x.reshape(n - 1, m) for x in cross(G[:-1].reshape(-1, 2), G[1:].reshape(-1, 2))); cy, ly = (x.reshape(n, m - 1) for x in cross(G[:, :-1].reshape(-1, 2), G[:, 1:].reshape(-1, 2)))
+    lam = 2. + 4000. * ss(4.86, 5.02, Tm) ; wd = np.where((Tm > TS) & (Q > QH + .006), .02, 1.); R, C, V, r = [], [], [], 0
+    def add(cols, vals, w):
+        nonlocal r
+        k = len(w); R.append(np.tile(np.arange(r, r + k), len(cols))); C.append(np.concatenate(cols)); V.append(np.concatenate([np.broadcast_to(v, k) * w for v in vals])); r += k
+    eps = np.array([.0, .10, .0])      # Rest-Biegesteife über Kante / weiche Falte / auslaufende Kante
+    for ax, (c, l) in enumerate(((cx, lx), (cy, ly))):
+        I = ix if ax == 0 else ix.T; c, l = (c, l) if ax == 0 else (c.T, l.T); L = lam if ax == 0 else lam.T; a, b, d = I[:-2], I[1:-1], I[2:]; k = np.maximum(c[:-1], c[1:]); w = np.sqrt(L[1:-1]) * np.where(k < 0, 1., eps[k])
+        if True: f = (k == 2); tt = (T if ax == 0 else T.T)[1:-1]; w = np.where(f, np.sqrt(L[1:-1]) * (1 - ss(5.19, 5.25, tt)), w)
+        g = w.ravel() > 0; add([a.ravel()[g], b.ravel()[g], d.ravel()[g]], [1., -2., 1.], w.ravel()[g])
+        # Gelenk: beide Seiten treffen sich auf der Kante
+        i, j = np.where(c[1:-1] >= 0); i += 1; u = l[i, j]; f = np.full(len(i), 60.); add([I[i, j], I[i - 1, j], I[i + 1, j], I[i + 2, j]], [1 + u, -u, -(2 - u), 1 - u], f)
+    k = np.maximum.reduce([cx[:, :-1], cx[:, 1:], cy[:-1], cy[1:]]); w = np.sqrt(2 * lam[:-1, :-1]) * np.where(k < 0, 1., eps[k]); g = w.ravel() > 0; add([ix[:-1, :-1].ravel()[g], ix[1:, :-1].ravel()[g], ix[:-1, 1:].ravel()[g], ix[1:, 1:].ravel()[g]], [1., -1., -1., 1.], w.ravel()[g])
+    A = sps.csr_matrix((np.concatenate(V), (np.concatenate(R), np.concatenate(C))), shape=(r, n * m)); N = (A.T @ A + sps.diags(wd.ravel())).tocsc(); x = spsolve(N, wd.ravel() * D0.ravel(), permc_spec='MMD_AT_PLUS_A').reshape(n, m)
+    g1, g2, g3 = (gaussian_filter(x, v, mode='nearest') for v in (.9, 2.6, 1.7)); w = np.exp(-(_dpl(KKB, T, Q) / .011) ** 2) * ss(.004, .020, _dpl(KKA, T, Q)); x = g1 + (g2 - g1) * w; w3 = np.exp(-(Q / .012) ** 4) * ss(5.30, 5.55, Tm); x = x + (g3 - x) * w3
+    u = Q - np.interp(T, KKC[:, 0], KKC[:, 1]); x = x - .5 * .080 * ss(5.185, 5.335, T) * (np.sqrt(u * u + .0012 ** 2) - .0012) * np.clip(1 - np.abs(u) / .055, 0, 1) ** 2; np.savez_compressed(fn, D=x, key=key); return t, q, x, D0
+_ht, _hq, _hD, _hD0 = _heckglatt(); _FD = RectBivariateSpline(_ht, _hq, _hD, s=0)
+def _DH(t, q, alt): w = ss(4.66, 4.78, t) * ss(-.105, -.060, q); return alt + (_FD.ev(t, q) - alt) * w
+_up = lambda t, q: PATH.pos(t, _DH(t, q, _sD.ev(t, q)), _sy.ev(t, q)); _lo = lambda t, q: (lambda y: PATH.pos(t, _DH(t, q, Dfen(t, y)), y))(F3(t) + q)
 RS = lambda t: .0036 + .0034 * ss(5.30, 5.55, t)
 def _bp(t, q):
     t, q = (x.ravel() + 0. for x in np.broadcast_arrays(np.asarray(t, float), np.asarray(q, float))); sh_ = np.broadcast(np.asarray(t), np.asarray(q)).shape; P = np.zeros((len(t), 3)); r = RS(t); a, b = q <= -r, q >= r; c = ~a & ~b
+    dr = t > 4.86; c &= ~dr; a = np.where(dr, q <= 0, a); b = np.where(dr, q > 0, b)
     if a.any(): P[a] = _lo(t[a], q[a])
     if b.any(): P[b] = _up(t[b], q[b])
     if c.any(): T, R, e = t[c], r[c], 4e-4; A, B = _lo(T, -R), _up(T, R); k = (2 * R)[:, None]; m0, m1 = (A - _lo(T, -R - e)) / e * k, (_up(T, R + e) - B) / e * k; v = ((q[c] + R) / (2 * R))[:, None]; P[c] = (2 * v ** 3 - 3 * v ** 2 + 1) * A + (v ** 3 - 2 * v ** 2 + v) * m0 + (3 * v ** 2 - 2 * v ** 3) * B + (v ** 3 - v ** 2) * m1
@@ -74,7 +113,8 @@ def rear(out, q=1.):
     seam = sp(L.SEAMR, .006); ar = sp(L.ARR2, .008); tl = sp(L.TL_O, .006); lb = tl[(tl[:, 0] > 5.046) & (tl[:, 0] < 5.3490) & (tl[:, 1] < .8542)]; lb = lb[np.argsort(lb[:, 0])]; g = GTY[(GTY[:, 1] < .8505)][:, :2]; ge = np.r_[[(5.3493, .8526)], g[::2], [(TE, GAPL[-1][1])]]; k = ge[:, 1] >= .697; gq = np.r_[np.c_[ge[k, 0], y2q(ge[k, 0], ge[k, 1])], np.c_[ge[~k, 0], np.full((~k).sum(), QH)]]
     s1 = np.c_[ln(4.6530, TE, 70), ST1(ln(4.6530, TE, 70))]; ar1 = ar[ar[:, 1] > .4075]; bc = [(4.7145, .4460), (4.7185, .4300), (4.7300, .4240), (4.80, .4262), (4.95, .4372), (5.10, .4490)]
     cr = lambda o: (np.c_[ln(5.02, TE, 60), np.full(60, o)], 0); fo = np.array(M['folds'][0][0])
-    patch(out, 'paint', bmpS, [(tq(seam), 'g'), (tq(lb), 'g'), (gq, ('g', .0022, .0045, .012, 'dark', 0)), (np.array([(TE, QH), (TE, float(ST1(TE) - F3(TE)))]), 'k'), (tq(s1[::-1]), ('g', .0022, .0008, .008, 'dark', 0)), (tq(ar1[::-1]), ('g', .003, 0., .022, 'paint', 0))], creases=[cr(-.0035), cr(0), cr(.0035), (tq(fo[2:-2]), 0)] + [(tq(LineString(sp(L.BANDR, .008)).offset_curve(o).coords), 0) for o in (-.0035, .0035)], aniso=1.8, **pk)
+    _kl = np.r_[0, np.cumsum(np.linalg.norm(np.diff(KKA[1:], axis=0), axis=1))]; _kt = ln(0, _kl[-1], 150)
+    patch(out, 'paint', bmpS, [(tq(seam), 'g'), (tq(lb), 'g'), (gq, ('g', .0022, .0045, .012, 'dark', 0)), (np.array([(TE, QH), (TE, float(ST1(TE) - F3(TE)))]), 'k'), (tq(s1[::-1]), ('g', .0022, .0008, .008, 'dark', 0)), (tq(ar1[::-1]), ('g', .003, 0., .022, 'paint', 0))], creases=[(np.array(LineString(np.c_[_kt, np.interp(_kt, _kl, KKA[1:, 0]), np.interp(_kt, _kl, KKA[1:, 1])][:, 1:]).offset_curve(o).coords), 0) for o in (-.0088, -.0046, -.0016, .0016, .0046, .0088)] + [(KKB[1:-1] + [0, o], 0) for o in (-.009, 0., .009)] + [(KKC[:-1] + [0, o], 0) for o in (-.0026, .0026)] + [(tq(LineString(sp(L.BANDR, .008)).offset_curve(o).coords), 0) for o in (-.0035, .0035)], aniso=1.8, **pk)
     # --- Leiste
     t0, t1 = 4.6530, 5.2275; e = ln(t0, t1, 44); tb = ln(t1, TE, 50); up = np.c_[ln(t0, TE, 90), ST1(ln(t0, TE, 90)) - .0028]; dn = np.r_[np.c_[e, ST2(e)], np.c_[tb[1:], STB(tb[1:])]]
     patch(out, 'paint', Surf(lambda t, y: PATH.pos(t, Dlw(t, y) + .0002, y), onorm), [(up, ('g', .0026, .0)), (np.array([up[-1], dn[-1]]), 'k'), (dn[::-1], ('g', .0014, .0006)), (np.array([dn[0], up[0]]), ('g', .002, 0., .02, 'paint', 0))], aniso=8, **pk)

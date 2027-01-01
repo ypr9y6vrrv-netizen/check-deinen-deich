@@ -41,8 +41,6 @@ def sammeln(teile, rad=False):
     for f in teile:
         for (m, sd), V, N, F, uv in lade(f):
             g = GR.get(m, 'stoff'); k = (g, sd); G.setdefault(k, []).append((m, V, N, F, uv))
-            # Rückseite der Fensterzierleiste: dunkle Kopie, damit der Spalt darunter dunkel bleibt
-            if f == 'out_s' and m == 'chrome': G.setdefault(('stoff', sd), []).append(('dark', V - N * 4e-4, -N, F[:, ::-1], uv))
     R = {}
     for k, L in G.items():
         n = np.cumsum([0] + [len(l[1]) for l in L]); V = np.concatenate([l[1] for l in L]); N = np.concatenate([l[2] for l in L]); F = np.concatenate([l[3] + a for l, a in zip(L, n)]); M = np.concatenate([np.full(len(l[1]), ST.setdefault(l[0], len(ST))) for l in L])
@@ -55,7 +53,7 @@ if __name__ == '__main__':
     for f in RAD: W[f] = {k: v for k, v in sammeln([f]).items()}
     for k in K:
         if k[0] in ('lack', 'glas', 'rotglas', 'klar'):
-            V, N, M, UV, F = K[k]; s, st = (.016, 2.6) if k[0] == 'lack' else (.030, 4.); N2 = glatt(V, N, F, s, st); a = np.degrees(np.arccos(np.clip((N * N2).sum(1), -1, 1))); print(k, 'Normalen geglättet: Median %.2f°, 95%% %.2f°, max %.1f°' % (np.median(a), np.percentile(a, 95), a.max()), flush=True); K[k] = (V, N2, M, UV, F)
+            V, N, M, UV, F = K[k]; s, st = (.016, 2.6) if k[0] == 'lack' else (.030, 4.) if k[0] == 'glas' else (.009, 2.); N2 = glatt(V, N, F, s, st); a = np.degrees(np.arccos(np.clip((N * N2).sum(1), -1, 1))); print(k, 'Normalen geglättet: Median %.2f°, 95%% %.2f°, max %.1f°' % (np.median(a), np.percentile(a, 95), a.max()), flush=True); K[k] = (V, N2, M, UV, F)
     B = []
     for name, D in [('kar', K)] + list(W.items()):
         for (g, sd), (V, N, M, UV, F) in D.items():

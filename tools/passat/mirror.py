@@ -34,7 +34,12 @@ def mirror(out, q=1.):
     g = _J['glas']
     g = np.array(g); g = np.c_[sp(np.r_[g[:, :2], g[:1, :2]], .004), np.zeros(len(sp(np.r_[g[:, :2], g[:1, :2]], .004)))][:-1]; g[:, 2] = _zr((g[:, 0] - _r[0]) / (_r[1] - _r[0])) - .012; c = g.mean(0); an = lambda P: np.arctan2(P[:, 1] - c[1], P[:, 0] - c[0]); o = np.argsort(an(ot)); i = np.argsort(an(g)); ot, g = ot[o], g[i]; th = np.linspace(-np.pi, np.pi, 73)[:-1]; per = lambda P: np.stack([np.interp(th, an(P), P[:, j], period=2 * np.pi) for j in range(3)], 1); ot, g = per(ot), per(g)
     zv = np.array([0, 0, 1.]); mid = ot + (g - ot) * .75; rows = [ot, ot + zv * .0022 + (g - ot) * .10, ot + (g - ot) * .55 + zv * .0012, g + (ot - g) * .10 + zv * .004, g + zv * 0]; cl = lambda P: np.r_[P, P[:1]]
-    grid(out, 'matt', np.array([cl(r) for r in rows]), sharp=(3,), ref=lambda G: np.broadcast_to(zv, G.shape)); grid(out, 'mglas', np.array([cl(g + zv * .0006), cl(c + (g - c) * .5 + zv * -.0006), cl(c + (g - c) * 0. + zv * -.001)]), ref=lambda G: np.broadcast_to(zv, G.shape))
+    grid(out, 'matt', np.array([cl(r) for r in rows]), sharp=(3,), ref=lambda G: np.broadcast_to(zv, G.shape)); # gewölbtes Spiegelglas (Halbmesser 1,3 m): Normalen aus der Kugel, nicht aus den Dreiecken
+    th2 = np.linspace(-np.pi, np.pi, 73); R = np.linspace(1, 0, 7); W = np.array([cl(c + (g - c) * r + zv * (.0006 if r > .99 else 0)) for r in R[:-1]]); d = W - c; W[..., 2] += -.0008 - .5 * (d[..., 0] ** 2 + d[..., 1] ** 2) / 1.3 + .5 * ((g - c)[:, :2] ** 2).sum(1).max() / 1.3
+    V = np.r_[W.reshape(-1, 3), [W[-1].mean(0)]]; N = nz(np.c_[(V - c)[:, 0] / 1.3, (V - c)[:, 1] / 1.3, np.ones(len(V))] + [0, 0, 0]); tilt = nz(np.cross(*(lambda q: (q[1] - q[0], q[2] - q[0]))(g[[0, 24, 48]]))); tilt = tilt * np.sign(tilt[2]); N = nz(N + np.r_[tilt[:2] / tilt[2], 0]); k = W.shape[1]; F = []
+    for i in range(len(W) - 1):
+        for j in range(k - 1): a_, b_ = i * k + j, (i + 1) * k + j; F += [(a_, a_ + 1, b_ + 1), (a_, b_ + 1, b_)]
+    F += [((len(W) - 1) * k + j, (len(W) - 1) * k + j + 1, len(V) - 1) for j in range(k - 1)]; F = np.array(F); q_ = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]); m_ = (q_ * N[F[:, 0]]).sum(1) < 0; F[m_] = F[m_][:, ::-1]; out.add('mglas', V, N, F)
     # Fuß: von der Tür zur Unterschale
     K = sp([(2.1135, .931), (2.1225, .905), (2.140, .8975), (2.160, .8965), (2.172, .905), (2.1745, .935), (2.167, .9555), (2.136, .9575), (2.1135, .931)], .006); K = resamp(K, 41); A = fend(K[:, 0], K[:, 1], -.004, True); A2 = fend(K[:, 0], K[:, 1], .004, True); c2 = A2.mean(0)
     d2 = A2 - c2; a_ = np.arctan2(d2[:, 1], d2[:, 2]); B0 = np.array([-.877, .9530, -.706]); B = B0 + np.cos(a_)[:, None] * np.array([-.004, .004, .037]) + np.sin(a_)[:, None] * np.array([.026, .010, 0.]); R = [A]

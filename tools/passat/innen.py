@@ -125,21 +125,26 @@ def tueren(out):
         grid(out, DUNKEL, radhaus([r(-.7235, .874, .5), r(-.716, .850, .4), r(-.708, .800, .2), r(-.704, .762, 0), r(arm - .010, .742, 0), r(arm, .730, 0), r(arm - .004, .700, 0), r(-.690, .655, 0), r(-.700, .600, 0), r(-.706, .48, 0), r(-.690, .470, 0), r(-.680, .40, 0), r(-.706, .33, 0), r(-.735, .31, 0)]), 'B', sharp=(3, 9), ref=(1., .2, 0))
         # Türöffner und Zuziehgriff
         zg = z0 + (.34 if z0 < 0 else .25); sweep(out, SILBER, np.array([(-.708, .812, zg - .06), (-.694, .815, zg - .045), (-.692, .816, zg + .03), (-.708, .813, zg + .05)]), np.broadcast_to(X_, (4, 3)), [(-.006, -.002), (.006, -.002), (.006, .002), (-.006, .002)], ring=True)
+def schacht(out):
+    import lines as L; BU = sp(L.BU, .012); f = lambda z: np.interp(z + 2.872, BU[:, 0], BU[:, 1]) - .0012
+    for z0, z1, n in ((-.880, 1.235, 60),):
+        z = np.linspace(z0, z1, n); a = bahn(z + 2.872, f(z), .0006); b = a.copy(); b[:, 0] = np.maximum(a[:, 0] + .008, -.786) + .006; b[:, 1] = GURT(z) + .0006; grid(out, 'seal', [a, a * .5 + b * .5 + [0, .0004, 0], b, b + [.004, -.012, 0]], 'B', sharp=(2,), ref=(.2, 1., 0))
+    z = np.linspace(1.17, 1.95, 30); a = bahn(z + 2.872, np.minimum(f(z), GURT(z) + .0006), .0006); by = np.interp(z, [1.20, 1.45, 1.75, 1.95, 2.20], [1.0555, 1.064, 1.078, 1.085, 1.030]); b = bahn(z + 2.872, by, .020); b[:, 1] = by + .0005; grid(out, 'seal', [a, b], 'B', ref=(.2, 1., 0))
 def bahn(t, y, d): return np.array([np.ravel(glassS(np.array([a]), np.array([b]), -c)[0]) for a, b, c in zip(*np.broadcast_arrays(t, y, d))])
 def saeulen(out):
     ym = np.array([.60, .80, .95, 1.0, 1.05, 1.125, 1.20, 1.275, 1.335]); 
     # B-Säule: oben hell, unten dunkel
     def saeule(y, tc, h, mat, tief=.052): hh = np.broadcast_to(h, len(y)); G = []; [G.append(bahn(tc + hh * u, y, d)) for u, d in ((-1, .016), (-.97, .030), (-.80, tief - .006), (-.4, tief), (.4, tief), (.80, tief - .006), (.97, .030), (1, .016))]; doppelt(out, mat, G)
-    y = np.array([.97, 1.0, 1.05, 1.125, 1.20, 1.275, 1.34]); tb = np.interp(y, [1.05, 1.125, 1.20, 1.275, 1.35], [3.098, 3.115, 3.131, 3.148, 3.163]) + np.where(y < 1.05, (y - 1.05) * .22, 0); saeule(y, tb, np.interp(y, [.97, 1.34], [.082, .064]), HELL)
+    y = np.array([.97, 1.0, 1.05, 1.125, 1.20, 1.275, 1.34, 1.372]); tb = np.interp(y, [1.05, 1.125, 1.20, 1.275, 1.35, 1.38], [3.098, 3.115, 3.131, 3.148, 3.163, 3.1695]) + np.where(y < 1.05, (y - 1.05) * .22, 0); saeule(y, tb, np.interp(y, [.97, 1.34], [.082, .064]), HELL)
     yb = np.array([.33, .45, .60, .80, .92, .985]); zb = np.interp(yb, [.33, .985], [.215, .228]); hb = np.interp(yb, [.33, .6, .985], [.125, .095, .085]); xb = np.interp(yb, [.33, .6, .92, .985], [-.705, -.702, -.722, -.735]); grid(out, DUNKEL, [np.c_[xb - .05, yb, zb - hb], np.c_[xb, yb, zb - hb * .85], np.c_[xb + .010, yb, zb], np.c_[xb, yb, zb + hb * .85], np.c_[xb - .05, yb, zb + hb]], 'B', ref=(1., 0, 0))
     # Umlenkpunkt des Gurts
     flach_ = lambda P, h0, h1, mat: plate(out, mat, np.array(P), h0, h1, lambda p, h: np.c_[-.668 + h + (p[:, 1] - 1.2) * .46, p[:, 1], p[:, 0]], 'B', bevel=.002); flach_([(.290, 1.215), (.335, 1.215), (.335, 1.262), (.290, 1.262)], .0, .016, DUNKEL)
     # C-Säule
-    y = np.array([1.02, 1.05, 1.125, 1.20, 1.275, 1.335]); tc = np.interp(y, [1.05, 1.35], [4.005, 3.985]); saeule(y, tc, np.interp(y, [1.02, 1.335], [.150, .100]), HELL, .056)
+    y = np.array([1.02, 1.05, 1.125, 1.20, 1.275, 1.335, 1.366]); tc = np.interp(y, [1.05, 1.37], [4.005, 3.984]); saeule(y, tc, np.interp(y, [1.02, 1.335], [.150, .100]), HELL, .056)
     # D-Säule: vom hinteren Seitenfenster zur Hecköffnung
     y = np.array([1.03, 1.08, 1.14, 1.20, 1.26, 1.31, 1.345]); tq = np.interp(y, [1.03, 1.10, 1.20, 1.30, 1.345], [4.80, 4.805, 4.80, 4.745, 4.70]); A_ = bahn(tq - .030, y, .018); B_ = bahn(tq + .02, y, .050); T_ = np.array([np.ravel(tailS(np.array([.545 if b < 1.2 else .545 - (b - 1.2) * .35]), np.array([b]))[0]) for b in y]); T_[:, 0] = -np.abs(T_[:, 0]); E_ = T_ + [.030, -.004, -.045]; M_ = (B_ + E_) / 2 + [.018, 0, .004]; doppelt(out, HELL, [A_, B_, M_, E_, T_ + [.012, 0, -.020]], 'B', ref=(1., 0, -.2))
     # A-Säule
-    y = np.array([.99, 1.03, 1.08, 1.13, 1.18, 1.23, 1.28, 1.315]); tt = np.linspace(2.05, 2.62, 58); E = np.array([np.ravel(T_f(a)) for a in tt]); e = np.array([np.interp(y, E[:, 1], E[:, j]) for j in range(3)]).T; e[:, 1] = y; w_ = sp(WSIDE, .006); w_ = w_[(w_[:, 1] > -.95)]; w_ = w_[np.argsort(w_[:, 1])]; yw = WIND(w_[:, 0], w_[:, 1]); i = yw > .985; ws = np.array([-np.interp(y, yw[i], w_[i, 0]), y, np.interp(y, yw[i], w_[i, 1])]).T
+    y = np.array([.99, 1.03, 1.08, 1.13, 1.18, 1.23, 1.28, 1.315]); tt = np.linspace(2.05, 2.62, 58); E = np.array([np.ravel(T_f(a)) for a in tt]); e = np.array([np.interp(y, E[:, 1], E[:, j]) for j in range(3)]).T; e[:, 1] = y; w_ = sp(WSIDE, .006); w_ = w_[(w_[:, 1] > -.95) & (np.abs(w_[:, 0]) > .612)]; w_ = w_[np.argsort(w_[:, 1])]; yw = WIND(w_[:, 0], w_[:, 1]); i = yw > .985; ws = np.array([-np.interp(y, yw[i], w_[i, 0]), y, np.interp(y, yw[i], w_[i, 1])]).T
     a = e + [.014, -.012, .004]; b = ws + [.034, -.020, .012]; doppelt(out, HELL, [e + [.004, -.004, .012], a, a * .70 + b * .30 + [.030, -.012, .016], a * .35 + b * .65 + [.034, -.014, .014], b, ws + [.016, -.006, .002]], 'B', ref=(1., -.2, .6))
 def T_f(t): import top; return top.frame_pos(np.array([t]), np.array([0.]))
 def himmel(out):
@@ -147,19 +152,24 @@ def himmel(out):
     for q in (0, .15, .30, .42, .50, .545, 'a', 'b', 'c', 'd'):
         k = q if not isinstance(q, str) else .56; zf = np.interp(k, [0, .19, .40, .56], [-.412, -.404, -.374, -.334]); z = np.r_[zf + (-.24 - zf) * sv, zh]; z = z + np.where(z > 1.8, (1 - (k / .55) ** 2) * .035 * (z - 1.8) / .145, 0) * (k < .55); e = np.array([np.ravel(T_f(c + 2.872)) for c in np.clip(z, -.345, 1.94)]); w0 = np.r_[1 - sv ** 2, np.zeros(len(zh))]; ax = np.abs(e[:, 0])
         if not isinstance(q, str): w = np.minimum(q, ax - .075); yr = ROOF(np.clip(z, -.38, 1.98), w) - .030; yg = WIND(w, np.minimum(z, -.33)) - .006; G.append(np.c_[-w, np.where(z < -.235, yg * w0 + yr * (1 - w0), yr), z])
-        elif q == 'd': yy = e[:, 1] - .050; G.append(np.c_[-np.array([np.abs(bahn(np.array([c + 2.872]), np.array([d]), np.array([.005]))[0][0]) for c, d in zip(np.clip(z, -.34, 1.94), yy)]), yy, z])
-        else: dx, dy = dict(a=(.045, .016), b=(.028, .034), c=(.014, .044))[q]; G.append(np.c_[-(ax - dx), e[:, 1] - dy, z])
+        elif q == 'd': yy = e[:, 1] - .050 * (.10 + .90 * weich(z, -.345, -.16)); G.append(np.c_[-np.array([np.abs(bahn(np.array([c + 2.872]), np.array([d]), np.array([.005]))[0][0]) for c, d in zip(np.clip(z, -.34, 1.94), yy)]), yy, z])
+        else: dx, dy = [v * (u_ + (1 - u_) * weich(z, -.345, -.16)) for v, u_ in zip(*dict(a=((.045, .016), (.30, .55)), b=((.028, .034), (.28, .22)), c=((.014, .044), (.3, .10)))[q])]; G.append(np.c_[-(ax - dx), e[:, 1] - dy, z])
     grid(out, HELL, G, 'B', ref=-Y_); grid(out, DUNKEL, [g + [-.0012, .0012, 0] for g in G[-4:]], 'B', ref=(-.5, 1., 0))
     # Sonnenblenden, Dachkonsole mit Leseleuchten
     f = lambda p, h: np.c_[-p[:, 0], ROOF(p[:, 1], p[:, 0]) - .032 - h, p[:, 1]]; platte2(out, HELL, leisten([(.110, -.315), (.495, -.300), (.480, -.150), (.110, -.160)], .02), 0, .016, f, 'B', bevel=.004); platte2(out, HELL, leisten([(-.080, -.330), (.080, -.330), (.090, -.105), (-.090, -.105)], .012), 0, .020, lambda p, h: np.c_[p[:, 0], ROOF(p[:, 1], np.abs(p[:, 0])) - .030 - h, p[:, 1]], 'C', bevel=.004); [plate(out, 'clear', leisten([(a, -.250), (a + .045, -.250), (a + .045, -.190), (a, -.190)], .006), .018, .0215, lambda p, h: np.c_[p[:, 0], ROOF(p[:, 1], np.abs(p[:, 0])) - .030 - h, p[:, 1]], 'C', bevel=.001) for a in (-.062, .017)]
     # Innenspiegel mit Fuß, Gehäuse für Kamera und Regensensor an der Frontscheibe
     c = np.array([-.022, 1.240, -.468]); g = np.radians(12.); r = np.array([np.cos(g), 0, -np.sin(g)]) ; nm = np.array([np.sin(g), -.06, np.cos(g)]); nm = nz(nm); r = np.array([nm[2], 0, -nm[0]]); r = nz(r); uu_ = np.cross(nm, r); P = leisten([(-.118, -.022), (-.108, -.032), (.108, -.032), (.118, -.020), (.116, .030), (-.116, .030)], .012); w3 = lambda p, h: c + np.multiply.outer(p[:, 0], r) + np.multiply.outer(p[:, 1], uu_) + np.multiply.outer(np.full(len(p), h), nm); platte2(out, 'matt', P, -.030, .002, w3, 'C', bevel=.004); plate(out, 'mglas', P * .955, .0015, .0026, w3, 'C')
     sweep(out, 'matt', np.array([c - nm * .025, (-.012, 1.262, -.505), (0, 1.285, -.525)]), np.broadcast_to(X_, (3, 3)), [(.011 * np.cos(a), .011 * np.sin(a)) for a in np.linspace(0, 2 * np.pi, 9)[:-1]], 'C', ring=True, caps=False, ang=60)
-    fw = lambda p, h: np.c_[p[:, 0], WIND(np.abs(p[:, 0]), p[:, 1]) - .004 - h * .88, p[:, 1] + h * .47]; plate(out, 'matt', leisten([(-.072, -.500), (.072, -.500), (.085, -.352), (-.085, -.352)], .014), 0, .030, fw, 'C', bevel=.008)
+    fw = lambda p, h: np.c_[p[:, 0], WIND(np.abs(p[:, 0]), p[:, 1]) - .004 - h * .88, p[:, 1] + h * .47]; plate(out, 'matt', leisten([(-.072, -.500), (.072, -.500), (.083, -.376), (-.083, -.376)], .014), 0, .030, fw, 'C', bevel=.008)
 def laderaum(out):
     # Laderaumrollo, Seitenverkleidung, Ladekante
     X = np.linspace(-.62, .62, 7); grid(out, DUNKEL, [np.c_[X, np.full(7, y), np.full(7, z)] for z, y in ((1.520, .972), (1.530, .984), (1.90, .986), (2.285, .984), (2.292, .972))], 'C', ref=Y_); sweep(out, DUNKEL, np.array([(-.625, .985, 1.555), (.625, .985, 1.555)]), np.array([Y_, Y_]), [(.030 * np.cos(a), .026 * np.sin(a)) for a in np.linspace(0, 2 * np.pi, 13)[:-1]], 'C', ring=True)
     z = np.linspace(1.20, 2.20, 14); by = np.interp(z, [1.20, 1.45, 1.75, 1.95, 2.20], [1.0555, 1.064, 1.078, 1.085, 1.030]); xs = np.array([np.ravel(glassS(np.array([min(a + 2.872, 4.84)]), np.array([b]), -.016))[0] for a, b in zip(z, by)]); xs = np.maximum(xs, -.80) + np.clip(z - 1.97, 0, 1) * .45; g = lambda dx, y: np.c_[dx, y, z]; grid(out, DUNKEL, [g(xs, by), g(xs + .020, by + .004), g(xs * .45 + .55 * -.64, by - .010), g(np.full(14, -.636), by - .022), g(np.full(14, -.622), np.full(14, .965)), g(np.full(14, -.600), np.full(14, .90)), g(np.full(14, -.560), np.full(14, .62)), g(np.full(14, -.555), np.full(14, .56))], 'B', ref=(1., .6, 0))
     X = np.linspace(-.57, .57, 5); grid(out, TEPP, [np.c_[X, np.full(5, y), np.full(5, z)] for z, y in ((1.14, .46), (1.40, .58), (2.30, .58))], 'C', sharp=(1,), ref=(0, 1., -.1)); grid(out, TEPP, [np.c_[X, np.full(5, y), np.full(5, z)] for z, y in ((1.385, .56), (1.545, .97))], 'C', ref=(0, .1, 1.))
+def seitenteil(out):
+    # Verkleidung zwischen Rücksitzlehne und hinterer Tür
+    y1 = 1.0555; xs = np.ravel(glassS(np.array([4.072]), np.array([y1]), -.016))[0]; P = np.array([(xs, y1), (xs + .020, y1 + .004), (xs * .45 + .55 * -.64, y1 - .010), (-.636, y1 - .022), (-.622, .965), (-.600, .90), (-.560, .62), (-.555, .50)]); G = []
+    for z in (1.205, 1.16, 1.11, 1.06, 1.02): s_ = weich(1.205 - z, 0, .185); G.append(np.c_[P[:, 0] * (1 - s_) + np.array([xs, xs + .012, -.735, -.722, -.715, -.712, -.706, -.70]) * s_, P[:, 1] - np.array([0, 0, .002, .004, .01, .02, .03, .0]) * s_, np.full(8, z)])
+    doppelt(out, DUNKEL, G, 'B', ref=(1., .2, -.4))
 def alle(out):
-    for f in (sitze, gurt, tafel, lenkrad, konsole, tueren, saeulen, himmel, laderaum): f(out)
+    for f in (sitze, gurt, tafel, lenkrad, konsole, tueren, schacht, saeulen, himmel, laderaum, seitenteil): f(out)

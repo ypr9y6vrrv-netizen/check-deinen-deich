@@ -5,13 +5,13 @@ import { unzlibSync } from 'three/examples/jsm/libs/fflate.module.js';
 import { STOFFE, TEILE, SCHILD, DATEN } from './passat-mesh.js';
 import { contactShadowMesh, glowTexture, plateTexture } from './textures.js';
 
-// Farbe (sRGB), Rauheit, Metall je Stoff
+// Farbe (sRGB), Rauheit, Metall, Glanz (1 = glatter Kunststoff, Narbung schluckt) je Stoff
 const FARBE = {
-  dark: [0x0a0a0b, 0.9, 0], chrome: [0xe3e6ea, 0.1, 1], seal: [0x0e0e0f, 0.7, 0], gloss: [0x060607, 0.07, 0], inner: [0x19191b, 0.8, 0], matt: [0x1c1c1e, 0.66, 0], black: [0x121214, 0.45, 0],
-  lampD: [0x0c0c0e, 0.3, 0], lampW: [0xe9ebed, 0.3, 0], mirror: [0xd8dbdf, 0.1, 1], lampG: [0x6d7076, 0.35, 0.4], silver: [0xc6cad0, 0.25, 0.9], lampK2: [0x33363b, 0.3, 0.5], comb: [0xa4a9b1, 0.2, 0.6], amber: [0xd07a1c, 0.3, 0],
-  trim: [0x1d1d1f, 0.55, 0], mglas: [0xbcc4cc, 0.03, 1], reflex: [0xa60d14, 0.18, 0], lampK: [0x17050a, 0.3, 0], liner: [0x0b0b0c, 0.95, 0], iSitz: [0x2c2c2f, 0.9, 0], iDunkel: [0x262628, 0.75, 0], iTeppich: [0x171718, 1, 0],
-  iSilber: [0xb9bdc2, 0.35, 0.6], iHell: [0xcbcac5, 0.9, 0], muff: [0x7f8082, 0.45, 0.7], white: [0xffffff, 0.42, 0], rim: [0xc6cacf, 0.27, 0.72], bolzen: [0x1d1e20, 0.45, 0.4], tire: [0x19191a, 0.86, 0], disc: [0xa6a8aa, 0.3, 0.9], sattel: [0x8a8c8f, 0.5, 0.5],
-  tail: [0xff2a1c, 0.3, 0], tail2: [0xff3a22, 0.3, 0], tail3: [0x6a0a10, 0.3, 0],
+  dark: [0x0a0a0b, 0.9, 0, 0.3], chrome: [0xe3e6ea, 0.1, 1], seal: [0x0e0e0f, 0.72, 0, 0.5], gloss: [0x060607, 0.07, 0], inner: [0x141416, 0.85, 0, 0.4], matt: [0x202022, 0.68, 0, 0.6], black: [0x1c1c1f, 0.6, 0, 0.5],
+  lampD: [0x141416, 0.35, 0, 0.8], lampW: [0xd9dbde, 0.35, 0], mirror: [0xd6d8da, 0.24, 0.8], lampG: [0x8b8d91, 0.5, 0.15], silver: [0xd0d3d6, 0.25, 0.8], lampK2: [0x3c3e42, 0.45, 0.15], comb: [0xa9abaf, 0.5, 0.2], amber: [0xd07a1c, 0.3, 0],
+  trim: [0x121214, 0.7, 0, 0.4], mglas: [0xbcc4cc, 0.03, 1], reflex: [0xa60d14, 0.18, 0], lampK: [0x4a080e, 0.35, 0], lampKi: [0x6e222b, 0.45, 0], lampKd: [0x1c0205, 0.4, 0, 0.6], lampW2: [0xb9bbbd, 0.4, 0], liner: [0x0b0b0c, 0.95, 0, 0.3], iSitz: [0x1f1f22, 0.92, 0, 0.4], iDunkel: [0x1c1c1e, 0.78, 0, 0.5], iTeppich: [0x111112, 1, 0, 0.2],
+  iSilber: [0xb9bdc2, 0.35, 0.6], iHell: [0xbfbeb8, 0.92, 0, 0.4], muff: [0x7f8082, 0.45, 0.7], white: [0xffffff, 0.42, 0], rim: [0xc6cacf, 0.27, 0.72], bolzen: [0x1d1e20, 0.45, 0.4], tire: [0x161617, 0.88, 0, 0.45], disc: [0xa6a8aa, 0.3, 0.9], sattel: [0x8a8c8f, 0.5, 0.5],
+  tail: [0xff2010, 0.3, 0], tail2: [0xff2c14, 0.3, 0], tail3: [0x6c0306, 0.3, 0],
 };
 
 // ---------- Netz auspacken (einmal für alle Wagen)
@@ -19,7 +19,9 @@ let NETZ = null;
 function netz() {
   if (NETZ) return NETZ; NETZ = {};
   const bin = typeof atob === 'function' ? Uint8Array.from(atob(DATEN), (c) => c.charCodeAt(0)) : Uint8Array.from(Buffer.from(DATEN, 'base64')), d = unzlibSync(bin), C = new THREE.Color();
-  const pal = STOFFE.map((n) => { const f = FARBE[n]; if (!f) return null; C.set(f[0]); return [C.r * 255, C.g * 255, C.b * 255, f[1] * 255, f[2] * 255]; });
+  const pal = STOFFE.map((n) => { const f = FARBE[n]; if (!f) return null; C.set(f[0]); return [C.r * 255, C.g * 255, C.b * 255, f[1] * 255, f[2] * 255, (f[3] ?? 1) * 255, C.r * 0.21 + C.g * 0.72 + C.b * 0.07]; });
+  // helle Flächen geben in Mulden Licht weiter: Verdeckung je nach Helligkeit des Stoffs aufhellen (Jimenez u. a. 2016)
+  const mehr = (a, h) => { const x = a / 255; return Math.max(x, ((x * (2.0404 * h - 0.3324) - 4.7951 * h + 0.6417) * x + 2.7552 * h + 0.6903) * x) * 255; };
   for (const t of TEILE) {
     const n = t.v, k = t.b ? 2 : 1, pos = new Float32Array(n * 3 * k), nor = new Float32Array(n * 3 * k), ix = new Uint32Array(t.f * 3 * k); let o = t.o;
     const reihe = () => { const r = new Int16Array(n); let v = 0; for (let i = 0; i < n; i++) { const z = d[o + i] | d[o + n + i] << 8; v = (v + ((z & 1) ? -(z >> 1) - 1 : z >> 1)) << 16 >> 16; r[i] = v; } o += 2 * n; return r; };
@@ -30,7 +32,7 @@ function netz() {
     if (t.a) {
       const a = new Uint8Array(n); let v = 0; for (let i = 0; i < n; i++) a[i] = v = (v + d[o + i]) & 255; o += n;
       const rma = new Uint8Array(n * 4 * k), col = t.m ? new Uint8Array(n * 4 * k) : null;
-      for (let i = 0; i < n; i++) { const p = col ? pal[d[o + i]] : null; for (let j = 0; j < k; j++) { const m = (i + j * n) * 4; rma[m] = p ? p[3] : 255; rma[m + 1] = p ? p[4] : 255; rma[m + 2] = a[i]; rma[m + 3] = 255; if (p) { col[m] = p[0] + 0.5; col[m + 1] = p[1] + 0.5; col[m + 2] = p[2] + 0.5; col[m + 3] = 255; } } }
+      for (let i = 0; i < n; i++) { const p = col ? pal[d[o + i]] : null; for (let j = 0; j < k; j++) { const m = (i + j * n) * 4; rma[m] = p ? p[3] : 255; rma[m + 1] = p ? p[4] : 255; rma[m + 2] = p ? mehr(a[i], p[6]) : a[i]; rma[m + 3] = p ? p[5] : 255; if (p) { col[m] = p[0] + 0.5; col[m + 1] = p[1] + 0.5; col[m + 2] = p[2] + 0.5; col[m + 3] = 255; } } }
       if (t.m) o += n; g.setAttribute('rma', new THREE.BufferAttribute(rma, 4, true)); if (col) g.setAttribute('color', new THREE.BufferAttribute(col, 4, true));
     }
     if (t.u) { const u = reihe(), v = reihe(), w = new Float32Array(n * 2); for (let i = 0; i < n; i++) { w[i * 2] = u[i] / 4096; w[i * 2 + 1] = v[i] / 4096; } g.setAttribute('uv', new THREE.BufferAttribute(w, 2)); }
@@ -46,18 +48,34 @@ function netz() {
   return NETZ;
 }
 
-// Umgebungslicht nach gebackener Verdeckung dämpfen (Sonne und Lampen bleiben, sie haben ihre eigenen Schatten);
-// Rauheit und Metall je Eckpunkt, Leuchtfarbe wahlweise je Eckpunkt
+// Umgebungslicht nach gebackener Verdeckung dämpfen, Sonne nur dort, wo der Himmel in ihrer Richtung frei ist (die Schattenkarte
+// ist für Mulden und Innenraum zu grob); Rauheit, Metall und Glanz je Eckpunkt, Rückseiten dunkel, Leuchtfarbe wahlweise je Eckpunkt
 function gebacken(m, key, { leucht = false } = {}) {
   m.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 rma;\nvarying vec3 vRma;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRma = rma.xyz;');
-    let f = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vRma;')
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor *= vRma.x;').replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= vRma.y;')
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 rma;\nvarying vec4 vRma;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRma = rma;');
+    let f = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vRma;')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor *= vRma.x;')
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+        metalnessFactor *= vRma.y;
+        if (!gl_FrontFacing) { diffuseColor.rgb = vec3(0.004); roughnessFactor = 1.0; metalnessFactor = 0.0; }`)
+      .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+        float glanz = gl_FrontFacing ? vRma.w : 0.2; material.specularColor *= glanz; material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor); material.specularF90 = mix(glanz, 1.0, metalnessFactor);
+        #ifdef USE_CLEARCOAT
+          if (!gl_FrontFacing) material.clearcoat = 0.0;
+        #endif`)
       .replace('#include <aomap_fragment>', `{
-        float ao = vRma.z, nv = saturate(dot(geometryNormal, geometryViewDir));
+        float ao = vRma.z, nv = saturate(dot(geometryNormal, geometryViewDir)), auf = ao * ao * 3.1 - 1.0, frei = 0.0, summe = 1e-4;
+        #if NUM_DIR_LIGHTS > 0
+          #pragma unroll_loop_start
+          for (int i = 0; i < NUM_DIR_LIGHTS; i ++) {
+            frei += directionalLights[ i ].color.g * saturate(dot(geometryNormal, directionalLights[ i ].direction) + auf); summe += directionalLights[ i ].color.g;
+          }
+          #pragma unroll_loop_end
+        #endif
+        frei /= summe; reflectedLight.directDiffuse *= frei; reflectedLight.directSpecular *= frei;
         reflectedLight.indirectDiffuse *= ao; reflectedLight.indirectSpecular *= computeSpecularOcclusion(nv, ao, material.roughness);
         #ifdef USE_CLEARCOAT
-          clearcoatSpecularIndirect *= computeSpecularOcclusion(nv, ao, material.clearcoatRoughness);
+          clearcoatSpecularDirect *= frei; clearcoatSpecularIndirect *= computeSpecularOcclusion(nv, ao, material.clearcoatRoughness);
         #endif
       }`);
     if (leucht) f = f.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vColor.rgb;');
@@ -122,19 +140,19 @@ export function buildPassat(spec) {
   // Modellmitte liegt zwischen den Achsen, der Ursprung des Spiels im Schwerpunkt
   const off = spec.wheelbase * spec.wf - ACHSE; body.position.z = off;
   // Firmenrot: etwas dunkler als die Hausfarbe, damit es nach der Belichtung des Spiels so aussieht wie auf dem Foto
-  const lack = spec.look.color === '#d2051e' ? (globalThis.__LACK || '#ad041a') : spec.look.color, D = THREE.DoubleSide, paint = gebacken(new THREE.MeshPhysicalMaterial({ color: lack, roughness: 0.42, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.1 }), 'lack');
+  const lack = spec.look.color === '#d2051e' ? (globalThis.__LACK || '#ad041a') : spec.look.color, D = THREE.DoubleSide, paint = gebacken(new THREE.MeshPhysicalMaterial({ color: lack, roughness: 0.42, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.1, side: D }), 'lack');
   const stoff = gebacken(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1, side: D }), 'stoff');
   const head = gebacken(new THREE.MeshStandardMaterial({ color: 0xdfe5ea, roughness: 0.25, emissive: 0xfff6e6, emissiveIntensity: 0.8, side: D }), 'led');
   const rueck = gebacken(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, emissive: 0xffffff, side: D }), 'rueck', { leucht: true });
   const brems = gebacken(new THREE.MeshPhysicalMaterial({ color: 0x7a060c, roughness: 0.12, metalness: 0, clearcoat: 1, emissive: 0xff1a10, emissiveIntensity: 0, side: D }), 'brems');
-  const glas = scheibe(0x050807, 0.24, 'g', { side: D }), klar = scheibe(0x020202, 0.03, 'k', { envMapIntensity: 0.6 }), rot = scheibe(0x2c0104, 0.55, 'r', { envMapIntensity: 0.8 });
+  const glas = scheibe(0x050807, 0.24, 'g', { side: D }), klar = scheibe(0x020202, 0.03, 'k', { envMapIntensity: 0.6 }), rot = scheibe(0x300206, 0.26, 'r', { envMapIntensity: 0.55 });
   const disp = gebacken(new THREE.MeshStandardMaterial({ color: 0x050608, roughness: 0.12, metalness: 0, emissive: 0xffffff, emissiveMap: dispTexture(), emissiveIntensity: hatDOM ? 0.5 : 0 }), 'disp');
   const nk = plateTexture('HI LT 12345'), kz = new THREE.MeshStandardMaterial({ color: nk ? 0xffffff : 0xe8e8e4, map: nk, roughness: 0.4, metalness: 0 });
   const add = (n, m, schatten, ord) => { for (const g of G[n] || []) { const o = new THREE.Mesh(g, m); o.castShadow = schatten; o.receiveShadow = true; if (ord) o.renderOrder = ord; body.add(o); } };
   add('lack', paint, true); add('stoff', stoff, true); add('led', head, false); add('rueck', rueck, false); add('brems', brems, false); add('disp', disp, false); add('klar', klar, false, 2); add('rotglas', rot, false, 2); add('glas', glas, false, 1);
   for (const [k, h] of [['plateF', false], ['plateR', true]]) { const o = new THREE.Mesh(schild(SCHILD[k], h), kz); o.receiveShadow = true; body.add(o); }
   // Rückleuchten: ein Regler für Schlusslicht und Bremslicht; die dritte Bremsleuchte geht nur beim Bremsen an
-  let hell = 0.4; Object.defineProperty(rueck, 'emissiveIntensity', { get: () => hell > 0.5 ? hell : 0.02, set: (v) => { hell = v; brems.emissiveIntensity = v > 4 ? v * 0.8 : 0.01; }, configurable: true });
+  let hell = 0.4; Object.defineProperty(rueck, 'emissiveIntensity', { get: () => hell > 0.5 ? hell : 0.42, set: (v) => { hell = v; brems.emissiveIntensity = v > 4 ? v * 0.8 : 0.01; }, configurable: true });
   // ---------- Räder: 16-Zoll-Felge mit fünf Doppelspeichen, 215/60 R16; der Sattel dreht nicht mit
   const unsch = new THREE.MeshStandardMaterial({ color: 0xa9adb2, map: blurTexture(), transparent: true, opacity: 0, depthWrite: false, roughness: 0.35, metalness: 0.7 }); unsch.visible = false; const blur = new THREE.CircleGeometry(0.206, 48).translate(0, 0, -0.006);
   for (const i of [0, 1]) for (const s of [1, -1]) {

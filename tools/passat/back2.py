@@ -35,6 +35,11 @@ def verdeckung(s, P, N, n=256, ab=.0011, weit=3.):
 S, n = ([], []), [0]; wagen(S, n); [rad(S, n, i, sd, .2) for i in (0, 1) for sd in (1, -1)]; sz = szene(S); AO = {}
 for k, (q, V, F, M) in T.items():
     if q['teil'] == 'kar' and q['g'] not in KLAR: AO[k] = verdeckung(sz, V[:, :3], nz(V[:, 3:6]), 1024 if q['g'] == 'lack' else 256)
+# Gehäuse der Rückleuchte: gleichmäßiges Licht statt Schattenflecken je Eckpunkt
+for k, (q, V, F, M) in T.items():
+    if k in AO and q['teil'] == 'kar' and q['g'] in ('stoff', 'rueck'):
+        for n_, w_ in (('lampK', .50), ('lampKi', .52), ('lampKd', .45), ('tail3', .55), ('tail2', .80), ('lampW2', .85), ('lampG', .75)):
+            if n_ in ST: m = (M == ST.index(n_)) & (V[:, 2] > 1.9); AO[k][m] = w_
 K = 6
 for t, ii in (('rad_f', (0, 1)), ('rad_r', (0, 1)), ('rad_b', (0,)), ('rad_b2', (1,)), ('rad_s', (0,)), ('rad_s2', (1,))):
     _, V, F, M = T[t + '_stoff_C']; A = np.zeros(len(V)); ph = [0.] if 'rad_s' in t else np.arange(K) * 2 * np.pi / K + .1

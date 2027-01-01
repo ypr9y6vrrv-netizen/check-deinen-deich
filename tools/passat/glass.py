@@ -28,13 +28,14 @@ def glass(out, q=1.):
     for P, F in ((CR, BL), (CRI, BU)):    # gemessene Fensterlinie und gelesene Ecke gehen glatt ineinander über
         m = P[:, 1] < 1.12; d = np.interp(P[m, 0], F[:, 0], F[:, 1]) - P[m, 1]; P[m, 1] += np.where(P[m, 0] < 4.54, d, (np.interp(4.54, F[:, 0], F[:, 1]) - np.interp(4.54, P[m][:, 0][::-1], P[m][:, 1][::-1])) * np.clip((4.70 - P[m, 0]) / .16, 0, 1) ** 2)
     seg = lambda P, a, b: P[(P[:, 0] > a) & (P[:, 0] < b)]; g = .0006
-    def run(A, B, n, inv=False): strip(out, 'chrome', S, A, B, pr, n=n, sharp=(1, 7), ends=.004)
+    # die zur Scheibe gewandte Flanke ist die schwarze Dichtung, sonst blitzt von innen ein Chromfaden
+    def run(A, B, n, inv=False): strip(out, 'chrome', S, A, B, pr[:8], n=n, sharp=(1,), ends=.004); strip(out, 'seal', S, A, B, pr[7:], n=n)
     top_ = lambda a, b, n: run(seg(CO, a, b), seg(CI, a, b), n); run(np.r_[[(1.9790, .9412)], seg(CO, 1.98, 3.17 - g)], np.r_[[(1.9918, .9422)], seg(CI, 1.98, 3.17 - g)], 48); top_(3.17 + g, 4.045 - g, 14)
     A = np.r_[seg(CO, 4.045 + g, 4.40), CR[CR[:, 0] > 4.45][:0], CR]; i = np.argmax(A[:, 0]); A = np.r_[seg(CO, 4.045 + g, 4.44), CR]; B = np.r_[seg(CI, 4.045 + g, 4.41), CRI]
     bl = seg(BL, 4.115 + g, 4.476); bu = seg(BU, 4.115 + g, 4.476); A = np.r_[A, bl[::-1]]; B = np.r_[B, bu[::-1]]; run(A, B, 74)
     pb = [(0, -.004), (0, .0008), (.10, .0024), (.35, .0036), (.65, .0036), (.90, .0022), (1, .0002), (1, -.0085)]
     BLv, BUv = np.r_[[(1.9755, .9302)], BL], np.r_[[(1.9755, .9422)], BU]
-    for a, b, n in ((1.97, 3.073 - g, 25), (3.073 + g, 4.115 - g, 22)): strip(out, 'chrome', S, seg(BLv, a, b), seg(BUv, a, b), pb, n=n, sharp=(1, 6), ends=.008)
+    for a, b, n in ((1.97, 3.073 - g, 25), (3.073 + g, 4.115 - g, 22)): strip(out, 'chrome', S, seg(BLv, a, b), seg(BUv, a, b), pb[:7], n=n, sharp=(1,), ends=.008); strip(out, 'seal', S, seg(BLv, a, b), seg(BUv, a, b), pb[6:], n=n)
     n_ = lambda P: nz(np.c_[-np.gradient(P[:, 1]), np.gradient(P[:, 0])]); C_ = np.r_[[(1.9790, .9412)], seg(CO, 1.985, 4.44), CR]; strip(out, 'seal', S, C_ + n_(C_) * .0085, C_ - n_(C_) * .0015, [(0, -.006), (.12, -.0032), (.5, -.0026), (1, -.0026)], n=110)
     for a, b, k in ((1.974, 3.10, 24), (3.05, 4.13, 24), (4.10, 4.476, 10)): e = seg(BLv, a, b); strip(out, 'dark', S, e + [0, .003], e - [0, .0045], [(0, -.0045), (1, -.0075)], n=k)
     # --- Gummi rundum innen

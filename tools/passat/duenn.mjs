@@ -6,7 +6,7 @@ const D = process.argv[2], Q = +(process.argv[3] || 1), L = JSON.parse(readFileS
 // Toleranz (m) und Gewicht der Normalen (m je Einheit) je Gruppe
 // Gewicht w: eine Neigungsänderung von 1/w über die Strecke d zählt wie d Lageabweichung
 const X_ = [8e-4, 0.03], Y_ = [4e-4, 0.06], C_ = [3e-4, 0.12];
-const ST = { dark: X_, liner: X_, iDunkel: X_, iSitz: X_, iTeppich: X_, iHell: X_, inner: X_, muff: X_, matt: Y_, seal: Y_, trim: Y_, black: Y_, lampK: [5e-4, 0.03], lampKi: [5e-4, 0.03], lampKd: [5e-4, 0.03], lampW2: [5e-4, 0.03], lampD: [5e-4, 0.03], chrome: C_, gloss: C_, white: [2e-4, 0], tire: [7e-4, 0.05], rim: [3.5e-4, 0.08], iSilber: Y_, reflex: C_, mglas: C_, disc: [6e-4, 0.05] };
+const ST = { dark: X_, liner: X_, iDunkel: X_, iSitz: X_, iTeppich: X_, iHell: X_, inner: X_, muff: X_, matt: Y_, seal: Y_, trim: Y_, black: Y_, lampK: [5e-4, 0.03], lampKi: [5e-4, 0.03], lampKd: [5e-4, 0.03], lampW2: [5e-4, 0.03], lampB: [5e-4, 0.03], lampS: [5e-4, 0.03], trich: Y_, lampD: [5e-4, 0.03], chrome: C_, gloss: C_, white: [2e-4, 0], tire: [7e-4, 0.05], rim: [3.5e-4, 0.08], iSilber: Y_, reflex: C_, mglas: C_, disc: [6e-4, 0.05] };
 const T = { lack: [2.2e-4, 0.3], glas: [3e-4, 0.3], rotglas: [1.2e-4, 0.8], klar: [1.5e-4, 0.6], stoff: [3.5e-4, 0.05], led: [3e-4, 0.03], rueck: [3e-4, 0.03], brems: [2e-4, 0.06] };
 let a = 0, b = 0; const sum = {};
 for (const q of L.B) {

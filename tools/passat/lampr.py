@@ -28,6 +28,24 @@ def _DL(t, y): t, y = np.broadcast_arrays(np.asarray(t, float), np.asarray(y, fl
 linsA = Surf(lambda t, y: PATH.pos(t, _DL(t, y), y), onorm)
 def _pi(x, y): x, y = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float)); ax = np.abs(x); P = tailS.pos(x, _warp(y, KYI(ax), _kl2(ax))); P = np.array(P); P[..., 1] = y; return P
 linsI = Surf(_pi, tailS.ref)
+RP = ((0, 0), (.20, .9), (.55, 1), (.86, .55), (1, 0))
+def rs(P, n): P = np.asarray(P, float); L = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]; q = np.linspace(0, L[-1], n); return np.c_[np.interp(q, L, P[:, 0]), np.interp(q, L, P[:, 1])]
+def flaeche(out, mat, S, P, tol=1.5e-3, a=6): P = np.asarray(P, float); patch(out, mat, S, [(np.r_[P, P[:1]], 'k')], tol=tol, ang=a)
+def linie(out, mat, S, P, w):
+    """gleichmäßig breiter Strich entlang eines Linienzugs"""
+    P = np.asarray(P, float); t = nz(np.gradient(P, axis=0)); o = np.c_[-t[:, 1], t[:, 0]] * w / 2; m = S(*P.T)[1]; grid(out, mat, np.array([S(*(P + o).T, 0., True), S(*(P - o).T, 0., True)]), 'B', ref=lambda g: np.broadcast_to(m, g.shape))
+def rippenfeld(out, mat, S, A, B, n, amp, prof=RP, m=3):
+    """Rippen zwischen zwei gekrümmten Rändern A und B; die Rippen laufen von A nach B"""
+    hi = lambda P, u: np.array([np.interp(u, np.linspace(0, 1, len(P)), P[:, 0]), np.interp(u, np.linspace(0, 1, len(P)), P[:, 1])]); A, B = rs(A, 60), rs(B, 60)
+    for i in range(n):
+        G = []
+        for w, h in prof: u = (i + .06 + w * .88) / n; X, N = S(*np.linspace(hi(A, u), hi(B, u), m).T); G.append(X + N * amp * h)
+        grid(out, mat, np.array(G), 'B', ref=lambda g: np.broadcast_to(N, g.shape))
+def schale(out, mat, S, A, B, tiefe, eye, nu=12, nv=8, form=.6):
+    """glatter Spiegel zwischen linkem Rand A und rechtem Rand B (jeweils von oben nach unten), in der Mitte tiefer"""
+    A, B = rs(A, nv + 1), rs(B, nv + 1); U = np.linspace(0, 1, nu + 1); G = []
+    for k in range(nv + 1): q = A[k] + (B[k] - A[k]) * U[:, None]; X = S(*q.T, 0., True); v = k / nv; G.append(X + nz(X - eye) * (tiefe * np.sin(np.pi * U) ** form * (1 - .6 * (2 * v - 1) ** 2))[:, None])
+    m = S(*((A[nv // 2] + B[nv // 2]) / 2)[:, None])[1][0]; grid(out, mat, np.array(G), 'B', ref=lambda g: np.broadcast_to(m, g.shape))
 # Rückwand: gerade Verlängerung der Hauptfläche, damit sie sich unter der Lichtkante nicht faltet
 def _gerade(f, a, y): d0, d1 = f(a, np.full(np.shape(a), .872)), f(a, np.full(np.shape(a), .935)); return np.minimum(d0 + (d1 - d0) * (y - .872) / .063 - .026, f(a, y) - .010)
 _ba = lambda a, b: np.broadcast_arrays(np.asarray(a, float), np.asarray(b, float))
@@ -50,18 +68,7 @@ def lampr(out, q=1.):
     for S, P, m_ in ((wandA, outer, 'lampK'), (wandI, Li, 'lampKi')): patch(out, m_, S, [(np.array(P.buffer(.001).exterior.coords), 'k')], tol=tol * 5, ang=8)
     # --- Innenleben: alle Umrisse aus dem Messfoto (rueckbild.py), nach Tiefe gestaffelt
     R = {k: (np.array(v) if k not in ('rahmen', 'irahmen', 'linien', 'felder', 'ifeld') else [np.array(q) for q in v]) for k, v in _json.load(open(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'rueck.json'))).items()}
-    cl = lambda P: np.r_[P, P[:1]]; fl = lambda mat, S, d, P, tl=4, a=6: patch(out, mat, deep(S, d), [(cl(np.asarray(P)), 'k')], tol=tol * tl, ang=a)
-    def strich(mat, S, d, P, w):
-        """gleichmäßig breiter Strich entlang eines Linienzugs"""
-        P = np.asarray(P, float); t = nz(np.gradient(P, axis=0)); o = np.c_[-t[:, 1], t[:, 0]] * w / 2; D_ = deep(S, d); m = D_(*P.T)[1]; grid(out, mat, np.array([D_(*(P + o).T, 0., True), D_(*(P - o).T, 0., True)]), 'B', ref=lambda g: np.broadcast_to(m, g.shape))
-    rs = lambda P, n: (lambda L: np.c_[np.interp(np.linspace(0, L[-1], n), L, P[:, 0]), np.interp(np.linspace(0, L[-1], n), L, P[:, 1])])(np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
-    def rippen(mat, S, d, Lk, Rk, n, amp, prof=((0, 0), (.20, .9), (.55, 1), (.86, .55), (1, 0))):
-        """waagerechte Rippen zwischen zwei gekrümmten Rändern"""
-        D_ = deep(S, d); hi = lambda P, u: np.c_[np.interp(u, np.linspace(0, 1, len(P)), P[:, 0]), np.interp(u, np.linspace(0, 1, len(P)), P[:, 1])]; A, B = rs(np.asarray(Lk, float), 60), rs(np.asarray(Rk, float), 60)
-        for i in range(n):
-            G = []
-            for w, h in prof: u = (i + .06 + w * .88) / n; a, b = hi(A, [u])[0], hi(B, [u])[0]; X, N = D_(*np.linspace(a, b, 3).T); G.append(X + N * amp * h)
-            grid(out, mat, np.array(G), 'B', ref=lambda g: np.broadcast_to(N, g.shape))
+    fl = lambda mat, S, d, P, tl=4, a=6: flaeche(out, mat, deep(S, d), P, tol * tl, a); strich = lambda mat, S, d, P, w: linie(out, mat, deep(S, d), P, w); rippen = lambda mat, S, d, A, B, n, amp, prof=RP: rippenfeld(out, mat, deep(S, d), A, B, n, amp, prof)
     # außen: Glut hinter dem Rippenfeld, 24 Rippen, helle Fläche darüber, schwarze Zone mit Lichtkante
     fl('lampKd', fend, .0235, R['nacht']); fl('tail3', fend, .0125, np.r_[R['ribL'], R['ribR'][::-1]]); rippen('tail', fend, .0085, R['ribL'], R['ribR'], 24, .0026); fl('tail2', fend, .005, R['hell']); fl('tail3', fend, .0118, R['glut']); fl('lampD', fend, .0135, R['schwarz']); strich('lampK2', fend, .0130, R['bogen'], .0011)
     # Winkel und gerippte Blöcke

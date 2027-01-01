@@ -40,6 +40,9 @@ for k, (q, V, F, M) in T.items():
     if k in AO and q['teil'] == 'kar' and q['g'] in ('stoff', 'rueck'):
         for n_, w_ in (('lampK', .50), ('lampKi', .52), ('lampKd', .45), ('tail3', .55), ('tail2', .80), ('lampW2', .85), ('lampG', .75)):
             if n_ in ST: m = (M == ST.index(n_)) & (V[:, 2] > 1.9); AO[k][m] = w_
+        for n_, w_ in (('comb', .66), ('lampG', .60), ('lampK2', .58), ('lampS', .50), ('silver', .76), ('mirror', .70), ('lampB', .62), ('white', .95)):
+            if n_ in ST: m = (M == ST.index(n_)) & (V[:, 2] < -1.70); AO[k][m] = w_
+        if 'trich' in ST: m = M == ST.index('trich'); AO[k][m] = .46 + .06 * AO[k][m]
 K = 6
 for t, ii in (('rad_f', (0, 1)), ('rad_r', (0, 1)), ('rad_b', (0,)), ('rad_b2', (1,)), ('rad_s', (0,)), ('rad_s2', (1,))):
     _, V, F, M = T[t + '_stoff_C']; A = np.zeros(len(V)); ph = [0.] if 'rad_s' in t else np.arange(K) * 2 * np.pi / K + .1

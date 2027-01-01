@@ -7,10 +7,10 @@ import { contactShadowMesh, glowTexture, plateTexture } from './textures.js';
 
 // Farbe (sRGB), Rauheit, Metall, Glanz (1 = glatter Kunststoff, Narbung schluckt) je Stoff
 const FARBE = {
-  dark: [0x0a0a0b, 0.9, 0, 0.3], chrome: [0xe3e6ea, 0.1, 1], seal: [0x0e0e0f, 0.72, 0, 0.5], gloss: [0x060607, 0.07, 0], inner: [0x141416, 0.85, 0, 0.4], matt: [0x202022, 0.68, 0, 0.6], black: [0x1c1c1f, 0.6, 0, 0.5],
-  lampD: [0x141416, 0.35, 0, 0.8], lampW: [0xd9dbde, 0.35, 0], mirror: [0xd6d8da, 0.24, 0.8], lampG: [0x8b8d91, 0.5, 0.15], silver: [0xd0d3d6, 0.25, 0.8], lampK2: [0x3c3e42, 0.45, 0.15], comb: [0xa9abaf, 0.5, 0.2], amber: [0xd07a1c, 0.3, 0],
-  trim: [0x121214, 0.7, 0, 0.4], mglas: [0xbcc4cc, 0.03, 1], reflex: [0xa60d14, 0.18, 0], lampK: [0x4a080e, 0.35, 0], lampKi: [0x6e222b, 0.45, 0], lampKd: [0x1c0205, 0.4, 0, 0.6], lampW2: [0xb9bbbd, 0.4, 0], liner: [0x0b0b0c, 0.95, 0, 0.3], iSitz: [0x1f1f22, 0.92, 0, 0.4], iDunkel: [0x1c1c1e, 0.78, 0, 0.5], iTeppich: [0x111112, 1, 0, 0.2],
-  iSilber: [0xb9bdc2, 0.35, 0.6], iHell: [0xbfbeb8, 0.92, 0, 0.4], muff: [0x7f8082, 0.45, 0.7], white: [0xffffff, 0.42, 0], rim: [0xc6cacf, 0.27, 0.72], bolzen: [0x1d1e20, 0.45, 0.4], tire: [0x161617, 0.88, 0, 0.45], disc: [0xa6a8aa, 0.3, 0.9], sattel: [0x8a8c8f, 0.5, 0.5],
+  dark: [0x0a0a0b, 0.9, 0, 0.3], chrome: [0xe3e6ea, 0.1, 1], seal: [0x0e0e0f, 0.72, 0, 0.5], gloss: [0x060607, 0.07, 0], inner: [0x141416, 0.85, 0, 0.4], matt: [0x28282b, 0.68, 0, 0.6], black: [0x1c1c1f, 0.6, 0, 0.5],
+  lampD: [0x141416, 0.35, 0, 0.8], lampW: [0xd9dbde, 0.35, 0], mirror: [0xd0c8bc, 0.45, 0.55], lampG: [0x8c867c, 0.55, 0], silver: [0xd8d2c8, 0.32, 0.5], lampK2: [0x4a4744, 0.5, 0], comb: [0xb0a99c, 0.55, 0], amber: [0xd07a1c, 0.3, 0],
+  trim: [0x121214, 0.7, 0, 0.4], mglas: [0xbcc4cc, 0.03, 1], reflex: [0xa60d14, 0.18, 0], lampK: [0x4a080e, 0.35, 0], lampKi: [0x6e222b, 0.45, 0], lampKd: [0x1c0205, 0.4, 0, 0.6], lampW2: [0xb9bbbd, 0.4, 0], lampB: [0x37373b, 0.4, 0], lampS: [0x232327, 0.45, 0, 0.7], trich: [0x565458, 0.62, 0, 0.7], liner: [0x0b0b0c, 0.95, 0, 0.3], iSitz: [0x1f1f22, 0.92, 0, 0.4], iDunkel: [0x1c1c1e, 0.78, 0, 0.5], iTeppich: [0x111112, 1, 0, 0.2],
+  iSilber: [0xb9bdc2, 0.35, 0.6], iHell: [0xbfbeb8, 0.92, 0, 0.4], muff: [0x7f8082, 0.45, 0.7], white: [0xffffff, 0.42, 0], rim: [0xc6cacf, 0.27, 0.72], bolzen: [0x1d1e20, 0.45, 0.4], tire: [0x303032, 0.9, 0, 0.5], disc: [0xa6a8aa, 0.3, 0.9], sattel: [0x8a8c8f, 0.5, 0.5],
   tail: [0xff2010, 0.3, 0], tail2: [0xff2c14, 0.3, 0], tail3: [0x6c0306, 0.3, 0],
 };
 

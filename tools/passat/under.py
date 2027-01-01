@@ -18,7 +18,7 @@ def liner(out, P, zc, xi, yc=.345):
     c = np.array([-.80, yc, zc]); grid(out, 'liner', np.array(R), sharp=(1, 6), ref=lambda g: c - g); return A, B
 def under(out, q=1.):
     # --- Bodenplatte innerhalb des Umrisses, Radhäuser ausgespart
-    t = ln(0, TE, 220); d = np.zeros(220); f, s, r = t < 1.082, (t > 1.875) & (t < 3.90), t > 4.69; d[f] = F_.Dlip(t[f], F_.LBOT(t[f])) - .027; d[s] = dSCU(t[s]) - .003; rb = Fn([(4.69, .2645), (4.80, .2725), (4.90, .2822), (5.0, .2912), (5.0815, .2985)] + DBOT[1:]); d[r] = Dlw(t[r], rb(t[r])) - .012; m = f | s | r; d = np.interp(t, t[m], d[m]); c, n = PATH.at(t); O = c + n * d[:, None]
+    t = ln(0, TE, 220); d = np.zeros(220); f, s, r = t < 1.082, (t > 1.875) & (t < 3.90), t > 4.69; d[f] = F_.Dlip(t[f], F_.LBOT(t[f])) - .027; d[s] = dSCU(t[s]) - .003; rb = Fn([tuple(p) for p in R_.UNT[:-1]] + DBOT); d[r] = np.where(t[r] < DBOT[0][0], R_.Dlap(t[r], rb(t[r])), R_.Ddif(t[r], rb(t[r]))) - .014; m = f | s | r; d = np.interp(t, t[m], d[m]); c, n = PATH.at(t); O = c + n * d[:, None]
     pg = Polygon(np.r_[O, [(0, O[-1, 1]), (0, O[0, 1])]]).buffer(0); hz = lambda zc, xi: Polygon([(xi, zc - .40), (1, zc - .40), (1, zc + .40), (xi, zc + .40)]); pg = pg.difference(hz(-1.393, .47)).difference(hz(1.393, .56)); fl = Surf(lambda x, z: np.stack([-np.asarray(x, float), floorS(z), np.asarray(z, float)], -1), lambda a, b: np.broadcast_to([0, -1., 0], np.shape(np.asarray(a, float) + 0) + (3,)))
     for p in polys(pg): patch(out, 'dark', fl, [(np.array(p.exterior.coords), 'k')], tol=6e-3, ang=5, ntol=90, simp=2e-3)
     A, B = liner(out, ARCH[0], -1.393, .47); liner(out, ARCH[1], 1.393, .56)

@@ -14,11 +14,11 @@ _fo = np.load(os.path.join(HERE, 'form.npz')); _fK = RectBivariateSpline(_fo['tg
 BF = sdf(_fo['RV'][::-1, :2], [(1.06, .25), (1.94, .25)], (.94, .25), (2.02, .86)); BR = sdf(_fo['RH'][::-1, :2], [(3.80, .25), (4.75, .25)], (3.70, .25), (4.84, .90))
 def _rampe(s, w): return np.where(s <= -w, 0, np.where(s >= w, s, (s + w) ** 2 / (4 * w)))
 def _hut(l, kn, J): return np.interp(l, kn, J)
-def korr(t, y):
+def _korr0(t, y):
     """glatter Anteil + Knickkanten (Neigungssprung J längs der Kante)"""
     t, y = np.broadcast_arrays(np.asarray(t, float), np.asarray(y, float)); tg, yg = _fo['tg'], _fo['yg']; out = np.zeros(t.shape); m = (t > tg[0]) & (t < tg[-1])
     if not m.any(): return out
-    a, b = t[m], y[m]; K = _fK.ev(a, np.clip(b, yg[0], yg[-1])) * np.clip((1.10 - b) / .04, 0, 1) * np.clip((a - tg[0]) / .012, 0, 1) * np.clip((tg[-1] - a) / .012, 0, 1)
+    a, b = t[m], y[m]; K = _fK.ev(a, np.clip(b, yg[0], yg[-1])) * np.clip((1.10 - b) / .04, 0, 1) * (lambda u: u * u * (3 - 2 * u))(np.clip((a - tg[0]) / .030, 0, 1))
     from scipy.spatial import cKDTree
     for k, (f, (a0, a1, b0, b1)), R in ((0, BF, _fo['RV']), (1, BR, _fo['RH'])):
         g = np.where((a > a0) & (a < a1) & (b > b0) & (b < b1))[0]
@@ -26,8 +26,13 @@ def korr(t, y):
         s = f.ev(a[g], b[g]); g, s = g[s > -.004], s[s > -.004]
         if not len(g): continue
         P = sp(R[:, :2], .004); lb = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]; l = lb[cKDTree(P).query(np.c_[a[g], b[g]], k=1)[1]]; q = slice(_kz[k], _kz[k + 1]); K[g] += _rampe(np.minimum(s, .09), .004) * np.interp(l, _fo['kn'][q], _fo['J'][q])
-    q = slice(_kz[2], _kz[3]); kn = _fo['kn'][q]; s = TOR(np.clip(a, 1.7, 4.93)) - b; g = (s > -.0035) & (s < .06) & (a > kn[0]) & (a < kn[-1]); u = np.clip((a[g] - kn[0]) / .07, 0, 1); K[g] += _rampe(s[g], .0035) * np.clip((.06 - s[g]) / .03, 0, 1) * u * u * (3 - 2 * u) * np.interp(a[g], kn, _fo['J'][q])
+    q = slice(_kz[2], _kz[3]); kn = _fo['kn'][q]; s = TOR(np.clip(a, 1.7, 4.93)) - b; g = (s > -.0035) & (s < .06) & (a > kn[0]) & (a < kn[-1]); u = np.clip((a[g] - kn[0]) / .07, 0, 1); K[g] += _rampe(s[g], .0035) * np.clip((.06 - s[g]) / .03, 0, 1) * u * u * (3 - 2 * u) * (lambda v: v * v * (3 - 2 * v))(np.clip((kn[-1] - a[g]) / .07, 0, 1)) * np.interp(a[g], kn, _fo['J'][q])
     out[m] = K; return out
+_KE, _KA = 5.050, 5.110      # hier endet die Messung; bis zur hinteren Ecke läuft die Korrektur ohne Knick aus
+def korr(t, y):
+    t, y = np.broadcast_arrays(np.asarray(t, float), np.asarray(y, float)); K = _korr0(np.minimum(t, _KE), y); m = t > _KE
+    if not m.any(): return K
+    a, b, h, w = t[m], y[m], .012, _KA - _KE; k0 = K[m]; k1 = np.clip((k0 - _korr0(np.full(a.shape, _KE - h), b)) / h, -.05, .05); u = np.clip((a - _KE) / w, 0, 1); K = np.array(K); K[m] = k0 * (1 - u * u * (3 - 2 * u)) + k1 * w * u * (1 - u) ** 2; return K
 _q = FLD['ring'].line(5, 1.7, 4.9, 400, 0); TOR = Fn(np.asarray(_q))      # Charakterlinie
 BLf = Fn(L.BL + [(4.55, 1.0660), (4.61, 1.0685)]); KAN, LEI, KNI, SCO, SCU = (Fn(ty(CUR[k])) for k in ('kan', 'lei', 'kni', 'sco', 'scu'))
 dfn = lambda k: Fn(np.c_[td(CUR[k])[0], td(CUR[k])[2]])
@@ -115,10 +120,10 @@ def side(out, q=1., A=6., ang=8, As=16.):
     cut = lambda P, y0, y1: np.array([p for p in P if y0 < p[1] < y1])
     be = sp(L.CO, .01); n = nz(np.c_[-np.gradient(be[:, 1]), np.gradient(be[:, 0])]); bodyT = be + n * .0068; bodyT = bodyT[bodyT[:, 0] > 2.0448]    # Blechkante über dem Chrom
     # --- Kotflügel vorn
-    k0 = E1(1.9597); arF = sp(L.ARF, .006); lam = sp(L.LAMP_O, .004); i0 = np.argmin(np.hypot(*(lam - (.852, .7425)).T)); i1 = np.argmin(np.hypot(*(lam - (1.036, .6535)).T)); hg = sp(L.HGAP, .008); aps = sp(L.APS, .004); fr = np.r_[[aps[-1]], [(2.0418, .9965)], (be + n * .0068)[(be[:, 0] < 2.048)][::-1], [(1.9742, .9285)]]
+    k0 = E1(1.9597); arF = sp(L.ARF, .006); lam = sp(L.LAMP_O, .004); i0 = np.argmin(np.hypot(*(lam - (.852, .7425)).T)); i1 = np.argmin(np.hypot(*(lam - np.array(L.SEAMF[0][:2])).T)); hg = sp(L.HGAP, .008); aps = sp(L.APS, .004); fr = np.r_[[aps[-1]], [(2.0418, .9965)], (be + n * .0068)[(be[:, 0] < 2.048)][::-1], [(1.9742, .9285)]]
     _af = np.r_[[(1.8556, E1(1.8556))], arF[1:]]; _ia = np.argmax(_af[:, 1] >= .4212)      # lackierter Umschlag nur oberhalb von 0,42 m, darunter reicht die schwarze Radhausschale bis an die Kante (p02)
     top = np.r_[ga[::-1], cut(gal, k0, .352)]; _kt = np.linspace(1.882, 2.045, 40); _ih = np.argmin(np.hypot(*(hg - (1.9070, .9946)).T))
-    patch(out, 'paint', fend, [(hg[:_ih + 1], 'g'), (hg[_ih:], ('g', .0015, -.0030)), (aps, 'g'), (fr, 'g'), (top, 'g'), (line(E1, 1.9598, 1.8556, 12), 'k'), (_af[:_ia + 1], ('g', .0008, 0., .030, 'liner', 0)), (_af[_ia:], ('g', .0025, 0., UMF, 'paint', 0)), (sp(L.SEAMF[::-1], .01), 'g'), (np.r_[lam[i0:i1 + 1][::-1]], 'g')], creases=rows(5, 1.62, 1.97, .0026) + rows(1, 1.93, 1.96, 0) + [(np.c_[_kt, HKY(_kt) + o], 0) for o in (-.0022, .0022)] + [(LineString(sp(L.BANDF, .008)).offset_curve(o).coords, 0) for o in (-.0042, 0., .0042)], **{**pk, 'aniso': 1.7})
+    patch(out, 'paint', fend, [(hg[:_ih + 1], 'g'), (hg[_ih:], ('g', .0015, -.0030)), (aps, 'g'), (fr, 'g'), (top, 'g'), (line(E1, 1.9598, 1.8556, 12), 'k'), (_af[:_ia + 1], ('g', .0008, 0., .030, 'liner', 0)), (_af[_ia:], ('g', .0025, 0., UMF, 'paint', 0)), (sp(L.SEAMF[::-1], .01), 'g'), (np.r_[lam[i0:i1 + 1][::-1]], ('m', .0011, .0026))], creases=rows(5, 1.62, 1.97, .0026) + rows(1, 1.93, 1.96, 0) + [(np.c_[_kt, HKY(_kt) + o], 0) for o in (-.0022, .0022)] + [(LineString(sp(L.BANDF, .008)).offset_curve(o).coords, 0) for o in (-.0042, 0., .0042)], **{**pk, 'aniso': 1.7})
     # --- Türen
     dt = lambda a, b, n=40: line(BLf, a, b, n, -.0016)
     patch(out, 'paint', ring, [(top[::-1], 'g'), (dt(1.9742, 3.0905), ('g', .0015, .0015)), (gb[::-1][gb[::-1][:, 1] > E1(3.04)], 'g'), (line(E1, 3.0387, 1.9598, 30), 'k')], holes=[[(recO(0), 'k')]], creases=rows(5, 1.96, 3.06, .0026) + rows(1, 1.95, 3.045, .0012) + [(line(BLf, 1.97, 3.06, 40, -.0135), 0)], **pk)

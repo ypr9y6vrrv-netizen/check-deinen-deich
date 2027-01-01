@@ -16,7 +16,7 @@ def rim(out, mat, W, d0, d1, w=0.):
     P = np.array([*W, W[0]], float); P = resamp(P, max(24, len(W) * 3), .02); A, B = dp2(d0)(*P.T, 0., True), dp2(d1)(*P.T, 0., True); c = A.mean(0); n = nz(np.cross(np.gradient(A, axis=0), B - A)); grid(out, mat, np.array([A, B]), ref=lambda g: c - g)
 def lampf(out, q=1.):
     tol = 3e-4 * q; O = sp(L.LAMP_O, .005); PO = Polygon(O).buffer(0); led, mir = 'led', 'mirror'
-    patch(out, 'lens', fend, [(O, ('g', .0016, .0032, .014, 'lampD', 0))], tol=tol * 1.6, ang=12, aniso=1.5, simp=4e-4)
+    patch(out, 'lens', fend, [(O, ('m', .0008, .0026, .014, 'lampD', 0))], creases=rows(5, .545, 1.04, .0026), tol=tol * 1.6, ang=12, aniso=1.5, simp=4e-4)
     # Rahmen: schwarze Blende mit zwei Öffnungen, Wände, Rückwand
     w1, w2 = Polygon(W1), Polygon(W2); bz = PO.buffer(-.0012); patch(out, 'lampB', dp2(.0150), [(np.array(bz.exterior.coords), 'k')], [[(np.array([*W1, W1[0]]), 'k')], [(np.array([*W2, W2[0]]), 'k')]], tol=1e-3, ang=8, ntol=7, simp=6e-4); rim(out, 'lampD', O, .004, .017)
     rim(out, 'lampG', W1, .015, .072); rim(out, 'lampD', W2, .015, .060); patch(out, 'lampG', dp2(.072), [(np.array(w1.buffer(.004).exterior.coords), 'k')], tol=3e-3, ang=5, ntol=9); patch(out, 'lampD', dp2(.060), [(np.array(w2.buffer(.003).exterior.coords), 'k')], tol=2e-3, ang=5)

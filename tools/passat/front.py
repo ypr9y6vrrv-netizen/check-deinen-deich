@@ -27,11 +27,11 @@ def loft2(out, mat, S, A, B, prof, n=40, side='B', sharp=(), k=.03, eye=EYE2, re
 FOGL = [(.5790, .3970, 1), (.62, .3985), (.66, .4000), (.75, .4048), (.848, .4100, 1), (.8570, .3790), (.8666, .3375, 1), (.80, .3355), (.76, .3375), (.72, .3470), (.66, .3624), (.62, .3685), (.5987, .3765), (.5830, .3880), (.5790, .3970, 1)]
 UMB = lambda q: np.interp(q[:, 1], [.560, .595], [.0068, .0022])      # Tiefe des lackierten Umschlags: unten breiter (p03)
 def front(out, q=1.):
-    tol = 2.8e-4 * q; pk = dict(tol=tol, ang=12); F = FLD['ring']; lam = sp(L.LAMP_O, .005); i0 = np.argmin(np.hypot(*(lam - (1.031, .6497)).T)); i1 = np.argmin(np.hypot(*(lam - (.678, .5758)).T)); lb = lam[i0:i1 + 1][::-1]
+    tol = 2.8e-4 * q; pk = dict(tol=tol, ang=12); F = FLD['ring']; lam = sp(L.LAMP_O, .005); i0 = np.argmin(np.hypot(*(lam - np.array(L.SEAMF[0][:2])).T)); i1 = np.argmin(np.hypot(*(lam - (.678, .5758)).T)); lb = lam[i0:i1 + 1][::-1]
     bt = np.c_[ln(0, .6765, 40), BTOP(ln(0, .6765, 40))]; w = WBOT.pts(0, GROOVE[0][0], 60); w[-1] = GROOVE[0]; wt = sp(WTOP, .008); bo = sp(BEVO, .008); ar = sp(L.ARF2, .008); ar = np.r_[ar[(ar[:, 1] > GROOVE[-1][1] + .006)], [GROOVE[-1]]]
     # --- lackierter Hauptteil mit Spange unter dem Kennzeichen
     cr = lambda k, a, b, o=0.: (F.line(k, a, b, 60, o), 0)
-    patch(out, 'paint', fend, [(bt, ('g', .002, .001)), (lb, 'g'), (sp(L.SEAMF, .01), 'g'), (ar, ('g', .0025, 0., UMB, 'paint', 0)), (np.array(GROOVE)[::-1], ('g', .0034, .0010, .010, 'dark', 0)), (w[::-1], ('g', .0035, 0., .012, 'dark', 0)), (np.array([(0, .350), (0, .3715)]), 'k'), (wt[::-1], ('g', .0035, 0., .014, 'dark', 0)), (np.array([WTOP[0], BEVO[-1]]), 'k'), (bo[::-1], 'k'), (np.array([(0, .411), (0, .531)]), 'k')], creases=[cr(3, 0, .82, o) for o in (-.0035, 0, .0035)] + [cr(3, .82, 1.2)] + [(LineString(sp(L.BANDF, .008)).offset_curve(o).coords, 0) for o in (-.0035, .0035)], aniso=1.7, **pk)
+    patch(out, 'paint', fend, [(bt, ('g', .002, .001)), (lb, ('m', .0012, .0026)), (sp(L.SEAMF, .01), 'g'), (ar, ('g', .0025, 0., UMB, 'paint', 0)), (np.array(GROOVE)[::-1], ('g', .0034, .0010, .010, 'dark', 0)), (w[::-1], ('g', .0035, 0., .012, 'dark', 0)), (np.array([(0, .350), (0, .3715)]), 'k'), (wt[::-1], ('g', .0035, 0., .014, 'dark', 0)), (np.array([WTOP[0], BEVO[-1]]), 'k'), (bo[::-1], 'k'), (np.array([(0, .411), (0, .531)]), 'k')], creases=[cr(3, 0, .82, o) for o in (-.0035, 0, .0035)] + [cr(3, .82, 1.2)] + [(LineString(sp(L.BANDF, .008)).offset_curve(o).coords, 0) for o in (-.0035, .0035)], aniso=1.7, **pk)
     # Fase zur schwarzen Öffnung
     loft2(out, 'paint', fend, bo, sp(BLKO, .008), [(0, 0), (.12, .0006), (.88, .0085), (1, .0105), (1, .024)], n=84, sharp=(3,))
     # --- Lippe
@@ -41,14 +41,10 @@ def front(out, q=1.):
     lbk = lbo; loft2(out, 'matt', lipS, lbk + [0, .0030], lbk - [0, .0046], [(0, .0024), (.75, .0022), (1, .0034), (1, .030)], n=60, sharp=(2,), k=0)
     backing(out, fend, GROOVE, .006, .010); backing(out, fend, bt, .008, .008); backing(out, fend, lam[i0 - 40:i1 + 1], .007, .012); backing(out, fend, L.SEAMF, .006, .009)
     # --- schwarze Öffnung: Nebelleuchte im Trichter, Schlitz bis hinter das Kennzeichen
-    seg = lambda P, a, b: P[(P[:, 0] >= a) & (P[:, 0] <= b)]; bl = sp(BLKO, .006); j = np.argmin(np.hypot(*(bl - (.869, .4499)).T)); topO = np.r_[[(.528, .4118)], bl[:j + 1][bl[:j + 1, 0] > .530]]; outO = bl[j:]; botO = wt[wt[:, 0] > .528]; fg = sp(FOGL, .006); a_, b_ = (int(np.argmin(np.hypot(*(fg - p).T))) for p in ((.848, .410), (.8666, .3375)))
-    topI = np.r_[[(.548, .3930)], fg[:a_ + 1]]; rgtI = fg[a_:b_ + 1]; botI = np.r_[fg[b_:][::1], [(.548, .3860)]]
-    loft2(out, 'trich', fend, topO, topI, [(0, .0105), (.06, .012), (.90, .034), (1, .038), (1, .046)], n=40, sharp=(3,))
-    loft2(out, 'trich', fend, botO, botI, [(0, .0060), (.06, .0075), (.45, .020), (.92, .036), (1, .038), (1, .046)], n=44, sharp=(4,))
-    R0 = np.array([(.8870, .4170), (.8960, .4080), (.9040, .3860), (.9120, .3590), (.9180, .3300)]); R1 = np.array([(.8640, .4110), (.8660, .4075), (.8760, .3860), (.8880, .3580), (.8985, .3290)]); loft2(out, 'trich', fend, outO, R1, [(0, .0105), (.06, .012), (.93, .030), (1, .033), (1, .062)], n=26, sharp=(3,)); loft2(out, 'trich', fend, np.array([(.869, .4499), (.8640, .4110)]), np.array([(.856, .4500), (.848, .4100)]), [(0, .012), (1, .012)], n=2) if 0 else None
-    loft2(out, 'trich', fend, R1, rgtI, [(0, .062), (1, .052)], n=16); loft2(out, 'trich', fend, np.array([(.8985, .3290), (.9400, .3200)]), np.array([(.8666, .3375), (.8600, .3160)]), [(0, .033), (1, .036)], n=6)
+    seg = lambda P, a, b: P[(P[:, 0] >= a) & (P[:, 0] <= b)]; bl = sp(BLKO, .006)
+    from nebel import nebel, _nb; fg = nebel(out, tol, bl, wt)
     # Glas, Reflektor und Rippenbereiche
-    G = fg[:-1]; pg = Polygon(G).buffer(0); patch(out, 'clear', dp2(.040), [(fg, 'k')], tol=tol * 2, ang=10); cut = lambda *Q: max(polys(pg.intersection(Polygon(Q)).buffer(-.0003)), key=lambda p: p.area)
+    G = fg[:-1]; pg = Polygon(G).buffer(0); cut = lambda *Q: max(polys(pg.intersection(Polygon(Q)).buffer(-.0003)), key=lambda p: p.area)
     dpk = dict(tol=tol * 5, ang=5); patch(out, 'lampD', dp2(.085), [(np.array(pg.buffer(.012).exterior.coords), 'k')], **dpk)
     import json as _json, os as _os; SC = _json.load(open(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'schein.json'))); fl = lambda mat, d, P, t_=1.5e-3: flaeche(out, mat, dp2(d), P, t_, 5); st = lambda mat, d, P, w: linie(out, mat, dp2(d), P, w); rf = lambda mat, d, A, B, n, amp, prof=RP: rippenfeld(out, mat, dp2(d), A, B, n, amp, prof)
     # links waagerechte Rippen, glatter Steg, Kammer mit Facetten, Lampenkappe mit Strebe, Finne, senkrecht gerippter Spiegel, unten Rippenband
@@ -58,9 +54,8 @@ def front(out, q=1.):
     fl('comb', .0690, SC['nT']); rf('silver', .0680, SC['nV3'][0], SC['nV3'][1], 22, .0016); fl('lampG', .0685, [SC['nT'][1], SC['nV4'][0][1], SC['nV4'][1][1], SC['nV4'][1][0]]); rf('comb', .0670, SC['nV4'][0], SC['nV4'][1], 8, .0014); fl('lampD', .0650, SC['nSp'])
     fl('lampK2', .0500, SC['nU']); fl('lampG', .0455, SC['nR']); st('lampD', .0450, SC['nRl'], .0012); st('silver', .0440, rs(SC['nLi'], 6), .0014)
     fl('lampK2', .0475, np.r_[np.array(SC['nRu'][0]), [SC['nLu'][-1]], np.array(SC['nRu'][1])[::-1]]); rf('lampG', .0455, SC['nRu'][0], SC['nRu'][1], 7, .0018); st('silver', .0440, rs(SC['nLu'], 9), .0013)
-    ringdecal(out, 'black', dp2(.0205), (.6046, .3580), .0, .0042, off=.0006, n=12)
     # Schlitz: Rückwand, Böden, zwei Stege
-    st, sb = seg(bl, 0, .528), seg(wt, 0, .528)[::-1]; st = np.r_[st, [(.528, .4118)]]; loft2(out, 'matt', fend, st, np.c_[st[:, 0], np.interp(st[:, 0], [0, .54], [.401, .403])], [(0, .0105), (1, .055)], n=16, ref=lambda g: np.broadcast_to([0, -1., 0], g.shape)); loft2(out, 'matt', fend, sb, np.c_[sb[:, 0], sb[:, 1] + .006], [(0, .004), (1, .055)], n=16, ref=lambda g: np.broadcast_to([0, 1., 0], g.shape)); loft2(out, 'black', fend, np.array([(0, .409), (.52, .413), (.66, .440)]), np.array([(0, .365), (.52, .356), (.66, .330)]), [(0, .055), (1, .055)], n=14)
+    st, sb = seg(bl, 0, .4225), seg(wt, 0, .4225)[::-1]; loft2(out, 'matt', fend, st, np.c_[st[:, 0], np.interp(st[:, 0], [0, .54], [.401, .403])], [(0, .0105), (1, .055)], n=16, ref=lambda g: np.broadcast_to([0, -1., 0], g.shape)); loft2(out, 'matt', fend, sb, np.c_[sb[:, 0], sb[:, 1] + .006], [(0, .004), (1, .055)], n=16, ref=lambda g: np.broadcast_to([0, 1., 0], g.shape)); loft2(out, 'black', fend, np.array([(0, .409), (.4225, .411)]), np.array([(0, .365), (.4225, .359)]), [(0, .055), (1, .055)], n=14)
     for t0 in (.417, .530): loft2(out, 'matt', fend, np.array([(t0, .4040), (t0 + .004, .4042)]), np.array([(t0 + .003, .3650), (t0 + .007, .3650)]), [(0, .024), (1, .024)], n=2); loft2(out, 'matt', fend, np.array([(t0 + .004, .4040), (t0 + .003, .4040)]), np.array([(t0 + .007, .3650), (t0 + .006, .3650)]), [(0, .024), (1, .050)], n=2)
     lowgrille(out, tol, fend); plateF(out)
     for c in ((.3024, .466), (.793, .518)): ringdecal(out, 'dark', fend, c, .0078, .0089, n=18)

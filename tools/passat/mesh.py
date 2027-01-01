@@ -31,6 +31,14 @@ def fine(S, Q, tol, off, lmax=.16, it=7):
         if not bad.any(): break
         i = np.where(bad)[0]; Q = np.insert(Q, i + 1, M[i], axis=0)
     return Q
+def metrik(S, l, h, off=0., st=.0025):
+    """Streifen um die Linie l, dessen halbe Breite h in der Fläche (nicht in den Parametern) gemessen ist: (Streifen, Stellen entlang l, halbe Breiten in Parametern)"""
+    C = np.array(l.coords); s0 = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]; s = np.unique(np.r_[s0, np.linspace(0, s0[-1], max(2, int(s0[-1] / st)))]); s = s[np.r_[True, np.diff(s) > 2e-6]]; Q = np.c_[np.interp(s, s0, C[:, 0]), np.interp(s, s0, C[:, 1])]
+    d = np.diff(Q, axis=0); d /= np.linalg.norm(d, axis=1)[:, None]; T = np.r_[d[:1], d[:-1] + d[1:], d[-1:]]; T /= np.maximum(np.linalg.norm(T, axis=1), 1e-9)[:, None]; N = np.c_[-T[:, 1], T[:, 0]]; e = 4e-4
+    X = lambda R: S(R[:, 0], R[:, 1], off, True); jt, jn = (X(Q + T * e) - X(Q - T * e)) / (2 * e), (X(Q + N * e) - X(Q - N * e)) / (2 * e); w = h / np.maximum(np.linalg.norm(np.cross(jn, jt), axis=1) / np.linalg.norm(jt, axis=1), .5)
+    k = np.exp(-((s[:, None] - s[None]) / .004) ** 2 / 2); w = (k * w).sum(1) / k.sum(1)      # leicht geglättet, damit die Kante ruhig bleibt
+    knick = np.r_[True, (d[:-1] * d[1:]).sum(1) < .97, True]; A, B = Q + N * w[:, None], Q - N * w[:, None]
+    return unary_union([Polygon([A[i], A[i + 1], B[i + 1], B[i]]).buffer(1e-7) for i in range(len(Q) - 1)] + [Point(q).buffer(r_) for q, r_ in zip(Q[knick], w[knick])]), s, w
 def patch(out, mat, S, outer, holes=(), creases=(), aniso=1., tol=2.5e-4, off=0., gap=.0035, r=.0018, wall=.009, wmat='dark', floor=0., side='B', steps=1, hmax=None, uv=None, clip=None, ang=18, flip=False, simp=2.2e-4, ntol=1.8, hmin=.004):
     """Flächenstück. outer/holes: Liste von (Punkte, Art); Art 'g' = Fuge mit umgelegtem Rand, 'k' = glatte Kante ohne Umschlag, ('g', radius, spalt) für eigene Maße"""
     segs = []; ring = lambda L: np.concatenate([np.asarray(p, float)[:, :2] for p, *_ in L]); kind = lambda k: (k if isinstance(k, tuple) else (k, r, gap))
@@ -38,7 +46,8 @@ def patch(out, mat, S, outer, holes=(), creases=(), aniso=1., tol=2.5e-4, off=0.
     for L in [outer, *holes]:
         for p, *k in L: k = kind(k[0] if k else 'g'); segs.append((LineString(np.asarray(p, float)[:, :2]), k))
     if clip is not None: P0 = P0.intersection(clip)
-    cut = [l.buffer(k[2] / 2 + k[1]) for l, k in segs if k[0] == 'g' and k[2] / 2 + k[1] > 0]
+    mk = {i: metrik(S, l, k[2] / 2 + k[1], off) for i, (l, k) in enumerate(segs) if k[0] == 'm'}      # 'm' = wie 'g', aber Maße in der (schrägen) Fläche
+    cut = [l.buffer(k[2] / 2 + k[1]) for l, k in segs if k[0] == 'g' and k[2] / 2 + k[1] > 0] + [q[0] for q in mk.values()]
     P1 = P0.difference(unary_union(cut)) if cut else P0; sc = np.array([1 / aniso, 1.])
     for poly in polys(P1.simplify(simp)):
         LS, H = [], []
@@ -84,9 +93,9 @@ def patch(out, mat, S, outer, holes=(), creases=(), aniso=1., tol=2.5e-4, off=0.
         # Rand: umgelegte Kante, dunkle Wand, Boden
         e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]); key = {tuple(q) for q in e.tolist()}; B = np.array([q for q in e.tolist() if (q[1], q[0]) not in key])
         md = (v[B[:, 0]] + v[B[:, 1]]) / 2; best = np.full(len(B), 1e9); kd = np.zeros(len(B), int)
-        for i, (l, k) in enumerate(segs): dd = np.array([l.distance(Point(p)) for p in md]) - (k[2] / 2 + k[1] if k[0] == 'g' else 0); q = np.abs(dd) < best - 1e-7; best[q] = np.abs(dd)[q]; kd[q] = i
+        for i, (l, k) in enumerate(segs): dd = np.array([l.distance(Point(p)) for p in md]) - (np.interp([l.project(Point(p)) for p in md], *mk[i][1:]) if i in mk else k[2] / 2 + k[1] if k[0] == 'g' else 0); q = np.abs(dd) < best - 1e-7; best[q] = np.abs(dd)[q]; kd[q] = i
         for rk in {segs[i][1] for i in kd}:
-            if rk[0] != 'g': continue
+            if rk[0] not in 'gm': continue
             b = B[[segs[i][1] == rk for i in kd]]; hem(out, mat, X, n, b, rk[1], wall if len(rk) < 4 else rk[3], wmat if len(rk) < 5 else rk[4], floor if len(rk) < 6 else rk[5], side, steps, v)
 def hem(out, mat, X, n, B, r, wall, wmat, floor, side, steps=2, uv=None):
     """Rand entlang der gerichteten Kanten B (Fläche links davon) um 90 Grad nach innen legen"""
@@ -173,6 +182,17 @@ def strip(out, mat, S, A, B, prof, n=80, side='B', sharp=(), k=.06, uv=None, end
         for e in (0, -1):
             c = R[:, e]; t = nz(R[:, 0] - R[:, 1]).mean(0) if e == 0 else nz(R[:, -1] - R[:, -2]).mean(0); lo = c - m[e] * ends; G = np.array([c, lo]); grid(out, mat, G, side, ref=t)
     return R
+class Rund:
+    """Fläche mit gerundeten Kanten: Normale über +-w quer zu den Kantenzügen stetig gedreht"""
+    def __init__(s, S, K): s.S, s.K = S, K
+    def __call__(s, t, q, off=0., fast=False):
+        if fast: return s.S(t, q, off, True)
+        P, N = s.S(t, q, off); t, q = np.broadcast_arrays(np.asarray(t, float), np.asarray(q, float)); sh = t.shape; X = np.c_[t.ravel(), q.ravel()]; N = N.reshape(-1, 3).copy()
+        for L_, w in s.K:
+            A, D = L_[:-1], np.diff(L_, axis=0); u = np.clip(((X[:, None] - A) * D).sum(-1) / (D * D).sum(-1), 0, 1); C = A + D * u[..., None]; r = np.linalg.norm(X[:, None] - C, axis=-1); j = r.argmin(1); i = np.where(r[np.arange(len(X)), j] < w)[0]
+            if not len(i): continue
+            j = j[i]; c = C[i, j]; n = nz(np.c_[-D[j, 1], D[j, 0]]); v = X[i] - c; d = (v * n).sum(1); ok = np.abs(np.linalg.norm(v, axis=1) - np.abs(d)) < 1e-4; i, c, n, d = i[ok], c[ok], n[ok], d[ok]; m = ((d + w) / (2 * w))[:, None]; a, b = (s.S(*(c + n * k * w).T)[1] for k in (-1, 1)); N[i] = nz(a * (1 - m) + b * m)
+        return P, N.reshape(sh + (3,))
 def backing(out, S, P, w=.006, d=.0085, n=None, mat='dark', side='B'):
     """dunkler Streifen hinter einer Fuge, damit man nicht hindurchsieht"""
     P = np.asarray([p[:2] for p in P], float); L = np.linalg.norm(np.diff(P, axis=0), axis=1).sum(); Q = resamp(P, n or max(3, int(L / .035)), .03); t = nz(np.gradient(Q, axis=0)); o = np.c_[-t[:, 1], t[:, 0]]; A, B = Q + o * w, Q - o * w; m = S(Q[:, 0], Q[:, 1])[1]; grid(out, mat, np.array([S(q[:, 0], q[:, 1], 0, True) - m * d for q in (A, B)]), side, ref=lambda g: np.broadcast_to(m, g.shape))

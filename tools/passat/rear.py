@@ -131,17 +131,6 @@ def rinne(out):
     p = np.array([np.linalg.lstsq(np.c_[Xt[i], Xq[i]], -dr[i] * o[i], rcond=None)[0] for i in range(n)]); p = G1(p, 1.5, axis=0, mode='nearest'); p[-1, 0] = 0; t0, q0 = t + p[:, 0], q + p[:, 1]; P0, N0 = bmpS(t0, q0); P0[-1, 0] = 0; k_ = (1 + .0012 / dr)[:, None]; PU = bmpS(t + p[:, 0] * k_[:, 0], q + p[:, 1] * k_[:, 0])[0] - N0 * .00012; PU[-1, 0] = 0
     X = lambda l: V + b * np.asarray(l)[:, None]; B = X(dr); lp = np.maximum(dr + .0006, L_ - .005); le = np.maximum(L_, dr) + .012; rf = lambda g_: np.broadcast_to(-nj + .5 * Nj, g_.shape)
     grid(out, 'paint', np.array([PU, P0] + [(1 - v) ** 2 * P0 + 2 * v * (1 - v) * V + v * v * B for v in (.25, .5, .75, 1.)] + [X(dr + (lp - dr) * v) for v in (.25, .5, .75, 1.)]), ref=rf); grid(out, 'dark', np.array([X(lp), X(lp + .004), X(le), X(le) - [0, .02, 0] * ss(.66, .62, y)[:, None] - Nj * .004]), ref=rf); return np.c_[t0, q0]
-class Rund:
-    """Fläche mit gerundeten Kanten: Normale über +-w quer zu den Kantenzügen stetig gedreht"""
-    def __init__(s, S, K): s.S, s.K = S, K
-    def __call__(s, t, q, off=0., fast=False):
-        if fast: return s.S(t, q, off, True)
-        P, N = s.S(t, q, off); t, q = np.broadcast_arrays(np.asarray(t, float), np.asarray(q, float)); sh = t.shape; X = np.c_[t.ravel(), q.ravel()]; N = N.reshape(-1, 3).copy()
-        for L_, w in s.K:
-            A, D = L_[:-1], np.diff(L_, axis=0); u = np.clip(((X[:, None] - A) * D).sum(-1) / (D * D).sum(-1), 0, 1); C = A + D * u[..., None]; r = np.linalg.norm(X[:, None] - C, axis=-1); j = r.argmin(1); i = np.where(r[np.arange(len(X)), j] < w)[0]
-            if not len(i): continue
-            j = j[i]; c = C[i, j]; n = nz(np.c_[-D[j, 1], D[j, 0]]); v = X[i] - c; d = (v * n).sum(1); ok = np.abs(np.linalg.norm(v, axis=1) - np.abs(d)) < 1e-4; i, c, n, d = i[ok], c[ok], n[ok], d[ok]; m = ((d + w) / (2 * w))[:, None]; a, b = (s.S(*(c + n * k * w).T)[1] for k in (-1, 1)); N[i] = nz(a * (1 - m) + b * m)
-        return P, N.reshape(sh + (3,))
 def rear(out, q=1.):
     tol = 2.8e-4 * q; ln = np.linspace; pk = dict(tol=tol, ang=12)
     tq = lambda P: (lambda A: np.c_[A[:, 0], y2q(A[:, 0], A[:, 1])])(np.asarray([p[:2] for p in P], float))

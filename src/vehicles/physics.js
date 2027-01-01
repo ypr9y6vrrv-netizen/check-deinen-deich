@@ -623,7 +623,7 @@ export class Vehicle {
     this.x += this.vx * dt; this.z += this.vz * dt;
     const g = world ? world.groundAt(this.x, this.z, this.y + 2, this._gnd || (this._gnd = {}), null) : null;
     if (g && g.known) this._floor = g.bad ? g.top : g.h;
-    const alt = Math.min(350, Math.max(0, this.u - 110) * 0.6), want = (this._floor ?? this.y) + alt;
+    const alt = vmax > 1000 ? Math.min(350, Math.max(0, this.u - 110) * 0.6) : 0, want = (this._floor ?? this.y) + alt;   // 1234 (2.000 km/h) bleibt am Boden, 12345 hebt ab
     this.y += (want - this.y) * Math.min(1, dt * 4); this.vy = 0; this.pitch = 0; this.roll = 0;
     this.airborne = alt > 1; this.onRoad = null; this.wait = 0; this.wade = 0; this.sink = 0; this._ok = null;
     this.throttle = inp.throttle; this.brake = inp.brake; this.rpm = 900 + 3800 * inp.throttle; this.gear = this.u < -0.5 ? -1 : 7;

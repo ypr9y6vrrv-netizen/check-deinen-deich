@@ -19,9 +19,18 @@ def band(t, y, h=.0013, w=.007):
 BLf = Fn(L.BL + [(4.55, 1.0660), (4.61, 1.0685)]); KAN, LEI, KNI, SCO, SCU = (Fn(ty(CUR[k])) for k in ('kan', 'lei', 'kni', 'sco', 'scu'))
 dfn = lambda k: Fn(np.c_[td(CUR[k])[0], td(CUR[k])[2]])
 dLEI, dKNI, dSCO, dSCU = (dfn(k) for k in ('lei', 'kni', 'sco', 'scu'))
+_ha, _hr = np.array(L.HKA), np.array(L.HRA); HKY, HKD, HRY, HRD = Fn(_ha[:, :2]), Fn(_ha[:, ::2]), Fn(_hr[:, :2]), Fn(_hr[:, ::2])
+def spitze(t, y, w=.0022):
+    """Oberseite der Kotflügelspitze zwischen Haube, Scheibe und A-Säule: flache Fläche über einer Kante"""
+    k, e = HKY(t), HKD(t); b = np.maximum(HRY(t) - k, .012); u = y - k; g = (HRD(t) - e) / b; r = np.where(u <= -w, 0, np.where(u >= w, u, (u + w) ** 2 / (4 * w))); m = np.clip((t - 1.870) / .012, 0, 1) * np.clip((2.10 - t) / .04, 0, 1); return m * (e * np.exp(-(np.minimum(u, 0) / .030) ** 2) + g * np.minimum(r, b * 1.35))
+from scipy.interpolate import PchipInterpolator
+_hgt = np.array([q[:2] for q in L.HGAP if q[0] <= 1.89]); _hgy = PchipInterpolator(_hgt[:, 0], _hgt[:, 1])
 def Dfen(t, y):
     """Haut ohne Türkanten-Rolle"""
-    t, y = np.broadcast_arrays(np.asarray(t, float), np.asarray(y, float)); D = FLD['ring'](t, y) + fold(t, y) + band(t, y)
+    t, y = np.broadcast_arrays(np.asarray(t, float), np.asarray(y, float)); D = FLD['ring'](t, y) + fold(t, y) + band(t, y); m = (t > 1.87) & (t < 2.10) & (y > .90) & (y < 1.08)
+    if m.any(): D = D.copy(); D[m] += spitze(t[m], y[m])
+    o = (t > 1.70) & (t < 1.887) & (y > .86)        # am Bogen der Haubenfuge 4 mm flacher (aus p02, p00 und p23)
+    if o.any(): D = D.copy(); q = np.clip((y[o] - _hgy(t[o]) + .045) / .045, 0, 1); D[o] -= .004 * np.interp(t[o], [1.70, 1.76, 1.80, 1.86, 1.887], [0, .5, 1, 1, 0]) * q * q * (3 - 2 * q)
     k = KAN(t); u = np.clip((k - .0012 - y) / .015, 0, 1.4); w = np.clip((t - 1.90) / .03, 0, 1) * np.clip((3.80 - t) / .03, 0, 1); return D - w * .0045 * u ** 1.3
 def Dring(t, y):
     """mit nach innen gerollter Oberkante der Türen"""
@@ -56,8 +65,8 @@ def side(out, q=1., A=6., ang=8, As=16.):
     be = sp(L.CO, .01); n = nz(np.c_[-np.gradient(be[:, 1]), np.gradient(be[:, 0])]); bodyT = be + n * .0068; bodyT = bodyT[bodyT[:, 0] > 2.0448]    # Blechkante über dem Chrom
     # --- Kotflügel vorn
     k0 = gr(1.9555); arF = sp(L.ARF, .006); lam = sp(L.LAMP_O, .004); i0 = np.argmin(np.hypot(*(lam - (.852, .7425)).T)); i1 = np.argmin(np.hypot(*(lam - (1.036, .6535)).T)); hg = sp(L.HGAP, .008); aps = sp(L.APS, .004); fr = np.r_[[aps[-1]], [(2.0418, .9965)], (be + n * .0068)[(be[:, 0] < 2.048)][::-1], [(1.9695, .9285)]]
-    top = np.r_[ga[::-1], cut(gal, k0, .352)]
-    patch(out, 'paint', fend, [(hg, 'g'), (aps, 'g'), (fr, 'g'), (top, 'g'), (line(gr, 1.9555, 1.8580, 12), ('g', .002, .002)), (np.r_[[(1.8580, gr(1.858))], arF[1:]], ('g', .003, 0., .022, 'paint', 0)), (sp(L.SEAMF[::-1], .01), 'g'), (np.r_[lam[i0:i1 + 1][::-1]], 'g')], creases=rows(5, 1.62, 1.97, .0026) + rows(1, 1.93, 1.96, 0) + [(LineString(sp(L.BANDF, .008)).offset_curve(o).coords, 0) for o in (-.0035, .0035)], **{**pk, 'aniso': 1.7})
+    top = np.r_[ga[::-1], cut(gal, k0, .352)]; _kt = np.linspace(1.882, 2.045, 40); _ih = np.argmin(np.hypot(*(hg - (1.9070, .9946)).T))
+    patch(out, 'paint', fend, [(hg[:_ih + 1], 'g'), (hg[_ih:], ('g', .0015, -.0030)), (aps, 'g'), (fr, 'g'), (top, 'g'), (line(gr, 1.9555, 1.8580, 12), ('g', .002, .002)), (np.r_[[(1.8580, gr(1.858))], arF[1:]], ('g', .003, 0., .022, 'paint', 0)), (sp(L.SEAMF[::-1], .01), 'g'), (np.r_[lam[i0:i1 + 1][::-1]], 'g')], creases=rows(5, 1.62, 1.97, .0026) + rows(1, 1.93, 1.96, 0) + [(np.c_[_kt, HKY(_kt) + o], 0) for o in (-.0022, .0022)] + [(LineString(sp(L.BANDF, .008)).offset_curve(o).coords, 0) for o in (-.0035, .0035)], **{**pk, 'aniso': 1.7})
     # --- Türen
     dt = lambda a, b, n=40: line(BLf, a, b, n, -.0016)
     patch(out, 'paint', ring, [(top[::-1], 'g'), (dt(1.9695, 3.0612), ('g', .0015, .0015)), (gb[::-1][gb[::-1][:, 1] > gr(3.04)], 'g'), (line(gr, 3.0405, 1.9555, 30), ('g', .002, .002))], holes=[[(recO(0), 'k')]], creases=rows(5, 1.96, 3.06, .0026) + rows(1, 1.95, 3.045, .0012) + [(line(BLf, 1.97, 3.06, 40, -.0135), 0)], **pk)

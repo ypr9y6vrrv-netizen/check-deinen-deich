@@ -113,7 +113,7 @@ function thin(p) {
 // Durchfahrten: Haus → [{ p: [[x, z, Höhe der Fahrbahn]…] über das Haus hinaus, w: halbe Breite, H: lichte Höhe, tube: Röhre schon gebaut }]
 // Straßen (und Straßenbahngleise) bekommen dort seitliche Grenzen (e.tro), damit das Auto nicht durch die Wände der Durchfahrt gerät.
 // Bauteile hoch über einer Straße oder Brücke: b.over = Höhe der Fahrbahn darunter; Häuser unter einer Brücke: b.deck = Höhe der Fahrbahn darüber,
-// b.deckLen = Länge der Fahrbahnen über dem Grundriss. Decken sie ihn zur Hälfte, ist das „Haus“ der Unterbau der Hochstraße und entfällt;
+// b.deckLen = Länge der Fahrbahnen über dem Grundriss, b.deckRand = dasselbe, auch wenn nur ihr Rand darüber liegt. Decken sie ihn zur Hälfte, ist das „Haus“ der Unterbau der Hochstraße und entfällt;
 // führt eine Brücke durch ein höheres Haus, bekommt die Wand dort eine Öffnung (deck: true)
 export function findGates(plots, edges) {
   const out = new Map();
@@ -132,7 +132,7 @@ export function findGates(plots, edges) {
         // auch eine Hausecke über dem Rand der Fahrbahn zählt; 3, 4: Rand der Durchfahrt – sie reicht so weit, bis auch er im Freien liegt
         for (let side = 0; side < 5; side++) { const o = [0, -0.85 * hw, 0.85 * hw, -hw - 0.65, hw + 0.65][side];
           for (const b of plots.all(x + nx * o, z + nz * o)) {
-            if (b.skip || b.roof || (side > 2 && (b.minH > 0.5 || bridge))) continue; if (b.minH > (bridge ? 2.5 : 0.5)) { if (tube) b.pass = true; else b.over = Math.max(b.over === undefined ? -Infinity : b.over, e.h[i] + (e.h[i + 1] - e.h[i]) * t); continue; } if (bridge) { b.deck = Math.min(b.deck === undefined ? Infinity : b.deck, e.h[i] + (e.h[i + 1] - e.h[i]) * t); if (o === 0) { b.deckLen = (b.deckLen || 0) + l / m; b.deckCover = (b.deckCover || 0) + l / m * 2 * hw; } } let c = cur.get(b); if (!c) cur.set(b, c = { pts: [], len: 0, step: 0, in: new Map() });
+            if (b.skip || b.roof || (side > 2 && (b.minH > 0.5 || bridge))) continue; if (b.minH > (bridge ? 2.5 : 0.5)) { if (tube) b.pass = true; else b.over = Math.max(b.over === undefined ? -Infinity : b.over, e.h[i] + (e.h[i + 1] - e.h[i]) * t); continue; } if (bridge) { b.deck = Math.min(b.deck === undefined ? Infinity : b.deck, e.h[i] + (e.h[i + 1] - e.h[i]) * t); if (side < 3 && b.deckStep !== e.x[i] + q) { b.deckStep = e.x[i] + q; b.deckRand = (b.deckRand || 0) + l / m; } if (o === 0) { b.deckLen = (b.deckLen || 0) + l / m; b.deckCover = (b.deckCover || 0) + l / m * 2 * hw; } } let c = cur.get(b); if (!c) cur.set(b, c = { pts: [], len: 0, step: 0, in: new Map() });
             if (o === 0) c.in.set(i, (c.in.get(i) || 0) + l / m);
             if (c.step !== step) { c.step = step; if (side < 3) c.len += l / m; c.pts.push([x, z, e.h[i] + (e.h[i + 1] - e.h[i]) * t + (e.lift || 0.1)]); }
           }

@@ -148,6 +148,8 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
     const S = stil(b);
     // Basis: niedrigste Geländehöhe unter dem Grundriss; Bauteile über einer Straße lassen die Durchfahrt frei
     const o = b.outer; boden(b); b.low0 = b.base = b.minH > 0.5 ? sohle(b) : b.tief; b.lat = lat; if (b.deck !== undefined && b.cap === undefined && b.deck - b.base > 4 && (b.H === 5 || b.H < b.deck - b.base + 2 || b.deckLen > 20)) b.cap = b.deck - 1.6;   // mehr als 20 m Hochstraße: Das Haus steht unter ihr
+    // Liegt die Hochstraße dafür zu niedrig, hat die Karte ihre Plattform oder ihr Vordach als Haus geführt (Vorfahrt am Flughafen): Es stünde mitten auf der Fahrbahn
+    if ((b.deckLen > 20 || (b.H === 5 && b.deckRand > 20 && b.area < b.deckRand * 15)) && b.cap === undefined && b.deck - b.base > -0.5 && b.H < b.deck - b.base + 7 && !(bruecke && bruecke(b))) return false;
     if (b.cap !== undefined) { b.H = Math.max(2.4, b.cap - b.base); if (Math.abs(b.H - 5) < 0.01) b.H = 4.98; b.flat = true; }   // Haus unter Gleisen oder einer Brücke
     if (b.over !== undefined) { const m = b.over + 4.7 - b.base; if (m > b.minH && m < b.minH + 9) { if (b.H - m > 2.6) b.minH = m; else if (b.minH <= 2.5) { b.H = m + Math.max(0.6, b.H - b.minH); b.minH = m; } } }   // niedrige Vordächer rücken ganz nach oben
     const D = entwurf(b, S), G = gates.get(b), home = D.type === 'house' || D.type === 'block'; b.S = S; b.D = D;

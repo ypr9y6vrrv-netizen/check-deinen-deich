@@ -35,11 +35,15 @@ function push(R, e) {
     P.forEach((p, q) => { if (!q || p[2] || (P[q - 1] && P[q - 1][2]) || (P[q + 1] && P[q + 1][2])) out.push(p); });
   }
   if (!hit) return null;
-  for (let pass = 0; pass < 2; pass++) for (let i = 0; i < out.length && out.length > 4;) {   // fast gerade Punkte weglassen
-    const a = out[(i + out.length - 1) % out.length], p = out[i], b = out[(i + 1) % out.length], dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1;
-    if (Math.abs((p[0] - a[0]) * dz - (p[1] - a[1]) * dx) / l < 0.08) out.splice(i, 1); else i++;
+  // Fast gerade Punkte weglassen. Gemessen wird an allen Punkten seit dem letzten behaltenen, sonst verschwindet an einer langen Kurve die ganze Krümmung
+  const keep = [out[0]]; let a = 0;
+  for (let i = 1; i < out.length; i++) {
+    const p = out[a], b = out[(i + 1) % out.length], dx = b[0] - p[0], dz = b[1] - p[1], l = Math.hypot(dx, dz); let far = l < 0.01;
+    for (let q = a + 1; q <= i && !far; q++) { const u = ((out[q][0] - p[0]) * dx + (out[q][1] - p[1]) * dz) / l; far = u < 0 || u > l || Math.abs((out[q][0] - p[0]) * dz - (out[q][1] - p[1]) * dx) / l >= 0.08; }
+    if (far) { keep.push(out[i]); a = i; }
   }
-  const N = out.flatMap(p => [p[0], p[1]]), a0 = areaOf(R), a1 = areaOf(N); return a1 / a0 > 0.45 && a1 / a0 < 1.02 ? N : null;
+  if (keep.length < 3) return null;
+  const N = keep.flatMap(p => [p[0], p[1]]), a0 = areaOf(R), a1 = areaOf(N); return a1 / a0 > 0.45 && a1 / a0 < 1.02 ? N : null;
 }
 
 export function setBack(T, k, edges) {

@@ -1,5 +1,6 @@
 // Autos der Mitspieler: Modell in Wunschfarbe, weiche Bewegung (Wiedergabe mit kleinem Puffer, Interpolation
 // zwischen den empfangenen Zuständen, kurze Vorausschätzung), Namensschild, Lichter, Räder, Kollisionen
+import { ZAHL } from '../ui/icons.js';
 import * as THREE from 'three';
 import { buildCar } from '../vehicles/models.js';
 import { carById } from '../vehicles/specs.js';
@@ -26,7 +27,7 @@ function nameTag(name, color) {
   const cv = document.createElement('canvas');
   cv.width = 512; cv.height = 112;
   const g = cv.getContext('2d');
-  g.font = '700 56px "Rajdhani", "Segoe UI", sans-serif';
+  g.font = `700 56px ${ZAHL}`;
   const w = Math.min(496, g.measureText(name).width + 70);
   const x0 = (512 - w) / 2;
   g.fillStyle = 'rgba(12,16,22,0.78)';

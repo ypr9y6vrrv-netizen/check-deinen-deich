@@ -1,4 +1,5 @@
 // Navi: Pfeilsymbole für die Anweisungen (Canvas 2D), Entfernungen und Zeiten als Text
+import { ZAHL } from '../ui/icons.js';
 
 // Zeichnet ein Manöver-Symbol in ein Quadrat der Größe S (Ursprung oben links)
 export function drawManeuver(c, m, S, color = '#fff') {
@@ -36,7 +37,7 @@ export function drawManeuver(c, m, S, color = '#fff') {
     const ax = Math.cos(ang) * 22, ay = Math.sin(ang) * 22;
     c.beginPath(); c.moveTo(ax, ay); c.lineTo(Math.cos(ang) * 40, Math.sin(ang) * 40); c.stroke();
     head(Math.cos(ang) * 44, Math.sin(ang) * 44, ang + Math.PI / 2, 14);
-    c.font = '700 26px "Rajdhani", "Segoe UI", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.font = `700 26px ${ZAHL}`; c.textAlign = 'center'; c.textBaseline = 'middle';
     c.fillText(String(ex), 0, 1);
   } else if (type === 'uturn') {
     c.beginPath(); c.moveTo(16 * -dir, 44); c.lineTo(16 * -dir, -8); c.arc(0, -8, 16, Math.PI * (dir > 0 ? 1 : 0), Math.PI * (dir > 0 ? 2 : 1), dir < 0); c.lineTo(16 * dir, 18); c.stroke();

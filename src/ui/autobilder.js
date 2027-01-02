@@ -1,0 +1,25 @@
+// Fahrzeugbilder fürs Menü (erzeugt von tools/autobilder.mjs; neue Fahrzeuge hier eintragen)
+import i0 from './autos/918.webp';
+import i1 from './autos/actros.webp';
+import i2 from './autos/amg-one.webp';
+import i3 from './autos/chiron-ss.webp';
+import i4 from './autos/dom3.webp';
+import i5 from './autos/dow7.webp';
+import i6 from './autos/hilti-passat.webp';
+import i7 from './autos/huayra-bc.webp';
+import i8 from './autos/jesko-absolut.webp';
+import i9 from './autos/laferrari.webp';
+import i10 from './autos/nevera.webp';
+import i11 from './autos/p1.webp';
+import i12 from './autos/raxpol.webp';
+import i13 from './autos/rb22.webp';
+import i14 from './autos/revuelto.webp';
+import i15 from './autos/roadtrain.webp';
+import i16 from './autos/tiv1.webp';
+import i17 from './autos/tiv2.webp';
+import i18 from './autos/tourbillon.webp';
+import i19 from './autos/tuatara.webp';
+import i20 from './autos/valkyrie.webp';
+import i21 from './autos/venom-f5.webp';
+import i22 from './autos/veyron-ss.webp';
+export const AUTOBILD = { '918': i0, 'actros': i1, 'amg-one': i2, 'chiron-ss': i3, 'dom3': i4, 'dow7': i5, 'hilti-passat': i6, 'huayra-bc': i7, 'jesko-absolut': i8, 'laferrari': i9, 'nevera': i10, 'p1': i11, 'raxpol': i12, 'rb22': i13, 'revuelto': i14, 'roadtrain': i15, 'tiv1': i16, 'tiv2': i17, 'tourbillon': i18, 'tuatara': i19, 'valkyrie': i20, 'venom-f5': i21, 'veyron-ss': i22 };

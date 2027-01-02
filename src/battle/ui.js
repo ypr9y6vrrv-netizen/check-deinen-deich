@@ -1,5 +1,6 @@
 // Battle-Oberfläche: Verbinden, Lobby (Spieler, Strecke, Chat), Rennmenü, Ergebnis; dazu die Rennanzeige
 // im Spiel (Zeit, Platz, Rangliste) und der große Countdown. Fremde Texte immer als textContent.
+import { label, plain } from '../ui/icons.js';
 import { COLORS } from './protocol.js';
 import { CARS, carById } from '../vehicles/specs.js';
 import { fmtDist, fmtDur } from '../navi/icons.js';
@@ -7,7 +8,7 @@ import { OFFLINE } from '../offline.js';
 import { TIMES, WEATHER, DISTS, startPlaces, fmtTime, airDist } from './common.js';
 import { AREAS, mmss } from './hide.js';
 
-const el = (tag, cls, parent, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; if (parent) parent.appendChild(e); return e; };
+const el = (tag, cls, parent, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) label(e, text); if (parent) parent.appendChild(e); return e; };
 const opt = (sel, value, text) => { const o = el('option', '', sel, text); o.value = value; return o; };
 const HYPER = CARS.filter(c => !c.truck);
 
@@ -33,7 +34,7 @@ export class BattleUI {
     const root = this.root = el('div', 'battle', document.body);
     root.style.display = 'none';
     const head = el('div', 'bt-head', root);
-    el('div', 'logo', head).innerHTML = '<b>⚔ BATTLE</b><small>Online mit Freunden: Rennen, Open World und Verstecken – getrennt von der freien Fahrt</small>';
+    el('div', 'logo', head).innerHTML = '<span class="schild">Battle</span><small>Online mit Freunden: Rennen, Open World, Verstecken</small>';
     this.status = el('div', 'bt-status', head);
     const exit = el('button', 'btn', head, '✕ Battle beenden');
     exit.title = 'Zurück zur freien Fahrt (dein Spielstand dort bleibt erhalten)';
@@ -133,13 +134,13 @@ export class BattleUI {
     const art = this.way === 'artifact';
     const steps = art ? [
       'Teile dieses Artefakt mit deinen Freunden (Menü oben: Teilen).',
-      'Alle öffnen es und klicken auf „⚔ Battle“ – wer es gerade offen hat, ist im selben claude.ai-Raum.',
+      'Alle öffnen es und klicken auf „Battle online“ – wer es gerade offen hat, ist im selben claude.ai-Raum.',
       'Einer erstellt einen Raum, die anderen treten über „Offene Räume anzeigen“ oder den Code bei.',
       'Der Gastgeber wählt Start und Ziel, dann „Rennen starten“: Countdown, Navi zeigt den Weg – wer zuerst im Ziel ist, gewinnt. Jeder darf seinen eigenen Weg fahren.',
     ] : [
       'Einer doppelklickt „start.bat“ im Projektordner (Mac/Linux: „start.sh“). Es erscheint EIN Link.',
       'Diesen Link an die Freunde schicken. Sie öffnen ihn im Browser – mehr müssen sie nicht tun.',
-      'Einer erstellt einen Raum und schickt den Einladungslink („🔗 Einladung kopieren“), die anderen treten bei.',
+      'Einer erstellt einen Raum und schickt den Einladungslink („Einladung kopieren“), die anderen treten bei.',
       'Der Gastgeber wählt Start und Ziel, dann „Rennen starten“: Countdown, Navi zeigt den Weg – wer zuerst im Ziel ist, gewinnt. Jeder darf seinen eigenen Weg fahren.',
     ];
     if (this._helpWay === this.way) return;
@@ -367,10 +368,10 @@ export class BattleUI {
     this.lotName.textContent = name; this.lotName.style.color = color; this.lotSub.textContent = done ? sub : ''; this.lotEl.classList.toggle('done', !!done);
   }
   announce(title, sub, color, ms = 3800) {
-    clearTimeout(this._annT); this.annT.textContent = title; this.annT.style.color = color || '#fff'; this.annS.textContent = sub || ''; this.annEl.style.display = '';
+    clearTimeout(this._annT); this.annT.textContent = plain(title); this.annT.style.color = color || '#fff'; this.annS.textContent = sub || ''; this.annEl.style.display = '';
     this.annEl.classList.remove('pop'); void this.annEl.offsetWidth; this.annEl.classList.add('pop'); this._annT = setTimeout(() => { this.annEl.style.display = 'none'; }, ms);
   }
-  warn(text) { if (text === this._warn) return; this._warn = text; this.warnEl.style.display = text ? '' : 'none'; if (text) this.warnEl.textContent = text; }
+  warn(text) { if (text === this._warn) return; this._warn = text; this.warnEl.style.display = text ? '' : 'none'; if (text) this.warnEl.textContent = plain(text); }
   cover(on) { this.root.classList.toggle('cover', !!on); if (on) this.refresh(true); }
   hideClear() { this.lot(null); this.warn(null); this.cover(false); clearTimeout(this._annT); this.annEl.style.display = 'none'; this.countdown(null); }
 
@@ -475,7 +476,7 @@ export class BattleUI {
       if (!url) { el('span', 'muted', r, note); continue; }
       el('code', 'bt-addru', r, url);
       const b = el('button', 'btn small', r, 'Kopieren');
-      b.onclick = () => copyText(url).then((ok) => { b.textContent = ok ? '✓ Kopiert' : 'Bitte markieren'; setTimeout(() => { b.textContent = 'Kopieren'; }, 2000); });
+      b.onclick = () => copyText(url).then((ok) => { label(b, ok ? '✓ Kopiert' : 'Bitte markieren'); setTimeout(() => { b.textContent = 'Kopieren'; }, 2000); });
     }
   }
 
@@ -569,7 +570,7 @@ export class BattleUI {
       if (Array.isArray(q.off) && !OFFLINE) el('span', 'bt-off', row, 'Offline-Fassung');
     });
     const me = B.me();
-    this.readyBtn.textContent = me && me.p.rd ? '✓ Bereit' : 'Bereit?';
+    label(this.readyBtn, me && me.p.rd ? '✓ Bereit' : 'Bereit?');
     this.readyBtn.classList.toggle('primary', !!(me && me.p.rd));
     // Strecke
     const ph = R ? R.ph : 'lobby';
@@ -592,7 +593,7 @@ export class BattleUI {
     const n = B.peers.length, ready = B.peers.filter(p => p.p.rd).length;
     this.startBtn.style.display = host ? '' : 'none';
     this.startBtn.disabled = hide ? n < 2 || !S.ci.length : free ? !S.s : !S || !S.len || !!S.calc;
-    this.startBtn.textContent = hide ? (n < 2 ? '🙈 Verstecken: mindestens 2 Spieler' : `🙈 Verstecken starten (${n} Spieler)`) : free ? `🌍 Open World starten (${n} Fahrer)` : `🏁 Rennen starten (${n} Fahrer${n > 1 ? `, ${ready} bereit` : ''})`;
+    label(this.startBtn, hide ? (n < 2 ? '🙈 Verstecken: mindestens 2 Spieler' : `🙈 Verstecken starten (${n} Spieler)`) : free ? `🌍 Open World starten (${n} Fahrer)` : `🏁 Rennen starten (${n} Fahrer${n > 1 ? `, ${ready} bereit` : ''})`);
     // Laufendes Rennen (für Zuschauer)
     if (R && (ph === 'go' || ph === 'grid')) this._fillTable(this.standEl, B.standings(), true, true);
     else this.standEl.replaceChildren();
@@ -621,7 +622,7 @@ export class BattleUI {
     const sp = startPlaces();
     if (!this.startSel.options.length) {
       sp.forEach((p, i) => opt(this.startSel, String(i), p.name));
-      opt(this.startSel, 'host', '📍 Mein Standort (Gastgeber)');
+      opt(this.startSel, 'host', 'Mein Standort (Gastgeber)');
     }
     const si = sp.findIndex(p => Math.abs(p.lat - (S.s ? S.s[0] : 0)) < 1e-5 && Math.abs(p.lon - (S.s ? S.s[1] : 0)) < 1e-5);
     if (document.activeElement !== this.startSel) this.startSel.value = si >= 0 ? String(si) : 'host';
@@ -632,7 +633,7 @@ export class BattleUI {
       this.destSel.replaceChildren();
       for (const [d, n] of DISTS) opt(this.destSel, 'rand:' + d, n);
       sp.forEach((p, i) => { if (S.s && airDist(S.s, [p.lat, p.lon]) < 80000 && airDist(S.s, [p.lat, p.lon]) > 500) opt(this.destSel, 'p:' + i, '→ ' + p.name); });
-      opt(this.destSel, 'search', '🔎 Ort suchen …');
+      opt(this.destSel, 'search', 'Ort suchen …');
       if (S.dk === 'search') opt(this.destSel, 'search:cur', '→ ' + (S.dn || 'Suchergebnis'));
     }
     if (document.activeElement !== this.destSel) {
@@ -662,23 +663,23 @@ export class BattleUI {
 
   _refreshResults() {
     const B = this.B, R = B.room; this.resAct.style.display = B.isHost ? '' : 'none'; this.resWait.style.display = B.isHost ? 'none' : '';
-    const hide = !!(R && R.set.mode === 'hide'); this.againBtn.textContent = hide ? '🎲 Neue Runde (neue Städte)' : '↻ Gleiche Strecke nochmal'; this.newBtn.textContent = hide ? 'Zur Lobby' : 'Neue Strecke wählen'; this.resWait.textContent = hide ? 'Der Gastgeber startet die nächste Runde …' : 'Der Gastgeber wählt das nächste Rennen …';
+    const hide = !!(R && R.set.mode === 'hide'); label(this.againBtn, hide ? '🎲 Neue Runde (neue Städte)' : '↻ Gleiche Strecke nochmal'); this.newBtn.textContent = hide ? 'Zur Lobby' : 'Neue Strecke wählen'; this.resWait.textContent = hide ? 'Der Gastgeber startet die nächste Runde …' : 'Der Gastgeber wählt das nächste Rennen …';
     if (hide) { this._hideResults(); return; }
     const rows = (R && R.res.length ? R.res : []).map(r => ({ u: r[0], n: r[1], c: r[2], car: r[3], fin: r[4], me: r[0] === B.u }));
     this._fillTable(this.resTable, rows, false);
     const win = rows[0] && rows[0].fin > 0 ? rows[0] : null;
-    this.resTitle.textContent = win ? `🏆 ${win.n} gewinnt!` : 'Ergebnis';
+    this.resTitle.textContent = !win ? 'Ergebnis' : `${win.n} gewinnt!`;
     const S = R && R.set;
     this.resInfo.textContent = S ? `${S.sn} → ${S.dn || 'Ziel'} · ${fmtDist(S.len)}` : '';
   }
 
   _hideResults() {
     const B = this.B, rows = B.hide.results(), win = rows.find(r => r.hid && r.by !== 'ausgestiegen');
-    this.resTitle.textContent = win ? `🏆 ${win.n} ${win.t == null ? 'wurde nicht gefunden!' : 'hat sich am längsten versteckt!'}` : 'Ergebnis';
+    this.resTitle.textContent = !win ? 'Ergebnis' : `${win.n} ${win.t == null ? 'wurde nicht gefunden!' : 'hat sich am längsten versteckt!'}`;
     this.resInfo.textContent = `Verstecken in ${B.room.set.sn}`;
     this.resTable.replaceChildren(); let i = 0;
     for (const r of rows) {
-      const tr = el('tr', r.me ? 'me' : '', this.resTable); el('td', 'bt-rank', tr, r.hid ? ++i + '.' : '🔎');
+      const tr = el('tr', r.me ? 'me' : '', this.resTable); el('td', 'bt-rank', tr, r.hid ? ++i + '.' : '–');
       const td = el('td', '', tr), dot = el('span', 'bt-dot', td); dot.style.background = r.c; td.appendChild(document.createTextNode(' ' + r.n + (r.me ? ' (du)' : '')));
       const nf = r.k ? `${r.k} gefunden` : '';
       el('td', 'bt-val', tr, !r.hid ? 'Sucher' + (nf ? ' · ' + nf : '') : r.t == null ? 'nicht gefunden' : `${mmss(r.t)} · ${r.by}${nf ? ' · ' + nf : ''}`);
@@ -719,14 +720,14 @@ export class BattleUI {
     this.hudEl.style.display = show ? '' : 'none';
     if (!show) return;
     if (R.phase === 'hide') {
-      if (!B.hide.S) return; const [t, p] = B.hide.lines(); this.hTime.textContent = t; this.hPos.textContent = p; this.hBoard.replaceChildren();
+      if (!B.hide.S) return; const [t, p] = B.hide.lines(); this.hTime.textContent = plain(t); this.hPos.textContent = plain(p); this.hBoard.replaceChildren();
       for (const r of B.hide.rows().slice(0, 12)) { const d = el('div', 'bt-brow' + (r.me ? ' me' : ''), this.hBoard); const dot = el('span', 'bt-dot', d); dot.style.background = r.dot; el('span', 'bt-bname', d, r.me ? 'Du' : r.n); el('span', 'bt-val', d, this._hideState(r)); }
       return;
     }
     if (R.phase === 'free') {
       const st = B.discoverStats();
-      this.hTime.textContent = '🌍 Open World';
-      this.hPos.textContent = `🧭 ${st.group} gemeinsam · du ${st.mine}`;
+      this.hTime.textContent = 'Open World';
+      this.hPos.textContent = `${st.group} gemeinsam · du ${st.mine}`;
       this.hBoard.replaceChildren();
       B.friends().slice(0, 8).forEach((f) => {
         const d = el('div', 'bt-brow', this.hBoard);
@@ -740,7 +741,7 @@ export class BattleUI {
     const myIdx = rows.findIndex(r => r.me);
     if (R.phase === 'grid') this.hTime.textContent = R.placed ? 'Warte auf alle Fahrer …' : 'Lade Startaufstellung …';
     else if (R.phase === 'count') this.hTime.textContent = '0:00,0';
-    else this.hTime.textContent = '⏱ ' + fmtTime(B.raceTime()).replace('–', '0:00,0');
+    else this.hTime.textContent = fmtTime(B.raceTime()).replace('–', '0:00,0');
     const S = R.set;
     const rem = rows[myIdx] ? rows[myIdx].rem : 0;
     this.hPos.textContent = R.phase === 'done' ? (R.fin ? `Im Ziel – Platz ${rows.filter(r => r.fin > 0 && r.fin <= R.fin).length} von ${rows.length}` : 'Aufgegeben')

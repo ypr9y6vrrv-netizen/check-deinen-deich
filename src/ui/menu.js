@@ -1,3 +1,6 @@
+import { ZAHL, icon, fuelle } from './icons.js';
+import { AUTOBILD } from './autobilder.js';
+import './fonts.js';
 import maplibregl from 'maplibre-gl';
 import mlCss from 'maplibre-gl/dist/maplibre-gl.css';
 { const st = document.createElement('style'); st.textContent = mlCss; document.head.appendChild(st); }
@@ -24,9 +27,15 @@ const fmt = (n, d = 0) => Number(n).toLocaleString('de-DE', { minimumFractionDig
 const DRIVE = { AWD: 'Allrad', RWD: 'Hinterrad', FWD: 'Vorderrad' };
 const KIND = { ice: 'Verbrenner', hybrid: 'Hybrid', ev: 'Elektro', diesel: 'Diesel' };
 
-const TABS = [
-  ['car', 'Fahrzeug'], ['meteo', 'Wetter'], ['storm', 'Sturmjagd'], ['real', 'Realistisch'], ['place', 'Ort'], ['navi', 'Navi'], ['save', 'Spielstand'], ['time', 'Zeit & Verkehr'], ['settings', 'Einstellungen'], ['keys', 'Steuerung'],
+// Gruppen der Seitenleiste: [id, Name, Symbol, Untertitel]
+const GRUPPEN = [
+  ['Fahren', [['car', 'Fahrzeug', 'car', 'Auto aussuchen, Datenblatt ansehen'], ['place', 'Ort', 'pin', 'Starte an jedem Punkt der Karte'], ['navi', 'Navi', 'nav', 'Ziel eingeben und Route ansehen']]],
+  ['Welt', [['time', 'Zeit & Verkehr', 'clock', 'Uhrzeit, Wetter und was unterwegs ist'], ['meteo', 'Wetter', 'cloud', 'Echte Vorhersage und Radar am Standort des Autos']]],
+  ['Modi', [['real', 'Realistisch', 'fuel', 'Tanken, Geld verdienen, Verkehrsregeln'], ['storm', 'Sturmjagd', 'tornado', 'Einer Superzelle hinterherfahren']]],
+  ['Spiel', [['save', 'Spielstand', 'save', 'Speichern, laden und mitnehmen'], ['settings', 'Einstellungen', 'sliders', 'Grafik, Anzeige, Fahrhilfen und Ton'], ['keys', 'Steuerung', 'keys', 'Tastatur, Maus und Controller']]],
 ];
+const WX_ICON = { klar: 'sun', leicht: 'partly', bewoelkt: 'cloud', dunst: 'fog', nebel: 'fog', regen: 'rain', gewitter: 'storm', wechselnd: 'refresh', live: 'globe' };
+const TABS = GRUPPEN.flatMap(g => g[1]);
 
 export class Menu {
   constructor(root, app) {
@@ -35,25 +44,36 @@ export class Menu {
     this.isOpen = false;
     this.selCar = app.carId;
     root.innerHTML = '';
-    const head = el('div', 'menu-head', root);
-    el('div', 'logo', head, '<b>WELT</b>FAHRT<small>Hypercars auf der echten Erde</small>');
-    this.tabBar = el('nav', 'tabs', head);
-    this.tabBtns = {};
-    for (const [id, name] of TABS) {
-      const b = el('button', 'tab', this.tabBar, name);
-      b.onclick = () => this.show(id);
-      this.tabBtns[id] = b;
+    // Seitenleiste: Logo, Reiter in Gruppen
+    const side = el('aside', 'side', root);
+    el('div', 'logo', side, '<span class="schild">Weltfahrt</span><small>Hypercars auf der echten Erde</small>');
+    this.tabBar = el('nav', 'tabs', side);
+    this.tabBtns = {}; this.tabGroups = [];
+    for (const [title, tabs] of GRUPPEN) {
+      const g = el('div', 'tab-group', this.tabBar); el('div', 'tab-title', g, title);
+      for (const [id, name, ic] of tabs) {
+        const b = el('button', 'tab', g, icon(ic) + `<span>${esc(name)}</span>`);
+        b.onclick = () => this.show(id);
+        this.tabBtns[id] = b;
+      }
+      this.tabGroups.push([g, tabs.map(t => t[0])]);
+      if (title === 'Modi') {
+        const btl = this.battleBtn = el('button', 'tab battle-start', g, icon('flag') + '<span>Battle online</span>');
+        btl.title = 'Rennen, Open World und Verstecken mit Freunden – über den Server oder den claude.ai-Raum';
+        btl.onclick = () => this.app.battle.enter();
+      }
     }
+    // Hauptteil: Kopf mit Überschrift und Start, darunter der Inhalt
+    const main = el('div', 'menu-main', root);
+    const head = el('header', 'menu-head', main);
+    const ttl = el('div', 'menu-title', head); this.titleEl = el('h1', '', ttl); this.subEl = el('p', '', ttl);
     // Als claude.ai-Artefakt: Teilen, Kommentare und Anwesende des Betrachters im Menükopf (bleibt sonst unsichtbar)
     if (OFFLINE) el('div', 'claude-tools', head, '<claude-people></claude-people><claude-comment></claude-comment><claude-share></claude-share>');
-    const mapBtn = this.mapStartBtn = el('button', 'drive map-start', head, '🗺 Startort auf Karte wählen');
+    const mapBtn = this.mapStartBtn = el('button', 'btn map-start', head, icon('map') + '<span>Startort auf Karte</span>');
     mapBtn.onclick = () => this.openMap();
-    const btl = this.battleBtn = el('button', 'drive battle-start', head, '⚔ Battle');
-    btl.title = 'Rennen gegen Freunde – eigener Modus mit Server oder claude.ai-Raum';
-    btl.onclick = () => this.app.battle.enter();
-    this.driveBtn = el('button', 'drive', head, 'Losfahren ▶');
+    this.driveBtn = el('button', 'drive', head);
     this.driveBtn.onclick = () => this.app.closeMenu();
-    this.body = el('div', 'menu-body', root);
+    this.body = el('div', 'menu-body', main);
     this.panes = {};
     for (const [id] of TABS) this.panes[id] = el('div', 'pane pane-' + id, this.body);
     this._buildCar();
@@ -65,20 +85,23 @@ export class Menu {
     this._buildTime();
     this._buildSettings();
     this._buildKeys();
-    this.footer = el('div', 'menu-foot', root, (OFFLINE ? esc(OFFLINE.note) + ' · ' : '') + 'Live-Wetter: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo.com</a> · Kartendaten © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap-Mitwirkende</a> · Kacheln: <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> / OpenMapTiles · Höhen: AWS Terrain Tiles (SRTM, GMTED u. a.)' + (OFFLINE ? '' : ' · Suche: Photon / Nominatim'));
+    this.footer = el('div', 'menu-foot', main, (OFFLINE ? esc(OFFLINE.note) + ' · ' : '') + 'Live-Wetter: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo.com</a> · Kartendaten © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap-Mitwirkende</a> · Kacheln: <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> / OpenMapTiles · Höhen: AWS Terrain Tiles (SRTM, GMTED u. a.)' + (OFFLINE ? '' : ' · Suche: Photon / Nominatim'));
     this.show('car');
   }
 
   show(id) {
     this.tab = id;
+    const T = TABS.find(t => t[0] === id); this.titleEl.textContent = T[1]; this.subEl.textContent = T[3]; this.body.scrollTop = 0;
     for (const k in this.panes) { this.panes[k].style.display = k === id ? '' : 'none'; this.tabBtns[k].classList.toggle('active', k === id); }
+    if (this.tabBar.scrollWidth > this.tabBar.clientWidth) this.tabBtns[id].scrollIntoView({ block: 'nearest', inline: 'center' });
     if (id === 'time') this._refreshTime();
     if (id === 'place') this._refreshPlace();
     if (id === 'navi') this._refreshNavi();
     if (id === 'save') this.savePane.refresh();
     if (id === 'real' && this.app.real) { if (!this.realPane) this.realPane = new RealPane(this.app, this.panes.real); this.realPane.refresh(); }   // erst beim Öffnen gebaut
-    if (id === 'car') this._renderCarDetail(this.selCar);
+    if (id === 'car') { this._renderCarDetail(this.selCar); const k = this.carCards[this.selCar]; if (k) k.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
     if (id === 'meteo') this.meteo.refresh();
+    fuelle(this.panes[id]);
   }
 
   // Online: Navi, Einstellungen und Steuerung; in der Open World zusätzlich das Fahrzeug.
@@ -92,6 +115,7 @@ export class Menu {
     this.online = !!on;
     const ok = this.onlineTabs();
     for (const [id] of TABS) this.tabBtns[id].style.display = !on || ok.includes(id) ? '' : 'none';
+    for (const [g, ids] of this.tabGroups) g.style.display = !on || ids.some(i => ok.includes(i)) ? '' : 'none';
     this.mapStartBtn.style.display = this.battleBtn.style.display = on ? 'none' : '';
     // Lkw fahren im Mehrspieler-Modus nicht mit
     for (const k in this.carCards) this.carCards[k].style.display = on && carById(k).truck ? 'none' : '';
@@ -101,7 +125,8 @@ export class Menu {
   open(tab) {
     this.isOpen = true;
     this.root.style.display = '';
-    this.driveBtn.textContent = this.app.started ? 'Weiterfahren ▶' : 'Losfahren ▶';
+    this.driveBtn.innerHTML = icon('play') + `<span>${this.app.started ? 'Weiterfahren' : 'Losfahren'}</span>`;
+    this.mapStartBtn.lastChild.textContent = this.app.started ? 'Weltkarte' : 'Startort auf Karte';
     const forced = this.setOnline(this.app.battle && this.app.battle.active);
     const t = this.online && tab && !this.onlineTabs().includes(tab) ? 'settings' : tab;
     this.show(t || forced || this.tab || 'car');
@@ -179,7 +204,7 @@ export class Menu {
       el('div', 'group-title', list, title);
       for (const c of CARS.filter(f)) {
         const card = el('button', 'car-card', list);
-        card.innerHTML = `<span class="swatch" style="background:${c.look.color}"></span><span class="mk">${esc(c.maker)}</span><span class="nm">${esc(c.name)}</span><span class="kv">${fmt(c.ps)} PS · ${fmt(c.vmax)} km/h</span>`;
+        card.innerHTML = `<span class="tx"><span class="mk">${esc(c.maker)}</span><span class="nm">${esc(c.name)}</span><span class="kv">${fmt(c.ps)} PS · ${fmt(c.vmax)} km/h</span></span>${AUTOBILD[c.id] ? `<img src="${AUTOBILD[c.id]}" alt="" loading="lazy" decoding="async">` : ''}`;
         card.onclick = () => { this.selCar = c.id; this._renderCarDetail(c.id); };
         card.ondblclick = () => { this._chooseCar(c.id); };
         this.carCards[c.id] = card;
@@ -189,14 +214,13 @@ export class Menu {
 
   _buildStorm() {
     const p = this.panes.storm, C = this.app.chase || { opts: { car: 'tiv2', ef: 'zufall', place: 'elreno' } }, o = { ...C.opts };
-    el('div', 'group-title', p, OFFLINE ? 'Sturmjagd' : 'Sturmjagd in der Tornado Alley');
-    el('div', 'muted', p, 'Verfolge eine Superzelle mit echten Sturmjagd-Fahrzeugen. <b>Enter</b> verankert (TIV, Dominator) bzw. stellt das Radar auf (DOW7, RaXPol), <b>7</b> startet eine Sonde (Dominator 3, TIV 2), <b>8</b> vergrößert den Radarschirm. Der Wind schiebt, kippt und wirft Fahrzeuge nach Gewicht, Fläche und Auftrieb.');
-    const row = (title, key, list) => { el('div', 'group-title', p, title); const r = el('div', 'car-list', p), btns = []; for (const [v, name, sub] of list) { const b = el('button', 'car-card', r); b.innerHTML = `<span class="swatch" style="background:#c2410c"></span><span class="nm">${esc(name)}</span><span class="kv">${esc(sub || '')}</span>`; b.onclick = () => { o[key] = v; btns.forEach(([x, k]) => x.classList.toggle('sel', k === v)); }; btns.push([b, v]); b.classList.toggle('sel', o[key] === v); } };
+    const info = el('section', 'card storm-info', p); el('div', 'muted', info, 'Verfolge eine Superzelle mit echten Sturmjagd-Fahrzeugen. <b>Enter</b> verankert (TIV, Dominator) bzw. stellt das Radar auf (DOW7, RaXPol), <b>7</b> startet eine Sonde (Dominator 3, TIV 2), <b>8</b> vergrößert den Radarschirm. Der Wind schiebt, kippt und wirft Fahrzeuge nach Gewicht, Fläche und Auftrieb.');
+    const row = (title, key, list) => { const k = el('section', 'card', p); el('h3', '', k, title); const r = el('div', 'pick pick-' + key, k), btns = []; for (const [v, name, sub] of list) { const b = el('button', 'car-card', r); b.innerHTML = `${key === 'car' && AUTOBILD[v] ? `<img src="${AUTOBILD[v]}" alt="" decoding="async">` : ''}<span class="tx"><span class="nm">${esc(name)}</span><span class="kv">${esc(sub || '')}</span></span>`; b.onclick = () => { o[key] = v; btns.forEach(([x, k]) => x.classList.toggle('sel', k === v)); }; btns.push([b, v]); b.classList.toggle('sel', o[key] === v); } };
     row('Fahrzeug', 'car', CARS.filter(c => c.storm).map(c => [c.id, c.name, `${fmt(c.mass / 1000, 1)} t · ${fmt(c.vmax)} km/h`]));
     row('Stärke', 'ef', [['zufall', 'Zufall', 'wie in der Natur'], ...[0, 1, 2, 3, 4, 5].map(k => [String(k), 'EF' + k, ['105–137 km/h', '138–177 km/h', '178–217 km/h', '218–266 km/h', '267–322 km/h', 'über 322 km/h'][k]])]);
     if (!OFFLINE) row('Gebiet', 'place', PLACES.map(q => [q.id, q.name]));
     else el('div', 'muted offline-note', p, `Diese Fassung enthält nur ${esc(OFFLINE.name)} – der Sturm zieht dort auf.`);
-    const go = el('button', 'drive', p, 'Sturmjagd starten ▶'); go.onclick = () => this.app.chase.start(o);
+    const go = el('button', 'drive', info, icon('play') + '<span>Sturmjagd starten</span>'); go.onclick = () => this.app.chase.start(o);
   }
 
   _chooseCar(id) {
@@ -266,10 +290,14 @@ export class Menu {
       ]],
     ];
     const isCur = c.id === this.app.carId;
-    let html = `<div class="cd-head"><div><div class="cd-maker">${esc(c.maker)} · ${c.year}</div><div class="cd-name">${esc(c.name)}</div><div class="cd-cat">${esc(c.cat)}</div></div>
-      <button class="choose ${isCur ? 'cur' : ''}">${isCur ? '✓ Ausgewählt' : 'Dieses Fahrzeug wählen'}</button></div>
-      <div class="cd-big"><div><b>${fmt(c.ps)}</b><span>PS</span></div><div><b>${fmt(e.peakTorque)}</b><span>Nm</span></div><div><b>${fmt(c.vmax)}</b><span>km/h</span></div><div><b>${esc(c.z100)}</b><span>0–100</span></div></div>
-      <canvas class="cd-curve" width="760" height="260"></canvas><div class="cd-grid">`;
+    // Balken: Vergleich mit dem jeweils stärksten Wert aller Fahrzeuge
+    const best = (fn) => Math.max(...CARS.map(fn)), sek = (x) => parseFloat(String(x.z100).replace(/[^\d,.]/g, '').replace(',', '.')) || 99, fast = Math.min(...CARS.map(sek));
+    const stat = (v, unit, name, f) => `<div><span>${name}</span><b>${v}<small>${unit}</small></b><i><em style="width:${Math.round(Math.max(3, Math.min(100, f * 100)))}%"></em></i></div>`;
+    let html = `<div class="cd-hero"><div class="cd-head"><div class="cd-maker">${esc(c.maker)}</div><h2 class="cd-name">${esc(c.name)}</h2><div class="cd-cat">${esc(c.cat)} · ${c.year}</div>
+      <button class="choose ${isCur ? 'cur' : ''}">${isCur ? icon('check') + '<span>Ausgewählt</span>' : '<span>Dieses Auto nehmen</span>'}</button></div>
+      ${AUTOBILD[c.id] ? `<img class="cd-img" src="${AUTOBILD[c.id]}" alt="${esc(c.maker)} ${esc(c.name)}">` : ''}
+      <div class="cd-big">${stat(fmt(c.ps), 'PS', 'Leistung', c.ps / best(x => x.ps))}${stat(fmt(e.peakTorque), 'Nm', 'Drehmoment', e.peakTorque / best(x => x.engine.peakTorque))}${stat(fmt(c.vmax), 'km/h', 'Spitze', c.vmax / best(x => x.vmax))}${stat(esc(String(c.z100).replace(/\s*s$/, '')), 's', '0 auf 100', fast / sek(c))}</div></div>
+      <div class="cd-grid"><div class="cd-sec cd-kurve"><h4>Leistung und Drehmoment</h4><canvas class="cd-curve" width="1040" height="300"></canvas></div>`;
     for (const [title, items] of rows) {
       html += `<div class="cd-sec"><h4>${title}</h4><table>`;
       for (const it of items) if (it) html += `<tr><td>${esc(it[0])}</td><td>${esc(it[1])}</td></tr>`;
@@ -282,8 +310,9 @@ export class Menu {
   }
 
   _drawCurve(cv, c) {
-    const g = cv.getContext('2d'), W = cv.width, H = cv.height, e = c.engine;
-    const pad = { l: 60, r: 60, t: 18, b: 34 };
+    const g = cv.getContext('2d'), W = Math.max(280, cv.clientWidth || 760), H = W < 520 ? 290 : 275, e = c.engine;
+    cv.width = W * 2; cv.height = H * 2; g.scale(2, 2);   // scharf und in jeder Breite gleich große Schrift
+    const pad = { l: 14, r: 62, t: W < 520 ? 54 : 32, b: 34 };   // oben Platz für die Beschriftung
     const maxR = e.limiter * 1.02;
     let maxT = 0, maxP = 0;
     const pts = [];
@@ -296,23 +325,23 @@ export class Menu {
     const X = r => pad.l + (W - pad.l - pad.r) * r / maxR, YT = t => H - pad.b - (H - pad.t - pad.b) * t / maxT, YP = p => H - pad.b - (H - pad.t - pad.b) * p / maxP;
     g.clearRect(0, 0, W, H);
     g.fillStyle = 'rgba(255,255,255,0.03)'; g.fillRect(pad.l, pad.t, W - pad.l - pad.r, H - pad.t - pad.b);
-    g.font = '13px "Rajdhani", "Segoe UI", sans-serif'; g.fillStyle = '#8b98a5'; g.strokeStyle = 'rgba(255,255,255,0.08)'; g.lineWidth = 1;
-    const step = maxR > 12000 ? 2000 : maxR > 3000 ? 1000 : 250;
+    g.font = `600 15px ${ZAHL}`; g.fillStyle = '#a4abad'; g.strokeStyle = 'rgba(255,255,255,0.08)'; g.lineWidth = 1;
+    const step = (maxR > 12000 ? 2000 : maxR > 3000 ? 1000 : 250) * (W < 520 ? 2 : 1);
     g.textAlign = 'center';
     for (let r = 0; r <= maxR; r += step) { g.beginPath(); g.moveTo(X(r), pad.t); g.lineTo(X(r), H - pad.b); g.stroke(); g.fillText(fmt(r), X(r), H - pad.b + 18); }
     if (e.kind !== 'ev') { g.fillStyle = 'rgba(255,60,50,0.12)'; g.fillRect(X(e.redline), pad.t, X(maxR) - X(e.redline), H - pad.t - pad.b); }
     const line = (fn, col) => { g.beginPath(); pts.forEach((p, i) => { const x = X(p[0]), y = fn(p); if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.strokeStyle = col; g.lineWidth = 2.5; g.stroke(); };
-    line(p => YT(p[1]), '#36c5ff');
-    line(p => YP(p[2]), '#ff9f1c');
-    g.textAlign = 'left'; g.fillStyle = '#36c5ff'; g.fillText(`Drehmoment (max. ${fmt(e.peakTorque)} Nm)`, pad.l + 8, pad.t + 14);
-    g.fillStyle = '#ff9f1c'; g.fillText(`Leistung (max. ${fmt(e.powerKW)} kW)`, pad.l + 8, pad.t + 32);
-    g.textAlign = 'right'; g.fillStyle = '#8b98a5'; g.fillText('U/min', W - 6, H - pad.b + 18);
+    line(p => YT(p[1]), '#6fb1f5');
+    line(p => YP(p[2]), '#ffcc00');
+    g.textAlign = 'left'; g.fillStyle = '#6fb1f5'; g.fillText(`Drehmoment (max. ${fmt(e.peakTorque)} Nm)`, pad.l, 16);
+    g.fillStyle = '#ffcc00'; g.fillText(`Leistung (max. ${fmt(e.powerKW)} kW)`, W < 520 ? pad.l : pad.l + 240, W < 520 ? 40 : 16);
+    g.textAlign = 'right'; g.fillStyle = '#a4abad'; g.fillText('U/min', W - 6, H - pad.b + 18);
   }
 
   // ---------------- Ort
   _buildPlace() {
     const p = this.panes.place;
-    const left = el('div', 'place-left', p);
+    const left = el('section', 'place-left card', p);
     el('h3', '', left, 'Ort suchen');
     if (OFFLINE) el('div', 'muted offline-note', left, `In dieser Fassung ist nur der Kartenausschnitt <b>${esc(OFFLINE.name)}</b> enthalten (${esc(OFFLINE.size)}). Die Suche findet Straßen und Orte darin.`);
     const row = el('div', 'search-row', left);
@@ -333,7 +362,7 @@ export class Menu {
       else this.app.toast('Bitte Koordinaten als „Breite, Länge“ eingeben');
     };
     const mrow = el('div', 'map-row', left);
-    const mBtn = el('button', 'btn big', mrow, OFFLINE ? '🗺  Karte des Ausschnitts öffnen – Ort anklicken' : '🗺  Weltkarte öffnen – Ort anklicken');
+    const mBtn = el('button', 'btn big', mrow, OFFLINE ? icon('map') + '<span>Karte öffnen und Ort anklicken</span>' : icon('map') + '<span>Weltkarte öffnen und Ort anklicken</span>');
     mBtn.onclick = () => this.openMap();
     this.posInfo = el('div', 'pos-info', left);
     el('h3', '', left, 'Startrichtung');
@@ -348,7 +377,7 @@ export class Menu {
     const grid = el('div', 'preset-grid', right);
     for (const pr of OFFLINE ? OFFLINE.presets : PRESETS) {
       const card = el('button', 'preset', grid);
-      card.innerHTML = `<span class="rg">${esc(pr.region)}</span><b>${esc(pr.name)}</b><span>${esc(pr.desc)}</span>`;
+      card.innerHTML = `<span class="rg${/^(A|E|M)\s?\d/.test(pr.region) ? ' schild' : ''}">${esc(pr.region)}</span><b>${esc(pr.name)}</b><span>${esc(pr.desc)}</span>`;
       card.onclick = () => this._teleport(pr);
     }
   }
@@ -425,7 +454,7 @@ export class Menu {
       const row = el('div', 'result-row', this.results);
       const b = el('button', 'result', row, `<b>${esc(it.name)}</b><span>${esc(it.kind || '')} · ${it.lat.toFixed(4)}, ${it.lon.toFixed(4)}</span>`);
       b.onclick = () => this._teleport({ name: it.name, lat: it.lat, lon: it.lon, road: 'any' });
-      const nb = el('button', 'btn small navi-pick', row, '➜ Navi');
+      const nb = el('button', 'btn small navi-pick', row, icon('nav') + '<span>Navi</span>');
       nb.title = 'Als Navi-Ziel setzen (Route vom aktuellen Standort)';
       nb.onclick = () => this._naviTo(it);
     }
@@ -435,7 +464,7 @@ export class Menu {
   _buildNavi() {
     const p = this.panes.navi;
     const N = this.app.navi;
-    const left = el('div', 'place-left', p);
+    const left = el('section', 'place-left card', p);
     el('h3', '', left, 'Ziel suchen');
     if (OFFLINE) el('div', 'muted offline-note', left, `Ziele sind nur im Kartenausschnitt <b>${esc(OFFLINE.name)}</b> möglich.`);
     const row = el('div', 'search-row', left);
@@ -451,18 +480,18 @@ export class Menu {
       try { items = await this._query(q); } catch (e) { this.naviRes.innerHTML = `<div class="muted">${esc(e.message)}</div>`; return; }
       this.naviRes.innerHTML = '';
       for (const it of items) {
-        const b = el('button', 'result', this.naviRes, `<b>${esc(it.name)}</b><span>${esc(it.kind || '')} · ${it.lat.toFixed(4)}, ${it.lon.toFixed(4)} · Route starten ➜</span>`);
+        const b = el('button', 'result', this.naviRes, `<b>${esc(it.name)}</b><span>${esc(it.kind || '')} · ${it.lat.toFixed(4)}, ${it.lon.toFixed(4)}</span>`);
         b.onclick = () => this._naviTo(it);
       }
     };
     sBtn.onclick = go;
     this.naviIn.onkeydown = (e) => { if (e.key === 'Enter') go(); };
     const mrow = el('div', 'map-row', left);
-    const mb = el('button', 'btn big', mrow, '🗺  Ziel auf der Karte wählen');
+    const mb = el('button', 'btn big', mrow, icon('map') + '<span>Ziel auf der Karte wählen</span>');
     mb.onclick = () => this.openMap('navi');
     el('h3', '', left, 'Letzte Ziele');
     this.naviRecent = el('div', 'results', left);
-    const right = el('div', 'place-right', p);
+    const right = el('section', 'place-right card', p);
     el('h3', '', right, 'Route');
     this.naviStatus = el('div', 'navi-status', right);
     el('h3', '', right, 'Optionen');
@@ -505,7 +534,7 @@ export class Menu {
         el('div', 'nv-sum', st, `${fmtDist(info.remain)} · ${fmtDur(info.time)} · Ankunft ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}` + (N.R.via && N.R.via.length ? ` · über ${esc(N.R.via.join(', '))}` : ''));
       } else el('div', 'muted' + (N.status === 'error' ? ' err' : ''), st, esc(info ? info.msg : N.msg));
       const brow = el('div', 'seg', st);
-      const del = el('button', 'segb del', brow, '✕ Ziel löschen');
+      const del = el('button', 'segb del', brow, icon('x') + '<span>Ziel löschen</span>');
       del.title = 'Navi-Ziel und Route entfernen (während der Fahrt: ✕ in der Navi-Anzeige oder Taste Entf)';
       del.onclick = () => this.app.clearNavi();
       if (N.status === 'error' || N.status === 'active') {
@@ -527,9 +556,9 @@ export class Menu {
     if (!N.cfg.recent.length) el('div', 'muted', this.naviRecent, 'Noch keine Ziele.');
     N.cfg.recent.forEach((r, i) => {
       const row = el('div', 'result-row', this.naviRecent);
-      const b = el('button', 'result', row, `<b>${esc(r.name)}</b><span>${r.lat.toFixed(4)}, ${r.lon.toFixed(4)} · Route starten ➜</span>`);
+      const b = el('button', 'result', row, `<b>${esc(r.name)}</b><span>${r.lat.toFixed(4)}, ${r.lon.toFixed(4)}</span>`);
       b.onclick = () => this._naviTo(r);
-      const x = el('button', 'btn small', row, '✕');
+      const x = el('button', 'btn small only', row, icon('x'));
       x.title = 'Aus der Liste entfernen';
       x.onclick = () => N.removeRecent(i);
     });
@@ -574,10 +603,10 @@ export class Menu {
       this.mapTitle = el('span', 'map-title', bar, 'Klicke auf eine Straße, um dorthin zu springen');
       this.mapGo = el('button', 'btn primary', bar, 'Hierhin teleportieren');
       this.mapGo.disabled = true;
-      this.mapNavi = el('button', 'btn', bar, '➜ Als Navi-Ziel');
+      this.mapNavi = el('button', 'btn', bar, icon('nav') + '<span>Als Navi-Ziel</span>');
       this.mapNavi.disabled = true;
       this.mapNavi.onclick = () => { if (this.mapPick) { m.style.display = 'none'; this._naviTo(this.mapPick, true); } };
-      this.mapDel = el('button', 'btn del', bar, '✕ Navi-Ziel löschen');
+      this.mapDel = el('button', 'btn del', bar, icon('x') + '<span>Navi-Ziel löschen</span>');
       this.mapDel.title = 'Navi-Ziel und Route entfernen';
       this.mapDel.onclick = () => { this.app.clearNavi(); this._drawRouteOnMap(); this.mapDel.style.display = 'none'; };
       const close = el('button', 'btn', bar, 'Schließen');
@@ -599,7 +628,7 @@ export class Menu {
     this._fmT = setInterval(() => this._syncFriendsOnMap(), 1000);
     const pos = this.app.position();
     try {
-      this.mapGo.textContent = this.app.started ? 'Hierhin teleportieren' : 'Hier losfahren ▶';
+      this.mapGo.textContent = this.app.started ? 'Hierhin teleportieren' : 'Hier losfahren';
       if (!this.map) {
         const ml = maplibregl;
         if (OFFLINE) {
@@ -640,62 +669,52 @@ export class Menu {
 
   // ---------------- Zeit & Verkehr
   _buildTime() {
-    const p = this.panes.time;
-    const L = el('div', 'col', p), R = el('div', 'col', p);
-    el('h3', '', L, 'Uhrzeit (Ortszeit)');
-    this.timeBig = el('div', 'time-big', L);
-    this.timeSl = el('input', 'slider', L); Object.assign(this.timeSl, { type: 'range', min: 0, max: 1439, step: 5 });
+    const p = this.panes.time, L = el('div', 'col', p), R = el('div', 'col', p);
+    const card = (parent, title) => { const c = el('section', 'card', parent); el('h3', '', c, title); return c; };
+    const range = (parent, title, min, max, step, set) => {
+      const lab = el('label', 'lbl', parent, `<span>${title}</span>`); const out = el('b', '', lab);
+      const i = el('input', 'slider', lab); Object.assign(i, { type: 'range', min, max, step });
+      i.oninput = () => { set(+i.value); this._refreshTime(); }; i._out = out; return i;
+    };
+    // Schalterzeile (ganze Zeile klickbar); an/aus zeigt die Klasse „on“
+    const sw = (parent, title, hint, fn) => { const b = el('button', 'switch', parent, `<span><b>${title}</b><small>${hint}</small></span><i></i>`); b.onclick = () => { fn(); this._refreshTime(); }; return b; };
+    const t = card(L, 'Uhrzeit (Ortszeit)');
+    this.timeBig = el('div', 'time-big', t);
+    this.timeSl = el('input', 'slider', t); Object.assign(this.timeSl, { type: 'range', min: 0, max: 1439, step: 5 }); this.timeSl.setAttribute('aria-label', 'Uhrzeit');
     this.timeSl.oninput = () => { this.app.setTime({ hour: this.timeSl.value / 60 }); this._refreshTime(); };
-    const qrow = el('div', 'seg', L);
+    const qrow = el('div', 'seg', t);
     for (const [h, n] of [[6, 'Morgen'], [8, 'Berufsverkehr'], [12.5, 'Mittag'], [17, 'Feierabend'], [20.8, 'Dämmerung'], [23.5, 'Nacht']]) {
       const b = el('button', 'segb', qrow, n); b.onclick = () => { this.app.setTime({ hour: h }); this._refreshTime(); };
     }
-    el('h3', '', L, 'Wochentag');
-    this.dayRow = el('div', 'seg days', L);
-    this.dayBtns = WEEKDAYS.map((d, i) => { const b = el('button', 'segb', this.dayRow, d.slice(0, 2)); b.title = d; b.onclick = () => { this.app.setTime({ weekday: i }); this._refreshTime(); }; return b; });
-    el('h3', '', L, 'Datum (Sonnenstand & Jahreszeit)');
-    const drow = el('div', 'search-row', L);
-    this.dateIn = el('input', 'search', drow); this.dateIn.type = 'date';
+    const d = card(L, 'Datum und Zeitraffer');
+    this.dayRow = el('div', 'seg days', d);
+    this.dayBtns = WEEKDAYS.map((w, i) => { const b = el('button', 'segb', this.dayRow, w.slice(0, 2)); b.title = w; b.onclick = () => { this.app.setTime({ weekday: i }); this._refreshTime(); }; return b; });
+    const drow = el('div', 'search-row', d);
+    this.dateIn = el('input', 'search', drow); this.dateIn.type = 'date'; this.dateIn.setAttribute('aria-label', 'Datum');
     this.dateIn.onchange = () => { if (this.dateIn.value) { this.app.setTime({ date: this.dateIn.value }); this._refreshTime(); } };
-    const nowB = el('button', 'btn', drow, 'Jetzt (echte Zeit)'); nowB.onclick = () => { this.app.setTime({ now: true }); this._refreshTime(); };
-    el('h3', '', L, 'Zeitraffer');
-    this.speedRow = el('div', 'seg', L);
+    const nowB = el('button', 'btn', drow, 'Jetzt'); nowB.title = 'Echte Uhrzeit und echtes Datum'; nowB.onclick = () => { this.app.setTime({ now: true }); this._refreshTime(); };
+    el('div', 'muted', d, 'Das Datum bestimmt Sonnenstand und Jahreszeit.');
+    this.speedRow = el('div', 'seg', d);
     this.speedBtns = [[0, 'Angehalten'], [1, 'Echtzeit'], [10, '×10'], [60, '×60'], [600, '×600']].map(([s, n]) => {
       const b = el('button', 'segb', this.speedRow, n); b.onclick = () => { this.app.setTime({ timeScale: s }); this._refreshTime(); }; b.dataset.s = s; return b;
     });
-    el('h3', '', L, 'Wetter');
-    this.wxRow = el('div', 'seg', L);
-    this.wxRow.classList.add('wrap');
+    const w = card(L, 'Wetter im Spiel');
+    this.wxRow = el('div', 'seg', w);
     this.wxBtns = WEATHER_CHOICES.map(([k, n]) => {
-      const b = el('button', 'segb', this.wxRow, n); b.onclick = () => { this.app.setWeather(k); this._refreshTime(); }; b.dataset.k = k; return b;
+      const b = el('button', 'segb', this.wxRow, WX_ICON[k] ? icon(WX_ICON[k]) + `<span>${esc(n)}</span>` : n); b.onclick = () => { this.app.setWeather(k); this._refreshTime(); }; b.dataset.k = k; return b;
     });
 
-    el('h3', '', R, 'Verkehr');
-    const trow = el('div', 'toggle-row', R);
-    this.trafficBtn = el('button', 'toggle', trow);
-    this.trafficBtn.onclick = () => { this.app.setTraffic({ enabled: !this.app.traffic.enabled }); this._refreshTime(); };
-    el('span', 'muted', trow, 'Taste T schaltet den Verkehr jederzeit an/aus');
-    el('label', 'lbl', R, 'Verkehrsdichte');
-    this.densSl = el('input', 'slider', R); Object.assign(this.densSl, { type: 'range', min: 0.1, max: 2.5, step: 0.05 });
-    this.densSl.oninput = () => { this.app.setTraffic({ density: +this.densSl.value }); this._refreshTime(); };
-    el('label', 'lbl', R, 'Max. Fahrzeuge gleichzeitig');
-    this.maxSl = el('input', 'slider', R); Object.assign(this.maxSl, { type: 'range', min: 20, max: 220, step: 10 });
-    this.maxSl.oninput = () => { this.app.setTraffic({ max: +this.maxSl.value }); this._refreshTime(); };
-    el('h3', '', R, 'ÖPNV – Züge, Bahnen und Busse');
-    const orow = el('div', 'toggle-row', R);
-    this.transitBtn = el('button', 'toggle', orow);
-    this.transitBtn.onclick = () => { this.app.setTransit({ enabled: !this.app.transit.enabled }); this._refreshTime(); };
-    el('span', 'muted', orow, 'S-Bahn, U-Bahn, Straßenbahn, Regional- und Fernzüge fahren auf den echten Gleisen und halten an den Bahnsteigen');
-    el('label', 'lbl', R, 'ÖPNV-Dichte');
-    this.tdensSl = el('input', 'slider', R); Object.assign(this.tdensSl, { type: 'range', min: 0.2, max: 2.5, step: 0.1 });
-    this.tdensSl.oninput = () => { this.app.setTransit({ density: +this.tdensSl.value }); this._refreshTime(); };
-    el('h3', '', R, 'Flugverkehr');
-    const frow = el('div', 'toggle-row', R); this.flugBtn = el('button', 'toggle', frow); this.flugBtn.onclick = () => { this.app.setFlug(!this.app.luft.enabled); this._refreshTime(); };
-    el('span', 'muted', frow, 'Flugzeuge in Originalgröße parken, rollen, starten und landen auf den echten Flughäfen');
-    el('h3', '', R, 'Schiffsverkehr');
-    const srow = el('div', 'toggle-row', R); this.schiffBtn = el('button', 'toggle', srow); this.schiffBtn.onclick = () => { this.app.setSchiffe(!this.app.schiffe.enabled); this._refreshTime(); };
-    el('span', 'muted', srow, 'Container-, Kreuzfahrt-, Binnenschiffe und Fähren in Originalgröße auf den echten Wasserstraßen und an den Kais');
-    this.trafficInfo = el('div', 'traffic-info', R);
+    const v = card(R, 'Auf der Straße');
+    this.trafficBtn = sw(v, 'Verkehr', 'Taste T schaltet ihn jederzeit an und aus', () => this.app.setTraffic({ enabled: !this.app.traffic.enabled }));
+    this.densSl = range(v, 'Verkehrsdichte', 0.1, 2.5, 0.05, (x) => this.app.setTraffic({ density: x }));
+    this.maxSl = range(v, 'Höchstens gleichzeitig', 20, 220, 10, (x) => this.app.setTraffic({ max: x }));
+    const o = card(R, 'Bahn, Luft und Wasser');
+    this.transitBtn = sw(o, 'Bahnen und Busse', 'S-, U- und Straßenbahn, Regional- und Fernzüge auf den echten Gleisen', () => this.app.setTransit({ enabled: !this.app.transit.enabled }));
+    this.tdensSl = range(o, 'Fahrplandichte', 0.2, 2.5, 0.1, (x) => this.app.setTransit({ density: x }));
+    this.flugBtn = sw(o, 'Flugverkehr', 'Flugzeuge in Originalgröße auf den echten Flughäfen', () => this.app.setFlug(!this.app.luft.enabled));
+    this.schiffBtn = sw(o, 'Schiffsverkehr', 'Container-, Kreuzfahrt- und Binnenschiffe und Fähren', () => this.app.setSchiffe(!this.app.schiffe.enabled));
+    const f = card(R, 'Gerade unterwegs');
+    this.trafficInfo = el('div', 'traffic-info', f);
   }
 
   _refreshTime() {
@@ -708,19 +727,12 @@ export class Menu {
     this.speedBtns.forEach(b => b.classList.toggle('on', +b.dataset.s === t.timeScale));
     this.wxBtns.forEach(b => b.classList.toggle('on', b.dataset.k === this.app.weather));
     const tr = this.app.traffic;
-    this.trafficBtn.textContent = tr.enabled ? 'Verkehr: AN' : 'Verkehr: AUS';
-    this.trafficBtn.classList.toggle('on', tr.enabled);
-    this.densSl.value = tr.density; this.maxSl.value = tr.maxVehicles;
-    const ts = this.app.transit;
-    this.transitBtn.textContent = ts.enabled ? 'ÖPNV: AN' : 'ÖPNV: AUS';
-    this.transitBtn.classList.toggle('on', ts.enabled);
-    this.tdensSl.value = ts.density;
-    this.flugBtn.textContent = this.app.luft.enabled ? 'Flugverkehr: AN' : 'Flugverkehr: AUS'; this.flugBtn.classList.toggle('on', this.app.luft.enabled);
-    this.schiffBtn.textContent = this.app.schiffe.enabled ? 'Schiffsverkehr: AN' : 'Schiffsverkehr: AUS'; this.schiffBtn.classList.toggle('on', this.app.schiffe.enabled);
+    const ts = this.app.transit, set = (i, v, text) => { i.value = v; i._out.textContent = text; };
+    for (const [b, on] of [[this.trafficBtn, tr.enabled], [this.transitBtn, ts.enabled], [this.flugBtn, this.app.luft.enabled], [this.schiffBtn, this.app.schiffe.enabled]]) { b.classList.toggle('on', !!on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); }
+    set(this.densSl, tr.density, '×' + fmt(tr.density, 2)); set(this.maxSl, tr.maxVehicles, `${tr.maxVehicles} Fahrzeuge`); set(this.tdensSl, ts.density, '×' + fmt(ts.density, 1));
     const f = this.app.trafficFactors();
     const pct = (x) => Math.round(x * 100) + ' %';
     let txt = `<div><span>Pkw-Aufkommen jetzt</span><b>${pct(f.car)}</b></div><div><span>Lkw-Aufkommen jetzt</span><b>${pct(f.truck)}</b></div>`;
-    txt += `<div><span>Dichte</span><b>×${fmt(tr.density, 2)}</b></div><div><span>Max. Fahrzeuge</span><b>${tr.maxVehicles}</b></div>`;
     txt += `<div><span>Züge/Bahnen in der Nähe</span><b>${ts.enabled ? ts.trains.length : 0}</b></div>`;
     const notes = [];
     if (f.sundayBan) notes.push('Sonntagsfahrverbot: kaum Lkw auf den Autobahnen (ab 22 Uhr wieder mehr).');
@@ -730,18 +742,18 @@ export class Menu {
     if (t.hour < 5 || t.hour > 22.5) notes.push('Nachts: wenig Pkw, Lkw-Anteil auf Autobahnen relativ hoch.');
     notes.push('In Städten fahren deutlich mehr Fahrzeuge als auf dem Land.');
     txt += '<ul>' + notes.map(n => `<li>${esc(n)}</li>`).join('') + '</ul>';
-    this.trafficInfo.innerHTML = txt;
+    this.trafficInfo.innerHTML = txt; fuelle(this.panes.time);
   }
 
   // ---------------- Einstellungen
   _buildSettings() {
-    const p = this.panes.settings;
-    const S = this.app.settings;
-    const L = el('div', 'col', p), R = el('div', 'col', p);
-    const seg = (parent, title, key, opts, after) => {
-      el('h3', '', parent, title);
-      const row = el('div', 'seg', parent);
-      const btns = opts.map(([v, n]) => { const b = el('button', 'segb', row, n); b.onclick = () => { this.app.applySettings({ [key]: v }); upd(); if (after) after(v); }; b.dataset.v = JSON.stringify(v); return b; });
+    const p = this.panes.settings, L = el('div', 'col', p), R = el('div', 'col', p);
+    this._upd = [];
+    const card = (parent, title) => { const c = el('section', 'card', parent); if (title) el('h3', '', c, title); return c; };
+    const seg = (parent, title, key, opts) => {
+      el('div', 'lbl', parent, `<span>${title}</span>`);
+      const row = el('div', 'seg eq', parent);
+      const btns = opts.map(([v, n]) => { const b = el('button', 'segb', row, n); b.onclick = () => { this.app.applySettings({ [key]: v }); upd(); }; b.dataset.v = JSON.stringify(v); return b; });
       const upd = () => btns.forEach(b => b.classList.toggle('on', b.dataset.v === JSON.stringify(this.app.settings[key])));
       upd(); this._upd.push(upd);
     };
@@ -753,63 +765,68 @@ export class Menu {
       this._upd.push(() => { i.checked = !!this.app.settings[key]; });
     };
     const slider = (parent, title, key, min, max, step, show) => {
-      const lab = el('label', 'lbl', parent, title);
-      const i = el('input', 'slider', parent); Object.assign(i, { type: 'range', min, max, step });
-      const upd = () => { i.value = this.app.settings[key]; lab.textContent = `${title}: ${show(this.app.settings[key])}`; };
+      const lab = el('label', 'lbl', parent, `<span>${title}</span>`), out = el('b', '', lab);
+      const i = el('input', 'slider', lab); Object.assign(i, { type: 'range', min, max, step });
+      const upd = () => { i.value = this.app.settings[key]; out.textContent = show(this.app.settings[key]); };
       i.oninput = () => { this.app.applySettings({ [key]: +i.value }); upd(); };
       upd(); this._upd.push(upd);
     };
-    this._upd = [];
     // Performance-Modus: ein Schalter für schwache PCs (holt beim Ausschalten die vorherigen Werte zurück)
-    const pf = el('div', 'perfbox', L);
-    chk(pf, '⚡ Performance-Modus (für schwache PCs)', 'perf', 'Ein Schalter für flüssiges Fahren: Grafik „Minimal“, Sichtweite nah, 75 % Auflösung, keine Schatten und Kino-Effekte, weniger Verkehr, Himmel sparsamer, ohne Kantenglättung (ab dem nächsten Start). Bäume bleiben an. Ausschalten holt deine vorherigen Einstellungen zurück.');
-    seg(L, 'Grafikqualität', 'quality', [['minimal', 'Minimal'], ['sparsam', 'Sparsam'], ['low', 'Niedrig'], ['medium', 'Mittel'], ['high', 'Hoch'], ['ultra', 'Ultra']]);
-    el('div', 'muted', L, '„Sparsam“ und „Minimal“ sind für schwache Rechner gedacht: Bäume bleiben an, nur mit weniger Detail.');
-    seg(L, 'Sichtweite', 'radius', [[1, 'Nah (≈ 2 km)'], [2, 'Mittel (≈ 4 km)'], [3, 'Weit (≈ 6 km)'], [4, 'Sehr weit (≈ 7 km)'], [6, 'Extrem (≈ 10 km)']]);
-    el('div', 'muted', L, 'Ab einigen Kilometern wird nur noch Gelände und große Bebauung gezeichnet – das spart viel Leistung.');
-    chk(L, 'Auflösung automatisch anpassen', 'autoRes', 'Sinkt die Bildrate, wird die Auflösung kurz gesenkt – so bleibt das Spiel flüssig');
-    slider(L, 'Auflösung (Höchstwert)', 'renderScale', 0.5, 1, 0.05, v => Math.round(v * 100) + ' %');
-    slider(L, 'Sichtfeld', 'fov', 50, 85, 1, v => v + '°');
-    chk(L, 'Schatten', 'shadows');
-    chk(L, 'Kino-Effekte', 'fx', 'Leuchten, Lichtstrahlen, Dunst und Filmlook – auf schwachen Rechnern ausschalten');
-    chk(L, 'Bäume, Büsche und Gras', 'trees');
-    chk(L, 'Geparkte Autos', 'parked', 'Am Straßenrand und auf Parkplätzen – lassen sich wegschieben');
-    chk(L, 'Fußgänger', 'peds', 'Auf Gehwegen, Fußwegen und Plätzen – nie auf der Fahrbahn');
-    if (!OFFLINE || OFFLINE.osm) chk(L, 'Windräder, Einzelbäume und Hecken laden', 'osm', OFFLINE ? 'Zusatzdaten aus OpenStreetMap (im Ausschnitt enthalten)' : 'Zusatzdaten aus OpenStreetMap (Overpass-API)');
-    else el('div', 'muted', L, 'Windräder, Einzelbäume und Hecken (OpenStreetMap/Overpass) sind in dieser Offline-Fassung nicht enthalten.');
-    chk(L, 'HUD anzeigen', 'hud', 'Taste O');
-    chk(L, 'Nachtmodus (dunkle Karte)', 'night', 'Weltkarte und Minikarte dunkel – angenehmer bei Nacht und im Dunkeln');
-    slider(L, 'Augenschoner (Blaufilter)', 'eyeFilter', 0, 70, 5, v => v ? v + ' %' : 'aus');
-    el('div', 'muted', L, 'Der Augenschoner legt einen warmen Schleier über das ganze Bild und senkt so den Blauanteil – weniger Blendung am Abend.');
-    seg(L, 'Einheit', 'units', [['kmh', 'km/h'], ['mph', 'mph']]);
-    seg(R, 'Getriebe', 'gearbox', [['auto', 'Automatik'], ['manual', 'Manuell (E/Q)']]);
-    chk(R, 'Traktionskontrolle (TC)', 'tc', 'Taste J');
-    chk(R, 'Stabilitätskontrolle (ESP)', 'esc', 'Taste X');
-    chk(R, 'Antiblockiersystem (ABS)', 'abs', 'Taste I');
-    chk(R, 'Leitplanken auf Autobahnen', 'rails', 'Man kann die Autobahn nicht seitlich verlassen – die Planke lenkt um, ohne zu bremsen');
-    chk(R, 'Kollision mit Gebäuden', 'collide');
-    slider(R, 'Lautstärke', 'volume', 0, 1, 0.05, v => Math.round(v * 100) + ' %');
-    el('p', 'note', R, 'Tipp: Ruckelt es, links den ⚡ Performance-Modus einschalten – oder einzeln Qualität „Sparsam“/„Minimal“ und Sichtweite „Nah“ wählen; Bäume können an bleiben.');
+    const A = card(L); A.classList.add('perfbox');
+    chk(A, 'Performance-Modus', 'perf', 'Ein Schalter für flüssiges Fahren: Grafik „Minimal“, Sichtweite nah, 75 % Auflösung, keine Schatten und Kino-Effekte, weniger Verkehr, Himmel sparsamer, ohne Kantenglättung (ab dem nächsten Start). Bäume bleiben an. Ausschalten holt deine vorherigen Einstellungen zurück.');
+    const G = card(L, 'Grafik');
+    seg(G, 'Qualität', 'quality', [['minimal', 'Minimal'], ['sparsam', 'Sparsam'], ['low', 'Niedrig'], ['medium', 'Mittel'], ['high', 'Hoch'], ['ultra', 'Ultra']]);
+    seg(G, 'Sichtweite', 'radius', [[1, 'Nah<small>2 km</small>'], [2, 'Mittel<small>4 km</small>'], [3, 'Weit<small>6 km</small>'], [4, 'Sehr weit<small>7 km</small>'], [6, 'Extrem<small>10 km</small>']]);
+    el('div', 'muted', G, 'Ab einigen Kilometern wird nur noch Gelände und große Bebauung gezeichnet – das spart viel Leistung.');
+    slider(G, 'Auflösung (Höchstwert)', 'renderScale', 0.5, 1, 0.05, v => Math.round(v * 100) + ' %');
+    chk(G, 'Auflösung automatisch anpassen', 'autoRes', 'Sinkt die Bildrate, wird die Auflösung kurz gesenkt – so bleibt das Spiel flüssig');
+    chk(G, 'Schatten', 'shadows');
+    chk(G, 'Kino-Effekte', 'fx', 'Leuchten, Lichtstrahlen, Dunst und Filmlook – auf schwachen Rechnern ausschalten');
+    const W = card(L, 'Welt');
+    chk(W, 'Bäume, Büsche und Gras', 'trees');
+    chk(W, 'Geparkte Autos', 'parked', 'Am Straßenrand und auf Parkplätzen – lassen sich wegschieben');
+    chk(W, 'Fußgänger', 'peds', 'Auf Gehwegen, Fußwegen und Plätzen – nie auf der Fahrbahn');
+    if (!OFFLINE || OFFLINE.osm) chk(W, 'Windräder, Einzelbäume und Hecken laden', 'osm', OFFLINE ? 'Zusatzdaten aus OpenStreetMap (im Ausschnitt enthalten)' : 'Zusatzdaten aus OpenStreetMap (Overpass-API)');
+    else el('div', 'muted', W, 'Windräder, Einzelbäume und Hecken (OpenStreetMap/Overpass) sind in dieser Offline-Fassung nicht enthalten.');
+    const H = card(R, 'Fahren');
+    seg(H, 'Getriebe', 'gearbox', [['auto', 'Automatik'], ['manual', 'Manuell (E/Q)']]);
+    chk(H, 'Traktionskontrolle (TC)', 'tc', 'Taste J');
+    chk(H, 'Stabilitätskontrolle (ESP)', 'esc', 'Taste X');
+    chk(H, 'Antiblockiersystem (ABS)', 'abs', 'Taste I');
+    chk(H, 'Leitplanken auf Autobahnen', 'rails', 'Man kann die Autobahn nicht seitlich verlassen – die Planke lenkt um, ohne zu bremsen');
+    chk(H, 'Kollision mit Gebäuden', 'collide');
+    const D = card(R, 'Anzeige');
+    seg(D, 'Einheit', 'units', [['kmh', 'km/h'], ['mph', 'mph']]);
+    slider(D, 'Sichtfeld', 'fov', 50, 85, 1, v => v + '°');
+    chk(D, 'Anzeigen im Spiel (HUD)', 'hud', 'Taste O');
+    chk(D, 'Nachtmodus', 'night', 'Weltkarte und Minikarte dunkel – angenehmer bei Nacht');
+    slider(D, 'Augenschoner (Blaufilter)', 'eyeFilter', 0, 70, 5, v => v ? v + ' %' : 'aus');
+    el('div', 'muted', D, 'Legt einen warmen Schleier über das Bild und senkt den Blauanteil.');
+    const T = card(R, 'Ton');
+    slider(T, 'Lautstärke', 'volume', 0, 1, 0.05, v => Math.round(v * 100) + ' %');
   }
 
-  refreshSettings() { if (this._upd) for (const f of this._upd) f(); }
+  refreshSettings() { if (this._upd) { for (const f of this._upd) f(); fuelle(this.panes.settings); } }
 
   // ---------------- Steuerung
   _buildKeys() {
     const p = this.panes.keys;
-    const rows = [
-      ['W / ↑', 'Gas'], ['S / ↓', 'Bremse · im Stand halten = Rückwärtsgang'], ['A D / ← →', 'Lenken'], ['Leertaste', 'Handbremse (Formel 1: Überholmodus)'],
-      ['E / Shift', 'Hochschalten (manuell)'], ['Q / Strg', 'Herunterschalten (manuell)'], ['G', 'Automatik / manuell'],
-      ['C, 1–5', 'Kamera wechseln'], ['Maus ziehen / Mausrad', 'Umschauen / Zoom'], ['B', 'Nach hinten schauen'],
-      ['T', 'Verkehr an / aus'], ['M', 'Weltkarte – überallhin teleportieren'], ['R', 'Zurück auf die Straße'],
-      ['Enter', 'Realistischer Modus: tanken, bezahlen, Pannenhilfe, Weg zur Tankstelle'],
-      ['Tab', 'Navi: Ziel eingeben, Route, Wegbeschreibung'], ['^', 'Navi-Ansage wiederholen'], ['Entf', 'Navi-Ziel löschen'], ['Strg + S', 'Schnellspeichern (Spielstand)'],
-      ['L', 'Licht'], ['H', 'Hupe (Formel 1: ERS an/aus)'], [', (Komma)', 'NO₂-Boost, solange gehalten (lädt in 10 s, reicht 30 s)'], ['J', 'Traktionskontrolle (TC) an/aus'], ['X', 'ESP an/aus'], ['I', 'ABS an/aus'], ['V', 'Geschwindigkeitsbegrenzer (LIM) setzen/aus (realistischer Modus: folgt den Schildern)'], ['G', 'Getriebe Automatik/manuell'], ['Z', 'Schnellmenü Zeit & Verkehr'], ['N', 'Zeitraffer umschalten'],
-      ['U', 'km/h ↔ mph'], ['K', 'Ton aus/an'], ['O', 'HUD ein/aus'], ['F', 'Vollbild'], ['Esc / P', 'Menü (Pause)'],
+    const gruppen = [
+      ['Fahren', [['W ↑', 'Gas'], ['S ↓', 'Bremse, im Stand halten für rückwärts'], ['A D ← →', 'Lenken'], ['Leertaste', 'Handbremse (Formel 1: Überholmodus)'], [',', 'NO₂-Boost, solange gehalten (lädt in 10 s, reicht 30 s)'], ['R', 'Zurück auf die Straße'], ['H', 'Hupe (Formel 1: ERS an/aus)'], ['L', 'Licht']]],
+      ['Getriebe und Assistenten', [['G', 'Automatik oder manuell'], ['E Shift', 'Hochschalten (manuell)'], ['Q Strg', 'Herunterschalten (manuell)'], ['J', 'Traktionskontrolle (TC)'], ['X', 'Schleuderschutz (ESP)'], ['I', 'Antiblockiersystem (ABS)'], ['V', 'Begrenzer setzen oder aus (realistischer Modus: folgt den Schildern)']]],
+      ['Karte und Navi', [['M', 'Weltkarte – überallhin springen'], ['Tab', 'Navi: Ziel, Route, Wegbeschreibung'], ['^', 'Navi-Ansage wiederholen'], ['Entf', 'Navi-Ziel löschen']]],
+      ['Kamera', [['C 1–5', 'Kamera wechseln'], ['B', 'Nach hinten schauen'], ['Maus ziehen', 'Umschauen'], ['Mausrad', 'Zoom']]],
+      ['Welt', [['Z', 'Schnellmenü Zeit & Verkehr'], ['N', 'Zeitraffer umschalten'], ['T', 'Verkehr an/aus'], ['Enter', 'Realistischer Modus: tanken, bezahlen, Pannenhilfe, Weg zur Tankstelle']]],
+      ['Spiel', [['Esc P', 'Menü (Pause)'], ['Strg+S', 'Schnellspeichern'], ['U', 'km/h oder mph'], ['K', 'Ton an/aus'], ['O', 'Anzeigen ein/aus'], ['F', 'Vollbild']]],
+      ['Controller', [['RT LT', 'Gas und Bremse'], ['Linker Stick', 'Lenken'], ['Rechter Stick', 'Umschauen'], ['A', 'Handbremse'], ['RB LB', 'Hoch- und herunterschalten'], ['Y', 'Kamera'], ['B', 'Zurück auf die Straße'], ['Start', 'Menü'], ['Select', 'Karte'], ['Steuerkreuz ◀ ▶', 'Tanken und bezahlen (realistischer Modus)']]],
+      ['Controller im Menü', [['Stick, Steuerkreuz', 'Auswählen'], ['A', 'Bestätigen'], ['B', 'Zurück']]],
     ];
-    const t = el('table', 'keys', p);
-    for (const [k, d] of rows) t.innerHTML += `<tr><td><kbd>${esc(k)}</kbd></td><td>${esc(d)}</td></tr>`;
-    el('p', 'note', p, 'Gamepad: RT Gas · LT Bremse · linker Stick lenken · A Handbremse · RB/LB schalten · Y Kamera · B zurücksetzen · Start Menü · Select Karte · rechter Stick umschauen · Steuerkreuz links/rechts tanken und bezahlen (realistischer Modus). Menüs: linker Stick oder Steuerkreuz wählt · A bestätigt · B zurück.');
+    // Wörter, die zusammen eine Taste sind, bleiben zusammen; sonst trennt ein Leerzeichen zwei Tasten
+    const GANZ = /^(Maus ziehen|(Linker|Rechter) Stick|Stick, Steuerkreuz|Steuerkreuz ◀ ▶)$/;
+    for (const [title, rows] of gruppen) {
+      const c = el('section', 'card', p); el('h3', '', c, title); const dl = el('dl', 'keys', c);
+      for (const [k, d] of rows) el('div', '', dl, `<dt>${(GANZ.test(k) ? [k] : k.split(' ')).map(x => `<kbd>${esc(x)}</kbd>`).join('')}</dt><dd>${esc(d)}</dd>`);
+    }
   }
 }
 

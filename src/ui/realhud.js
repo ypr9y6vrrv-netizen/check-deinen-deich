@@ -2,6 +2,7 @@
 // Bekommt je Bild das Ergebnis von RealMode.hudInfo() (null = Modus aus) und schreibt nur, was sich geändert hat.
 import { signText } from '../shared/limits.js';
 import { euro } from '../real/rules.js';
+import { icon } from './icons.js';
 import { fmtDist } from '../navi/icons.js';
 
 const el = (tag, cls, parent, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; if (parent) parent.appendChild(e); return e; };
@@ -34,15 +35,15 @@ export class RealHud {
     txt(this.money, euro(i.geld, Math.abs(i.geld) < 1000)); this.money.classList.toggle('minus', i.geld < 0);
     if (i.pop && i.pop.t !== this.popAt) { this.popAt = i.pop.t; txt(this.pop, (i.pop.v > 0 ? '+' : '−') + euro(Math.abs(i.pop.v), Math.abs(i.pop.v % 1) > 0.001)); this.pop.className = 'rl-pop ' + (i.pop.v > 0 ? 'plus' : 'minus'); void this.pop.offsetWidth; this.pop.classList.add('go'); } else if (!i.pop && this.pop._t) { txt(this.pop, ''); this.pop.className = 'rl-pop'; }
     txt(this.km, de(i.km + i.part, 1) + ' km'); txt(this.next, `+5 € in ${fmtDist((1 - i.part) * 1000)}`); this.part.style.width = (i.part * 100).toFixed(1) + '%';
-    txt(this.pumpIcon, i.kind === 'ev' ? '🔋' : '⛽'); const p = Math.max(0, Math.min(1, i.tank)); this.fill.style.width = (p * 100).toFixed(1) + '%'; txt(this.pct, Math.round(p * 100) + ' %'); this.tank.className = 'rl-tank' + (i.low > 1 ? ' empty' : i.low ? ' low' : '') + (i.pump ? ' pump' : '');
+    { const k = i.kind === 'ev' ? 'battery' : 'fuel'; if (this.pumpIcon._t !== k) { this.pumpIcon._t = k; this.pumpIcon.innerHTML = icon(k); } } const p = Math.max(0, Math.min(1, i.tank)); this.fill.style.width = (p * 100).toFixed(1) + '%'; txt(this.pct, Math.round(p * 100) + ' %'); this.tank.className = 'rl-tank' + (i.low > 1 ? ' empty' : i.low ? ' low' : '') + (i.pump ? ' pump' : '');
     txt(this.range, i.pump ? `${i.pump.name} · ${de(i.pump.n, 1)} ${i.unit} · ${euro(i.pump.sum)}` : i.low > 1 ? (i.kind === 'ev' ? 'Batterie leer' : 'Tank leer') : `${de(i.fuel, i.fuel < 100 ? 1 : 0)} ${i.unit} · ca. ${de(Math.round(i.range))} km`);
     this.dots.forEach((d, k) => d.classList.toggle('on', k < i.p));
     // Polizei: Aufmerksamkeit oder laufende Verfolgung
     const c = i.chase; show(this.cop, !!c || i.heat > 0.02); this.box.classList.toggle('chase', !!c);
     if (c) {
-      const hid = c.away > 1.5; txt(this.copText, `🚨 Verfolgung ${'★'.repeat(c.lvl)}${'☆'.repeat(3 - c.lvl)}`); this.copFill.style.width = ((c.stop > 0.05 ? Math.min(1, c.stop) : Math.min(1, c.away / c.lose)) * 100).toFixed(0) + '%'; this.cop.className = 'rl-cop ' + (c.stop > 0.05 ? 'stop' : hid ? 'away' : 'seen');
+      const hid = c.away > 1.5; txt(this.copText, `Verfolgung ${'★'.repeat(c.lvl)}${'☆'.repeat(3 - c.lvl)}`); this.copFill.style.width = ((c.stop > 0.05 ? Math.min(1, c.stop) : Math.min(1, c.away / c.lose)) * 100).toFixed(0) + '%'; this.cop.className = 'rl-cop ' + (c.stop > 0.05 ? 'stop' : hid ? 'away' : 'seen');
       txt(this.copSub, c.stop > 0.05 ? 'Du hältst an …' : hid ? 'Außer Sicht – bleib in Deckung' : c.n ? `${c.n} Streifenwagen · ${fmtDist(c.near)}` : 'Streifenwagen unterwegs');
-    } else if (i.heat > 0.02) { txt(this.copText, '👮 Aufmerksamkeit'); this.copFill.style.width = (i.heat * 100).toFixed(0) + '%'; this.cop.className = 'rl-cop warm'; txt(this.copSub, i.note || ''); }
+    } else if (i.heat > 0.02) { txt(this.copText, 'Die Polizei wird aufmerksam'); this.copFill.style.width = (i.heat * 100).toFixed(0) + '%'; this.cop.className = 'rl-cop warm'; txt(this.copSub, i.note || ''); }
     // Tempolimit
     const L = i.lim, us = i.land === 'us'; show(this.lim, L !== undefined && (L > 0 || i.land === 'de')); if (this.lim._on) { this.lim.className = 'hud-limit' + (us ? ' us' : '') + (L ? '' : ' free') + (i.over > 3 ? ' over' : ''); txt(this.limNum, L ? signText(L, i.land) : ''); }
     show(this.act, !!i.act); if (i.act) txt(this.act, pad ? i.act.replace('Enter:', 'Steuerkreuz ◀▶:') : i.act);

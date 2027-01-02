@@ -1,7 +1,8 @@
 // Menü-Reiter „Spielstand“: Weiterfahren, aktueller Stand, Speicherplätze, Export/Import
+import { label } from '../ui/icons.js';
 import { describeState } from './savegame.js';
 
-const el = (tag, cls, parent, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; if (parent) parent.appendChild(e); return e; };
+const el = (tag, cls, parent, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) label(e, text); if (parent) parent.appendChild(e); return e; };
 const ago = (t) => {
   const s = Math.max(0, Math.round((Date.now() - t) / 1000));
   if (s < 60) return `vor ${s} s`;
@@ -14,7 +15,7 @@ export class SavePane {
   constructor(menu, pane) {
     this.menu = menu; this.app = menu.app; this.pane = pane;
     const S = this.app.save;
-    const left = el('div', 'save-left', pane);
+    const left = el('section', 'save-left card', pane);
     this.resume = el('div', 'save-resume', left);
     el('h3', '', left, 'Aktueller Stand');
     this.cur = el('div', 'save-cur', left);
@@ -53,7 +54,7 @@ export class SavePane {
       this.refresh();
     };
     this.note = el('p', 'note', left);
-    const right = el('div', 'save-right', pane);
+    const right = el('section', 'save-right card', pane);
     el('h3', '', right, 'Gespeicherte Stände');
     this.list = el('div', 'save-list', right);
   }
@@ -119,7 +120,7 @@ export class SavePane {
       bd.title = 'Löschen';
       bd.onclick = () => {
         if (bd.dataset.sure) { S.remove(x.id); this.app.toast('Gelöscht: ' + x.name); this.refresh(); return; }
-        bd.dataset.sure = '1'; bd.textContent = 'Löschen?'; setTimeout(() => { if (bd.isConnected) { bd.textContent = '✕'; delete bd.dataset.sure; } }, 3000);
+        bd.dataset.sure = '1'; bd.textContent = 'Löschen?'; setTimeout(() => { if (bd.isConnected) { label(bd, '✕'); delete bd.dataset.sure; } }, 3000);
       };
     }
   }

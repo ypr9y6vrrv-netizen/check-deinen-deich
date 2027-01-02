@@ -1,4 +1,5 @@
 // Head-up-Display: Drehzahlmesser, Tacho, Gang, Ladedruck, Assistenzsysteme, Minikarte, Ort/Straße, Uhr, Navi
+import { ZAHL, icon, label, plain } from './icons.js';
 import { drawManeuver, fmtDist, fmtDur } from '../navi/icons.js';
 import { RealHud, drawMarks } from './realhud.js';
 const WEEKDAYS = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
@@ -33,7 +34,7 @@ export class HUD {
     this.tctx = this.tacho.getContext('2d');
     this.lamps = el('div', 'lamps', this.inst);
     this.lampEls = {};
-    for (const [k, t] of [['tc', 'TC'], ['esc', 'ESP'], ['abs', 'ABS'], ['lights', '💡'], ['mode', 'A'], ['limit', 'LIM']]) { this.lampEls[k] = el('span', 'lamp lamp-' + k, this.lamps, t); this.lampEls[k].title = LAMP_TIPS[k]; }
+    for (const [k, t] of [['tc', 'TC'], ['esc', 'ESP'], ['abs', 'ABS'], ['lights', icon('light')], ['mode', 'A'], ['limit', 'LIM']]) { this.lampEls[k] = el('span', 'lamp lamp-' + k, this.lamps, t); this.lampEls[k].title = LAMP_TIPS[k]; }
     this.carName = el('div', 'carname', this.inst);
     // Formel 1: Energiespeicher (ERS) mit Leistung, Flügelstellung, Überholmodus
     this.f1 = el('div', 'hud-f1', this.inst);
@@ -73,7 +74,7 @@ export class HUD {
     this.nvKey = '';
     // ✕: Navi-Ziel löschen. Bekommt keinen Fokus, damit Leertaste (Handbremse) und Enter ihn nicht erneut auslösen.
     this.onNaviClear = null;
-    this.nvX = el('button', 'nv-x', this.navi, '✕');
+    this.nvX = el('button', 'nv-x', this.navi, icon('x'));
     this.nvX.title = 'Navi-Ziel löschen (Taste Entf)';
     this.nvX.tabIndex = -1;
     this.nvX.addEventListener('mousedown', (e) => e.preventDefault());
@@ -82,7 +83,7 @@ export class HUD {
     // Meldungen
     this.toasts = el('div', 'hud-toasts', root);
     // Kamera-/Hilfe-Hinweis
-    this.hint = el('div', 'hud-hint', root, 'Esc: Menü · Tab: Navi · M: Karte/Teleport · T: Verkehr an/aus · C: Kamera · R: Zurück auf die Straße');
+    this.hint = el('div', 'hud-hint', root, [['Esc', 'Menü'], ['Tab', 'Navi'], ['M', 'Karte'], ['C', 'Kamera'], ['R', 'Zurück auf die Straße'], ['Z', 'Zeit & Verkehr']].map(([k, t]) => `<span><kbd>${k}</kbd>${t}</span>`).join(''));
     setTimeout(() => this.hint.classList.add('fade'), 12000);
     this.frame = 0;
     this.lastSpec = null;
@@ -91,18 +92,17 @@ export class HUD {
   _nos(n) {
     if (!n) return;
     if (!this.nos) {
-      const d = this.nos = document.createElement('div'); d.style.cssText = 'position:absolute;left:50%;bottom:14px;transform:translateX(-50%);width:180px;padding:5px 8px;border-radius:8px;background:rgba(8,12,16,.75);color:#e8eef2;font:600 12px system-ui,sans-serif;text-align:center;pointer-events:none';
-      d.innerHTML = '<span></span><div style="height:7px;margin-top:4px;border-radius:4px;background:#26313a;overflow:hidden"><i style="display:block;height:100%;width:0"></i></div>'; this.root.appendChild(d);
+      this.nos = el('div', 'hud-nos', this.root, '<span></span><div><i></i></div>');
     }
     const p = Math.round(n.level * 100), bar = this.nos.querySelector('i');
-    this.nos.firstChild.textContent = n.on ? `NO₂ BOOST ${Math.ceil(n.level * 30)} s` : p >= 100 ? 'NO₂ 100 % · Taste ,' : `NO₂ ${p} %`;
-    bar.style.width = p + '%'; bar.style.background = n.on ? '#ff7a1a' : p >= 100 ? '#36e27a' : '#36c5ff';
+    this.nos.classList.toggle('on', n.on); this.nos.classList.toggle('full', !n.on && p >= 100); this.nos.firstChild.textContent = n.on ? `NO₂ BOOST ${Math.ceil(n.level * 30)} s` : p >= 100 ? 'NO₂ 100 % · Taste ,' : `NO₂ ${p} %`;
+    bar.style.width = p + '%';
   }
 
   setVisible(v) { this.visible = v; this.root.style.display = v ? '' : 'none'; }
 
   toast(msg, ms = 2600) {
-    const t = el('div', 'toast', this.toasts, msg);
+    const t = el('div', 'toast', this.toasts, plain(msg));
     setTimeout(() => t.classList.add('out'), ms);
     setTimeout(() => t.remove(), ms + 600);
     while (this.toasts.children.length > 4) this.toasts.firstChild.remove();
@@ -132,6 +132,7 @@ export class HUD {
       L.limit.classList.toggle('on', !!info.opts.limitKmh || car.limiterHit); L.limit.textContent = info.opts.limitKmh ? 'LIM ' + info.opts.limitKmh : 'LIM';
     }
     if (this.frame % 15 === 0) {
+      this.root.classList.add('da');
       // Ort
       const r = info.road;
       if (r && (r.ref || r.name)) {
@@ -215,56 +216,53 @@ export class HUD {
     const a0 = Math.PI * 0.75, a1 = Math.PI * 2.25;
     const ang = (r) => a0 + (a1 - a0) * Math.min(1, r / maxRpm);
     // Hintergrund
-    c.beginPath(); c.arc(cx, cy, 262, 0, Math.PI * 2); c.fillStyle = 'rgba(8,10,14,0.72)'; c.fill();
-    c.lineWidth = 3; c.strokeStyle = 'rgba(255,255,255,0.12)'; c.stroke();
-    // Skala
-    c.lineWidth = 16; c.lineCap = 'butt';
-    c.beginPath(); c.arc(cx, cy, 228, a0, a1); c.strokeStyle = 'rgba(255,255,255,0.1)'; c.stroke();
-    if (!ev) { c.beginPath(); c.arc(cx, cy, 228, ang(e.redline), a1); c.strokeStyle = 'rgba(230,40,40,0.75)'; c.stroke(); }
-    // Drehzahlbalken
-    const rpm = Math.max(0, car.rpm);
-    const rr = rpm / e.redline;
-    const grad = rr > 0.92 ? '#ff3b30' : rr > 0.8 ? '#ffb020' : '#36c5ff';
-    c.beginPath(); c.arc(cx, cy, 228, a0, ang(rpm)); c.strokeStyle = grad; c.stroke();
+    c.beginPath(); c.arc(cx, cy, 268, 0, Math.PI * 2); c.fillStyle = 'rgba(21,24,26,0.8)'; c.fill();
+    // Skala: dunkles Band, roter Bereich, darüber die Drehzahl
+    const rB = 240, wB = 22;
+    c.lineWidth = wB; c.lineCap = 'butt';
+    c.beginPath(); c.arc(cx, cy, rB, a0, a1); c.strokeStyle = 'rgba(255,255,255,0.13)'; c.stroke();
+    if (!ev) { c.beginPath(); c.arc(cx, cy, rB, ang(e.redline), a1); c.strokeStyle = 'rgba(229,72,77,0.5)'; c.stroke(); }
+    const rpm = Math.max(0, car.rpm), rr = rpm / e.redline, an = ang(rpm);
+    c.beginPath(); c.arc(cx, cy, rB, a0, an); c.strokeStyle = rr > 0.92 ? '#ff4d4f' : rr > 0.8 ? '#ffcc00' : '#f3f4f2'; c.stroke();
     // Striche + Zahlen
     const step = maxRpm > 12000 ? 2000 : maxRpm > 3000 ? 1000 : 250;
-    c.fillStyle = '#e8edf2'; c.font = '600 26px "Rajdhani", "Segoe UI", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.font = `600 27px ${ZAHL}`; c.textAlign = 'center'; c.textBaseline = 'middle';
     for (let r = 0; r <= maxRpm; r += step) {
-      const a = ang(r);
-      c.beginPath(); c.moveTo(cx + Math.cos(a) * 205, cy + Math.sin(a) * 205); c.lineTo(cx + Math.cos(a) * 240, cy + Math.sin(a) * 240);
-      c.lineWidth = 3; c.strokeStyle = r >= e.redline && !ev ? '#ff4a3d' : '#cfd6dd'; c.stroke();
+      const a = ang(r), red = r >= e.redline && !ev;
+      c.beginPath(); c.moveTo(cx + Math.cos(a) * 219, cy + Math.sin(a) * 219); c.lineTo(cx + Math.cos(a) * 208, cy + Math.sin(a) * 208);
+      c.lineWidth = 3; c.strokeStyle = c.fillStyle = red ? '#ff7a7c' : '#c6cccd'; c.stroke();
       const lbl = step >= 1000 ? String(r / 1000) : (r / 1000).toFixed(r % 1000 === 0 ? 0 : 2);
-      c.fillText(lbl, cx + Math.cos(a) * 180, cy + Math.sin(a) * 180);
+      c.fillText(lbl, cx + Math.cos(a) * 184, cy + Math.sin(a) * 184);
     }
-    // Nadel
-    const an = ang(rpm);
-    c.beginPath(); c.moveTo(cx + Math.cos(an) * 30, cy + Math.sin(an) * 30); c.lineTo(cx + Math.cos(an) * 236, cy + Math.sin(an) * 236);
-    c.lineWidth = 5; c.strokeStyle = '#ff4a3d'; c.stroke();
+    // Zeiger: kurzer Strich quer über das Band
+    c.beginPath(); c.moveTo(cx + Math.cos(an) * 222, cy + Math.sin(an) * 222); c.lineTo(cx + Math.cos(an) * 258, cy + Math.sin(an) * 258);
+    c.lineWidth = 7; c.strokeStyle = '#ffcc00'; c.stroke();
     // Geschwindigkeit
     const v = Math.abs(car.u) * 3.6;
-    const sp = this.units === 'mph' ? v / 1.609344 : v;
-    c.fillStyle = '#ffffff'; c.font = '700 112px "Rajdhani", "Segoe UI", sans-serif';
-    c.fillText(String(Math.round(sp)), cx, cy - 6);
-    c.font = '600 26px "Rajdhani", "Segoe UI", sans-serif'; c.fillStyle = '#9aa7b4';
-    c.fillText(this.units === 'mph' ? 'mph' : 'km/h', cx, cy + 56);
-    c.fillText('× 1000 U/min', cx, cy + 222);
+    const sp = this.units === 'mph' ? v / 1.609344 : v, sTxt = String(Math.round(sp));
+    c.fillStyle = '#ffffff'; c.font = `700 ${sTxt.length > 4 ? 104 : 142}px ${ZAHL}`;
+    c.fillText(sTxt, cx, cy - 26);
+    c.font = `600 28px ${ZAHL}`; c.fillStyle = '#c6cccd';
+    c.fillText(this.units === 'mph' ? 'mph' : 'km/h', cx, cy + 50);
     // Gang
     const g = car.shiftT > 0 ? car.nextGear : car.gear;
     const gtxt = g === -1 ? 'R' : g === 0 ? 'N' : String(g);
-    c.font = '700 64px "Rajdhani", "Segoe UI", sans-serif'; c.fillStyle = car.limiterHit ? '#ff3b30' : '#ffd23f';
+    // im gelben Feld (rot am Begrenzer)
+    c.fillStyle = car.limiterHit ? '#e5484d' : '#ffcc00'; c.beginPath(); c.roundRect(cx - 36, cy + 80, 72, 72, 14); c.fill();
+    c.font = `700 58px ${ZAHL}`; c.fillStyle = car.limiterHit ? '#fff' : '#15181a';
     c.fillText(ev ? (g === -1 ? 'R' : 'D') : gtxt, cx, cy + 118);
     // Ladedruck
     if (e.turbos > 0) {
       const bar = (car.boost || 0) * e.maxBoost;
-      const bw = 150, bx = cx - bw / 2, by = cy + 160;
-      c.fillStyle = 'rgba(255,255,255,0.12)'; c.fillRect(bx, by, bw, 10);
-      c.fillStyle = '#36c5ff'; c.fillRect(bx, by, bw * Math.min(1, car.boost || 0), 10);
-      c.font = '600 22px "Rajdhani", "Segoe UI", sans-serif'; c.fillStyle = '#b8c4cf';
-      c.fillText(`Ladedruck ${bar.toFixed(2)} bar`, cx, by + 30);
+      const bw = 150, bx = cx - bw / 2, by = cy + 172;
+      c.fillStyle = 'rgba(255,255,255,0.12)'; c.fillRect(bx, by, bw, 8);
+      c.fillStyle = '#6fb1f5'; c.fillRect(bx, by, bw * Math.min(1, car.boost || 0), 8);
+      c.font = `600 22px ${ZAHL}`; c.fillStyle = '#b8c4cf';
+      c.fillText(`${bar.toFixed(2).replace('.', ',')} bar`, cx, by + 28);
     } else if (ev) {
       const kw = Math.max(0, car.throttle) * Math.min(e.powerKW, (e.peakTorque * rpm * 2 * Math.PI / 60) / 1000);
-      c.font = '600 22px "Rajdhani", "Segoe UI", sans-serif'; c.fillStyle = '#b8c4cf';
-      c.fillText(`${Math.round(kw)} kW`, cx, cy + 172);
+      c.font = `600 22px ${ZAHL}`; c.fillStyle = '#b8c4cf';
+      c.fillText(`${Math.round(kw)} kW`, cx, cy + 184);
     }
   }
 
@@ -274,7 +272,7 @@ export class HUD {
     c.save();
     c.clearRect(0, 0, S, S);
     c.beginPath(); c.arc(R, R, R - 4, 0, Math.PI * 2); c.closePath();
-    c.fillStyle = this.night ? 'rgba(2,3,5,0.92)' : 'rgba(14,18,24,0.78)'; c.fill();
+    c.fillStyle = this.night ? 'rgba(2,3,5,0.92)' : 'rgba(21,24,26,0.84)'; c.fill();
     c.clip();
     const range = 420 + Math.min(500, car.speed * 6); // Meter bis zum Rand
     const k = (R - 6) / range;
@@ -354,7 +352,7 @@ export class HUD {
         c.beginPath(); c.arc(x, y, edge ? 8 : 11, 0, Math.PI * 2);
         c.fillStyle = m.c; c.fill(); c.lineWidth = 3; c.strokeStyle = '#fff'; c.stroke();
         if (m.far && edge) {   // angezeigter Spieler außerhalb der Karte: Entfernung danebenschreiben
-          c.font = '700 26px "Rajdhani", "Segoe UI", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineWidth = 5; c.strokeStyle = 'rgba(0,0,0,0.8)'; c.fillStyle = '#fff';
+          c.font = `700 26px ${ZAHL}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineWidth = 5; c.strokeStyle = 'rgba(0,0,0,0.8)'; c.fillStyle = '#fff';
           const t = fmtDist(d / k), tx = R + dx / d * (R - 58), ty = R + dy / d * (R - 46); c.strokeText(t, tx, ty); c.fillText(t, tx, ty);
         }
       }
@@ -362,12 +360,12 @@ export class HUD {
     // Spieler
     c.translate(R, R);
     c.beginPath(); c.moveTo(0, -16); c.lineTo(11, 12); c.lineTo(0, 6); c.lineTo(-11, 12); c.closePath();
-    c.fillStyle = '#ff3b30'; c.fill(); c.lineWidth = 3; c.strokeStyle = '#fff'; c.stroke();
+    c.fillStyle = '#ffcc00'; c.fill(); c.lineWidth = 3; c.strokeStyle = '#15181a'; c.stroke();
     c.restore();
     // Rand + Norden
     c.beginPath(); c.arc(R, R, R - 4, 0, Math.PI * 2); c.lineWidth = 4; c.strokeStyle = 'rgba(255,255,255,0.25)'; c.stroke();
     const nx = R + Math.sin(rot) * (R - 24), ny = R - Math.cos(rot) * (R - 24);
-    c.fillStyle = '#ff5a4f'; c.font = '700 26px "Rajdhani", "Segoe UI", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillStyle = '#fff'; c.font = `700 26px ${ZAHL}`; c.textAlign = 'center'; c.textBaseline = 'middle';
     c.fillText('N', nx, ny);
   }
 }

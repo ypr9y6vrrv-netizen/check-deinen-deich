@@ -348,7 +348,7 @@ class App {
       A.slowT = 0;
       if (this.settings.shadows) { this.applySettings({ shadows: false }); this.toast('Leistungsmodus: Schatten aus (in den Einstellungen wieder einschaltbar)', 5000); }
       else if (this.settings.fx) { this.applySettings({ fx: false }); this.toast('Leistungsmodus: Kino-Effekte aus (in den Einstellungen wieder einschaltbar)', 5000); }
-      else if (!this.settings.perf && !A.hinted) { A.hinted = true; this.toast('Tipp: Menü → Einstellungen → ⚡ Performance-Modus macht das Spiel auf schwachen PCs deutlich flüssiger', 8000); }
+      else if (!this.settings.perf && !A.hinted) { A.hinted = true; this.toast('Tipp: Menü → Einstellungen → Performance-Modus macht das Spiel auf schwachen PCs deutlich flüssiger', 8000); }
     }
   }
 
@@ -466,7 +466,7 @@ class App {
     }
     this._slowT = slow || car.wait > 0.35 ? 1 : Math.max(0, (this._slowT || 0) - dt);
     let e = this._mapNote;
-    if (!e && this._slowT) { e = this._mapNote = document.createElement('div'); e.style.cssText = 'position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:5;padding:4px 10px;border-radius:8px;background:rgba(8,12,16,.75);color:#e8eef2;font:600 12px system-ui,sans-serif;pointer-events:none'; document.body.appendChild(e); }
+    if (!e && this._slowT) { e = this._mapNote = document.createElement('div'); e.className = 'hud-pill oben'; document.body.appendChild(e); }
     if (e) { e.style.display = this._slowT && !this.menu.isOpen ? '' : 'none'; const text = car.wait > 12 ? 'Karte voraus nicht erreichbar – umdrehen oder warten' : 'Karte lädt nach – Tempo wird angepasst'; if (e.textContent !== text) e.textContent = text; }
   }
 

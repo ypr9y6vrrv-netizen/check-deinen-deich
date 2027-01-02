@@ -1,36 +1,27 @@
 // Wetter-App im Menü: alles zum Standort des Autos.
 // Quellen (ohne Schlüssel): Open-Meteo (aktuell, Vorhersage, Luft, Pollen), RainViewer (Radar der letzten 2 Stunden),
 // Bright Sky (amtliche DWD-Warnungen, nur Deutschland). Gesendet werden nur die gerundeten Koordinaten des Autos.
+import { icon, label, fuelle } from './icons.js';
 import maplibregl from 'maplibre-gl';
 import { OFFLINE } from '../offline.js';
 
-const el = (tag, cls, parent, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; if (parent) parent.appendChild(e); return e; };
+const el = (tag, cls, parent, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) label(e, text); if (parent) parent.appendChild(e); return e; };
 const num = (v, d = 0) => v == null || !isFinite(v) ? '–' : (Math.round(v * 10 ** d) / 10 ** d + 0).toLocaleString('de-DE', { maximumFractionDigits: d, minimumFractionDigits: d });
 const get = async (url) => { const stop = new AbortController(), t = setTimeout(() => stop.abort(), 10000); try { const r = await fetch(url, { signal: stop.signal }); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); } finally { clearTimeout(t); } };
 const DIRS = ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'];
-export const wmo = (c, day = 1) => c === 0 ? [day ? '☀️' : '🌙', 'Klar'] : c <= 2 ? [day ? '🌤️' : '☁️', c === 1 ? 'Überwiegend klar' : 'Teils bewölkt'] : c === 3 ? ['☁️', 'Bedeckt'] : c <= 48 ? ['🌫️', 'Nebel'] : c <= 57 ? ['🌦️', 'Nieselregen'] : c <= 67 ? ['🌧️', c >= 66 ? 'Gefrierender Regen' : 'Regen'] : c <= 77 ? ['🌨️', 'Schneefall'] : c <= 82 ? ['🌦️', 'Regenschauer'] : c <= 86 ? ['🌨️', 'Schneeschauer'] : ['⛈️', 'Gewitter'];
+export const wmo = (c, day = 1) => c === 0 ? [day ? 'sun' : 'moon', 'Klar'] : c <= 2 ? [day ? 'partly' : 'cloud', c === 1 ? 'Überwiegend klar' : 'Teils bewölkt'] : c === 3 ? ['cloud', 'Bedeckt'] : c <= 48 ? ['fog', 'Nebel'] : c <= 57 ? ['rain', 'Nieselregen'] : c <= 67 ? ['rain', c >= 66 ? 'Gefrierender Regen' : 'Regen'] : c <= 77 ? ['snow', 'Schneefall'] : c <= 82 ? ['rain', 'Regenschauer'] : c <= 86 ? ['snow', 'Schneeschauer'] : ['storm', 'Gewitter'];
 const AQI = (v) => v == null ? '–' : v <= 20 ? 'gut' : v <= 40 ? 'ordentlich' : v <= 60 ? 'mäßig' : v <= 80 ? 'schlecht' : v <= 100 ? 'sehr schlecht' : 'extrem schlecht';
 
-const CSS = `.pane-meteo>.wxa{max-width:1000px}
-.wxa h3{margin:16px 0 8px}.wxa-head{display:flex;gap:16px;align-items:center;flex-wrap:wrap}.wxa-temp{font-size:52px;font-weight:800;line-height:1}.wxa-ico{font-size:52px}
-.wxa-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}.wxa-card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px}.wxa-card span{display:block;font-size:12px;color:var(--muted)}.wxa-card b{font-size:17px}
-.wxa-hours{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px}.wxa-hour{flex:0 0 66px;text-align:center;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 2px;font-size:13px}.wxa-hour i{display:block;font-style:normal;font-size:22px}.wxa-hour small{color:#6cc8ff;display:block}
-.wxa-day{display:grid;grid-template-columns:90px 34px 1fr 100px 130px;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line);font-size:14px}
-.wxa-bars{display:flex;align-items:flex-end;gap:3px;height:56px}.wxa-bars div{flex:1;background:#36a5ff;min-height:2px;border-radius:2px 2px 0 0}
-.wxa-alert{border-left:4px solid #f59e0b;background:var(--panel);padding:8px 10px;margin-bottom:6px;border-radius:0 8px 8px 0}
-.wxa-map{height:340px;border-radius:10px;overflow:hidden}.wxa-ctl{display:flex;gap:10px;align-items:center;margin-top:6px}.wxa-ctl input{flex:1}
-@media(max-width:700px){.wxa-day{grid-template-columns:70px 30px 1fr 90px}.wxa-day span:last-child{display:none}}`;
+
 
 export class WeatherApp {
   constructor(app, pane) {
     this.app = app; this.pane = pane; this.at = null; this.map = null; this.frames = []; this.i = 0; this.play = true;
-    el('style', '', document.head, CSS);
     const p = this.root = el('div', 'wxa', pane);
     const top = el('div', 'wxa-ctl', p); this.title = el('div', 'muted', top, 'Wetter am Standort des Autos'); this.title.style.flex = '1';
     el('button', 'btn', top, '↻ Aktualisieren').onclick = () => this.refresh(true);
-    this.now = el('div', '', p); this.alerts = el('div', '', p); this.soon = el('div', '', p);
-    this.radarBox = el('div', '', p); this.hours = el('div', '', p); this.days = el('div', '', p); this.air = el('div', '', p);
-    el('div', 'muted', p, 'Quellen: Open-Meteo.com (Modellwerte, CC BY 4.0) · Radar: RainViewer.com · Warnungen: Deutscher Wetterdienst über Bright Sky. Gesendet werden die gerundeten Koordinaten des Autos.').style.marginTop = '14px';
+    const c = () => el('section', 'card', p); this.now = c(); this.alerts = c(); this.soon = c(); this.hours = c(); this.radarBox = c(); this.days = c(); this.air = c();
+    el('p', 'note', p, 'Quellen: Open-Meteo.com (Modellwerte, CC BY 4.0) · Radar: RainViewer.com · Warnungen: Deutscher Wetterdienst über Bright Sky. Gesendet werden die gerundeten Koordinaten des Autos.');
   }
 
   // beim Öffnen des Reiters: neu laden, wenn die Daten älter als 5 Minuten sind oder das Auto 3 km weiter ist
@@ -64,9 +55,9 @@ export class WeatherApp {
   _cards(parent, list) { const g = el('div', 'wxa-grid', parent); for (const [name, value] of list) { const c = el('div', 'wxa-card', g); el('span', '', c, name); el('b', '', c, value); } }
 
   _forecast(d) {
-    const c = d.current, D = d.daily, H = d.hourly, [icon, word] = wmo(c.weather_code, c.is_day);
+    const c = d.current, D = d.daily, H = d.hourly, [ico, word] = wmo(c.weather_code, c.is_day);
     this.now.textContent = '';
-    const head = el('div', 'wxa-head', this.now); el('div', 'wxa-ico', head, icon); el('div', 'wxa-temp', head, num(c.temperature_2m) + ' °C');
+    const head = el('div', 'wxa-head', this.now); el('div', 'wxa-ico', head).innerHTML = icon(ico); el('div', 'wxa-temp', head, num(c.temperature_2m) + ' °C');
     const t = el('div', '', head); el('b', '', t, word); el('div', 'muted', t, `gefühlt ${num(c.apparent_temperature)} °C · heute ${num(D.temperature_2m_min[0])} bis ${num(D.temperature_2m_max[0])} °C`);
     this._cards(this.now, [
       ['Wind', `${num(c.wind_speed_10m)} km/h ${DIRS[Math.round(c.wind_direction_10m / 45) % 8]}`], ['Böen', `${num(c.wind_gusts_10m)} km/h`], ['Niederschlag', `${num(c.precipitation, 1)} mm`],
@@ -83,11 +74,11 @@ export class WeatherApp {
     }
     el('h3', '', this.hours, 'Nächste 24 Stunden (Ortszeit)');
     const row = el('div', 'wxa-hours', this.hours);
-    H.time.forEach((time, i) => { const h = el('div', 'wxa-hour', row); el('div', '', h, time.slice(11)); el('i', '', h, wmo(H.weather_code[i], H.is_day[i])[0]); el('b', '', h, num(H.temperature_2m[i]) + '°'); el('small', '', h, `${num(H.precipitation_probability[i])} %`); el('div', 'muted', h, num(H.wind_speed_10m[i]) + ' km/h'); });
+    H.time.forEach((time, i) => { const h = el('div', 'wxa-hour', row); el('div', '', h, time.slice(11)); el('i', '', h).innerHTML = icon(wmo(H.weather_code[i], H.is_day[i])[0]); el('b', '', h, num(H.temperature_2m[i]) + '°'); el('small', '', h, `${num(H.precipitation_probability[i])} %`); el('div', 'muted', h, num(H.wind_speed_10m[i]) + ' km/h'); });
     el('h3', '', this.days, '10-Tage-Vorhersage');
     D.time.forEach((day, i) => {
       const r = el('div', 'wxa-day', this.days), [ico, w] = wmo(D.weather_code[i]);
-      el('b', '', r, i === 0 ? 'Heute' : new Date(day + 'T12:00').toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric' })); el('span', '', r, ico).title = w;
+      el('b', '', r, i === 0 ? 'Heute' : new Date(day + 'T12:00').toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric' })); { const q = el('span', 'wxa-di', r); q.innerHTML = icon(ico); q.title = w; }
       el('span', '', r, `${w} · ${num(D.precipitation_probability_max[i])} %, ${num(D.precipitation_sum[i], 1)} mm`); el('b', '', r, `${num(D.temperature_2m_min[i])}° / ${num(D.temperature_2m_max[i])}°`); el('span', 'muted', r, `Böen ${num(D.wind_gusts_10m_max[i])} · UV ${num(D.uv_index_max[i])}`);
     });
   }
@@ -111,11 +102,11 @@ export class WeatherApp {
     if (!this.mapEl) {
       el('h3', '', this.radarBox, 'Regenradar (letzte 2 Stunden)');
       this.mapEl = el('div', 'wxa-map', this.radarBox); const ctl = el('div', 'wxa-ctl', this.radarBox);
-      this.playBtn = el('button', 'btn', ctl, '❚❚'); this.playBtn.onclick = () => { this.play = !this.play; this.playBtn.textContent = this.play ? '❚❚' : '▶'; };
-      this.slider = el('input', 'slider', ctl); this.slider.type = 'range'; this.slider.min = 0; this.slider.oninput = () => { this.play = false; this.playBtn.textContent = '▶'; this._frame(+this.slider.value); };
+      this.playBtn = el('button', 'btn', ctl, '❚❚'); this.playBtn.title = 'Abspielen oder anhalten'; this.playBtn.onclick = () => { this.play = !this.play; label(this.playBtn, this.play ? '❚❚' : '▶'); };
+      this.slider = el('input', 'slider', ctl); this.slider.type = 'range'; this.slider.min = 0; this.slider.oninput = () => { this.play = false; label(this.playBtn, '▶'); this._frame(+this.slider.value); };
       this.stamp = el('span', 'muted', ctl);
     }
-    if (OFFLINE) { this.mapEl.textContent = 'Das Radar braucht Internet und ist in der Einzeldatei nicht enthalten.'; return; }
+    if (OFFLINE) { this.radarBox.classList.add('ohne'); this.mapEl.textContent = 'Das Radar braucht Internet und ist in der Einzeldatei nicht enthalten.'; return; }
     try {
       if (!this.map) {
         this.map = new maplibregl.Map({ container: this.mapEl, style: 'https://tiles.openfreemap.org/styles/liberty', center: [pos.lon, pos.lat], zoom: 6.5, minZoom: 2, maxZoom: 10, attributionControl: { compact: true } });
@@ -133,7 +124,7 @@ export class WeatherApp {
   }
 
   _frame(i) {
-    const f = this.frames[i]; if (!f) return; this.i = i; this.slider.value = i;
+    const f = this.frames[i]; if (!f) return; this.i = i; this.slider.value = i; fuelle(this.slider);
     this.frames.forEach((g, k) => this.map.setPaintProperty(g.id, 'raster-opacity', k === i ? 0.75 : 0));
     this.stamp.textContent = new Date(f.time * 1000).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr';
   }

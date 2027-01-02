@@ -75,7 +75,7 @@ export class RouteLoader {
 
   _show(text) {
     if (!text) { this.shown = 0; if (this.el) this.el.style.display = 'none'; return; }
-    if (!this.el) { const d = this.el = document.createElement('div'); d.id = 'routeload'; d.style.cssText = 'position:fixed;left:50%;bottom:62px;transform:translateX(-50%);z-index:5;padding:4px 10px;border-radius:8px;background:rgba(8,12,16,.75);color:#e8eef2;font:600 12px system-ui,sans-serif;pointer-events:none'; document.body.appendChild(d); }
+    if (!this.el) { const d = this.el = document.createElement('div'); d.id = 'routeload'; d.className = 'hud-pill unten'; document.body.appendChild(d); }
     this.el.textContent = text; this.el.style.display = this.app.menu.isOpen ? 'none' : '';
   }
 }

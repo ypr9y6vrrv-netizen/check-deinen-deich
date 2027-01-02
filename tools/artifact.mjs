@@ -416,8 +416,6 @@ function buildHtml(manifest, { pack = null, out = path.join(OUT, 'index.html') }
     + 'Man fährt mit Tastatur oder Gamepad durch Hafen, Elbtunnel, Innenstadt und über die Köhlbrandbrücke, mit Verkehr, Bussen, S- und U-Bahn, Fußgängern, Flüssen, Tageszeit und Wetter. '
     + 'Es gibt freies Fahren, einen realistischen Modus mit Tank, Geld, Blitzern und Polizei sowie online Rennen und Verstecken (Hide and Seek). Eine 3D-Stadt, ähnlich einem Open-World-Rennspiel.';
   let page = html;
-  // Einzeldatei: keine Verbindung nach außen, auch nicht für die Schrift (wie weltfahrt.html)
-  if (pack) page = page.replace(/<link rel="preconnect"[^>]*>\s*/g, '').replace(/<link href="https:\/\/fonts[^>]*>\s*/g, '');
   const packTag = pack ? `<script type="application/octet-stream" id="weltfahrt-pack">${pack.toString('base64')}</script>\n  ` : '';
   page = page
     .replace(/<title>[^<]*<\/title>/, () => `<title>${TITLE}</title>\n  <meta name="claude:search" content="${search}">`)

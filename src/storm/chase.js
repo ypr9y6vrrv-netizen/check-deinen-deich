@@ -157,10 +157,6 @@ export class Chase {
   // ---------- Anzeige
   _ui() {
     if (this.box) { this.box.style.display = ''; return; }
-    const st = document.createElement('style');
-    st.textContent = `#sturm{position:fixed;left:14px;top:142px;z-index:6;width:250px;background:rgba(8,12,16,.82);border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:8px;color:#e8eef2;font:12px/1.45 system-ui,sans-serif}
-#sturm.big{width:min(560px,58vh);top:12px}#sturm canvas{width:100%;display:block;border-radius:6px}#sturm .r{display:flex;gap:4px;margin:6px 0 0;flex-wrap:wrap}#sturm button{flex:1;background:#1c252d;color:#e8eef2;border:1px solid #3a4853;border-radius:6px;padding:4px 6px;cursor:pointer;font:inherit}#sturm button.on{background:#c2410c;border-color:#fb923c}#sturm b{font-variant-numeric:tabular-nums}#sturm{max-height:calc(100vh - 156px);overflow:auto}#sturm.big{max-height:calc(100vh - 24px)}#sturm:not(.big) canvas{max-height:30vh;width:auto;margin:0 auto}@media(max-height:620px){#sturm{width:190px;top:80px;font-size:11px}}`;
-    document.head.appendChild(st);
     const box = this.box = document.createElement('div'); box.id = 'sturm'; document.body.appendChild(box);
     const head = document.createElement('div'); box.appendChild(head); this.title = head;
     this.screen = document.createElement('canvas'); this.screen.width = this.screen.height = 560; box.appendChild(this.screen);

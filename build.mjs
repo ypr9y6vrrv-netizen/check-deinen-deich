@@ -15,7 +15,7 @@ async function buildAll() {
   const worker = await buildWorker();
   await esbuild.build({
     entryPoints: ['src/main.js'], bundle: true, format: 'iife', outfile: 'dist/game.js', minify: !watch, sourcemap: watch ? 'inline' : false,
-    target: 'es2020', loader: { '.css': 'text' }, define: { __WORKER_SOURCE__: JSON.stringify(worker) }, legalComments: 'eof',
+    target: 'es2020', loader: { '.css': 'text', '.woff2': 'binary', '.webp': 'dataurl' }, define: { __WORKER_SOURCE__: JSON.stringify(worker) }, legalComments: 'eof',
   });
   console.log(`dist/game.js gebaut (${Date.now() - t0} ms)`);
 }
@@ -36,8 +36,6 @@ const html = fs.readFileSync('index.html', 'utf8');
 const css = fs.readFileSync('style.css', 'utf8');
 const js = fs.readFileSync('dist/game.js', 'utf8').replace(/<\/script/gi, '<\\/script');
 const single = html
-  .replace(/<link rel="preconnect"[^>]*>\s*/g, '')
-  .replace(/<link href="https:\/\/fonts[^>]*>\s*/g, '')
   .replace('<link rel="stylesheet" href="style.css">', () => `<style>\n${css}\n</style>`)
   .replace('<script src="dist/game.js"></script>', () => `<script>\n${js}\n</script>`);
 fs.writeFileSync('weltfahrt.html', single);

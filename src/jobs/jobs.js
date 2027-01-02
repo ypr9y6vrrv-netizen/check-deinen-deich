@@ -51,7 +51,12 @@ export class Jobs {
   // Ort für Absender oder Empfänger in passender Entfernung von p; kennt die Liste keinen, ein Punkt ringsum
   _ort(p, a, b, not) {
     const L = ORTE.filter(o => { if (not && luftlinie(o, not) < Math.min(2, a)) return false; const d = luftlinie(p, o); return d >= a && d <= b && inRegion(o.lat, o.lon, -0.008); }); if (L.length) { const g = L.filter(o => o.gewerbe); const o = g.length && Math.random() < 0.6 ? pick(g) : pick(L); if (o.stadt && b > 22) { const q = versetzt(o, zw(0.8, 2.6), Math.random() * 360); return { n: o.n, ...q }; } return { n: o.n, lat: o.lat, lon: o.lon }; }
-    for (let i = 0; i < 24; i++) { const w = Math.random() * 360, d = zw(a, Math.min(b, a * 2.5 + 3)), q = versetzt(p, d, w); if (inRegion(q.lat, q.lon, -0.008)) return { n: `${Math.round(d)} km Richtung ${RICHTUNG[Math.round(w / 45) % 8]}`, ...q }; } return null;
+    for (let i = 0; i < 24; i++) { const w = Math.random() * 360, d = zw(a, Math.min(b, a * 2.5 + 3)), q = versetzt(p, d, w); if (inRegion(q.lat, q.lon, -0.008)) return { n: this._name(q, d, w), ...q }; } return null;
+  }
+  // Name eines freien Punktes: nach der nächsten Stadt („München-Süd“), sonst Entfernung und Richtung
+  _name(q, d, w) {
+    let s = null, m = 14; for (const o of ORTE) if (o.stadt) { const e = luftlinie(o, q); if (e < m) { m = e; s = o; } } if (!s) return `${Math.round(d)} km Richtung ${RICHTUNG[Math.round(w / 45) % 8]}`;
+    if (m < 1.2) return s.n + '-Mitte'; const g = Math.atan2((q.lon - s.lon) * Math.cos(q.lat * Math.PI / 180), q.lat - s.lat) * 180 / Math.PI; return `${s.n}-${RICHTUNG[Math.round((g + 360) / 45) % 8]}`;
   }
   lohn(km, c, t, eilig, f) {
     const S = SORTEN[c.sorte], T = carById(this.S.lkw), mal = T.truck && T.truck.trailers.length > 1 ? 2.2 : 1, treu = 1 + Math.min(10, this.S.firmen[f] || 0) * 0.02, st = 1 + (this.stufe - 1) * 0.03;

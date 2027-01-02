@@ -1,4 +1,5 @@
 // Weltfahrt – Hypercars auf der echten Erde (Hauptprogramm)
+import { TUN } from './world/tunnelmat.js';
 import { setView } from './vehicles/instances.js';
 import * as THREE from 'three';
 import { World } from './world/world.js';
@@ -906,8 +907,10 @@ class App {
     const lightsOn = this.lightsMode === 'on' || (this.lightsMode === 'auto' && (envInfo.night > 0.25 || this.tunnelF > 0.3));
     this.lightsOn = lightsOn;
     this._darkF = Math.max(envInfo.night, this.tunnelF);
+    // Tunnellicht: gleich hell für das Auge, ob Tag oder Nacht; von draußen bei Tag wirkt die Röhre dunkler
+    TUN.value = (0.42 + 0.58 * Math.max(this.tunnelF, envInfo.night * 0.75)) * 1.15 / Math.max(0.1, this.env.exposure);
     this.tunnelLight.position.set(focus.x, focus.y + 4, focus.z);
-    this.tunnelLight.intensity = this.tunnelF * 22;
+    this.tunnelLight.intensity = this.tunnelF * 14;
     { const vis = this.started && this.settings.hud && !this.menu.isOpen; this.quick.btn.style.display = vis ? '' : 'none'; if (!vis && this.quick.open) this.quick.toggle(false); }
     if (this.started && this.settings.hud && !this.menu.isOpen) {
       this.hud.update(car, {

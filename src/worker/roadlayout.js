@@ -93,7 +93,7 @@ export function stripAlong(buf, G, V, d0, d1, off, w, dy, col) {
   if (d1 - d0 < 0.05) return;
   const a = off - w / 2, b = off + w / 2;
   const pts = [];
-  const push = (x, z, h, rx, rz, sc) => pts.push([x, z, h, rx, rz, sc]);
+  const lv = G.lv, push = (x, z, h, rx, rz, sc) => pts.push([x, z, h, rx, rz, sc]); buf.mat = lv ? lv[Math.min(lv.length - 1, sampleAt(G, (d0 + d1) / 2, {}).hint)] : 0;
   // Anfangspunkt
   const s0 = sampleAt(G, d0, {});
   push(s0.x, s0.z, s0.h, ...vecAt(V, s0.hint, c, d0));
@@ -121,7 +121,7 @@ function vecAt(V, i, c, d) {
 // Randlinie neben einem Zusatzstreifen (Ein- und Ausfahrt): innen unterbrochener Breitstrich, außen eine neue Randlinie mit Verziehung.
 // x(d): Zusatzbreite, hw: halbe Fahrbahnbreite, hide: dort liegt der Belag einer Rampe
 function auxEdge(buf, G, V, ln, A0, B0, dy, x, hw, hide, phase) {
-  const s = Math.sign(ln.off), STEP = 4, q = {}, wide = (d) => x(d) > 0.9;
+  buf.mat = G.lv ? G.lv[0] : 0; const s = Math.sign(ln.off), STEP = 4, q = {}, wide = (d) => x(d) > 0.9;
   for (let d = A0; d < B0 - 0.05;) {
     const w = wide(d + 0.01); let e = d; while (e < B0 && wide(e + 0.01) === w) e += STEP; e = Math.min(B0, e);
     if (!w) stripAlong(buf, G, V, d, e, ln.off, ln.w, dy, ln.col); else for (let k = d - (((phase + d) % 12) + 12) % 12; k < e; k += 12) if (Math.min(e, k + 6) - Math.max(d, k) > 0.4) stripAlong(buf, G, V, Math.max(d, k), Math.min(e, k + 6), ln.off, 0.3, dy, ln.col);

@@ -9,6 +9,7 @@ import { tubeHeight } from './terrain.js';
 import { walkSpec, walkAt, rimOf } from './walks.js';
 import { Heap } from '../shared/heap.js';
 import { M } from '../shared/surf.js';
+import { T as TK } from './roehre.js';
 
 // Welche Abschnitte liegen in einem Einschnitt? Gerechnet auf dem Netz (reicht in die Nachbarkacheln): von Tunnelmündern und
 // Unterführungen aus die Rampe hinauf, bis sie das Gelände erreicht. Ergebnis je Kante: tro (1 je Höhenpunkt)
@@ -45,7 +46,7 @@ export function convexParts(q) {
 // c: { roads, rails, hAt, struct, soil, plots, wide, coll } → { cuts, floor }: Ausschnitte für das Gelände (konvexe Vierecke
 // { q: [[x, z] × 4], x0, x1, z0, z1 }) und die Flächen darin mit Höhen für die Fahrphysik (4 × x, y, z)
 export function buildTroughs(c) {
-  const { hAt, struct: st, soil, plots, wide, tubes, coll } = c, list = [], cuts = [], floor = [], tails = [], grid = new RectGrid(24);
+  const { hAt, struct: st, tun: face, lights, soil, plots, wide, tubes, coll } = c, list = [], cuts = [], floor = [], tails = [], grid = new RectGrid(24);
   for (const [L, rail] of [[c.roads, false], [c.rails || [], true]]) for (const e of L) {
     if (!e.tro || !e.tro.some(v => v)) continue; const n = e.x.length, V = axisVectors({ x: e.x, z: e.z }, e.tanA || null, e.tanB || null), hw = rail ? 1.7 : e.prof.width / 2, sw = rail ? [0, 0] : e.sw || e.stub || [0, 0], swAt = (k, i) => rail ? 0 : walkAt(e, k, e.cum0[Math.max(0, i - 1)], e.cum0[i], e.cum0[Math.min(n - 1, i + 1)]), lift = rail ? -0.36 : (e.lift || 0.1) - 0.02;
     const W = [new Float32Array(n), new Float32Array(n)], B = [new Float32Array(n), new Float32Array(n)], at = (i, s, o) => [e.x[i] + V.rx[i] * o * s * V.sc[i], e.z[i] + V.rz[i] * o * s * V.sc[i]]; let earth = true;
@@ -121,7 +122,16 @@ export function buildTroughs(c) {
     }
     // up: Überstand der Mauer über dem Gelände; wo der Einschnitt flach wird, läuft sie im Boden aus
     const La = lid(a[0], a[1], ya), Lb = lid(b[0], b[1], yb), roofed = La < Infinity || Lb < Infinity, up = (d) => 0.28 * Math.max(0.08, Math.min(1, (d - 0.1) / 0.6)), ta = Math.min(Math.max(ga, ya + 0.1) + up(ga - ya), La), tb = Math.min(Math.max(gb, yb + 0.1) + up(gb - yb), Lb), H = Math.max(ta - ya, tb - yb); st.mat = M.CONCRETE;
-    quad(st, [a[0], ya - 0.5, a[1]], [b[0], yb - 0.5, b[1]], [b[0], tb, b[1]], [a[0], ta, a[1]], [-nx, 0, -nz], WALL);
+    if (face) {   // Sichtfläche: Strukturbeton (world/tunnelmat.js), unter Brücken mit Licht
+      const u0 = T.n ? (e.cum0 ? e.cum0[i] : 0) + len * t0 : 0, code = Math.abs(Math.round((e.x[0] + e.z[0]) * 0.13)) % 8; face.mat = TK.CUT; const v = (p, y, u, h, t, L) => face.v(p[0], y, p[1], -nx, 0, -nz, u, h, Math.min(1, (t) / 10), L < Infinity && !rail ? 1 : 0, code / 255), w = v(a, ya - 0.5, u0, -0.5, ta - ya, La); v(b, yb - 0.5, u0 + l, -0.5, tb - yb, Lb); v(b, tb, u0 + l, tb - yb, tb - yb, Lb); v(a, ta, u0, ta - ya, ta - ya, La); face.i.push(w, w + 1, w + 2, w, w + 2, w + 3);
+      // Kopf der Mauer: helle Abdeckung mit Überstand
+      if (!roofed && H > 0.7) { const p = [a[0] - nx * 0.06, a[1] - nz * 0.06], r = [b[0] - nx * 0.06, b[1] - nz * 0.06]; quad(st, [p[0], ta - 0.16, p[1]], [r[0], tb - 0.16, r[1]], [r[0], tb + 0.03, r[1]], [p[0], ta + 0.03, p[1]], [-nx, 0, -nz], CAP); quad(st, [p[0], ta + 0.03, p[1]], [r[0], tb + 0.03, r[1]], [b[0] + nx * 0.02, tb + 0.03, b[1] + nz * 0.02], [a[0] + nx * 0.02, ta + 0.03, a[1] + nz * 0.02], [0, 1, 0], CAP); quad(st, [p[0], ta - 0.16, p[1]], [r[0], tb - 0.16, r[1]], [b[0], tb - 0.16, b[1]], [a[0], ta - 0.16, a[1]], [0, -1, 0], WALL); }
+      // Leuchten unter dem Überbau
+      if (roofed && !rail && lights && H > 3) for (let k = Math.ceil(u0 / 5); k * 5 < u0 + l; k++) {
+        const t = (k * 5 - u0) / l, x = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t, L = lid(x, z, ya + (yb - ya) * t); if (L === Infinity) continue; const y = Math.min(L, ya + (yb - ya) * t + 5.2) - 0.32, dx = (b[0] - a[0]) / l * 0.65, dz = (b[1] - a[1]) / l * 0.65, P = (f, o, h) => [x + dx * f - nx * o, y + h, z + dz * f - nz * o];
+        st.mat = M.METAL; quad(st, P(-1.06, 0, 0.11), P(1.06, 0, 0.11), P(1.06, 0.2, 0.11), P(-1.06, 0.2, 0.11), [0, 1, 0], POST); quad(st, P(-1.06, 0.2, 0.02), P(1.06, 0.2, 0.02), P(1.06, 0.2, 0.11), P(-1.06, 0.2, 0.11), [-nx, 0, -nz], POST); quad(lights, P(-1, 0.19, 0.02), P(1, 0.19, 0.02), P(1, 0.02, -0.1), P(-1, 0.02, -0.1), [0, -1, 0], [1, 0.95, 0.84]); st.mat = M.CONCRETE;
+      }
+    } else quad(st, [a[0], ya - 0.5, a[1]], [b[0], yb - 0.5, b[1]], [b[0], tb, b[1]], [a[0], ta, a[1]], [-nx, 0, -nz], WALL);
     const o = 0.42, A2 = [a[0] + nx * o, a[1] + nz * o], B2 = [b[0] + nx * o, b[1] + nz * o]; quad(st, [a[0], ta, a[1]], [b[0], tb, b[1]], [B2[0], tb, B2[1]], [A2[0], ta, A2[1]], [0, 1, 0], CAP);
     quad(st, [A2[0], Math.min(ga, ta) - 0.6, A2[1]], [B2[0], Math.min(gb, tb) - 0.6, B2[1]], [B2[0], tb, B2[1]], [A2[0], ta, A2[1]], [nx, 0, nz], WALL);
     if (t0 > 0) quad(st, [a[0], Math.min(ga, ya) - 0.5, a[1]], [A2[0], Math.min(ga, ya) - 0.5, A2[1]], [A2[0], ta, A2[1]], [a[0], ta, a[1]], null, WALL); if (t1 < 1) quad(st, [b[0], Math.min(gb, yb) - 0.5, b[1]], [B2[0], Math.min(gb, yb) - 0.5, B2[1]], [B2[0], tb, B2[1]], [b[0], tb, b[1]], null, WALL);

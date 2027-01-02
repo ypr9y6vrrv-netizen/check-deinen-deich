@@ -507,13 +507,15 @@ export class Vehicle {
       // Grenze dort, wo man sie sieht: Tunnelwand (1 m neben der Fahrbahn), Leitplanke (0,45 m), Brückenkappe bzw. Rand
       const edge = cut ? (onRoad.sw ? Math.max(onRoad.sw[0], onRoad.sw[1]) : 0.6) : onRoad.brunnel === 'tunnel' ? 0.9 : onRoad.brunnel === 'bridge' || raised ? 0.05 : 0.4;
       const lim = hw + edge - s.dims.W * 0.5;
-      if (wall && Math.abs(gnd.lateral) > lim && !this._insideOther(world, gnd, !onRoad.brunnel)) {
+      // Trennwand zwischen zwei Röhren: stößt der Wagen auf ihr Ende, schiebt es ihn sanft zur Seite
+      const mid = onRoad.brunnel === 'tunnel' && world.tubeWall && this._ok && Math.abs(this._ok.x - this.x) + Math.abs(this._ok.z - this.z) < 8 ? world.tubeWall(this.x, this.z, this.y, this._ok.x, this._ok.z, s.dims.W * 0.5) : null;
+      if (mid || wall && Math.abs(gnd.lateral) > lim && !this._insideOther(world, gnd, !onRoad.brunnel)) {
         const p = onRoad.pts, i = Math.max(0, Math.min(onRoad.n - 2, gnd.seg));
         let tx = p[i * 3 + 3] - p[i * 3], tz = p[i * 3 + 5] - p[i * 3 + 2];
-        const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
+        const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl; if (mid) { tx = mid.tx; tz = mid.tz; }
         const nx = -tz, nz = tx; // rechts
-        const side = Math.sign(gnd.lateral);
-        const pen = Math.abs(gnd.lateral) - lim;
+        const side = mid ? mid.side : Math.sign(gnd.lateral);
+        const pen = mid ? (mid.through ? mid.pen : Math.min(mid.pen, 0.15)) : Math.abs(gnd.lateral) - lim;
         this.x -= nx * side * pen; this.z -= nz * side * pen;
         const wx = nx * side, wz = nz * side;       // zeigt in die Wand
         const vxw = this.vx, vzw = this.vz;

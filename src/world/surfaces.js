@@ -1,6 +1,7 @@
 // Oberflächen der Weltgeometrie auf der Grafikkarte: ein Texturfeld mit Werkstoffen (Farbe und Relief, uv in Metern) und eines mit
 // Fassaden und Erdgeschossen. Gemalt werden die Ebenen von den Workern (worker/paint), und zwar erst, wenn ein Haus sie braucht.
 // Fassaden nehmen auf ihren Wandflächen den Werkstoff der Wand an (Ziegel, Putz, Naturstein …); hinter klarem Glas liegt ein gerechneter Raum.
+import { SURF_PERIOD } from '../worker/roadlayout.js';
 import * as THREE from 'three';
 import { M, M_ALL, M_COUNT, M_SIZE, M_GAIN, M_LAYER, M_WALL, FACADE0, WAND } from '../shared/surf.js';
 
@@ -141,7 +142,7 @@ export function patchRoadDetail(mat, set) {
   mat.defines = { ...mat.defines, SF_BUMP: '' };
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uSurf = set.U.uSurf; sh.uniforms.uSurfN = set.U.uSurfN;
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vRdP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRdP = position.xz;');
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vRdP, vLane;').replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0.0, 1.0, 0.0);\nvLane = vec2(normal.x * 127.0 / 24.0, normal.z);').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRdP = position.xz;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
 precision highp sampler2DArray;
@@ -149,21 +150,58 @@ uniform sampler2DArray uSurf;
 #ifdef SF_BUMP
 uniform sampler2DArray uSurfN;
 #endif
-varying vec2 vRdP;`)
+varying vec2 vRdP, vLane;
+float rdH(vec2 p) { vec3 a = fract(vec3(p.xyx) * 0.1031); a += dot(a, a.yzx + 33.33); return fract((a.x + a.y) * a.z); }`)
       .replace('#include <map_fragment>', `#include <map_fragment>
+float rdS = 0.0;   // glatt gefahren
+if (vLane.y > 0.004) {
+  // Fahrstreifen: dunklere, glatte Rollspuren, Ölspur dazwischen, Längsnaht im Belag, erneuerte Abschnitte
+  float f = fract(vLane.x), w = max(fwidth(vLane.x), 1e-4), k = vLane.y * (1.0 - smoothstep(0.2, 0.5, w)), t1 = (f - 0.27) / 0.1, t2 = (f - 0.73) / 0.1, o = (f - 0.5) / 0.075, tr = exp(-t1 * t1) + exp(-t2 * t2), m = vMapUv.y * ${SURF_PERIOD.toFixed(1)}, ln = floor(vLane.x);
+  float h = rdH(vec2(ln, floor(m / 46.0 + ln * 0.37))), tone = h > 0.8 ? -0.17 : h < 0.13 ? 0.1 : 0.0, e = fract(m / 46.0 + ln * 0.37) * 46.0, n = abs(vLane.x - floor(vLane.x + 0.5) - 0.035) * 3.6;
+  float naht = (1.0 - smoothstep(0.014, 0.014 + w * 3.6, n)) * (1.0 - smoothstep(0.008, 0.04, w)) + (tone != 0.0 ? (1.0 - smoothstep(0.02, 0.02 + fwidth(m), min(e, 46.0 - e))) * (1.0 - smoothstep(0.1, 0.5, fwidth(m))) : 0.0);
+  float wo = 0.55 + 0.45 * sin(m * 0.131) * sin(m * 0.047 + 1.3);
+  diffuseColor.rgb *= 1.0 + k * (tone - 0.13 * tr - 0.11 * exp(-o * o) * wo) ; diffuseColor.rgb *= 1.0 - 0.3 * min(1.0, naht) * step(0.5, vLane.y); rdS = k * tr;
+}
 #ifdef SF_BUMP
 float rdK = 1.0 - smoothstep(22.0, 75.0, length(vViewPosition));
 if (rdK > 0.0) {
   vec3 rd = ${groundLayer(M.ASPHALT, 'vRdP', 1.7)} * 0.62 + ${groundLayer(M.ASPHALT, '(vRdP.yx + 1.3)', 5.3)} * 0.38;
   diffuseColor.rgb *= mix(vec3(1.0), rd, rdK * 0.85);
 }
+{ float c1 = texture(uSurf, vec3(vRdP / 27.0 + 0.21, ${M.PLASTER}.0)).g, c2 = texture(uSurf, vec3(vRdP.yx / 9.3, ${M.CONCRETE}.0)).g; diffuseColor.rgb *= 1.0 + clamp((c1 + c2) * ${(0.5 / REF).toFixed(3)} - 1.0, -0.3, 0.3) * 0.7; }   // wolkig verwittert
 #endif`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor -= rdS * 0.16;')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 #ifdef SF_BUMP
 if (rdK > 0.0) { vec2 rn = (texture(uSurfN, vec3(vRdP / 1.7, ${M.ASPHALT}.0)).xy * 2.0 - 1.0) * rdK * (1.0 - uWet * 0.7); normal = normalize(normal + (viewMatrix * vec4(rn.x, 0.0, rn.y, 0.0)).xyz); }
 #endif`);
   };
-  mat.customProgramCacheKey = () => 'roaddet2';
+  mat.customProgramCacheKey = () => 'roaddet3';
+  return mat;
+}
+
+// Markierungen: abgefahren und rissig, die Körnung des Asphalts scheint durch. Alphawert 250: Rinnstein, 251: Straßenablauf
+export function patchMarks(mat, set) {
+  const prev = mat.onBeforeCompile; mat.defines = { ...mat.defines, SF_BUMP: '' };
+  mat.onBeforeCompile = (sh, r) => {
+    if (prev) prev.call(mat, sh, r); sh.uniforms.uSurf = set.U.uSurf;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vMkP;\nflat varying int vMk;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvMkP = position.xz; vMk = int(color.a * 255.0 + 0.5);');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray uSurf;\nvarying vec2 vMkP;\nflat varying int vMk;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+#ifdef SF_BUMP
+float mkK = 1.0 - smoothstep(25.0, 90.0, length(vViewPosition));
+if (vMk == 250) diffuseColor.rgb *= mix(vec3(0.5), texture(uSurf, vec3(vMkP / 1.2, ${M.PAVERS}.0)).rgb * ${(1 / REF).toFixed(3)} * 0.55, mkK);
+else if (vMk != 251) {
+  float a = texture(uSurf, vec3(vMkP / 1.7, ${M.ASPHALT}.0)).g * ${(1 / REF).toFixed(3)}, b = texture(uSurf, vec3(vMkP / 6.1 + 0.4, ${M.CONCRETE}.0)).g * ${(1 / REF).toFixed(3)}, c = texture(uSurf, vec3(vMkP.yx / 31.0, ${M.PLASTER}.0)).g * ${(1 / REF).toFixed(3)};
+  float ab = smoothstep(0.02, 0.3, (1.0 - a) * 0.9 + (1.0 - b) * 1.5 + (1.0 - c) * 2.5 - 0.1);
+  diffuseColor.rgb = mix(diffuseColor.rgb * mix(1.0, 0.8 + 0.2 * a, mkK), vec3(0.11), ab * mix(0.14, 0.72, mkK));
+}
+#else
+if (vMk == 250) diffuseColor.rgb *= 0.5;
+#endif
+if (vMk == 251) diffuseColor.rgb = mix(vec3(0.045), vec3(0.1, 0.1, 0.105), step(0.45, fract((vMkP.x + vMkP.y) * 11.0)));`);
+  };
+  mat.customProgramCacheKey = () => 'marken1';
   return mat;
 }
 

@@ -169,6 +169,15 @@ export function buildRoadSigns(c) {
     table(q, { t: P.name }); if (!pr.oneway) { const b = spot(e, best.s, -best.dir, side, [0.9 + w / 2, 1.4 + w / 2, 2 + w / 2]); if (b) table(b, { t: P.name, end: true, u: next ? `${next.name} ${Math.max(1, Math.round(next.d * 1.25 / 1000))} km` : '' }); }
   }
 
+  // ---------------------------------------------------------------- Tunnelportale: Name über der Öffnung, Zeichen 327 mit Länge
+  for (const p of c.portals || []) {
+    const pr = p.e && p.e.prof, L = p.e && p.e.info && p.e.info.chain ? p.e.info.chain.L : 0; if (!pr || p.rail || !p.rein || pr.rank < 5 || L < 80) continue;
+    const at = (s, o, y) => ({ x: p.x - p.dz * s - p.dx * o, y: p.y + y, z: p.z + p.dx * s - p.dz * o, nx: -p.dx, nz: -p.dz }), n = names.at(p.x + p.dx * 12, p.z + p.dz * 12, p.dx, p.dz, pr.cls), t = n && (/tunnel/i.test(n.name) ? n.name : n.ref && pr.rank >= 8 ? `${n.ref}${n.name && !/^(A|B|E) ?\d/.test(n.name) ? ' · ' + n.name : ''}` : n.name);
+    const Z = at(side * (p.hw + 1.95), 1.66, 2.75); let wand = true; wide.each(Z.x - Z.nx * 1.5, Z.z - Z.nz * 1.5, (r, i, u, d, h) => { if (Math.abs(h - p.y) < 3.5 && d < r.prof.width / 2 + 1.5 && r !== p.e) wand = false; });   // steht dort ein Pfeiler?
+    if (wand) signs.push({ ...Z, w: 0.95, h: 1.1, k: 'Z', t: `tunnel-${Math.round(L / (L >= 1000 ? 100 : 10)) * (L >= 1000 ? 100 : 10)}` });
+    if (t && p.cover > p.H + 0.2) { const w = Math.min(p.hw * 1.3, 0.34 * t.length + 1); signs.push({ ...at(0, 1.62, p.H + 1.02), w, h: 0.62, k: 'T', t, bg: '#e9e8e2', fg: '#23282c' }); }
+  }
+
   // ---------------------------------------------------------------- Leitpfosten auf dem Land
   if (c.detail && eu && !R.uk) {
     let left = 420;

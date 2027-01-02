@@ -262,7 +262,14 @@ export function buildSides(mb, e, G, V, c) {
       const a = v(r.k0, r.y - 0.4), b = v(r.w, r.y - 0.4), cc = v(r.w, r.y + KERB), d = v(r.k0, r.y + KERB);
       if (s * dir > 0) mb.i.push(a, cc, b, a, d, cc); else mb.i.push(a, b, cc, a, cc, d);
     };
-    let prev = null, line = null, lw = 9;
+    let prev = null, line = null, lw = 9, grate = 11 + H(880, s) * 9;
+    // Rinnstein vor dem Bordstein und alle 28 m ein Ablauf (Alphawert: Muster in world/surfaces.js, patchMarks)
+    const gutter = (A, B) => {
+      const mk = c.marks; if (!mk || !c.fine || p.rank < 4) return; const w = (q, k, o, y) => mk.v(q.x + q.rx * s * q.sc * (k - o), y + 0.021, q.z + q.rz * s * q.sc * (k - o), 0, 1, 0, 0, 0, ...C.kerb); mk.mat = 250;
+      const i = w(A.q, A.k0, 0.17, A.y); w(A.q, A.k0, 0, A.y); w(B.q, B.k0, 0, B.y); w(B.q, B.k0, 0.17, B.y); mk.i.push(i, i + 1, i + 2, i, i + 2, i + 3);
+      const l = B.q.d - A.q.d; for (; grate < B.q.d; grate += 28) { const t = (grate - A.q.d) / l, g = 0.24 / l; if (t - g < 0 || t + g > 1) continue; mk.mat = 251; const e = [[t - g, 0.36], [t - g, 0.01], [t + g, 0.01], [t + g, 0.36]].map(([u, o]) => { const a = w({ x: A.q.x + (B.q.x - A.q.x) * u, z: A.q.z + (B.q.z - A.q.z) * u, rx: A.q.rx, rz: A.q.rz, sc: A.q.sc }, A.k0 + (B.k0 - A.k0) * u, o, A.y + (B.y - A.y) * u + 0.009); return a; }); mk.i.push(e[0], e[1], e[2], e[0], e[2], e[3]); }
+      mk.mat = 0;
+    };
     const flush = () => { if (line) c.walks.add(line, lw, e.urb * (p.rank >= 5 ? 1.5 : 1)); line = null; lw = 9; };
     for (let i = 0; i < m; i++) {
       const t = T[i];
@@ -270,7 +277,7 @@ export function buildSides(mb, e, G, V, c) {
       if (!t || (prev && prev.t !== t)) { if (prev) cap(prev, 1); prev = null; flush(); }
       if (!t || (!prev && (i === m - 1 || T[i + 1] !== t))) continue;
       const r = sect(i);
-      if (prev) { const u = t === 2 && prev.g !== r.g ? sect(i, prev.g) : r; if (prev.f.length === u.f.length) for (let j = 0; j < u.f.length; j++) band(mb, prev.f[j], u.f[j]); }   // Rasen ↔ Pflaster: scharfe Kante statt Mischfläche
+      if (prev) { const u = t === 2 && prev.g !== r.g ? sect(i, prev.g) : r; if (prev.f.length === u.f.length) for (let j = 0; j < u.f.length; j++) band(mb, prev.f[j], u.f[j]); gutter(prev, r); }   // Rasen ↔ Pflaster: scharfe Kante statt Mischfläche
       else if (i > 0) cap(r, -1);
       if (t === 1 && r.cw > 0.85) { const [x, z] = P(D[i], r.c); (line || (line = [])).push(x, r.y + KERB, z); lw = Math.min(lw, r.cw); } else flush();
       prev = r;

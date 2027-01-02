@@ -73,7 +73,7 @@ export function makeRoadAtlas(renderer) {
     speckle(x0, s === 0 ? 3600 : 2600, 'rgba(255,255,255,0.10)', 'rgba(0,0,0,0.16)');
     // dunklere Rollspuren (bei Asphalt mit Spurrillen leicht sichtbar)
     ctx.fillStyle = 'rgba(0,0,0,0.06)';
-    for (const f of [0.15, 0.33, 0.62, 0.8]) ctx.fillRect(x0 + SW * f, 0, SW * 0.07, H);
+    if (s === 5) for (const f of [0.15, 0.33, 0.62, 0.8]) ctx.fillRect(x0 + SW * f, 0, SW * 0.07, H);   // sonst je Fahrstreifen im Shader
     if (s <= 2) {   // Staub und Splitt am Fahrbahnrand
       const g = ctx.createLinearGradient(x0, 0, x0 + SW, 0);
       for (const [t, a] of [[0, 0.2], [0.03, 0.1], [0.08, 0], [0.92, 0], [0.97, 0.1], [1, 0.2]]) g.addColorStop(t, `rgba(120,100,70,${a})`);
@@ -92,19 +92,19 @@ export function makeRoadAtlas(renderer) {
         wrapRect(x, y, w, h, dark ? 'rgba(20,20,22,0.17)' : 'rgba(255,255,255,0.045)');
         const seam = 'rgba(14,14,15,0.4)', ix = x === x0 ? x + w - 1.5 : x; wrapRect(ix, y, 1.5, h, seam); wrapRect(x, y, w, 1.5, seam); wrapRect(x, (y + h) % H, w, 1.5, seam);
       }
-      ctx.strokeStyle = 'rgba(15,15,15,0.55)'; ctx.lineWidth = 1.1;
-      const cracks = s === 2 ? 14 : 8;
+      ctx.strokeStyle = 'rgba(15,15,15,0.34)';
+      const cracks = s === 2 ? 9 : 6;
       for (let q = 0; q < cracks; q++) {
         let x = x0 + rnd() * SW, y = rnd() * H;
-        ctx.beginPath(); ctx.moveTo(x, y);
-        for (let k = 0; k < 6; k++) { x = Math.max(x0, Math.min(x0 + SW, x + (rnd() - 0.5) * 22)); y += 6 + rnd() * 18; ctx.lineTo(x, y); }
+        ctx.lineWidth = 0.7 + rnd() * 0.5; ctx.beginPath(); ctx.moveTo(x, y); const zug = (rnd() - 0.5) * 3;
+        for (let k = 0; k < 16; k++) { x = Math.max(x0 + 1, Math.min(x0 + SW - 1, x + zug + (rnd() - 0.5) * 8)); y += 2 + rnd() * 7; ctx.lineTo(x, y); if (rnd() < 0.16) { ctx.lineTo(x + (rnd() - 0.5) * 16, y + 4 + rnd() * 8); ctx.moveTo(x, y); } }
         ctx.stroke();
       }
     }
     if (s === 2) {
       // Schachtdeckel und Straßenablauf am Rand
       for (let q = 0; q < 3; q++) {
-        const x = x0 + SW * (0.3 + rnd() * 0.4), y = rnd() * H, r = 0.32 * pxM;
+        const x = x0 + SW * ((rnd() < 0.5 ? 0.24 : 0.72) + rnd() * 0.04), y = rnd() * H, r = 0.32 * pxM;
         ctx.fillStyle = '#2b2c2e'; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = 'rgba(120,120,120,0.5)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x, y, r * 0.7, 0, Math.PI * 2); ctx.stroke();
       }

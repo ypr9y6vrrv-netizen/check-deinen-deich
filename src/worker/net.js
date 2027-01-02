@@ -18,6 +18,7 @@ import { Heap } from '../shared/heap.js';
 import { chainOf, profileAt, chainDistance, waterOf, waterKind, maxSlope } from './brunnel.js';
 import { auxLanes } from './auxlanes.js';
 import { markTroughs } from './trough.js';
+import { markTubes } from './roehre.js';
 import { stationLevels, levelRamps } from './stationlevel.js';
 import { tubeCover } from './terrain.js';
 
@@ -1105,7 +1106,7 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
   const level2 = twinRoads(net, tot, grid, cross, pins, S);
   if (level2) { const D = new Float64Array(net.np); levelRamps(net, at, D, level2, (e) => e.prof.rank >= 5 ? 0.03 : 0.05, 0); for (let p = 0; p < net.np; p++) tot[p] += D[p]; applyCoupling(net, tot); }
   joinNodes(net, at, tot, pins);
-  markTroughs(net, at, cross, tot, terrainAt);
+  markTroughs(net, at, cross, tot, terrainAt); markTubes(net, at);
 
   // Ergebnis: Brückenketten mit den endgültigen Höhen (Kopie, die Ketten selbst gelten für alle Kacheln)
   const chains = new Map();
@@ -1132,6 +1133,7 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
     const o = { ri: p.ri, pi: p.pi, props: p.r.props, lvl: p.lvl, keyA: q.keyA, keyB: q.keyB, clipA: q.clipA, clipB: q.clipB, x: q.x, z: q.z, d: q.d, info: null, cd: null, h: new Float32Array(n), hT: new Float32Array(n) };
     o.seamA = e.seamA || null; o.seamB = e.seamB || null;
     if (e.tro) { o.tro = new Uint8Array(n); for (let i = 0; i < n; i++) o.tro[i] = e.tro[Math.min(e.m, Math.round(q.c[i] / e.ds))] > 0 ? 1 : 0; }
+    if (e.pd) { o.pd = new Float32Array(n); for (let i = 0; i < n; i++) o.pd[i] = e.pd[Math.min(e.m, Math.round(q.c[i] / e.ds))]; }
     if (e.dk) { o.dk = new Uint8Array(n); for (let i = 0; i < n; i++) o.dk[i] = e.dk[Math.min(e.m, Math.round(q.c[i] / e.ds))]; }
     if (e.info) { o.info = { chain: chains.get(e.info.chain), off: e.info.off, scale: e.info.scale }; o.cd = new Float32Array(n); }
     for (let i = 0; i < n; i++) { o.h[i] = sampleField(tot, e, q.c[i]); o.hT[i] = terrainAt(q.x[i], q.z[i]); if (o.cd) o.cd[i] = e.info.off + e.info.scale * q.d[i]; }

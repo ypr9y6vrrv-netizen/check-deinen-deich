@@ -36,6 +36,7 @@ import { setBack } from './setback.js';
 import { tolerant } from './tolerant.js';
 import { buildTroughs } from './trough.js';
 import { buildPortals } from './portals.js';
+import { M } from '../shared/surf.js';
 import { buildRoadSigns } from './roadsigns.js';
 import { cellIndex, quadHeight } from '../shared/grid.js';
 import { railSystem } from '../transit/cities.js';
@@ -123,15 +124,15 @@ export async function buildTile(req) {
     return { result, transfer: transferables(result) };
   }
 
-  if (R) tolerant('Portale', () => buildPortals(portals, halls.struct, (px, pz, py) => { let hit = false; R.wide.each(px, pz, (e, i, u, d, h) => { if (!hit && e.brunnel !== 'tunnel' && d < e.prof.width / 2 && Math.abs(h - py) < 3) hit = true; }); return hit; },
+  if (R) tolerant('Portale', () => buildPortals(portals, halls.struct, R.tun, R.lights, lht, (px, pz, py) => { let hit = false; R.wide.each(px, pz, (e, i, u, d, h) => { if (!hit && e.brunnel !== 'tunnel' && d < e.prof.width / 2 && Math.abs(h - py) < 3) hit = true; }); return hit; },
     (px, pz, y0, y1) => { let r = null; R.wide.each(px, pz, (e, i, u, d, h) => { if (e.brunnel !== 'tunnel' && d < e.prof.width / 2 + 0.5 && h > y0 && h < y1 && (r === null || h < r)) r = h; }); return r; },
     (px, pz, py, own) => { let hit = false; R.tubes.each(px, pz, (e, i, u, d, h) => { if (!hit && e !== own && Math.abs(h - py) < 3.2 && d < e.prof.width / 2 + 0.6) hit = true; });
       if (!hit) R.wide.each(px, pz, (e, i, u, d, h) => { if (!hit && !e.brunnel && Math.abs(h - py) < 2.5 && d < e.prof.width / 2 - 0.1) hit = true; }); return hit; }));
 
-  const places = placeNames(T, k);
+  const places = placeNames(T, k); if (R) for (const s of R.tsigns) signs.push(s);
 
   // Einschnitte vor Tunneln und unter Brücken
-  const tro = R ? tolerant('Einschnitte', () => buildTroughs({ roads: edges, rails: tprep ? tprep.edges : null, hAt, struct: R.struct, soil: R.soil, plots, wide: R.wide, tubes: R.tubes, coll: coll2, railLid: tprep ? railLid(tprep.edges) : null, size: E * k, rim, near: net.rim && net.rim.roads, region, plates: R.junctions })) : null;
+  const tro = R ? tolerant('Einschnitte', () => buildTroughs({ roads: edges, rails: tprep ? tprep.edges : null, hAt, struct: R.struct, tun: R.tun, lights: R.lights, soil: R.soil, plots, wide: R.wide, tubes: R.tubes, coll: coll2, railLid: tprep ? railLid(tprep.edges) : null, size: E * k, rim, near: net.rim && net.rim.roads, region, plates: R.junctions })) : null;
   // Laternen nicht unter dem Gelände beginnen lassen; im Einschnitt stehen sie auf dem Gehweg unten, nicht auf dem (dort ausgeschnittenen) Gelände darüber
   if (R) { const pit = tro && tro.cuts.length ? new RectGrid(24) : null; if (pit) for (const C of tro.cuts) pit.add(C.x0, C.z0, C.x1, C.z1, C); const sunk = (x, z) => { const L = pit && pit.at(x, z); return !!L && L.some(C => inQuad(C.q, x, z)); }; for (let i = 0, L = R.lamps; i < L.length; i += 4) L[i + 1] = sunk(L[i], L[i + 2]) ? L[i + 1] - 0.05 : Math.max(L[i + 1] - 0.05, hAt(L[i], L[i + 2])); }
 
@@ -158,7 +159,7 @@ export async function buildTile(req) {
     places3d = tolerant('Plätze', () => buildPlaces({ T, k, size: E * k, edges, plots, plan, near: roadsNear, wide: R.wide, hAt, drape, dem, R: region, lht, pave: R.pave, marks: R.marks, lights: R.lights, dt: bld.dt, mb: bld.mb, coll: bld.coll, parked: R.parked, lamps: R.lamps, trees: R.streetTrees, walks: R.walks, paved: R.paved, front: R.front }));
     if (withTransit) tolerant('Eingänge', () => buildEntrances({ T, k, size: E * k, hs: halls.struct, gl: halls.glass, signs, coll: bld.coll, plots, near: roadsNear, blocked: blockedBy(R.wide, stations.rails), hAt, land: region.de ? 'de' : region.fr ? 'fr' : region.eu ? 'eu' : '' }));
     const towns = await townsAround(x, y, E, k, places);
-    const posts = tolerant('Schilder', () => buildRoadSigns({ T, k, size: E * k, edges, nodes: R.nodes, plots, wide: R.wide, rails: stations.rails, hAt, dt: bld.dt, marks: R.marks, signs, lamps: R.lamps, trees: R.streetTrees, R: region, lht, places: towns, detail: opts.detail !== false }));
+    const posts = tolerant('Schilder', () => buildRoadSigns({ T, k, size: E * k, edges, nodes: R.nodes, plots, wide: R.wide, rails: stations.rails, hAt, dt: bld.dt, marks: R.marks, signs, lamps: R.lamps, trees: R.streetTrees, R: region, lht, portals, places: towns, detail: opts.detail !== false }));
     if (posts) cams = tolerant('Blitzer', () => placeRadar(posts, { edges, nodes: R.nodes, signs, wx0: mx0 * s, wz0: my0 * s }), []);
     tolerant('Gärten', () => buildYards(bld.dt, R.pave, { plots, borders: R.borders, edges, occ: R.occ, paths: R.walks.l.slice(nWalk), hAt, drape, R: region, size: E * k, detail: opts.detail !== false }));
   }
@@ -223,7 +224,7 @@ export async function buildTile(req) {
   // Einschnitte ohne Lücken: fehlende Stützmauern ergänzen
   if (R && edges.some(e => e.tro || e.brunnel === 'tunnel')) tolerant('Restmauern', () => {
     const tris = (b) => b && (b.position ? [b.position, b.index] : b.count ? [b.p, b.i] : null), under = tprep ? tprep.edges.filter(e => e.tunnel) : []; terr.boxes = tunnelBoxes(edges, terr.cs, terr);
-    sealCuts({ cuts: [...(tro ? tro.cuts : []), ...approachCuts(terr.boxes)], lid: tro && tro.lid, hAt, size: SZ, wide: R.wide, tubes: R.tubes, rails: stations.rails, bores: under.length ? new RailGrid(under) : null, st: R.struct, faces: [R.struct, halls.struct, R.soil, bld.mb, transit && transit.struct].map(tris).filter(Boolean), coll: coll2 });
+    sealCuts({ cuts: [...(tro ? tro.cuts : []), ...approachCuts(terr.boxes)], lid: tro && tro.lid, hAt, size: SZ, wide: R.wide, tubes: R.tubes, rails: stations.rails, bores: under.length ? new RailGrid(under) : null, st: R.struct, faces: [R.struct, R.tun, halls.struct, R.soil, bld.mb, transit && transit.struct].map(tris).filter(Boolean), coll: coll2 });
   });
 
   { const o = bld.coll.pts.length / 2; for (const v of coll2.off) bld.coll.off.push(v + o); bld.coll.pts.push(...coll2.pts); bld.coll.h.push(...coll2.h); }
@@ -236,6 +237,7 @@ export async function buildTile(req) {
     pegel: far && water && water.mesh ? { lev: water.lev, cell: water.cell } : null,
     ground,
     road: R && R.road.faced().out(true, true), marks: R && R.marks.faced().out(true, false), struct: R && R.struct.faced().out(true, false), lights: R && R.lights.out(true, false), pave: R && R.pave.faced().out(true, true),
+    tun: R && R.tun.faced().out(true, true), mids: R && R.mids.length ? R.mids : null,
     lamps: R ? new Float32Array(R.lamps) : null, junctions: R && R.junctions, walks: R && R.walks.pack(R.wide, inDam), parked, tueren: bld.tueren.length ? new Float32Array(bld.tueren) : null,
     buildings: bld.mb.faced().out(true, true), bldDetail: far ? null : bld.dt.faced().out(true, true), bldRails: far ? null : bld.rl.faced().out(true, true),
     coll: far || !bld.coll.off.length ? null : { pts: new Float32Array(bld.coll.pts), off: new Uint32Array(bld.coll.off), h: new Float32Array(bld.coll.h) },
@@ -248,10 +250,10 @@ export async function buildTile(req) {
     far,
   };
   // Große Netze in Blöcke teilen (Kleinteile feiner: Sie werden nur in der Nähe gezeichnet)
-  const { terrain, under, water: sea, road, marks, struct, lights, pave, buildings, bldDetail, flugfeld, halls: H } = result;
-  for (const d of [terrain, under, sea, road, marks, struct, lights, pave, flugfeld, buildings, H.struct, transit && transit.track, transit && transit.struct]) intoBlocks(d);
+  const { terrain, under, water: sea, road, marks, struct, lights, pave, buildings, bldDetail, flugfeld, tun, halls: H } = result;
+  for (const d of [terrain, under, sea, road, marks, struct, lights, pave, flugfeld, tun, buildings, H.struct, transit && transit.track, transit && transit.struct]) intoBlocks(d);
   intoBlocks(H.glass, 1e9); intoBlocks(bldDetail, 3000); intoBlocks(result.bldRails, 3000); if (transit) intoBlocks(transit.detail, 3000);
-  result.surfs = surfacesIn([struct, pave, flugfeld, buildings, bldDetail, H.struct, transit && transit.struct, transit && transit.detail]);
+  result.surfs = surfacesIn([struct, pave, flugfeld, buildings, bldDetail, H.struct, transit && transit.struct, transit && transit.detail]); if (tun && !result.surfs.includes(M.CONCRETE)) result.surfs = new Uint8Array([...result.surfs, M.CONCRETE]);   // Tunnelwände brauchen den Beton
   return { result, transfer: transferables(result) };
 }
 

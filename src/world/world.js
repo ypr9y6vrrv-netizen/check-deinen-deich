@@ -6,11 +6,12 @@ import { quadHeight } from '../shared/grid.js';
 import { RoadGraph } from './roadgraph.js';
 import { KERB, PARK_W } from '../shared/roadclasses.js';
 import { makeRoadAtlas, makeRailTexture, makeLampGeometry, makeGlowTexture } from './assets.js';
-import { SurfaceSet, railMaterial, patchSurface, patchVertexSrgb, patchRoadDetail, patchNearer, setSurfaceDetail, SURF_NIGHT, SURF_LIT } from './surfaces.js';
+import { SurfaceSet, railMaterial, patchSurface, patchVertexSrgb, patchRoadDetail, patchMarks, patchNearer, setSurfaceDetail, SURF_NIGHT, SURF_LIT } from './surfaces.js';
 import { Vegetation, SNOW_LINE } from './vegetation.js';
 import { OFFLINE, absPath, loadEmbeddedPack, getPack } from '../offline.js';
 import { hdrGlow } from '../env/glow.js';
 import { patchWet } from '../env/wet.js';
+import { tunnelMaterial, patchTunnelLight } from './tunnelmat.js';
 import { jetsMaterial, jetsMesh } from './fountains.js';
 import { WaterFX, waterIn } from './water.js';
 import { deicheLaden, deicheNahe } from './deiche.js';
@@ -109,8 +110,9 @@ export class World {
     const std = (o) => new THREE.MeshStandardMaterial(o);
     this.mats = {
       // Fahrbahn, Gleise und Markierungen liegen dicht übereinander: jede Lage etwas näher am Auge
-      road: patchNearer(patchWet(patchRoadDetail(std({ map: this.roadTex, vertexColors: true, roughness: 0.92, metalness: 0 }), this.surf), 'road'), 0.001),
-      marks: patchNearer(patchWet(patchVertexSrgb(std({ vertexColors: true, roughness: 0.55, metalness: 0 })), 'marks'), 0.002),
+      road: patchNearer(patchTunnelLight(patchWet(patchRoadDetail(std({ map: this.roadTex, vertexColors: true, roughness: 0.92, metalness: 0 }), this.surf), 'road')), 0.001),
+      tunnel: tunnelMaterial(this.surf),
+      marks: patchNearer(patchTunnelLight(patchWet(patchMarks(patchVertexSrgb(std({ vertexColors: true, roughness: 0.55, metalness: 0 })), this.surf), 'marks')), 0.002),
       rail: patchNearer(patchWet(patchVertexSrgb(std({ map: this.railTex, vertexColors: true, roughness: 0.95, metalness: 0, side: THREE.DoubleSide })), 'struct'), 0.0015),
       struct: patchWet(patchSurface(std({ vertexColors: true, roughness: 0.88, metalness: 0, side: THREE.DoubleSide }), this.surf, 'struct'), 'struct'),
       // Scheiben von Hallen, Bahnsteigdächern und Wartehäuschen (Deckkraft im Alphawert der Farbe)
@@ -131,7 +133,7 @@ export class World {
   }
 
   // Oberflächen: 0 einfach (schwache Rechner) · 1 mit Relief · 2 dazu Fenstertiefe und Räume hinter dem Glas · 3 doppelt so feine Fassaden
-  setDetail(level) { this.relief = level > 0; this.surf.setLevel(level); for (const k of ['road', 'struct', 'building', 'pave', 'flug']) setSurfaceDetail(this.mats[k], level); }
+  setDetail(level) { this.relief = level > 0; this.surf.setLevel(level); for (const k of ['road', 'marks', 'struct', 'building', 'pave', 'flug']) setSurfaceDetail(this.mats[k], level); }
   _paint(job) { this.workers[this.paintNext = ((this.paintNext || 0) + 1) % this.workers.length].postMessage(job); }
 
   async init(params = {}) {
@@ -487,6 +489,7 @@ export class World {
     if (d.road) addNet(g, d.road, this.mats.road, { receiveShadow: true, renderOrder: 1 });
     if (d.marks) addNet(g, d.marks, this.mats.marks, { name: 'marks', receiveShadow: true, renderOrder: 2 });
     if (d.struct) addNet(g, d.struct, this.mats.struct, { cast: true, castShadow: q.shadows, receiveShadow: true });
+    if (d.tun) addNet(g, d.tun, this.mats.tunnel, { name: 'tunnel', cast: true, castShadow: q.shadows, receiveShadow: true });
     if (d.lights) addNet(g, d.lights, this.mats.lights);
     if (d.pave) addNet(g, d.pave, this.mats.pave, { name: 'pave', receiveShadow: true });
     if (d.flugfeld) addNet(g, d.flugfeld, this.mats.flug, { name: 'flugfeld', receiveShadow: true, renderOrder: 1 }); tile.air = d.air || null;   // Flughafen: Bahnen und Vorfelder; Standplätze, Rollwege, Lampen (air/air.js)
@@ -560,6 +563,7 @@ export class World {
       if (!e || m < 3) continue;
       tile.segGrid.add(jx - r, jz - r, jx + r, jz + r, { J: [jx + tile.ox, jz + tile.oz, h, r], e, ring });
     }
+    tile.mids = d.mids || null;   // Trennwände zwischen zwei Tunnelröhren: je [ax, az, bx, bz, y]
     // Gebäude-Kollision
     tile.bGrid = new CellGrid(20);
     if (d.coll) {
@@ -808,6 +812,22 @@ export class World {
   }
 
   // Kreis-Kollision mit Gebäuden: liefert Schubvektor oder null
+  // Trennwand zwischen zwei Tunnelröhren: steht das Auto (halbe Breite hw) in ihr oder ist es seit (ox, oz) durch sie hindurch?
+  // Liefert ihre Richtung (tx, tz), die Seite der Wand (+1 rechts) und wie weit das Auto zurück muss
+  tubeWall(x, z, y, ox, oz, hw) {
+    let best = null; const W = hw + 0.14;
+    for (const t of this.tiles.values()) {
+      const M = t.mids; if (!M) continue; const px = x - t.ox, pz = z - t.oz;
+      for (let i = 0; i < M.length; i += 5) {
+        const ax = M[i], az = M[i + 1]; if (Math.abs(ax - px) > 24 || Math.abs(az - pz) > 24 || Math.abs(M[i + 4] - y) > 2.5) continue;
+        const dx = M[i + 2] - ax, dz = M[i + 3] - az, l = Math.hypot(dx, dz); if (l < 0.01) continue; const tx = dx / l, tz = dz / l, u = (px - ax) * tx + (pz - az) * tz; if (u < -0.05 || u > l + 0.05) continue;
+        const n = (pz - az) * tx - (px - ax) * tz, o = (oz - t.oz - az) * tx - (ox - t.ox - ax) * tz, s = o < 0 ? -1 : 1, pen = W - n * s;   // n: Abstand nach rechts
+        if (pen > 0 && Math.abs(o) < 9 && (!best || pen > best.pen)) best = { tx, tz, side: -s, pen, through: n * s < 0 };
+      }
+    }
+    return best;
+  }
+
   collideBuildings(x, z, r, y) {
     const t = this.tileAt(x, z);
     if (!t || !t.bGrid) return null;

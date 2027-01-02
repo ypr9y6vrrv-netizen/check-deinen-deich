@@ -3,6 +3,7 @@
 // dargestellt als eine einzige Instanzliste. Schilder stehen je Kachel in tile.signs: { x, y, z, nx, nz, w, h, t, bg, fg, k, s?, two? }.
 import * as THREE from 'three';
 import { SURF_NIGHT } from './surfaces.js';
+import { TUN } from './tunnelmat.js';
 
 const FONT = '"Arial Narrow", "Helvetica Neue", Arial, "Liberation Sans", sans-serif', SANS = 'Arial, "Helvetica Neue", "Liberation Sans", sans-serif';
 // Felder des Atlas (bei 2048 px Kantenlänge): Breite, Höhe, erste Zeile, Spalten, Reihen
@@ -86,6 +87,13 @@ function zeichen(c, s, land) {
   else if (z === '350') { c.fillStyle = '#fff'; box(c, 1, 1, 98, 98, 8); c.fill(); c.fillStyle = us ? '#e8c500' : BLUE; box(c, 3, 3, 94, 94, 7); c.fill(); c.fillStyle = '#fff'; poly([[50, 14], [90, 84], [10, 84]]); c.fillStyle = '#111'; for (const x of [22, 36, 50, 64]) poly([[x, 80], [x + 8, 80], [x + 6 + (50 - x) * 0.1, 68], [x + 1 + (50 - x) * 0.1, 68]]); disc(50, 31, 4.6); c.strokeStyle = '#111'; c.lineWidth = 6; c.lineCap = 'round'; c.beginPath(); c.moveTo(50, 40); c.lineTo(50, 53); c.lineTo(41, 67); c.moveTo(50, 53); c.lineTo(59, 67); c.moveTo(50, 42); c.lineTo(41, 50); c.moveTo(50, 42); c.lineTo(60, 49); c.stroke(); c.lineCap = 'butt'; }
   else if (z === '330' || z === '333') { c.fillStyle = '#fff'; box(c, 1, 1, 98, 98, 8); c.fill(); c.fillStyle = BLUE; box(c, 3, 3, 94, 94, 7); c.fill(); c.fillStyle = '#fff'; poly([[44, 14], [47, 14], [40, 88], [18, 88]]); poly([[53, 14], [56, 14], [82, 88], [60, 88]]); c.fillRect(14, 38, 72, 7); c.fillStyle = BLUE; c.fillRect(46, 38, 8, 7); if (z === '333') { c.strokeStyle = RED; c.lineWidth = 8; c.beginPath(); c.moveTo(12, 88); c.lineTo(88, 12); c.stroke(); } }
   else if (z === '222') { c.fillStyle = '#fff'; disc(50, 50, 49.5); c.fillStyle = BLUE; disc(50, 50, 47.5); c.save(); c.translate(50, 50); c.rotate(Math.PI / 4); c.fillStyle = '#fff'; poly([[36, 0], [12, -20], [12, -7], [-32, -7], [-32, 7], [12, 7], [12, 20]]); c.restore(); }
+  else if (z === 'notausgang') {   // laufender Mensch zur Tür, Pfeil
+    c.scale(1 / s.w, 1 / s.h); const W = s.w * 100, H = s.h * 100, u = H / 42; c.fillStyle = '#00783e'; c.fillRect(0, 0, W, H); c.scale(u, u); c.fillStyle = '#fff'; c.strokeStyle = '#fff'; c.lineCap = 'round'; c.fillRect(8, 6, 17, 31); c.fillStyle = '#00783e'; c.fillRect(10, 8, 13, 29); c.fillStyle = '#fff'; disc(25, 11, 3.2); c.lineWidth = 4.6; c.beginPath(); c.moveTo(23, 17); c.lineTo(20, 25); c.stroke(); c.lineWidth = 2.9; c.beginPath(); c.moveTo(20, 25); c.lineTo(26, 29); c.lineTo(26, 36); c.moveTo(20, 25); c.lineTo(16, 31); c.lineTo(10, 32); c.moveTo(23, 17); c.lineTo(17, 18); c.lineTo(14, 22); c.moveTo(24, 17); c.lineTo(28, 21); c.lineTo(32, 20); c.stroke();
+    poly([[46, 17], [62, 17], [62, 9], [76, 21], [62, 33], [62, 25], [46, 25]]);
+  }
+  else if (z === 'tunnel') {   // Zeichen 327 mit Länge
+    c.fillStyle = '#fff'; box(c, 1, 1, 98, 98, 6); c.fill(); c.fillStyle = BLUE; box(c, 3.5, 3, 93, 94, 5); c.fill(); c.fillStyle = '#fff'; c.beginPath(); c.moveTo(20, 66); c.lineTo(20, 38); c.arc(50, 38, 30, Math.PI, 0); c.lineTo(80, 66); c.closePath(); c.fill(); c.fillStyle = '#111'; c.beginPath(); c.moveTo(28, 66); c.lineTo(28, 40); c.arc(50, 40, 22, Math.PI, 0); c.lineTo(72, 66); c.closePath(); c.fill(); c.fillStyle = '#fff'; poly([[46, 42], [54, 42], [66, 66], [34, 66]]); c.fillStyle = '#fff'; put(c, +n >= 1000 ? (n / 1000).toFixed(1).replace('.', land === 'us' || land === 'uk' ? '.' : ',') + ' km' : n + ' m', 50, 83, 84, 22);
+  }
   else if (z === 'zone') {   // Tempo-30-Zone
     c.fillStyle = '#fff'; box(c, 1, 1, 98, 98, 6); c.fill(); c.strokeStyle = '#222'; c.lineWidth = 1.6; box(c, 3.5, 3.5, 93, 93, 5); c.stroke(); c.save(); c.translate(50, 38); c.scale(1, s.w / s.h); c.fillStyle = RED; disc(0, 0, 35); c.fillStyle = '#fff'; disc(0, 0, 27); c.restore(); c.fillStyle = '#111'; put(c, n, 50, 39.5, 44, 30, { font: FONT }); put(c, 'ZONE', 50, 84, 80, 19);
   }
@@ -109,9 +117,9 @@ export class Signs {
     this.aRect = new THREE.InstancedBufferAttribute(new Float32Array(this.cap * 4), 4); this.aGlow = new THREE.InstancedBufferAttribute(new Float32Array(this.cap), 1); this.aRect.setUsage(THREE.DynamicDrawUsage); this.aGlow.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aRect', this.aRect); g.setAttribute('aGlow', this.aGlow);
     const m = this.mat = new THREE.MeshLambertMaterial({ map: this.atlas, alphaTest: 0.5 });
     m.onBeforeCompile = (sh) => {
-      sh.uniforms.uSignNight = SURF_NIGHT;
+      sh.uniforms.uSignNight = SURF_NIGHT; sh.uniforms.uSignTun = TUN;
       sh.vertexShader = 'attribute vec4 aRect; attribute float aGlow, aBack; varying float vSGlow, vSBack;\n' + sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n  vMapUv = aRect.xy + uv * aRect.zw; vSGlow = aGlow; vSBack = aBack;');
-      sh.fragmentShader = 'uniform float uSignNight; varying float vSGlow, vSBack;\n' + sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.21, 0.22), vSBack);').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * vSGlow * (1.0 - vSBack) * uSignNight;');
+      sh.fragmentShader = 'uniform float uSignNight, uSignTun; varying float vSGlow, vSBack;\n' + sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.21, 0.22), vSBack);').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * (1.0 - vSBack) * (vSGlow > 1.99 ? (vSGlow - 2.0) * uSignTun : vSGlow * uSignNight);   // ab 2: dauernd beleuchtet (Tunnel)');
     };
     this.mesh = new THREE.InstancedMesh(g, m, this.cap); this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.mesh.count = 0; this.mesh.frustumCulled = false; this.mesh.visible = false; this.mesh.receiveShadow = true; scene.add(this.mesh);
     this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._p = new THREE.Vector3(); this._s = new THREE.Vector3(); this._up = new THREE.Vector3(0, 1, 0);
@@ -144,7 +152,7 @@ export class Signs {
   }
   _fill() {
     let n = 0; const M = this.mesh.instanceMatrix.array, R = this.aRect.array, G = this.aGlow.array, N = this.N, e = 0.6 / N;
-    const add = (q, s, f, nx, nz, off) => { if (n >= this.cap) return; const th = s.k === 'T' ? 0.07 : 0.025; this._q.setFromAxisAngle(this._up, Math.atan2(nx, nz)); this._p.set(s.x + q.t.ox - this.ref.x + nx * off, s.y, s.z + q.t.oz - this.ref.z + nz * off); this._m.compose(this._p, this._q, this._s.set(s.w, s.h, th)).toArray(M, n * 16); R[n * 4] = f.x / N + e; R[n * 4 + 1] = (f.y + f.h) / N - e; R[n * 4 + 2] = f.w / N - 2 * e; R[n * 4 + 3] = -f.h / N + 2 * e; G[n] = GLOW[s.k] || 0; n++; };
+    const add = (q, s, f, nx, nz, off) => { if (n >= this.cap) return; const th = s.k === 'T' ? 0.07 : 0.025; this._q.setFromAxisAngle(this._up, Math.atan2(nx, nz)); this._p.set(s.x + q.t.ox - this.ref.x + nx * off, s.y, s.z + q.t.oz - this.ref.z + nz * off); this._m.compose(this._p, this._q, this._s.set(s.w, s.h, th)).toArray(M, n * 16); R[n * 4] = f.x / N + e; R[n * 4 + 1] = (f.y + f.h) / N - e; R[n * 4 + 2] = f.w / N - 2 * e; R[n * 4 + 3] = -f.h / N + 2 * e; G[n] = s.hell ? 2 + s.hell : GLOW[s.k] || 0; n++; };
     for (const q of this.sel) { const f = q.slot, s = q.s; if (!f || !f.ready) continue; add(q, s, f, s.nx, s.nz, 0.012); if (s.two) add(q, s, f, -s.nx, -s.nz, 0.15); }
     this.count = n; this.mesh.count = n; this.mesh.visible = n > 0; if (n) { this.mesh.instanceMatrix.needsUpdate = true; this.aRect.needsUpdate = true; this.aGlow.needsUpdate = true; }
   }

@@ -2,6 +2,7 @@
 // Widerlager und die Tragwerke der Hauptöffnung (Schrägseil-Pylone mit Seilfächern, Hängebrücke, Stabbogen,
 // Fachwerk, Bogen unter der Fahrbahn). Alles wird aus der Brückenkette abgeleitet und ist damit über
 // Kachelgrenzen hinweg gleich; jedes Bauteil baut genau die Kachel, in der sein Ankerpunkt liegt.
+import { facing } from './portals.js';
 import { tubeHeight } from './terrain.js';
 import { profileAt } from './brunnel.js';
 import { M } from '../shared/surf.js';
@@ -439,14 +440,14 @@ export function pairTwins(chains, unitM) {
 // ------------------------------------------------------------------ Tunnelportal
 // Rahmen mit Stirnwand am Tunnelende: p = Achspunkt, (dx, dz) zeigt in den Tunnel hinein
 // cover: Gelände über dem Portal (Höhe über der Fahrbahn); die Brüstung steht knapp darüber
-export function tunnelPortal(buf, p, dx, dz, y, hw, H, cover = H + 1.5, over = null, tube = null) {
+export function tunnelPortal(buf, p, dx, dz, y, hw, H, cover = H + 1.5, over = null, tube = null, X = null) {
   const rx = -dz, rz = dx, W = hw + 1.0, wall = 2.6, top = Math.max(H + 0.9, Math.min(H + 2.4, cover + 0.75));
   const at = (s, back) => [p.x + rx * s - dx * back, p.z + rz * s - dz * back], face = (s0, s1, y0, y1, back, depth, col) => { const [x, z] = at((s0 + s1) / 2, back); beam(buf, [x, y0, z], [x, y1, z], s1 - s0, depth, col, [rx, rz]); };
   buf.mat = M.CONCRETE;
   // Seitenpfeiler und Sturz (Stirnfläche nach außen), oben das Gesims
   const I = W - 0.04;   // etwas vor der Wand der Röhre, sonst flimmern beide
   for (const [s0, s1, low] of [[-W - wall, -I, -1], [-I, I, H], [I, W + wall, -1]]) for (const [u, v, t] of skyline((s) => at(s, 0.6), s0, s1, y, top, over, low < 0 && tube && ((x, z) => tube(x, z, y, p.e)))) {
-    if (t < low + 0.15) continue; face(u, v, y + low - (low < 0 ? 0 : 0.02), y + t, 0.6, 1.6, C.portal); if (t === top) face(u - (u === -W - wall ? 0.3 : 0), v + (v === W + wall ? 0.3 : 0), y + top - 0.2, y + top + 0.35, 1.0, 2.2, C.fascia);
+    if (t < low + 0.15) continue; if (X) facing(X.tun, at(u, 1.415), at(v, 1.415), y + low, y + t, y, u, v, [-dx, -dz]); face(u, v, y + low - (low < 0 ? 0 : 0.02), y + t, 0.6, 1.6, C.portal); if (t === top) face(u - (u === -W - wall ? 0.3 : 0), v + (v === W + wall ? 0.3 : 0), y + top - 0.2, y + top + 0.35, 1.0, 2.2, C.fascia);
   }
 }
 // Oberkante einer Stirnwand in Stücken [von, bis, Höhe]: Wo oben eine Fahrbahn über die Wand oder dicht daneben führt, endet sie

@@ -1,0 +1,6 @@
+# untere Enden der Fugen A und B (Leiste) aus p02 und p03
+from fugeC2 import *
+for n,A,B in (('A',[(1219.7,735),(1218.6,737.5),(1219.8,741.7),(1219.6,747),(1219.4,753),(1220.5,759),(1221.9,765)],[(219.7,652.5),(218.7,654.5),(218.3,657.7),(219.2,662.5),(220.6,668.6),(225.3,674.3),(229.4,679.2)]),('B',[(1502.3,650),(1501.3,651.7),(1503.2,656),(1502.8,661),(1502,667),(1498.5,673.5),(1494.9,680)],[(450.3,679.8),(451.4,682.9),(450,686.5),(450.8,691.5),(452.3,697.5),(456.6,704),(460.9,710)])):
+    t,y,D,l=raum(A,B,n=25); print('Fuge',n,'  SCO',round(float(side.SCO(t[-1])),4),'KNI',round(float(side.KNI(t[10])),4),'LEI',round(float(side.LEI(t[3])),4),'SCU',round(float(side.SCU(t[-1])),4),'dSCU',round(float(side.dSCU(t[-1])),4))
+    for i in range(0,len(t),2): print('   t %.4f y %.4f D %.4f  Leiste %.4f (%+.1f mm) Strahlabstand %.1f'%(t[i],y[i],D[i],float(side.Dlow(t[i],y[i])),(D[i]-float(side.Dlow(t[i],y[i])))*1e3,l[i]))
+for t in (1.9,2.0,2.5,3.04,3.3,3.6,3.7,3.85): print('t %.2f: LEI %.4f/%.4f KNI %.4f/%.4f SCO %.4f/%.4f SCU %.4f/%.4f  Gerade KNI–SCU bei SCO: %.4f'%(t,side.LEI(t),side.dLEI(t),side.KNI(t),side.dKNI(t),side.SCO(t),side.dSCO(t),side.SCU(t),side.dSCU(t),side.dKNI(t)+(side.SCO(t)-side.KNI(t))*(side.dKNI(t)-side.dSCU(t))/(side.KNI(t)-side.SCU(t))))

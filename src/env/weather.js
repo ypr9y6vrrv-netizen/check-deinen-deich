@@ -14,12 +14,10 @@ export const WEATHER_LIST = [
   { key: 'nebel', name: 'Nebel', short: 'Nebel', cover: 0.55, cirrus: 0.0, dark: 0.3, overcast: 0.7, mie: 3.0, vis: 0.35, fogH: 160, rain: 0, storm: 0, wind: 0.05 },
   { key: 'regen', name: 'Regen', short: 'Regen', cover: 0.96, cirrus: 0.0, dark: 0.8, overcast: 0.88, mie: 2.2, vis: 6, fogH: 900, rain: 0.6, storm: 0, wind: 0.6 },
   { key: 'gewitter', name: 'Gewitter', short: 'Gewitter', cover: 1.0, cirrus: 0.0, dark: 1.0, overcast: 0.96, mie: 2.6, vis: 3, fogH: 900, rain: 1.0, storm: 1, wind: 0.95 },
-  // nur für die Sturmjagd (nicht wählbar): Unterseite der Superzelle außerhalb des Niederschlags
-  { key: 'sturm', name: 'Superzelle', short: 'Sturm', cover: 1.0, cirrus: 0.0, dark: 0.92, overcast: 0.86, mie: 1.5, vis: 22, fogH: 900, rain: 0, storm: 0.8, wind: 0.85, hidden: true },
 ];
 export const WEATHER_KEYS = WEATHER_LIST.map(w => w.key);
 // Auswahl in Menüs: alle festen Wetter plus „Wechselnd“
-export const WEATHER_CHOICES = [...WEATHER_LIST.filter(w => !w.hidden).map(w => [w.key, w.name, w.short]), ['wechselnd', 'Wechselnd', 'Wechselnd'], ['live', 'Live (echtes Wetter)', 'Live']];
+export const WEATHER_CHOICES = [...WEATHER_LIST.map(w => [w.key, w.name, w.short]), ['wechselnd', 'Wechselnd', 'Wechselnd'], ['live', 'Live (echtes Wetter)', 'Live']];
 export const WEATHER_CHOICE_KEYS = WEATHER_CHOICES.map(w => w[0]);
 export const weatherName = (k) => (WEATHER_CHOICES.find(w => w[0] === k) || [k, k])[1];
 
@@ -50,7 +48,7 @@ export class WeatherState {
 
   // sofort = ohne Übergang (Start, Teleport)
   set(choice, immediate = false) {
-    this.choice = WEATHER_CHOICE_KEYS.includes(choice) || choice === 'sturm' ? choice : 'leicht';
+    this.choice = WEATHER_CHOICE_KEYS.includes(choice) ? choice : 'leicht';
     if (this.choice === 'wechselnd') {
       if (!WEATHER_KEYS.includes(this.target.key)) this.target = byKey('leicht');
       this.nextChange = 600 + this._rnd() * 900;

@@ -14,7 +14,6 @@ import { fmtDist, fmtDur } from '../navi/icons.js';
 import { mercToLonLat } from '../shared/geo.js';
 import { SavePane } from '../save/savepane.js';
 import { RealPane, tankText } from '../real/panel.js';
-import { PLACES } from '../storm/chase.js';
 import { WeatherApp } from './weatherapp.js';
 
 const el = (tag, cls, parent, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; if (parent) parent.appendChild(e); return e; };
@@ -31,7 +30,7 @@ const KIND = { ice: 'Verbrenner', hybrid: 'Hybrid', ev: 'Elektro', diesel: 'Dies
 const GRUPPEN = [
   ['Fahren', [['car', 'Fahrzeug', 'car', 'Auto aussuchen, Datenblatt ansehen'], ['place', 'Ort', 'pin', 'Starte an jedem Punkt der Karte'], ['navi', 'Navi', 'nav', 'Ziel eingeben und Route ansehen']]],
   ['Welt', [['time', 'Zeit & Verkehr', 'clock', 'Uhrzeit, Wetter und was unterwegs ist'], ['meteo', 'Wetter', 'cloud', 'Echte Vorhersage und Radar am Standort des Autos']]],
-  ['Modi', [['real', 'Realistisch', 'fuel', 'Tanken, Geld verdienen, Verkehrsregeln'], ['storm', 'Sturmjagd', 'tornado', 'Einer Superzelle hinterherfahren']]],
+  ['Modi', [['real', 'Realistisch', 'fuel', 'Tanken, Geld verdienen, Verkehrsregeln']]],
   ['Spiel', [['save', 'Spielstand', 'save', 'Speichern, laden und mitnehmen'], ['settings', 'Einstellungen', 'sliders', 'Grafik, Anzeige, Fahrhilfen und Ton'], ['keys', 'Steuerung', 'keys', 'Tastatur, Maus und Controller']]],
 ];
 const WX_ICON = { klar: 'sun', leicht: 'partly', bewoelkt: 'cloud', dunst: 'fog', nebel: 'fog', regen: 'rain', gewitter: 'storm', wechselnd: 'refresh', live: 'globe' };
@@ -78,7 +77,6 @@ export class Menu {
     for (const [id] of TABS) this.panes[id] = el('div', 'pane pane-' + id, this.body);
     this._buildCar();
     this._buildPlace();
-    this._buildStorm();
     this.meteo = new WeatherApp(this.app, this.panes.meteo);
     this._buildNavi();
     this.savePane = new SavePane(this, this.panes.save);
@@ -199,7 +197,7 @@ export class Menu {
     const list = el('div', 'car-list', p);
     this.carDetail = el('div', 'car-detail', p);
     this.carCards = {};
-    const groups = [['Hypercars', c => !c.truck && !c.formula && !c.storm], ['Formel 1', c => !!c.formula], ['Lkw', c => !!c.truck], ['Sturmjagd', c => !!c.storm]];
+    const groups = [['Hypercars', c => !c.truck && !c.formula], ['Formel 1', c => !!c.formula], ['Lkw', c => !!c.truck]];
     for (const [title, f] of groups) {
       el('div', 'group-title', list, title);
       for (const c of CARS.filter(f)) {
@@ -210,17 +208,6 @@ export class Menu {
         this.carCards[c.id] = card;
       }
     }
-  }
-
-  _buildStorm() {
-    const p = this.panes.storm, C = this.app.chase || { opts: { car: 'tiv2', ef: 'zufall', place: 'elreno' } }, o = { ...C.opts };
-    const info = el('section', 'card storm-info', p); el('div', 'muted', info, 'Verfolge eine Superzelle mit echten Sturmjagd-Fahrzeugen. <b>Enter</b> verankert (TIV, Dominator) bzw. stellt das Radar auf (DOW7, RaXPol), <b>7</b> startet eine Sonde (Dominator 3, TIV 2), <b>8</b> vergrößert den Radarschirm. Der Wind schiebt, kippt und wirft Fahrzeuge nach Gewicht, Fläche und Auftrieb.');
-    const row = (title, key, list) => { const k = el('section', 'card', p); el('h3', '', k, title); const r = el('div', 'pick pick-' + key, k), btns = []; for (const [v, name, sub] of list) { const b = el('button', 'car-card', r); b.innerHTML = `${key === 'car' && AUTOBILD[v] ? `<img src="${AUTOBILD[v]}" alt="" decoding="async">` : ''}<span class="tx"><span class="nm">${esc(name)}</span><span class="kv">${esc(sub || '')}</span></span>`; b.onclick = () => { o[key] = v; btns.forEach(([x, k]) => x.classList.toggle('sel', k === v)); }; btns.push([b, v]); b.classList.toggle('sel', o[key] === v); } };
-    row('Fahrzeug', 'car', CARS.filter(c => c.storm).map(c => [c.id, c.name, `${fmt(c.mass / 1000, 1)} t · ${fmt(c.vmax)} km/h`]));
-    row('Stärke', 'ef', [['zufall', 'Zufall', 'wie in der Natur'], ...[0, 1, 2, 3, 4, 5].map(k => [String(k), 'EF' + k, ['105–137 km/h', '138–177 km/h', '178–217 km/h', '218–266 km/h', '267–322 km/h', 'über 322 km/h'][k]])]);
-    if (!OFFLINE) row('Gebiet', 'place', PLACES.map(q => [q.id, q.name]));
-    else el('div', 'muted offline-note', p, `Diese Fassung enthält nur ${esc(OFFLINE.name)} – der Sturm zieht dort auf.`);
-    const go = el('button', 'drive', info, icon('play') + '<span>Sturmjagd starten</span>'); go.onclick = () => this.app.chase.start(o);
   }
 
   _chooseCar(id) {

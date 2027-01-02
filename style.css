@@ -301,18 +301,6 @@ body:has(.hud-clock .live:not(:empty)) .quick { top: 136px; max-height: calc(100
 .quick-sw { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 4px; }
 .quick .switch { min-height: 38px; font-size: 15px; }
 
-/* ---------------- Sturmjagd im Spiel (storm/chase.js) */
-#sturm { position: fixed; left: 14px; top: 82px; z-index: 6; width: 250px; max-height: calc(100vh - 98px); overflow: auto; background: rgba(21, 24, 26, 0.88); border-radius: var(--r); padding: 12px; color: var(--txt); font: 500 14px/1.45 var(--font); }
-#sturm.big { width: min(560px, 58vh); top: 12px; max-height: calc(100vh - 24px); }
-#sturm canvas { width: 100%; display: block; border-radius: 8px; margin: 6px 0; }
-#sturm:not(.big) canvas { max-height: 30vh; width: auto; margin: 6px auto; }
-#sturm .r { display: flex; gap: 4px; margin: 6px 0 0; flex-wrap: wrap; }
-#sturm button { flex: 1; min-height: 32px; background: var(--raise); color: var(--txt); border: 0; border-radius: 7px; padding: 4px 8px; cursor: pointer; font: 600 14px var(--font); }
-#sturm button:hover { background: var(--raise2); }
-#sturm button.on { background: var(--blau); }
-#sturm b { font-variant-numeric: tabular-nums; }
-@media (max-height: 620px) { #sturm { width: 200px; top: 80px; font-size: 13px; } }
-
 /* ---------------- Menü */
 .menu { position: fixed; inset: 0; z-index: 10; display: grid; grid-template-columns: 236px minmax(0, 1fr); background: var(--bg); }
 .side { display: flex; flex-direction: column; gap: 22px; padding: 22px 14px 14px; background: #101214; overflow-y: auto; }
@@ -419,18 +407,6 @@ body:has(.hud-clock .live:not(:empty)) .quick { top: 136px; max-height: calc(100
 .keys dt { flex: none; width: 132px; display: flex; flex-wrap: wrap; gap: 4px; }
 .keys dd { margin: 0; font-size: 16px; }
 
-/* Sturmjagd im Menü */
-.pane-storm { display: flex; flex-direction: column; gap: 16px; }
-.storm-info { flex-direction: row; align-items: center; justify-content: space-between; gap: 24px; }
-.pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 8px; }
-.pick-car { grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); }
-.pick .car-card { height: auto; min-height: 62px; background: var(--raise); padding: 10px 14px; }
-.pick .car-card:hover { background: var(--raise2); }
-.pick .car-card.sel { background: var(--blau); border-color: transparent; }
-.pick .car-card.sel .kv { color: #fff; }
-.pick-car .car-card { flex-direction: column; align-items: flex-start; }
-.pick-car .car-card img { width: 100%; margin: 0; }
-.pick-car .tx { flex: none; }
 
 /* Wetter */
 .pane-meteo > .wxa { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
@@ -676,7 +652,6 @@ body:has(.hud-clock .live:not(:empty)) .quick { top: 136px; max-height: calc(100
   .car-list { flex-direction: row; overflow-x: auto; padding: 3px 3px 8px; }
   .group-title { display: none; }
   .car-list .car-card { width: 236px; }
-  .pick-car { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
   .car-detail { overflow: visible; }
   .cd-head { padding: 18px 18px 0; }
   .cd-img { width: 92%; margin: -4px auto -10px; }
@@ -684,7 +659,6 @@ body:has(.hud-clock .live:not(:empty)) .quick { top: 136px; max-height: calc(100
   .pane-meteo > .wxa { grid-template-columns: minmax(0, 1fr); }
   .wxa-day { grid-template-columns: 74px 26px 1fr 84px; }
   .wxa-day span:last-child { display: none; }
-  .storm-info { flex-direction: column; align-items: stretch; }
   .map-modal { inset: 8px; border-radius: 12px; }
   .bt-head, .bt-body { padding-left: 14px; padding-right: 14px; }
   .bt-status { flex-basis: 100%; order: 3; text-align: left; }

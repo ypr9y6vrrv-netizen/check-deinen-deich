@@ -3,7 +3,6 @@ import * as THREE from 'three';
 import { buildHypercar } from './hypercar.js';
 import { buildFormula } from './formula.js';
 import { buildTruck } from './rig.js';
-import { buildStorm } from './storm.js';
 import { buildPassat } from './passat.js';
 
 export function box(w, h, d, x, y, z, color, rx = 0) {
@@ -27,7 +26,6 @@ export function tp(g, color, tint) { paint(g, color); g.userData.tint = tint; re
 export function buildCar(spec) {
   if (spec.truck) return buildTruck(spec);
   if (spec.warp) return buildPassat(spec);
-  if (spec.storm) return buildStorm(spec);
   if (spec.formula) return buildFormula(spec);
   return buildHypercar(spec);
 }

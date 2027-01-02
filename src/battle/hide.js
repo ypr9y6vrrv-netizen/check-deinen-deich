@@ -183,7 +183,7 @@ export class Hide {
     if (!H || (OFFLINE && !inRegion(H.c[0], H.c[1]))) { B.race = { phase: 'idle', rid: R.rid }; B.setPresence({ nt: R.rid }); a.toast('Die Stadt liegt außerhalb deines Kartenausschnitts ' + (OFFLINE ? OFFLINE.name : '') + ' – du setzt diese Runde aus'); return; }
     B.race = { phase: 'hide', rid: R.rid, placed: false, off: { slot: B._slot() } };
     B._ndKey = ''; B.setPresence({ rid: R.rid, ld: null, fin: null, dnf: null, rem: null, s: null, dl: null, pl: null, nd: null, vt: null });
-    a.setTime({ hour: (((S.h + (B.clock() - R.t) / 3.6e6) % 24) + 24) % 24, timeScale: 1 }); a.setWeather(S.w, true);
+    a.setTime(S.h >= 24 ? { now: true } : { held: true, hour: (((S.h + (B.clock() - R.t) / 3.6e6) % 24) + 24) % 24, timeScale: 1 }); a.setWeather(S.w, true);
     a.traffic.enabled = !!S.tr; a.traffic.spawnTimer = 0; a.lightsMode = 'auto'; a.secret = 0; a.navi.cancel(true);
     B.ui.close(); B._pause(false);
     const Z = zoneOf(H, B.clock()), late = H.st && Z.f > 0; a.teleport({ name: S.sn, lat: late ? Z.lat : H.c[0], lon: late ? Z.lon : H.c[1], heading: 0, road: 'any' });

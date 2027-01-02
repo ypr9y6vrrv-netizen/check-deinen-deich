@@ -43,7 +43,7 @@ function cleanRoom(R) {
       mode: ['free', 'hide'].includes(S.mode) ? S.mode : 'race',
       s: ll(S.s), sn: cleanText(S.sn, 60), road: ['motorway', 'trunk', 'primary', 'any', 'raceway'].includes(S.road) ? S.road : 'any',
       d: ll(S.d), dn: cleanText(S.dn, 60), dk: cleanText(S.dk, 24),
-      len: num(S.len, 0, 2e6, 0), dur: num(S.dur, 0, 1e6, 0), h: num(S.h, 0, 24, 13),
+      len: num(S.len, 0, 2e6, 0), dur: num(S.dur, 0, 1e6, 0), h: num(S.h, 0, 24, 24),
       w: WEATHER.some(x => x[0] === S.w) ? S.w : 'leicht', tr: S.tr ? 1 : 0, col: S.col === 0 ? 0 : 1,
       calc: S.calc ? 1 : 0, err: cleanText(S.err, 120),
       ci: cleanCities(S.ci), r: num(S.r, 200, 20000, 3000), ns: Math.round(num(S.ns, 0, 8, 0)), jo: S.jo === 0 ? 0 : 1,   // Versteckspiel
@@ -294,7 +294,7 @@ export class Battle {
   // ------------------------------------------------------------ Gastgeber: Strecke einrichten
   _defaultSetup() {
     const st = startPlaces()[0];
-    return { mode: 'race', s: [st.lat, st.lon, st.heading || 0], sn: st.name, road: st.road || 'any', d: null, dn: '', dk: 'rand:5000', len: 0, dur: 0, h: 13, w: 'leicht', tr: 0, col: 1, calc: 0, err: '' };
+    return { mode: 'race', s: [st.lat, st.lon, st.heading || 0], sn: st.name, road: st.road || 'any', d: null, dn: '', dk: 'rand:5000', len: 0, dur: 0, h: 24, w: 'leicht', tr: 0, col: 1, calc: 0, err: '' };
   }
 
   setSetup(part, replan) {
@@ -439,7 +439,7 @@ export class Battle {
     }
     this.race = { phase: 'free', rid: R.rid, placed: false, off: { slot: this._slot() } };
     this._ndKey = ''; this.setPresence({ rid: R.rid, ld: null, fin: null, dnf: null, rem: null, s: null, dl: [], pl: null, nd: null });
-    a.setTime({ hour: (((S.h + (this.clock() - R.t) / 3.6e6) % 24) + 24) % 24, timeScale: 1 });
+    a.setTime(S.h >= 24 ? { now: true } : { held: true, hour: (((S.h + (this.clock() - R.t) / 3.6e6) % 24) + 24) % 24, timeScale: 1 });
     a.setWeather(S.w, true);
     a.traffic.enabled = !!S.tr; a.traffic.spawnTimer = 0;
     a.lightsMode = 'auto';
@@ -660,7 +660,7 @@ export class Battle {
       this.app.toast('Start oder Ziel liegt außerhalb deines Kartenausschnitts ' + OFFLINE.name + ' – du setzt dieses Rennen aus');
       this.setPresence({ dnf: 1 }); this.race.phase = 'done'; return;
     }
-    a.setTime({ hour: S.h, timeScale: 1 });
+    a.setTime(S.h >= 24 ? { now: true } : { held: true, hour: S.h, timeScale: 1 });
     a.setWeather(S.w, true);
     a.traffic.enabled = !!S.tr; a.traffic.spawnTimer = 0;
     a.lightsMode = 'auto';

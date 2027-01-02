@@ -85,6 +85,7 @@ export class Menu {
     this._buildSettings();
     this._buildKeys();
     this.footer = el('div', 'menu-foot', main, (OFFLINE ? esc(OFFLINE.note) + ' · ' : '') + 'Live-Wetter: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo.com</a> · Kartendaten © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap-Mitwirkende</a> · Kacheln: <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> / OpenMapTiles · Höhen: AWS Terrain Tiles (SRTM, GMTED u. a.)' + (OFFLINE ? '' : ' · Suche: Photon / Nominatim'));
+    setInterval(() => { if (this.isOpen && this.tab === 'time' && this.app.timeAuto && !this.root.contains(document.activeElement && document.activeElement.matches('input') ? document.activeElement : null)) this._refreshTime(); }, 1000);   // laufende Uhr
     this.show('car');
   }
 
@@ -681,8 +682,8 @@ export class Menu {
     const drow = el('div', 'search-row', d);
     this.dateIn = el('input', 'search', drow); this.dateIn.type = 'date'; this.dateIn.setAttribute('aria-label', 'Datum');
     this.dateIn.onchange = () => { if (this.dateIn.value) { this.app.setTime({ date: this.dateIn.value }); this._refreshTime(); } };
-    const nowB = el('button', 'btn', drow, 'Jetzt'); nowB.title = 'Echte Uhrzeit und echtes Datum'; nowB.onclick = () => { this.app.setTime({ now: true }); this._refreshTime(); };
-    el('div', 'muted', d, 'Das Datum bestimmt Sonnenstand und Jahreszeit.');
+    const nowB = this.nowBtn = el('button', 'segb', drow, 'Automatisch'); nowB.title = 'Echte Uhrzeit, echter Wochentag und echtes Datum am Standort des Autos'; nowB.onclick = () => { this.app.setTime({ now: true }); this._refreshTime(); };
+    el('div', 'muted', d, 'Automatisch folgen Uhrzeit, Tag und Datum der echten Ortszeit. Wer etwas von Hand ändert, schaltet das bis zum nächsten Start ab. Das Datum bestimmt Sonnenstand und Jahreszeit.');
     this.speedRow = el('div', 'seg', d);
     this.speedBtns = [[0, 'Angehalten'], [1, 'Echtzeit'], [10, '×10'], [60, '×60'], [600, '×600']].map(([s, n]) => {
       const b = el('button', 'segb', this.speedRow, n); b.onclick = () => { this.app.setTime({ timeScale: s }); this._refreshTime(); }; b.dataset.s = s; return b;
@@ -711,6 +712,7 @@ export class Menu {
     const h = Math.floor(t.hour), m = Math.round((t.hour - h) * 60) % 60;
     this.timeBig.innerHTML = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')} <small>${WEEKDAYS[t.weekday]}, ${t.dateText}${t.tzText ? ' · ' + t.tzText : ''}</small>`;
     this.timeSl.value = Math.round(t.hour * 60);
+    this.nowBtn.classList.toggle('on', this.app.timeAuto && !this.app.timeHeld);
     this.dayBtns.forEach((b, i) => b.classList.toggle('on', i === t.weekday));
     this.dateIn.value = t.dateISO;
     this.speedBtns.forEach(b => b.classList.toggle('on', +b.dataset.s === t.timeScale));

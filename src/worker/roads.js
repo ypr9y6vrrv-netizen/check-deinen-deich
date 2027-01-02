@@ -91,9 +91,9 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
   edges.forEach((e, i) => { e._nr = i; });
   const midWall = (x, z, y, e, ox, oz, tx, tz) => {
     let g = 0, free = true; tubes.each(x, z, (r, i, u, d, h) => {
-      if (r === e || Math.abs(h - y) > 2.2) return; const ex = r.x[i + 1] - r.x[i], ez = r.z[i + 1] - r.z[i], l = Math.hypot(ex, ez) || 1, w = r.prof.width / 2, o = (r.x[i] + ex * u - x) * ox + (r.z[i] + ez * u - z) * oz, gap = o + 1 - w; if (d > w + 1.2) return;
-      if (r._nr > e._nr && Math.abs(ex * tx + ez * tz) > 0.985 * l && Math.abs(h - y) < 0.4 && Math.abs(o - d) < 0.2 && gap > -0.35 && gap < 2) g = gap + 9; else if (gap < -0.35 || Math.abs(ex * tx + ez * tz) < 0.985 * l) free = false; });
-    return free ? g : 0;
+      if (r === e || Math.abs(h - y) > 2.2) return; const ex = r.x[i + 1] - r.x[i], ez = r.z[i + 1] - r.z[i], l = Math.hypot(ex, ez) || 1, w = r.prof.width / 2, o = (r.x[i] + ex * u - x) * ox + (r.z[i] + ez * u - z) * oz, gap = o + 1 - w, par = Math.abs(ex * tx + ez * tz) > 0.97 * l; if (d > w + 1.2 || (par && Math.abs(o + e.prof.width / 2 + 1) < 0.7)) return;   // Letzteres: die eigene Röhre, am Knoten in der nächsten Kante fortgesetzt
+      if (r._nr > e._nr && par && Math.abs(h - y) < 0.8 && Math.abs(o - d) < 0.2 && gap > -0.35 && gap < 2) g = gap + 9; else if (gap < -0.35 || !par) free = false; });
+    return free ? g : -1;   // −1: hier darf keine stehen (Gabelung), 0: kein Nachbar, für den diese Kante baut
   };
   const inTube = (x, z, y, e) => !!tubeAt(x, z, y, e), bores = new Bores(edges);
   const verge = new Verge({ struct, hAt: hAt || terrainFn, wide, plots, rail });
@@ -242,9 +242,10 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
               TU.path(tun, [[k0, ya - 0.12, k1], [k0, ya + U, k1], [k2, yb + U, k3], [k2, yb - 0.12, k3]], [ua, ua, ub, ub], [0, 0, 0, 0], pa, pb, code); from = -1; } }
         }
         if (near.size) for (const s of [-1, 1]) {   // Trennwand zur Nachbarröhre
-          const K = Math.max(1, Math.ceil(sl * (t1 - t0) / 8)), N = []; for (let q = 0; q <= K; q++) { const t = t0 + (t1 - t0) * q / K, x = G.x[i] + (G.x[j] - G.x[i]) * t, z = G.z[i] + (G.z[j] - G.z[i]) * t, y = G.h[i] + (G.h[j] - G.h[i]) * t, k = at1(sc[i], sc[j], t), px = at1(rx[i], rx[j], t) * s * k, pz = at1(rz[i], rz[j], t) * s * k, g = midWall(x + px * (hw + 1), z + pz * (hw + 1), y, e, px / k, pz / k, (G.x[j] - G.x[i]) / sl, (G.z[j] - G.z[i]) / sl); N.push({ g, x: x + px * (hw + (g - 9) / 2), z: z + pz * (hw + (g - 9) / 2), y: y + lift, px, pz, u: D0 - UB + G.cum[i] + sl * t, pd: TU.pdAt(e, G.off + G.cum[i] + sl * t) }); }
+          const K = Math.max(1, Math.ceil(sl * (t1 - t0) / 4)), N = []; for (let q = 0; q <= K; q++) { const t = t0 + (t1 - t0) * q / K, x = G.x[i] + (G.x[j] - G.x[i]) * t, z = G.z[i] + (G.z[j] - G.z[i]) * t, y = G.h[i] + (G.h[j] - G.h[i]) * t, k = at1(sc[i], sc[j], t), px = at1(rx[i], rx[j], t) * s * k, pz = at1(rz[i], rz[j], t) * s * k, g = midWall(x + px * (hw + 1), z + pz * (hw + 1), y, e, px / k, pz / k, (G.x[j] - G.x[i]) / sl, (G.z[j] - G.z[i]) / sl); N.push({ g, x: x + px * (hw + (g - 9) / 2), z: z + pz * (hw + (g - 9) / 2), y: y + lift, px, pz, u: D0 - UB + G.cum[i] + sl * t, pd: TU.pdAt(e, G.off + G.cum[i] + sl * t) }); }
+          { const G0 = N.map(c => c.g); N.forEach((c, q) => { if (c.g === 0) { const h = Math.max(q ? G0[q - 1] : 0, q < K ? G0[q + 1] : 0); if (h > 0) { c.g = h; c.x += c.px * h / 2; c.z += c.pz * h / 2; } } else if (c.g < 0) c.g = 0; }); }   // am Wechsel der bauenden Kante ein Stück überlappen
           for (let q = 0; q < K; q++) {
-            const a = N[q], b = N[q + 1]; if (!a.g || !b.g) continue; const f = 0.14; mids.push(a.x, a.z, b.x, b.z, (a.y + b.y) / 2); for (const o of [-f, f]) TU.wall(tun, a.x + a.px * o, a.z + a.pz * o, b.x + b.px * o, b.z + b.pz * o, a.y - 0.3, a.y + H, b.y - 0.3, b.y + H, a.y, b.y, a.u, b.u, HU, a.pd, b.pd, code, (o > 0) !== (s > 0));
+            const a = N[q], b = N[q + 1]; if (!a.g || !b.g) continue; const f = 0.14; mids.push(a.x, a.z, b.x, b.z, (a.y + b.y) / 2); for (const o of [-f, f]) TU.wall(tun, a.x + a.px * o, a.z + a.pz * o, b.x + b.px * o, b.z + b.pz * o, a.y - 0.9, a.y + H, b.y - 0.9, b.y + H, a.y, b.y, a.u, b.u, HU, a.pd, b.pd, code, (o > 0) !== (s > 0));
             for (const [c, on, d] of [[a, q ? !N[q - 1].g : i === 0 || !e._mid || e._mid[s + 1] !== i, -1], [b, q + 1 === K || !N[q + 2].g, 1]]) if (on) { const nx = (b.x - a.x) * d, nz = (b.z - a.z) * d, l = Math.hypot(nx, nz) || 1; TU.solid(tun, [[c.x - c.px * f, c.y - 0.3, c.z - c.pz * f], [c.x + c.px * f, c.y - 0.3, c.z + c.pz * f], [c.x + c.px * f, c.y + H, c.z + c.pz * f], [c.x - c.px * f, c.y + H, c.z - c.pz * f]], [nx / l, 0, nz / l], [0.62, 0.56, 0.3], c.pd); }
             if (q + 1 === K) (e._mid || (e._mid = [0, 0, 0]))[s + 1] = j;
           }

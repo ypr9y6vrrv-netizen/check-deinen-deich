@@ -17,6 +17,7 @@ import { ensureDem, demHeight } from './dem.js';
 import { Heap } from '../shared/heap.js';
 import { chainOf, profileAt, chainDistance, waterOf, waterKind, maxSlope } from './brunnel.js';
 import { auxLanes } from './auxlanes.js';
+import { spreadRoads } from './spread.js';
 import { markTroughs } from './trough.js';
 import { markTubes } from './roehre.js';
 import { stationLevels, levelRamps } from './stationlevel.js';
@@ -1004,6 +1005,7 @@ export async function buildNetwork(T, tx, ty, s, opts = {}) {
   }
   stitch(net);
   const at = incidence(net);
+  spreadRoads(net, at);
   const grid = segGrid(net);
   coupleOverlaps(net, at);
   auxLanes(net, at, opts.lht);

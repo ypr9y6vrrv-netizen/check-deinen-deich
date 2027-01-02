@@ -3,7 +3,7 @@ import { PRESETS } from '../ui/places.js';
 import { OFFLINE } from '../offline.js';
 import { WEATHER_CHOICES } from '../env/weather.js';
 
-export const TIMES = [[7.5, 'Morgen (7:30)'], [13, 'Mittag (13:00)'], [19.5, 'Abend (19:30)'], [23, 'Nacht (23:00)']];
+export const TIMES = [[24, 'Echte Uhrzeit'], [7.5, 'Morgen (7:30)'], [13, 'Mittag (13:00)'], [19.5, 'Abend (19:30)'], [23, 'Nacht (23:00)']];
 export const WEATHER = WEATHER_CHOICES.map(([k, n]) => [k, n]);
 export const DISTS = [[2000, 'Zufällig, kurz (≈ 2 km)'], [5000, 'Zufällig, mittel (≈ 5 km)'], [10000, 'Zufällig, lang (≈ 10 km)']];
 

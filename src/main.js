@@ -150,6 +150,9 @@ class App {
     // Zeit (Ortszeit am Fahrzeug)
     const now = new Date();
     this.time = { y: now.getFullYear(), mo: now.getMonth(), d: now.getDate(), hour: params.has('hour') ? +params.get('hour') : 10.5, scale: 1 };
+    // Automatisch: echte Ortszeit, Wochentag und Datum am Standort des Autos. Gilt ab jedem Start, bis jemand die Zeit von Hand verstellt;
+    // timeHeld: eine Mehrspieler-Runde gibt die Uhrzeit vor
+    this.timeAuto = !params.has('hour'); this.timeHeld = false; this.timeT = 0;
     // Fahrzeug
     let saved = null;
     try { saved = localStorage.getItem('weltfahrt.auto'); } catch (e) { void e; }   // Speicher kann gesperrt sein (z. B. in eingebetteten Seiten)
@@ -324,7 +327,7 @@ class App {
     I.on('tc', () => { this.applySettings({ tc: !this.settings.tc }); this.toast('Traktionskontrolle ' + (this.settings.tc ? 'an' : 'aus')); });
     I.on('units', () => this.applySettings({ units: this.settings.units === 'kmh' ? 'mph' : 'kmh' }));
     I.on('hud', () => this.applySettings({ hud: !this.settings.hud }));
-    I.on('timeFast', () => { const seq = [1, 60, 600, 0]; const i = seq.indexOf(this.time.scale); this.setTime({ timeScale: seq[(i + 1) % seq.length] }); this.toast(this.time.scale === 0 ? 'Zeit angehalten' : this.time.scale === 1 ? 'Zeit: Echtzeit' : 'Zeitraffer ×' + this.time.scale); });
+    I.on('timeFast', () => { const seq = [1, 60, 600, 0]; const i = seq.indexOf(this.time.scale); if (this.time.scale === 0) this.setTime({ now: true }); else this.setTime({ timeScale: seq[(i + 1) % seq.length] }); this.toast(this.time.scale === 0 ? 'Zeit angehalten' : this.time.scale === 1 ? 'Zeit: automatisch (echte Ortszeit)' : 'Zeitraffer ×' + this.time.scale); });
   }
 
   toast(msg, ms) { this.hud.toast(msg, ms); }
@@ -612,6 +615,12 @@ class App {
   _addDays(n) { const d = this._date(); d.setUTCDate(d.getUTCDate() + n); this.time.y = d.getUTCFullYear(); this.time.mo = d.getUTCMonth(); this.time.d = d.getUTCDate(); }
   utcMs() { return Date.UTC(this.time.y, this.time.mo, this.time.d) + (this.time.hour - this._tz()) * 3600e3; }
 
+  // echte Ortszeit (mit Zeitzone und Sommerzeit des Standorts) übernehmen
+  _realTime() {
+    const t = new Date(), p = this.position() || { lat: 50, lon: 10 }, d = new Date(t.getTime() + tzOffsetHours(p.lon, p.lat, t) * 3600e3); this.time.y = d.getUTCFullYear(); this.time.mo = d.getUTCMonth(); this.time.d = d.getUTCDate();
+    this.time.hour = d.getUTCHours() + d.getUTCMinutes() / 60 + d.getUTCSeconds() / 3600; this.time.scale = 1;
+  }
+
   timeInfo() {
     const tz = this._tz();
     const sign = tz >= 0 ? '+' : '−';
@@ -625,11 +634,9 @@ class App {
   }
 
   setTime(o) {
+    if (o.held) this.timeHeld = true; else if (o.now) { this.timeAuto = true; this.timeHeld = false; this.time.scale = 1; } else this.timeAuto = false;
     if (o.now) {
-      const tz = this._tz();
-      const d = new Date(Date.now() + tz * 3600e3);
-      this.time.y = d.getUTCFullYear(); this.time.mo = d.getUTCMonth(); this.time.d = d.getUTCDate();
-      this.time.hour = d.getUTCHours() + d.getUTCMinutes() / 60 + d.getUTCSeconds() / 3600;
+      this._realTime();
     }
     if (o.hour !== undefined) this.time.hour = ((o.hour % 24) + 24) % 24;
     if (o.date) { const [y, m, d] = o.date.split('-').map(Number); if (y && m && d) { this.time.y = y; this.time.mo = m - 1; this.time.d = d; } }
@@ -721,7 +728,7 @@ class App {
       if (!document.hidden || !this.battle.link) { this._background(false); return; }
       const now = performance.now(), dt = Math.min(0.25, (now - this.last) / 1000), W = this.world, car = this.car, running = this.started && !this.pending && !this.freeze; if (dt < 0.05) return; this.last = now; this.frame++;
       this.battle.link.flush(); if (!this.battle.link) return;
-      if (this.time.scale && !this.paused) this.time.hour = (this.time.hour + dt * this.time.scale / 3600) % 24;
+      if (this.timeAuto && !this.timeHeld) this._realTime(); else if (this.time.scale && !this.paused) this.time.hour = (this.time.hour + dt * this.time.scale / 3600) % 24;
       if (running) { W.update({ x: car.x, z: car.z }, { x: 0, z: 0 }); this.battle.traffic.before(dt); if (this.battle.traffic.on) { this._updateCache(false); this._simulate(dt, { ...this._playerBox(), speed: 0 }); } }
       this.battle.update(dt); if (this.battle.link) this.battle.link.flush();
     };
@@ -740,7 +747,9 @@ class App {
     this._autoPerf(rawDt, now);
     const W = this.world, car = this.car;
     // Zeit
-    if (!this.paused && this.time.scale) {
+    if (this.timeHeld && !this.battle.active) this.timeHeld = false;
+    if (this.timeAuto && !this.timeHeld) { if (now - this.timeT > 1000) { this.timeT = now; this._realTime(); } }
+    else if (!this.paused && this.time.scale) {
       this.time.hour += dt * this.time.scale / 3600;
       while (this.time.hour >= 24) { this.time.hour -= 24; this._addDays(1); }
     }

@@ -24,6 +24,7 @@ export class QuickPanel {
     const sp = row('Zeitablauf');
     this.speeds = [[0, 'Stopp'], [1, 'Echt'], [60, '×60'], [600, '×600']].map(([s, n]) => { const b = mk('button', 'segb', sp, n); b.dataset.s = s; b.onclick = () => { app.setTime({ timeScale: s }); this.refresh(); }; return b; });
     const qk = row('Schnellwahl');
+    this.auto = mk('button', 'segb', qk, 'Auto'); this.auto.title = 'Echte Uhrzeit, Tag und Datum am Standort'; this.auto.onclick = () => { app.setTime({ now: true }); this.refresh(); };
     for (const [h, n] of [[6.5, 'Morgen'], [12, 'Mittag'], [18, 'Abend'], [22.5, 'Nacht']]) mk('button', 'segb', qk, n).onclick = () => { app.setTime({ hour: h }); this.refresh(); };
     const wx = row('Wetter');
     wx.classList.add('wrap');
@@ -52,6 +53,7 @@ export class QuickPanel {
     const h = Math.floor(t.hour), m = Math.floor((t.hour - h) * 60);
     this.clock.textContent = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')} · ${WEEKDAYS[t.weekday]}`;
     if (!soft || document.activeElement !== this.sl) this.sl.value = Math.round(t.hour * 60);
+    this.auto.classList.toggle('on', this.app.timeAuto && !this.app.timeHeld);
     this.days.forEach((b, i) => b.classList.toggle('on', i === t.weekday));
     this.speeds.forEach(b => b.classList.toggle('on', +b.dataset.s === this.app.time.scale));
     this.wx.forEach(b => b.classList.toggle('on', b.dataset.k === this.app.weather));

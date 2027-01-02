@@ -26,7 +26,7 @@ export function analyzeJunctions(edges) {
     const cum = new Float64Array(n);
     for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + Math.hypot(e.x[i] - e.x[i - 1], e.z[i] - e.z[i - 1]);
     e.cum0 = cum; e.len = cum[n - 1];
-    e.trimA = 0; e.trimB = 0; e.tanA = e.seamA || null; e.tanB = e.seamB || null; e.jA = null; e.jB = null; e.mergeA = null; e.mergeB = null;
+    e.trimA = 0; e.trimB = 0; e.tanA = e.seamA || null; e.tanB = e.seamB || null; e.jA = null; e.jB = null; e.mergeA = null; e.mergeB = null; e.loneA = e.loneB = false;
     for (const atStart of [true, false]) {
       if (atStart ? e.clipA : e.clipB) continue;   // Kachelrand: Fortsetzung in der Nachbarkachel
       const key = atStart ? e.keyA : e.keyB;
@@ -39,7 +39,7 @@ export function analyzeJunctions(edges) {
   }
   const junctions = [];
   for (const N of nodes.values()) {
-    const E = N.ends;
+    const E = N.ends; if (E.length === 1) { const q = E[0]; if (q.atStart) q.e.loneA = true; else q.e.loneB = true; }   // hier geht es wirklich nicht weiter
     if (E.length === 2) {
       // Übergang: gemeinsame Tangente (bei Kehren > ~100° nicht)
       const [a, b] = E;

@@ -175,7 +175,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
       const ow = pr.oneway || 0; verge.run(P, (x, z, y, i) => occ.occupied(x, z, y - lift, e, ow ? [(G.x[i + 1] - G.x[i]) * ow, (G.z[i + 1] - G.z[i]) * ow] : null, 1.2, 0.15, true), pr.cls !== 'motorway' && pr.cls !== 'trunk', false, (x, z, y) => { const h = occ.level(x, z, y - lift, e); return h === null ? null : h + lift; });
     }
     // Sackgasse auf einem Damm: Abschluss quer zur Straße
-    if (!e.brunnel) for (const [i, k, end] of [[0, 1, !e.clipA && !e.jA && !e.tanA], [n - 1, n - 2, !e.clipB && !e.jB && !e.tanB]]) {
+    if (!e.brunnel) for (const [i, k, end] of [[0, 1, e.loneA && !e.tanA], [n - 1, n - 2, e.loneB && !e.tanB]]) {
       if (!end) continue; const l = Math.hypot(G.x[i] - G.x[k], G.z[i] - G.z[k]) || 1, nx = (G.x[i] - G.x[k]) / l, nz = (G.z[i] - G.z[k]) / l, C = (s) => ({ x: G.x[i] + rx[i] * (hw + 0.02) * sc[i] * s + nx * 0.02, y: Gl.h[i], z: G.z[i] + rz[i] * (hw + 0.02) * sc[i] * s + nz * 0.02, nx, nz });
       verge.run([C(-1), C(1)], (x, z, y) => occ.occupied(x, z, y - lift, e, null, 1.2, 0.15, true), true, true);
     }
@@ -211,7 +211,7 @@ export function buildRoadMeshes(edges, { lht, terrainFn, hAt, rnd, marks: region
         portals.push({ x: px, z: pz, y, dx, dz, hw, H, cover: gy - y, e, rein: !pr.oneway || (pr.oneway === 1) === (i === 0) });
       }
       // Sackgasse unter der Erde (Tiefgarage): Rückwand mit Rolltor
-      for (const [i, shut] of [[0, !e.clipA && !e.jA && !e.tanA && !e._openA], [n - 1, !e.clipB && !e.jB && !e.tanB && !e._openB]]) {
+      for (const [i, shut] of [[0, e.loneA && !e.tanA && !e._openA], [n - 1, e.loneB && !e.tanB && !e._openB]]) {
         if (!shut) continue; const y = G.h[i] + lift, P = (o) => [G.x[i] + rx[i] * o, G.z[i] + rz[i] * o], k = i ? n - 2 : 1, l = Math.hypot(G.x[k] - G.x[i], G.z[k] - G.z[i]) || 1, dx = (G.x[k] - G.x[i]) / l, dz = (G.z[k] - G.z[i]) / l, o = hw + 1.0, d = Math.min(hw * 0.8, 2.6), a = P(-o), b = P(o), c0 = P(-d), c1 = P(d);
         TU.wall(tun, a[0], a[1], b[0], b[1], y - 0.4, y + H, y - 0.4, y + H, y, y, 0, o * 2, H, TU.FAR, TU.FAR, 0, !!i); struct.mat = M.SEAM; struct.wall(c0[0] + dx * 0.05, c0[1] + dz * 0.05, c1[0] + dx * 0.05, c1[1] + dz * 0.05, y, y + 2.7, y, y + 2.7, [0.66, 0.68, 0.7], 0, 0, 0, !!i);
         if (ends) { ends.off.push(ends.pts.length / 2); ends.pts.push(a[0], a[1], b[0], b[1], b[0] - dx * 0.8, b[1] - dz * 0.8, a[0] - dx * 0.8, a[1] - dz * 0.8); ends.h.push(y - 0.3, y + H); }

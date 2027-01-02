@@ -64,6 +64,7 @@ export function drawMarks(c, list, X, S, R) {
   const blink = performance.now() % 500 < 250; for (const m of list) {
     let [x, y] = X(m.x, m.z); const dx = x - R, dy = y - R, d = Math.hypot(dx, dy);
     if (m.k === 'cop') { const out = d > R - 16; if (out) { x = R + dx / d * (R - 16); y = R + dy / d * (R - 16); } c.beginPath(); c.arc(x, y, out ? 8 : 10, 0, Math.PI * 2); c.fillStyle = blink ? '#2f7dff' : '#ff3040'; c.fill(); c.lineWidth = 3; c.strokeStyle = '#fff'; c.stroke(); continue; }
+    if (m.k === 'job') { if (d > R - 16) { x = R + dx / d * (R - 16); y = R + dy / d * (R - 16); } c.fillStyle = '#ffcc00'; c.strokeStyle = '#14171b'; c.lineWidth = 2; c.beginPath(); c.roundRect(x - 11, y - 11, 22, 22, 5); c.fill(); c.stroke(); c.strokeRect(x - 5.5, y - 5.5, 11, 11); c.beginPath(); c.moveTo(x - 5.5, y - 1.5); c.lineTo(x + 5.5, y - 1.5); c.stroke(); continue; }
     if (d > R - 10) continue;
     if (m.k === 'fuel') {   // Zapfsäule
       c.fillStyle = '#1769d2'; c.beginPath(); c.roundRect(x - 11, y - 11, 22, 22, 5); c.fill(); c.fillStyle = '#fff'; c.fillRect(x - 6, y - 7, 8, 14); c.fillStyle = '#1769d2'; c.fillRect(x - 4.5, y - 5, 5, 4); c.strokeStyle = '#fff'; c.lineWidth = 2; c.beginPath(); c.moveTo(x + 2, y + 1); c.lineTo(x + 5, y + 1); c.lineTo(x + 5, y + 5); c.lineTo(x + 7.5, y + 5); c.lineTo(x + 7.5, y - 3); c.lineTo(x + 4.5, y - 6.5); c.stroke();

@@ -8,7 +8,7 @@ export const START_FUEL = 0.25;      // Füllung eines Autos, das man zum ersten
 // Tankinhalt in Litern (Elektroauto: kWh). Gerundete Näherungen, bei neuen Modellen geschätzt
 const TANK = {
   'chiron-ss': 100, 'jesko-absolut': 72, nevera: 120, tourbillon: 65, 'venom-f5': 80, tuatara: 72, valkyrie: 60, 'amg-one': 55, p1: 72,
-  laferrari: 86, '918': 70, 'huayra-bc': 85, revuelto: 60, 'veyron-ss': 100, rb22: 90, actros: 800, roadtrain: 1500,
+  laferrari: 86, '918': 70, 'huayra-bc': 85, revuelto: 60, 'veyron-ss': 100, rb22: 90, actros: 800, fh16: 900, 'scania-770s': 850, roadtrain: 1500,
 };
 // Antrieb: Einheit, Sorte an der Säule, Tankgeschwindigkeit (je s), Menge der Pannenhilfe
 const KIND = {

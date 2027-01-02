@@ -13,6 +13,7 @@ import { WEATHER_CHOICES } from '../env/weather.js';
 import { fmtDist, fmtDur } from '../navi/icons.js';
 import { mercToLonLat } from '../shared/geo.js';
 import { SavePane } from '../save/savepane.js';
+import { JobsPane } from '../jobs/pane.js';
 import { RealPane, tankText } from '../real/panel.js';
 import { WeatherApp } from './weatherapp.js';
 
@@ -30,7 +31,7 @@ const KIND = { ice: 'Verbrenner', hybrid: 'Hybrid', ev: 'Elektro', diesel: 'Dies
 const GRUPPEN = [
   ['Fahren', [['car', 'Fahrzeug', 'car', 'Auto aussuchen, Datenblatt ansehen'], ['place', 'Ort', 'pin', 'Starte an jedem Punkt der Karte'], ['navi', 'Navi', 'nav', 'Ziel eingeben und Route ansehen']]],
   ['Welt', [['time', 'Zeit & Verkehr', 'clock', 'Uhrzeit, Wetter und was unterwegs ist'], ['meteo', 'Wetter', 'cloud', 'Echte Vorhersage und Radar am Standort des Autos']]],
-  ['Modi', [['real', 'Realistisch', 'fuel', 'Tanken, Geld verdienen, Verkehrsregeln']]],
+  ['Modi', [['jobs', 'Aufträge', 'truck', 'Fracht für Firmen fahren und Geld verdienen'], ['real', 'Realistisch', 'fuel', 'Tanken, Geld verdienen, Verkehrsregeln']]],
   ['Spiel', [['save', 'Spielstand', 'save', 'Speichern, laden und mitnehmen'], ['settings', 'Einstellungen', 'sliders', 'Grafik, Anzeige, Fahrhilfen und Ton'], ['keys', 'Steuerung', 'keys', 'Tastatur, Maus und Controller']]],
 ];
 const WX_ICON = { klar: 'sun', leicht: 'partly', bewoelkt: 'cloud', dunst: 'fog', nebel: 'fog', regen: 'rain', gewitter: 'storm', wechselnd: 'refresh', live: 'globe' };
@@ -96,6 +97,7 @@ export class Menu {
     if (id === 'place') this._refreshPlace();
     if (id === 'navi') this._refreshNavi();
     if (id === 'save') this.savePane.refresh();
+    if (id === 'jobs' && this.app.jobs) { if (!this.jobsPane) this.jobsPane = new JobsPane(this.app, this.panes.jobs); this.jobsPane.refresh(); }
     if (id === 'real' && this.app.real) { if (!this.realPane) this.realPane = new RealPane(this.app, this.panes.real); this.realPane.refresh(); }   // erst beim Öffnen gebaut
     if (id === 'car') { this._renderCarDetail(this.selCar); const k = this.carCards[this.selCar]; if (k) k.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
     if (id === 'meteo') this.meteo.refresh();

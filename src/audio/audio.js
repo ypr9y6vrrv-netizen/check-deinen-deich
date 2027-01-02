@@ -14,6 +14,7 @@ const SIGNALS = {
   mahn: [[660, 0, 0.12, 0.14, 'triangle'], [495, 0.14, 0.24, 0.14, 'triangle']],
   blitz: [[3200, 0, 0.05, 0.1, 'square'], [180, 0.02, 0.12, 0.2, 'triangle']],
   alarm: [[740, 0, 0.16, 0.18, 'sawtooth'], [988, 0.18, 0.16, 0.18, 'sawtooth'], [740, 0.36, 0.16, 0.18, 'sawtooth'], [988, 0.54, 0.3, 0.18, 'sawtooth']],
+  auftrag: [[587, 0, 0.14, 0.16, 'triangle'], [784, 0.14, 0.14, 0.16, 'triangle'], [1175, 0.28, 0.4, 0.17, 'triangle']],
   kelle: [[523, 0, 0.2, 0.2, 'triangle'], [392, 0.22, 0.5, 0.2, 'triangle']],
 };
 
@@ -27,6 +28,7 @@ const TIMBRE = {
   v12turbo: { h: [1, 0.6, 0.38, 0.26, 0.16, 0.1, 0.06], sub: 0.1, half: 0.06, rasp: 0.3, cut: 0.95, q: 1.3 },
   v6f1:     { h: [1, 0.85, 0.65, 0.5, 0.38, 0.3, 0.22, 0.16, 0.12, 0.08], sub: 0.04, half: 0.05, rasp: 0.4, cut: 1.8, q: 3.0 },
   diesel6:  { h: [1, 0.7, 0.55, 0.5, 0.42, 0.35, 0.3, 0.25, 0.2, 0.18, 0.15, 0.12], sub: 0.3, half: 0.15, rasp: 0.9, cut: 0.6, q: 0.8 },
+  diesel8:  { h: [1, 0.55, 0.62, 0.4, 0.44, 0.3, 0.3, 0.2, 0.18, 0.14, 0.12], sub: 0.5, half: 0.6, rasp: 0.95, cut: 0.62, q: 0.9 },
   diesel6us:{ h: [1, 0.8, 0.6, 0.52, 0.45, 0.38, 0.3, 0.25, 0.2, 0.16, 0.12], sub: 0.4, half: 0.2, rasp: 1.0, cut: 0.65, q: 0.9 },
 };
 
@@ -290,6 +292,8 @@ export class CarAudio {
         this._burst({ freq: 4200, q: 2, dur: 0.5, gain: 0.25 * k, sweep: 0.7 }); // Glas/Metall
         break;
       }
+      // Auflieger: Königszapfen rastet ein bzw. löst sich, danach Druckluft
+      case 'kuppeln': this._thump(75, 0.22, 0.8); this._burst({ freq: 2600, q: 2.5, dur: 0.14, gain: 0.35, sweep: 0.6 }); setTimeout(() => this.ctx && this._burst({ freq: 3200, q: 0.6, dur: 0.9, gain: 0.28, type: 'highpass', sweep: 0.7 }), 350); break;
       // Signaltöne (Versteckspiel, Blitzer …): Folge aus Frequenz und Versatz (s)
       case 'signal': { const L = SIGNALS[ev.k]; if (L) for (const [f, t, d, g, w] of L) this._tone(f, t, d, g * (ev.g || 1), w); break; }
       case 'scrape': this._burst({ freq: 2200, q: 1.2, dur: 0.3, gain: clamp(ev.v / 20, 0.1, 0.5), sweep: 0.8 }); break;
@@ -363,6 +367,11 @@ export class CarAudio {
         eng.jake.frequency.setTargetAtTime(fire, now, k);
         eng.jakeG.gain.setTargetAtTime(v.engineBrake ? 0.12 * nr + 0.05 : 0, now, 0.04);
       }
+    }
+    // Lkw: Druckluft zischt beim Lösen der Bremse und beim Anhalten, der Retarder heult
+    if (this.spec.truck) {
+      const b = v.brake > 0.15 && v.gear !== -1; if (this._luft && !b) this._burst({ freq: 3400, q: 0.5, dur: 0.35 + 0.4 * this._luft, gain: 0.1 + 0.16 * this._luft, type: 'highpass', sweep: 0.75 }); this._luft = b ? Math.min(1, (this._luft || 0.1) + dt * 1.2) : 0;
+      if (sp < 0.15 && this._rollt) { this._rollt = false; this._burst({ freq: 2600, q: 0.5, dur: 1.1, gain: 0.24, type: 'highpass', sweep: 0.8 }); } else if (sp > 2) this._rollt = true;
     }
     if (eng.hy && v.ers) {
       // Formel 1: die MGU-K singt beim Abgeben und beim Laden (Tonhöhe mit der Kurbelwelle)

@@ -108,6 +108,13 @@ Ablauf eines Rennens: Lobby → Startaufstellung (alle laden die Welt am Start) 
 - **Formel 1 – Red Bull RB22 (2026):** nach dem neuen Reglement 2026: 768 kg Mindestgewicht (inkl. Fahrer, ohne Kraftstoff), 3,40 m Radstand, 1,90 m Breite, 18-Zoll-Räder mit 280 mm (vorn) und 375 mm (hinten) breiten Slicks. Antrieb: Red Bull Ford DM01, ein 1,6-l-V6-Turbo ohne MGU-H mit ≈ 400 kW plus MGU-K mit 350 kW (zusammen ≈ 1020 PS), Energiespeicher 4 MJ, 8-Gang-Getriebe, Push-Rod-Aufhängung vorn und hinten.
   Im Spiel: Die MGU-K gibt Leistung aus der Batterie ab (volle 350 kW bis 290 km/h, darüber abnehmend) und lädt beim Bremsen, beim Rollen und bei Teillast; ist der Speicher leer, fehlt fast die Hälfte der Leistung. **Aktive Aerodynamik:** Auf Geraden bei Vollgas flachen die Klappen von Front- und Heckflügel ab (Gerade-Modus, weniger Luftwiderstand), beim Bremsen, Lupfen oder Einlenken schließen sie (Kurven-Modus, viel Abtrieb). **Überholmodus** mit der Leertaste (ein F1-Auto hat keine Handbremse): 350 kW bis 337 km/h. **ERS abschalten** mit `H` (ein F1-Auto hat auch keine Hupe) oder per Klick auf „ERS“ in der Anzeige: Dann fährt das Auto nur mit dem Verbrenner (≈ 544 PS) und gewinnt keine Energie zurück; `H` schaltet es wieder ein. Bremsen bis ≈ 5 g bei hohem Tempo (300–0 km/h in rund 110 m); viel Grip in Kurven: rund 2,6 g bei 60 km/h, 4,4 g bei 200 km/h und 7 g bei 300 km/h. **Kurven kosten kein Tempo:** Beim Abbiegen fährt der RB22 so schnell weiter wie mit denselben Pedalen geradeaus – mit Vollgas beschleunigt er in der Kurve wie auf der Geraden, beim Rollen wird er nur so langsamer wie auf der Geraden; nur Bremsen und Schleudern kosten Tempo. Anzeige unten rechts: Ladezustand, Leistung der MGU-K, Flügelmodus, Überholmodus. Das rote Regenlicht leuchtet bei Regen, Nebel und nachts und blinkt, während das Auto ohne Bremsen Energie zurückgewinnt. Kameras 3 und 4: T-Cam über der Airbox und Frontkamera vor dem Cockpit.
   Modell: schmale Pfeil-Nase mit Startnummer 3 (Max Verstappen), Halo, Fahrer mit Helm, eng anliegende Seitenkästen, Frontflügel mit zwei beweglichen Klappen, Heckflügel mit beweglicher Klappe, Diffusor, Radabdeckungen, Lackierung in Hochglanz-Blau mit Rot und Gelb – ohne Logos. Maße, Gewicht, Reifen und Leistungsgrenzen stammen aus dem FIA-Reglement und Presseberichten; Leistung im Detail, Übersetzungen, Abtrieb und Fahrleistungen (0–100 ≈ 2,5 s, ≈ 350 km/h) sind Schätzungen, weil das Team sie nicht veröffentlicht. Echte F1-Autos haben keine Scheinwerfer; damit man nachts etwas sieht, leuchtet hier trotzdem ein Lichtkegel. ABS und Traktionskontrolle sind in der Formel 1 verboten, bleiben hier aber als abschaltbare Fahrhilfen.
+- **Lkw:** vier Sattelzüge zum Fahren: Mercedes-Benz Actros L (850 PS), Volvo FH16 (1.050 PS), Scania 770 S V8 (1.020 PS) und Kenworth T909 Road Train (1.200 PS, drei Auflieger, 110 t). Leistung, Drehmoment und Tempo liegen für das Spiel über der Serie; die Serienwerte stehen im Datenblatt. Gewicht, Achslast, Gänge (die Automatik überspringt welche), gefedertes Fahrerhaus, Retarder, Motorbremse und Druckluft sind nachgebildet. Mit 40 t schafft der Actros 0–80 km/h in rund 25 s, der Volvo in rund 20 s.
+- **Aufträge (Menü „Aufträge“):** 20 erfundene Firmen vergeben Fracht für die Lkw. Ablauf: Auftrag in der Frachtbörse annehmen → zum Absender fahren (oder gegen ein Fünftel weniger Lohn sofort beladen starten) → in der gelben Ladezone anhalten, `Enter` → mit dem Auflieger der Firma zum Ziel → in der Ladezone anhalten, `Enter`.
+  - **Entfernung:** Nahverkehr, Regional und Fernverkehr (in Deutschland zwischen echten Städten, sonst im Umkreis). Die Offline-Fassung bleibt im Hamburger Kartenausschnitt.
+  - **Fracht:** Plane, Kühlkoffer, Container, Tank, Mulde, Plateau und Tieflader mit sichtbarer Ladung (Stahlrollen, Rohre, Holz, Betonplatten, Bagger). Das Gewicht wirkt auf das Fahren.
+  - **Lohn:** nach Strecke, Gewicht, Art der Fracht und Eile. Verspätung, Unfälle und zu schnelle Kurven kosten Lohn, pünktlich und heil gibt es eine Prämie. Bezahlt wird nur selbst gefahrene Strecke. Das Geld liegt auf demselben Konto wie im realistischen Modus.
+  - **Fahrerstufe:** Jede Lieferung bringt Erfahrung. Kühlfracht gibt es ab Stufe 2, Zerbrechliches ab 3, Gefahrgut ab 4, Schwerlast ab 5.
+  - Im Auto und im Mehrspieler-Modus ruht der Auftrag samt Frist. Der Stand wird im Browser gespeichert.
 - **⛽ Realistischer Modus:** einschaltbar im Menü unter „Realistisch“ oder im Schnellmenü (Taste `Z`). Er läuft in der freien Fahrt und in der Open World (dort entscheidet jeder für sich); in Rennen und beim Verstecken pausiert er. Der Stand wird im Browser gespeichert.
   - **Geld:** Jeder gefahrene Kilometer bringt 5 €. Los geht es mit 50 €.
   - **Tank:** Jedes Auto hat einen eigenen Tank mit echtem Verbrauch aus Drehmoment und Drehzahl (Elektroautos eine Batterie, die beim Bremsen lädt); auf Wunsch 3- oder 6-facher Verbrauch. An eine Zapfsäule fahren, anhalten, `Enter` – bezahlt wird der Preis von der Preistafel der Tankstelle. Wird es knapp, zeigt `Enter` den Weg zur nächsten Tankstelle. Ist der Tank leer, bleibt das Auto stehen und die Pannenhilfe kommt (60 € plus Kraftstoff).
@@ -173,7 +180,7 @@ Ablauf eines Rennens: Lobby → Startaufstellung (alle laden die Welt am Start) 
 | H | Hupe (Formel 1: ERS an/aus) |
 | J · X · I | Traktionskontrolle · ESP · ABS an / aus |
 | V | Tempobegrenzer (realistischer Modus: folgt den Schildern) |
-| Enter | Realistischer Modus: tanken, bezahlen, Pannenhilfe, Weg zur Tankstelle |
+| Enter | Aufträge: beladen und abliefern · Realistischer Modus: tanken, bezahlen, Pannenhilfe, Weg zur Tankstelle |
 | Z | Schnellmenü (Uhrzeit, Wetter, Verkehr, realistischer Modus) ohne Pause |
 | N | Zeitraffer umschalten |
 | U | km/h ↔ mph |
@@ -213,7 +220,10 @@ src/
   vehicles/specs.js    Fahrzeugdatenbank mit technischen Daten
   vehicles/physics.js  Fahrdynamik (Motor, Turbo, Getriebe, Reifen, Aerodynamik, Assistenzsysteme)
   vehicles/models.js   3D-Modelle: Auswahl nach Datenblatt
-  vehicles/rig.js      fahrbare Lkw mit Aufliegern und Dollys
+  vehicles/rig.js      fahrbare Lkw mit Aufliegern und Dollys · vehicles/sattel.js Fahrerhäuser
+  vehicles/anhaenger.js Aufliegerarten und Zugbildung · vehicles/ladung.js offene Auflieger mit Ladung
+  jobs/jobs.js         Aufträge: Frachtbörse, Ablauf, Lohn, Stufen · jobs/firmen.js Firmen, Fracht, Orte
+  jobs/zone.js         … Ladezone auf der Straße · jobs/pane.js Menü-Reiter · ui/jobhud.js Anzeige beim Fahren
   vehicles/body.js     Karosserie-Generator (Querschnitte, Radläufe, Glas, Säulen), Räder
   vehicles/hypercar.js Hypercar aus Karosserie, Detail-Baukasten und Rädern
   vehicles/formula.js  Formel-1-Auto (Reglement 2026): Monocoque, Halo, Flügel mit beweglichen Klappen, Aufhängung

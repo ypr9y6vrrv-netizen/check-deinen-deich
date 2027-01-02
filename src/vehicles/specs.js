@@ -291,43 +291,76 @@ export const CARS = [
     note: 'Der Firmenwagen. Wer 1-2-3-4 tippt, hat es eilig – mit 5 hinterher sehr eilig.',
     look: { style: 'passat', color: '#d2051e', accent: '#ffffff' },
   }),
+  // Lkw: Serienmotoren der stärksten Fernverkehrs-Modelle, für das Spiel leistungsgesteigert und ohne Tempobegrenzer (Serienwerte in note).
+  // truck: leer = Gewicht der Zugmaschine, solo = Vorderachsanteil ohne Auflieger, achslast = Last auf den Antriebsachsen (Anfahrgrip)
   H({
-    id: 'actros', maker: 'Mercedes-Benz', name: 'Actros 1863 LS Sattelzug', year: 2023, cat: 'Lkw (40 t)', country: 'DE',
-    engine: { kind: 'diesel', layout: 'R6 OM 473 (15,6 l)', displacement: 15600, cylinders: 6, aspiration: 'Turbo + Turbo-Compound', turbos: 1, maxBoost: 2.8,
-      idle: 550, redline: 1800, limiter: 1900, powerKW: 460, powerRpm: 1600, peakTorque: 3000, torqueFrom: 1100, torqueTo: 1300, spool: 1.0, naFrac: 0.45, inertia: 3.2, lowFrac: 0.55,
+    id: 'actros', maker: 'Mercedes-Benz', name: 'Actros L 1863 LS „Power“', year: 2024, cat: 'Sattelzug (40 t)', country: 'DE',
+    engine: { kind: 'diesel', layout: 'R6 OM 473 (15,6 l), leistungsgesteigert', displacement: 15600, cylinders: 6, aspiration: 'Turbo + Turbo-Compound', turbos: 1, maxBoost: 3.4,
+      idle: 550, redline: 1900, limiter: 2000, powerKW: 625, powerRpm: 1700, peakTorque: 4200, torqueFrom: 950, torqueTo: 1350, spool: 0.7, naFrac: 0.5, inertia: 3.2, lowFrac: 0.6,
       sound: { kind: 'diesel6', base: 1.0 } },
-    trans: { label: '12-Gang Mercedes PowerShift 3', gears: 12, shift: 0.45, first: 6, top: 96, final: 2.533, spread: 0.97 },
+    trans: { label: '12-Gang Mercedes PowerShift', gears: 12, shift: 0.26, first: 8, top: 152, final: 2.533, spread: 0.97 },
     drive: 'RWD', mass: 40000, wf: 0.25, wheelbase: 3.7, track: 2.05, cg: 1.4,
-    dims: { L: 6.1, W: 2.5, H: 3.9 },
-    tire: { r: 0.52, mu: 0.85, desc: '315/70 R22.5 · 315/70 R22.5' },
-    aero: { cd: 0.55, A: 10.2, clA: 0, bal: 0.5 },
-    vmax: 89, vmaxNote: 'Lkw-Begrenzer (EU)', z100: '–', z200: '–',
-    // Anhänger: front = Bug vor dem Königszapfen, axleBack = Königszapfen bis Achsmitte, hitch = Sattelkupplung vor der Antriebsachse
-    truck: { trailers: [{ len: 13.6, front: 1.6, axleBack: 7.7, hitch: 0.6, kind: 'curtain', color: '#1c2f5c', text: ['WELTFAHRT', 'HYPERCARS AUF DER ECHTEN ERDE', [0.86, 0.86, 0.84]] }], cab: 'eu' },
-    look: { style: 'truck-eu', color: '#d8d8d8', accent: '#1f2d4d' },
+    dims: { L: 6.1, W: 2.5, H: 3.95 },
+    tire: { r: 0.52, mu: 0.85, desc: '385/55 R22.5 · 315/70 R22.5' },
+    aero: { cd: 0.5, A: 10.2, clA: 0, bal: 0.5 },
+    vmax: 140, vmaxNote: 'ohne Begrenzer; Serie 89', z100: '≈ 43 s (40 t)', z200: '–',
+    truck: { leer: 8100, solo: 0.6, achslast: 14000, cab: 'eu', haus: { style: 'mb', name: ['ACTROS', '850 PS'], nameCol: [0.03, 0.05, 0.1] }, trailers: [{ len: 13.6, front: 1.6, axleBack: 7.7, hitch: 0.6, leer: 6900, kind: 'curtain', color: '#1c2f5c', text: ['WELTFAHRT', 'HYPERCARS AUF DER ECHTEN ERDE', [0.86, 0.86, 0.84]] }] },
+    note: 'Serie: 460 kW (625 PS), 3.000 Nm, 89 km/h (EU-Begrenzer). Leistung, Drehmoment, Übersetzung und Tempo sind hier für das Spiel gesteigert.',
+    look: { style: 'truck-eu', color: '#c9ced3', accent: '#1f2d4d' },
+  }),
+  H({
+    id: 'fh16', maker: 'Volvo', name: 'FH16 780 Globetrotter XL „Power“', year: 2024, cat: 'Sattelzug (40 t)', country: 'SE',
+    engine: { kind: 'diesel', layout: 'R6 D17 (17,3 l), leistungsgesteigert', displacement: 17300, cylinders: 6, aspiration: 'Turbo', turbos: 1, maxBoost: 3.6,
+      idle: 550, redline: 1900, limiter: 2000, powerKW: 772, powerRpm: 1700, peakTorque: 5000, torqueFrom: 950, torqueTo: 1400, spool: 0.75, naFrac: 0.5, inertia: 3.4, lowFrac: 0.6,
+      sound: { kind: 'diesel6', base: 0.95 } },
+    trans: { label: '12-Gang I-Shift', gears: 12, shift: 0.22, first: 8, top: 162, final: 2.31, spread: 0.97 },
+    drive: 'RWD', mass: 40000, wf: 0.25, wheelbase: 3.7, track: 2.05, cg: 1.4,
+    dims: { L: 6.1, W: 2.5, H: 3.98 },
+    tire: { r: 0.52, mu: 0.86, desc: '385/55 R22.5 · 315/70 R22.5' },
+    aero: { cd: 0.5, A: 10.2, clA: 0, bal: 0.5 },
+    vmax: 150, vmaxNote: 'ohne Begrenzer; Serie 89', z100: '≈ 32 s (40 t)', z200: '–',
+    truck: { leer: 8600, solo: 0.6, achslast: 14500, cab: 'eu', haus: { style: 'volvo', name: ['FH16', '1050 PS'] }, trailers: [{ len: 13.6, front: 1.6, axleBack: 7.7, hitch: 0.6, leer: 8200, kind: 'kuehl', color: '#e6e8ea', text: ['WELTFAHRT', '', [0.02, 0.2, 0.42]] }] },
+    note: 'Serie: 574 kW (780 PS), 3.800 Nm, 89 km/h (EU-Begrenzer). Leistung, Drehmoment, Übersetzung und Tempo sind hier für das Spiel gesteigert.',
+    look: { style: 'truck-eu', color: '#0d3b66', accent: '#e8e8e8' },
+  }),
+  H({
+    id: 'scania-770s', maker: 'Scania', name: '770 S V8 Highline „Power“', year: 2023, cat: 'Sattelzug (40 t)', country: 'SE',
+    engine: { kind: 'diesel', layout: 'V8 DC16 (16,4 l), leistungsgesteigert', displacement: 16400, cylinders: 8, aspiration: 'Turbo', turbos: 1, maxBoost: 3.5,
+      idle: 550, redline: 2000, limiter: 2100, powerKW: 750, powerRpm: 1850, peakTorque: 4900, torqueFrom: 950, torqueTo: 1450, spool: 0.7, naFrac: 0.5, inertia: 3.5, lowFrac: 0.6,
+      sound: { kind: 'diesel8', base: 1.0 } },
+    trans: { label: '12+2-Gang Opticruise G33', gears: 12, shift: 0.24, first: 8, top: 162, final: 2.59, spread: 0.97 },
+    drive: 'RWD', mass: 40000, wf: 0.25, wheelbase: 3.7, track: 2.05, cg: 1.4,
+    dims: { L: 6.1, W: 2.5, H: 4.0 },
+    tire: { r: 0.52, mu: 0.86, desc: '385/55 R22.5 · 315/70 R22.5' },
+    aero: { cd: 0.52, A: 10.2, clA: 0, bal: 0.5 },
+    vmax: 150, vmaxNote: 'ohne Begrenzer; Serie 89', z100: '≈ 33 s (40 t)', z200: '–',
+    truck: { leer: 8700, solo: 0.6, achslast: 14500, cab: 'eu', haus: { style: 'scania', name: ['770 S', 'V8 1020 PS'] }, trailers: [{ len: 13.6, front: 1.6, axleBack: 7.7, hitch: 0.6, leer: 6400, kind: 'curtain', color: '#5c0c12', text: ['WELTFAHRT', 'HYPERCARS AUF DER ECHTEN ERDE', [0.9, 0.86, 0.7]] }] },
+    note: 'Serie: 566 kW (770 PS), 3.700 Nm, 89 km/h (EU-Begrenzer). Leistung, Drehmoment, Übersetzung und Tempo sind hier für das Spiel gesteigert.',
+    look: { style: 'truck-eu', color: '#8d0f16', accent: '#e8e8e8' },
   }),
   H({
     id: 'roadtrain', maker: 'Kenworth', name: 'T909 Road Train (3 Anhänger)', year: 2022, cat: 'Road Train (≈ 110 t)', country: 'AU',
-    engine: { kind: 'diesel', layout: 'R6 Cummins X15 (15 l)', displacement: 14900, cylinders: 6, aspiration: 'Turbo (VGT)', turbos: 1, maxBoost: 2.6,
-      idle: 600, redline: 2000, limiter: 2100, powerKW: 447, powerRpm: 1800, peakTorque: 2779, torqueFrom: 1000, torqueTo: 1200, spool: 1.1, naFrac: 0.45, inertia: 3.4, lowFrac: 0.55,
+    engine: { kind: 'diesel', layout: 'R6 Cummins X15 (15 l), leistungsgesteigert', displacement: 14900, cylinders: 6, aspiration: 'Turbo (VGT)', turbos: 1, maxBoost: 3.8,
+      idle: 600, redline: 2100, limiter: 2200, powerKW: 883, powerRpm: 1900, peakTorque: 6200, torqueFrom: 1000, torqueTo: 1350, spool: 0.8, naFrac: 0.5, inertia: 3.6, lowFrac: 0.6,
       sound: { kind: 'diesel6us', base: 1.0 } },
-    trans: { label: '18-Gang Eaton Fuller (RTLO-22918B)', gears: 18, shift: 0.55, first: 4.5, top: 108, final: 3.9, spread: 0.98 },
+    trans: { label: '18-Gang Eaton UltraShift Plus', gears: 18, shift: 0.3, first: 6, top: 138, final: 3.9, spread: 0.98 },
     drive: 'RWD', mass: 110000, wf: 0.1, wheelbase: 5.6, track: 2.05, cg: 1.6,
     dims: { L: 8.6, W: 2.5, H: 4.1 },
-    tire: { r: 0.52, mu: 0.8, desc: '11R22.5' },
-    aero: { cd: 0.75, A: 10.5, clA: 0, bal: 0.5 },
-    vmax: 100, vmaxNote: 'Road-Train-Limit (NT)', z100: '–', z200: '–',
-    truck: { trailers: [
-      { len: 13.2, front: 1.3, axleBack: 9.3, hitch: 0, kind: 'tipper', color: '#b4b7bb' },
-      { len: 13.2, front: 1.3, axleBack: 9.3, kind: 'tipper', color: '#b4b7bb', dolly: 3.8 },   // dolly: Zugöse bis Dolly-Achse (= Sattelkupplung)
-      { len: 13.2, front: 1.3, axleBack: 9.3, kind: 'tipper', color: '#b4b7bb', dolly: 3.8 },
+    tire: { r: 0.52, mu: 0.82, desc: '11R22.5' },
+    aero: { cd: 0.7, A: 10.5, clA: 0, bal: 0.5 },
+    vmax: 130, vmaxNote: 'ohne Anhänger; voll beladen ≈ 110', z100: '≈ 136 s (110 t)', z200: '–',
+    truck: { leer: 11500, solo: 0.45, achslast: 30000, trailers: [
+      { len: 13.2, front: 1.3, axleBack: 9.3, hitch: 0, leer: 8500, kind: 'tipper', color: '#b4b7bb' },
+      { len: 13.2, front: 1.3, axleBack: 9.3, leer: 8500, kind: 'tipper', color: '#b4b7bb', dolly: 3.8 },   // dolly: Zugöse bis Dolly-Achse (= Sattelkupplung)
+      { len: 13.2, front: 1.3, axleBack: 9.3, leer: 8500, kind: 'tipper', color: '#b4b7bb', dolly: 3.8 },
     ], cab: 'us' },
+    note: 'Serie: 447 kW (608 PS), 2.779 Nm. Leistung, Drehmoment, Übersetzung und Tempo sind hier für das Spiel gesteigert.',
     look: { style: 'truck-us', color: '#a1161b', accent: '#e3e3e3' },
   }),
 ];
 
 // NO₂-Boost: der Road Train erreicht sein Datenblatt-Tempo nicht ganz; Zielwert = 130 % des im Spiel gefahrenen Höchsttempos (km/h)
-const NOS_TOP = { roadtrain: 84 };
+const NOS_TOP = { roadtrain: 143 };
 for (const c of CARS) if (NOS_TOP[c.id]) c.nosTop = NOS_TOP[c.id];
 
 // Abgeleitete Werte vorbereiten

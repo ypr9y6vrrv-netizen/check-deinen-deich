@@ -33,6 +33,7 @@ import { OsmExtra } from './world/osmextra.js';
 import { Navi } from './navi/navi.js';
 import { SaveGame } from './save/savegame.js';
 import { Battle } from './battle/battle.js';
+import { Jobs } from './jobs/jobs.js';
 import { RealMode } from './real/real.js';
 import { PRESETS } from './ui/places.js';
 import { applyDisplay } from './ui/display.js';
@@ -84,6 +85,7 @@ const STORE = 'weltfahrt.einstellungen.v1';
 const PHYS_DT = 1 / 120;
 const pad2 = (n) => String(n).padStart(2, '0');
 
+const clampAbs = (x, m) => Math.max(-m, Math.min(m, x));
 class App {
   constructor() {
     const params = this.params = new URLSearchParams(location.search);
@@ -151,6 +153,7 @@ class App {
     let saved = null;
     try { saved = localStorage.getItem('weltfahrt.auto'); } catch (e) { void e; }   // Speicher kann gesperrt sein (z. B. in eingebetteten Seiten)
     this.carId = carById(params.get('car') || saved || 'chiron-ss').id;   // unbekannte Kennung (z. B. entferntes Fahrzeug) → erstes Auto
+    this.jobs = new Jobs(this);   // Frachtaufträge für die Lkw
     this._makeCar(carById(this.carId));
     this.lastPlace = this.defaultPlace();
     this.edgeT = 0;
@@ -304,8 +307,8 @@ class App {
       if (this.battle.active) { this.toast('Im Battle-Modus wird nicht gespeichert'); return; } const err = this.save.quick(); this.toast(err || 'Spielstand gespeichert (Schnellspeicherung)'); if (this.menu.isOpen && this.menu.tab === 'save') this.menu.show('save'); });
     I.on('map', navOk(() => { this.openWorldMap(); }));
     I.on('lights', () => { this.lightsMode = this.lightsMode === 'auto' ? 'on' : this.lightsMode === 'on' ? 'off' : 'auto'; this.toast('Licht: ' + { auto: 'Automatik', on: 'an', off: 'aus' }[this.lightsMode]); });
-    I.on('reset', () => { if (!this.battle.hold && !this.real.hold) this.resetToRoad(); });
-    I.on('action', () => this.real.action()); this.hud.real.onAction = () => this.real.action();
+    I.on('reset', () => { if (!this.battle.hold && !this.real.hold && !this.jobs.hold) this.resetToRoad(); });
+    const act = () => { if (!this.jobs.action()) this.real.action(); }; I.on('action', act); this.hud.job.onAction = () => this.jobs.action(); this.hud.real.onAction = () => this.real.action();
     I.on('fullscreen', () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); });
     I.on('gearbox', () => { this.applySettings({ gearbox: this.settings.gearbox === 'auto' ? 'manual' : 'auto' }); this.toast('Getriebe: ' + (this.settings.gearbox === 'auto' ? 'Automatik' : 'manuell (E/Q)')); });
     I.on('mute', () => { this.audio.setMuted(!this.audio.muted); this.toast(this.audio.muted ? 'Ton aus' : 'Ton an'); });
@@ -421,7 +424,7 @@ class App {
 
   // ------------------------------------------------------------ Fahrzeug
   _makeCar(spec) {
-    const old = this.car;
+    const old = this.car; if (this.jobs) spec = this.jobs.rig(spec);   // Auftrag: Auflieger und Gewicht der Fracht
     if (this.model) {
       this.scene.remove(this.model.group);
       for (const t of this.model.trailers) this.scene.remove(t.group);
@@ -467,6 +470,8 @@ class App {
     if (!e && this._slowT) { e = this._mapNote = document.createElement('div'); e.className = 'hud-pill oben'; document.body.appendChild(e); }
     if (e) { e.style.display = this._slowT && !this.menu.isOpen ? '' : 'none'; const text = car.wait > 12 ? 'Karte voraus nicht erreichbar – umdrehen oder warten' : 'Karte lädt nach – Tempo wird angepasst'; if (e.textContent !== text) e.textContent = text; }
   }
+
+  _marks() { const a = this.real.marks(), b = this.jobs.marks(); return a && b ? a.concat(b) : a || b; }
 
   position() {
     if (this.started && this.world.s) {
@@ -794,13 +799,13 @@ class App {
       this.acc += dt;
       let n = 0;
       const shiftUp = inp.shiftUp, shiftDown = inp.shiftDown;
-      if (this.battle.hold || this.real.hold) { car.u = 0; car.v = 0; car.yawRate = 0; this.acc = 0; }   // Startaufstellung/Countdown, Polizeikontrolle: Auto steht
+      if (this.battle.hold || this.real.hold || this.jobs.hold) { car.u = 0; car.v = 0; car.yawRate = 0; this.acc = 0; }   // Startaufstellung/Countdown, Polizeikontrolle: Auto steht
       while (this.acc >= PHYS_DT && n < 12) {
         const pv = this._prev || (this._prev = {});
         pv.x = car.x; pv.y = car.y; pv.z = car.z; pv.theta = car.theta; pv.pitch = car.pitch; pv.roll = car.roll; pv.ok = true;
         car.step(PHYS_DT, inp, W, opts);
         inp.shiftUp = false; inp.shiftDown = false;
-        for (const ev of car.events) { this.audio.event(ev); if (ev.type === 'crash') this.rig.shake = Math.max(this.rig.shake, ev.v * 0.02); }
+        for (const ev of car.events) { this.audio.event(ev); if (ev.type === 'crash') this.jobs.hit(ev.v); if (ev.type === 'crash') this.rig.shake = Math.max(this.rig.shake, ev.v * 0.02); }
         this.acc -= PHYS_DT; n++;
       }
       void shiftUp; void shiftDown;
@@ -815,7 +820,7 @@ class App {
       this._updateCache(false);
       // Verkehr
       const tC = performance.now(); P.phys = P.phys * 0.9 + (tC - tB) * 0.1;
-      this.real.update(dt); this._simulate(dt, this._playerBox());
+      this.real.update(dt); this.jobs.update(dt); this._simulate(dt, this._playerBox());
       P.traffic = P.traffic * 0.9 + (performance.now() - tC) * 0.1;
       this._trafficCollisions();
       this.odo += Math.abs(car.u) * dt;
@@ -910,7 +915,7 @@ class App {
         hour: this.time.hour, weekday: this._weekday(), dateText: this.timeInfo().dateText + (this.live.active && this.live.text ? ' · Live: ' + this.live.text : ''), timeScale: this.time.scale,
         trafficOn: this.traffic.enabled, trafficCount: this.traffic.vehicles.length, fps: this.fps, res: Math.round((this.resScale || 1) * 100), world: W, traffic: this.traffic,
         surfaceText: car.surface === 'grass' ? 'Gelände' : car.surface === 'gravel' ? 'Schotter' : '',
-        navi: this.navi.hudInfo(this.time.hour, this.time.scale), naviMap: this.navi.mapData(), naviLock: this.naviLocked(), battle: this.battle.hudMarkers(), zone: this.battle.hudZone(), real: this.real.hudInfo(), marks: this.real.marks(), pad: this.input.padIndex >= 0,
+        navi: this.navi.hudInfo(this.time.hour, this.time.scale), naviMap: this.navi.mapData(), naviLock: this.naviLocked(), battle: this.battle.hudMarkers(), zone: this.battle.hudZone(), real: this.real.hudInfo(), job: this.jobs.hudInfo(), marks: this._marks(), pad: this.input.padIndex >= 0,
         f1: car.ers ? { soc: car.soc / (car.ers.mj * 1e6), p: car.ersP, ovr: car.overtake, aero: car.aeroOpen, off: this.settings.ers === false, secret: car.secretOn && this.settings.ers !== false ? (car.SX ? car.SX.vmax : 600) : 0 } : null,
       });
     }
@@ -920,7 +925,7 @@ class App {
     const tR = performance.now();
     // Während Kacheln geladen werden, steht das Bild: nur wenige Bilder je Sekunde zeichnen, die Rechenzeit gehört dem Kachelbau
     if (this.pending || this.freeze) { if (tR - (this._drawn || 0) < 150) return; this._drawn = tR; }
-    this.env.renderSky(this.camera);
+    this.jobs.render(); this.env.renderSky(this.camera);
     if (this.postOn) this.post.render(this.scene, this.camera, dt, { groundY: focus.y });
     else { GLOW.value = 1; this.renderer.render(this.scene, this.camera); }
     P.render = P.render * 0.9 + (performance.now() - tR) * 0.1;
@@ -932,6 +937,12 @@ class App {
     const g = M.group;
     g.position.set(car.x - W.origin.x, car.y, car.z - W.origin.z);
     g.rotation.set(car.pitch - car.dynPitch, car.theta - Math.PI / 2, -car.roll - car.dynRoll, 'YXZ');
+    if (M.cab && dt > 0) {   // gefedertes Fahrerhaus der Lkw: nickt beim Bremsen und Anfahren nach, im Stand zittert es mit dem Motor
+      const F = M.feder || (M.feder = { p: 0, vp: 0, r: 0, vr: 0 }), h = Math.min(dt, 0.05), sp = Math.abs(car.u), rau = car.surface === 'road' ? 0.25 : 1, j = (this._phase = (this._phase || 0) + h * (2 + sp)) ;
+      F.vp += ((-clampAbs(-car.ax, 4) * 0.011 + Math.sin(j * 1.9) * Math.sin(j * 0.73) * 0.004 * rau * Math.min(1, sp / 8) - F.p) * 75 - F.vp * 6) * h; F.p += F.vp * h;
+      F.vr += ((-clampAbs(car.ay, 4) * 0.009 + Math.sin(j * 1.3) * 0.003 * rau * Math.min(1, sp / 8) - F.r) * 60 - F.vr * 6) * h; F.r += F.vr * h;
+      const dead = this.real.live && this.real.empty, z = dead ? 0 : 0.0012 * Math.max(0, 1 - (car.rpm - 550) / 900); M.cab.rotation.set(F.p + Math.sin(this.frame * 2.1) * z * 0.4, 0, F.r + Math.sin(this.frame * 1.7) * z);
+    }
     for (const w of M.wheels) {
       if (w.front) w.pivot.rotation.y = car.delta;
       w.spin.rotation.x = -car.wheelRot;
@@ -973,7 +984,8 @@ class App {
       const at = (x, z) => { const g = W.groundAt(x, z, car.y + 1, this._ga || (this._ga = {}), car.onRoad); return g.known && g.bad !== 1 ? g.h : car.y; };
       const ya = at(t.ax, t.az), yh = at(t.hx, t.hz);
       tm.body.position.set(t.ax - W.origin.x, ya, t.az - W.origin.z);
-      tm.body.rotation.set(Math.atan2(yh - ya, t.axleBack), t.phi - Math.PI / 2, 0, 'YXZ');
+      if (dt > 0) { const dp = tm.phi === undefined ? 0 : Math.atan2(Math.sin(t.phi - tm.phi), Math.cos(t.phi - tm.phi)); tm.phi = t.phi; tm.roll = (tm.roll || 0) + (clampAbs(car.u * dp / dt, 5) * 0.008 - (tm.roll || 0)) * Math.min(1, dt * 2.5); }   // Aufbau neigt sich in der Kurve nach außen
+      tm.body.rotation.set(Math.atan2(yh - ya, t.axleBack), t.phi - Math.PI / 2, -(tm.roll || 0), 'YXZ');
       if (tm.dolly) {
         const c = Math.cos(t.dphi), s = Math.sin(t.dphi); tm.dolly.position.set(t.hx - W.origin.x, yh, t.hz - W.origin.z);
         tm.dolly.rotation.set(Math.atan2(at(t.hx + c, t.hz - s) - at(t.hx - c, t.hz + s), 2), t.dphi - Math.PI / 2, 0, 'YXZ');
@@ -1003,7 +1015,7 @@ class App {
         const dvT = j / m2;
         v.v = Math.max(0, v.v - dvT * Math.max(0, -(v.hx * hit.nx + v.hz * hit.nz)) - dvT * 0.3);
         if (!v.chase) v.crashed = 5; if (v.push) v.push(-hit.nx * dvT, -hit.nz * dvT);
-        if (-vn > 1.5) { this.audio.event({ type: 'crash', v: -vn }); this.rig.shake = Math.max(this.rig.shake, -vn * 0.02); car.crash = Math.max(car.crash, -vn); }
+        this.jobs.hit(-vn); if (-vn > 1.5) { this.audio.event({ type: 'crash', v: -vn }); this.rig.shake = Math.max(this.rig.shake, -vn * 0.02); car.crash = Math.max(car.crash, -vn); }
       }
     }
   }

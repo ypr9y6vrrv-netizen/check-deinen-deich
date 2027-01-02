@@ -44,21 +44,22 @@ export function buildTruck(spec) {
   const L = { head: lamp('#ffffff', 2.5), tail: lamp('#ff1010', 1.2), mark: new THREE.MeshBasicMaterial({ vertexColors: true }) };
   const paint = (c, o = {}) => new THREE.MeshPhysicalMaterial({ color: c, vertexColors: true, metalness: 0.3, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.08, ...o });
   // Zugmaschine: Bezugspunkt der Bauteile ist die Antriebsachse, der des Fahrzeugs der Schwerpunkt
-  const kit = truckKit(us ? 'us' : 'eu', us ? { zA: -spec.wheelbase, sleeper: 4.6, bull: true } : {}), rear = us ? [-0.66, 0.66] : [0], zF = us ? -spec.wheelbase - 1.42 : -5.12, zR = us ? 1.36 : 0.98, cab = new THREE.Group();
-  addKit(cab, kit, paint(spec.look.color), L); cab.position.z = b; group.add(cab);
+  const kit = truckKit(us ? 'us' : 'eu', us ? { zA: -spec.wheelbase, sleeper: 4.6, bull: true } : { ...spec.truck.haus, hoses: spec.truck.trailers.length > 0 }), rear = us ? [-0.66, 0.66] : [0], zF = us ? -spec.wheelbase - 1.42 : -5.18, zR = us ? 1.36 : 0.98, P = paint(spec.look.color), cab = new THREE.Group(); let feder = null;
+  addKit(cab, us ? kit : kit.base, P, L); cab.position.z = b; group.add(cab);
+  if (!us) { const PZ = -3.9, PY = 1.1; feder = new THREE.Group(); feder.position.set(0, PY, b + PZ); const h = new THREE.Group(); h.position.set(0, -PY, -PZ); addKit(h, kit.cab, P, L); feder.add(h); group.add(feder); }   // gefedertes Fahrerhaus: nickt und wankt um seinen Drehpunkt
   for (const s of [1, -1]) addAxle(group, wheels, r, -a, us ? 0.3 : 0.32, [s], { front: true });
   for (const z of rear) addAxle(group, wheels, r, b + z, 0.58, [1, -1], { dual: true });
   shadow(group, zF + b, zR + b, [-a, ...rear.map(z => z + b)]);
   const spot = new THREE.SpotLight(0xfff4e0, 0, 140, 0.48, 0.45, 1.4); spot.position.set(0, 1.0, zF + b + 0.2); spot.target.position.set(0, 0, zF + b - 30); group.add(spot, spot.target);
   // Anhänger: Achsmitte bei z = 0, Königszapfen bei −axleBack; der Dolly folgt seiner eigenen Deichsel
   const trailers = spec.truck.trailers.map((t, i, all) => {
-    const holder = new THREE.Group(), body = new THREE.Group(), tw = [], plane = t.kind === 'curtain', zf = -t.axleBack - t.front, ax = [-1.31, 0, 1.31]; let dolly = null;
-    addKit(body, truckKit(t.kind, { ...t, last: i === all.length - 1 }), plane ? paint(t.color, { clearcoat: 0.12, roughness: 0.55, metalness: 0 }) : paint(t.color, { clearcoat: 0.4, roughness: 0.45 }), L);
+    const holder = new THREE.Group(), body = new THREE.Group(), tw = [], plane = t.kind !== 'tipper', stoff = t.kind === 'curtain', zf = -t.axleBack - t.front, ax = [-1.31, 0, 1.31]; let dolly = null;
+    addKit(body, truckKit(t.kind, { ...t, last: i === all.length - 1 }), stoff ? paint(t.color, { clearcoat: 0.12, roughness: 0.55, metalness: 0 }) : paint(t.color, { clearcoat: 0.4, roughness: 0.45 }), L);
     for (const z of ax) addAxle(body, tw, r, z, plane ? 0.385 : 0.58, [1, -1], { dual: !plane });
     shadow(body, zf, zf + t.len, ax); holder.add(body);
     if (t.dolly) { dolly = new THREE.Group(); addKit(dolly, truckKit('dolly', { len: t.dolly }), mats().matt, L); for (const z of [-0.66, 0.66]) addAxle(dolly, tw, r, z, 0.58, [1, -1], { dual: true }); shadow(dolly, -1.5, 1.5, [-0.66, 0.66]); holder.add(dolly); }
     return { group: holder, body, dolly, wheels: tw };
   });
-  return { group, wheels, wing: null, headMat: L.head, tailMat: L.tail, markMat: L.mark, bodyMat: null, lights: { spot }, len: spec.dims.L, zF: zF + b - 0.1, zR: zR + b, mid: -(zF + zR) / 2 - b, trailers,
-    cams: { hood: { pos: us ? [0, 2.5, b - spec.wheelbase + 1.95] : [0, 2.3, zF + b + 0.62] } } };
+  return { group, wheels, cab: feder, wing: null, headMat: L.head, tailMat: L.tail, markMat: L.mark, bodyMat: null, lights: { spot }, len: spec.dims.L, zF: zF + b - 0.1, zR: zR + b, mid: -(zF + zR) / 2 - b, trailers,
+    cams: { hood: { pos: us ? [0, 2.5, b - spec.wheelbase + 1.95] : [0, 2.42, zF + b + 0.7] } } };
 }

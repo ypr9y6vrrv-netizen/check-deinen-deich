@@ -1,6 +1,7 @@
 // Head-up-Display: Drehzahlmesser, Tacho, Gang, Ladedruck, Assistenzsysteme, Minikarte, Ort/Straße, Uhr, Navi
 import { ZAHL, icon, label, plain } from './icons.js';
 import { drawManeuver, fmtDist, fmtDur } from '../navi/icons.js';
+import { JobHud } from './jobhud.js';
 import { RealHud, drawMarks } from './realhud.js';
 const WEEKDAYS = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
 const LAMP_TIPS = { tc: 'Traktionskontrolle – Taste J', esc: 'ESP (Schleuderschutz) – Taste X', abs: 'ABS – Taste I', lights: 'Licht: Automatik/an/aus – Taste L', mode: 'Getriebe Automatik/manuell – Taste G', limit: 'Geschwindigkeitsbegrenzer – Taste V' };
@@ -80,6 +81,7 @@ export class HUD {
     this.nvX.tabIndex = -1;
     this.nvX.addEventListener('mousedown', (e) => e.preventDefault());
     this.nvX.onclick = () => { this.nvX.blur(); if (this.onNaviClear) this.onNaviClear(); };
+    this.job = new JobHud(root);   // Frachtauftrag
     this.real = new RealHud(root);   // realistischer Modus
     // Meldungen
     this.toasts = el('div', 'hud-toasts', root);
@@ -120,7 +122,7 @@ export class HUD {
     if (!this.visible) return;
     const spec = car.spec;
     if (spec !== this.lastSpec) { this.lastSpec = spec; this.carName.textContent = spec.maker + ' ' + spec.name; this.carName.classList.remove('weg'); clearTimeout(this._nameT); this._nameT = setTimeout(() => this.carName.classList.add('weg'), 9000); }   // Name nur kurz nach dem Wechsel
-    this._drawTacho(car, info); this.real.update(info.real, info.pad);
+    this._drawTacho(car, info); this.real.update(info.real, info.pad); this.job.update(info.job, info.pad);
     if (this.frame % 2 === 0) this._drawMini(car, info);
     if (this.frame % 3 === 0) { this._updateNavi(info.navi, info); this._updateF1(info.f1); }
     if (this.frame % 10 === 0) {
@@ -214,7 +216,7 @@ export class HUD {
     const e = car.spec.engine;
     c.clearRect(0, 0, W, W);
     const ev = e.kind === 'ev';
-    const maxRpm = Math.ceil(e.limiter * 1.04 / 1000) * 1000;
+    const fein = e.limiter < 3000, maxRpm = Math.ceil(e.limiter * 1.04 / (fein ? 500 : 1000)) * (fein ? 500 : 1000);
     const a0 = Math.PI * 0.75, a1 = Math.PI * 2.25;
     const ang = (r) => a0 + (a1 - a0) * Math.min(1, r / maxRpm);
     // Hintergrund: weicher Schatten statt Scheibe
@@ -228,11 +230,11 @@ export class HUD {
     const rpm = Math.max(0, car.rpm), rr = rpm / e.redline, an = ang(rpm);
     if (an > a0 + 0.01) { c.beginPath(); c.arc(cx, cy, rB, a0, an); c.strokeStyle = rr > 0.92 ? '#ff4d4f' : rr > 0.8 ? '#ffcc00' : '#ffffff'; c.stroke(); }
     // Zahlen, ohne Striche; bei vielen Stufen nur jede zweite
-    let step = maxRpm > 12000 ? 2000 : maxRpm > 3000 ? 1000 : 250; if (maxRpm / step > 7) step *= 2;
+    let step = maxRpm > 12000 ? 2000 : fein ? 500 : 1000; if (maxRpm / step > 7) step *= 2;
     c.font = `600 37px ${ZAHL}`; c.textAlign = 'center'; c.textBaseline = 'middle';
     for (let r = 0; r <= maxRpm; r += step) {
       const a = ang(r); c.fillStyle = r >= e.redline && !ev ? '#ff8a8c' : '#c6cccd';
-      c.fillText(step >= 1000 ? String(r / 1000) : (r / 1000).toFixed(r % 1000 === 0 ? 0 : 2), cx + Math.cos(a) * 205, cy + Math.sin(a) * 205);
+      c.fillText(step >= 1000 ? String(r / 1000) : String(r / 1000).replace('.', ','), cx + Math.cos(a) * 205, cy + Math.sin(a) * 205);
     }
     // Geschwindigkeit
     const v = Math.abs(car.u) * 3.6;

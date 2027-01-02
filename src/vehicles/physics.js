@@ -133,7 +133,7 @@ export class Vehicle {
     const rate = this.f1
       ? (back ? (inp.analog ? 12 : 5.5 * clamp(1.25 - uAbs / 120, 0.7, 1)) : (inp.analog ? 12 : 4.5 * clamp(1.3 - uAbs / 90, 0.5, 1)))
       : (back ? (inp.analog ? 16 : 9 * clamp(1.3 - uAbs / 100, 0.6, 1)) : (inp.analog ? 16 : 7.5 * clamp(1.35 - uAbs / 80, 0.4, 1)));
-    this.steer += clamp(target - this.steer, -rate * dt, rate * dt);
+    const lr = this.isTruck ? rate * 0.6 : rate; this.steer += clamp(target - this.steer, -lr * dt, lr * dt);   // großes Lenkrad: Lkw lenken träger ein
     // Gegenlenk-Hilfe (Teil des ESP): bricht das Heck aus, lenken die Räder leicht in Rutschrichtung
     let assist = 0;
     // ohne ESP (nur Tastatur) eine schwächere Hilfe, damit Driften möglich bleibt
@@ -177,14 +177,15 @@ export class Vehicle {
       this.boost += (tgt - this.boost) * Math.min(1, dt / tau);
     }
     // Automatik schalten
+    if (this.isTruck && opts.autoGear && this.gear >= 1 && uAbs < 0.5 && throttle > 0.05 && this.shiftT <= 0) this.gear = this._startGear();
     this.shiftHold = Math.max(0, (this.shiftHold || 0) - dt);
     if (opts.autoGear && this.gear >= 1 && this.shiftT <= 0 && !this.ev && this.shiftHold <= 0) {
       const up = e.redline * (0.62 + 0.36 * clamp(throttle * 1.2, 0, 1));
       const rpmLower = this.gear > 1 ? Math.abs(wheelRpm * this.gearRatio(this.gear - 1)) : Infinity;
-      if (this.rpm > up && this.gear < tr.gears && !this.airborne && brake < 0.1) { this._shift(this.gear + 1, opts); this.shiftHold = 0.5; }
+      if (this.rpm > up && this.gear < tr.gears && !this.airborne && brake < 0.1) { this._shift(this.isTruck ? this._upTo(wheelRpm, throttle) : this.gear + 1, opts); this.shiftHold = this.isTruck ? 0.35 : 0.5; }
       else if (this.gear > 1) {
-        const down = e.redline * (0.28 + 0.32 * throttle) + (this.isTruck ? 250 : 0);
-        if (this.rpm < down && rpmLower < e.redline * 0.9) { this._shift(this.gear - 1, opts); this.shiftHold = 0.35; }
+        const low = this.isTruck && uAbs < 6 && this.gear <= this._startGear(), down = low ? 0 : this.isTruck ? e.torqueFrom * (0.94 + 0.16 * throttle) : e.redline * (0.28 + 0.32 * throttle);
+        if (this.rpm < down && rpmLower < e.redline * 0.9) { this._shift(this.isTruck ? this._downTo(wheelRpm, throttle) : this.gear - 1, opts); this.shiftHold = 0.35; }
         else if (brake > 0.3 && rpmLower < e.redline * 0.56 && rpmLower > e.idle * 1.6) { this._shift(this.gear - 1, opts); this.shiftHold = 0.35; }
       }
     }
@@ -305,6 +306,8 @@ export class Vehicle {
     // --- Antriebskräfte pro Achse
     const drv = (SX && SX.drive) || s.drive;   // Geheimstufe kann den Antrieb ändern (1-2-3-4: Allrad)
     const frontShare = drv === 'AWD' ? (s.front || 0.35) : drv === 'FWD' ? 1 : 0;
+    // Lkw: übertragen kann nur, was auf den Antriebsachsen lastet (den Rest des Zuges tragen die Achsen der Auflieger)
+    if (this.isTruck && s.truck.achslast) Fdrive = clamp(Fdrive, -1e9, this.mu * G * Math.min(s.truck.achslast, this.m * (1 - s.wf)));
     // Geheimstufen: Beschleunigung gedrosselt (höchstens spec.secretAcc in g, bei hohem Tempo etwas weniger)
     if (SX && s.secretAcc) Fdrive = Math.min(Fdrive, this.m * G * (s.secretAcc - 0.3 * smooth(80, SX.vmax / 3.6, uAbs)) + 0.5 * RHO * cdA * this.u * this.u);
     let FdF = Fdrive * frontShare, FdR = Fdrive * (1 - frontShare);
@@ -753,6 +756,12 @@ export class Vehicle {
     this.v = -vx * sn - vz * c;
   }
 
+  // Lkw-Automatik überspringt Gänge: Anfahrgang nach Gewicht, hoch bis zum Drehmomentbereich, herunter bis der Motor wieder zieht
+  _startGear() {
+    const e = this.spec.engine, s = this.spec, need = this.m * 1.9 * this.r / (e.peakTorque * e.naFrac * 0.93); let g = 1; for (let i = 2; i <= s.trans.gears * 0.5; i++) if (this.gearRatio(i) >= need) g = i; return g;
+  }
+  _upTo(w, throttle) { const e = this.spec.engine, min = e.torqueFrom * (1.04 + 0.34 * throttle); let g = this.gear + 1; while (g < this.spec.trans.gears && Math.abs(w * this.gearRatio(g + 1)) > min) g++; return g; }
+  _downTo(w, throttle) { const e = this.spec.engine, want = e.torqueFrom * (1.1 + 0.4 * throttle); let g = this.gear - 1; while (g > 1 && Math.abs(w * this.gearRatio(g)) < want && Math.abs(w * this.gearRatio(g - 1)) < e.redline * 0.9) g--; return g; }
   _shift(g, opts) {
     if (g === this.gear) return;
     const tr = this.spec.trans;

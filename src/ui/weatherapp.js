@@ -18,7 +18,7 @@ export class WeatherApp {
   constructor(app, pane) {
     this.app = app; this.pane = pane; this.at = null; this.map = null; this.frames = []; this.i = 0; this.play = true;
     const p = this.root = el('div', 'wxa', pane);
-    const top = el('div', 'wxa-ctl', p); this.title = el('div', 'muted', top, 'Wetter am Standort des Autos'); this.title.style.flex = '1';
+    const top = el('div', 'wxa-ctl', p); this.title = el('div', 'muted', top, 'Wetter am Standort des Autos'); this.title.style.cssText = 'flex:1;max-width:none';
     el('button', 'btn', top, '↻ Aktualisieren').onclick = () => this.refresh(true);
     const c = () => el('section', 'card', p); this.now = c(); this.alerts = c(); this.soon = c(); this.hours = c(); this.radarBox = c(); this.days = c(); this.air = c();
     el('p', 'note', p, 'Quellen: Open-Meteo.com (Modellwerte, CC BY 4.0) · Radar: RainViewer.com · Warnungen: Deutscher Wetterdienst über Bright Sky. Gesendet werden die gerundeten Koordinaten des Autos.');

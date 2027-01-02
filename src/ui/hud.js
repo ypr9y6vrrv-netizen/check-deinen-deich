@@ -20,13 +20,14 @@ export class HUD {
     this.locShield = el('span', 'shield', this.loc); this.locShield.style.display = 'none';
     this.locRoad = el('span', 'road', this.loc);
     this.locPlace = el('div', 'place', this.loc);
-    this.locCoord = el('div', 'coord', this.loc);
     // Uhr
     this.clock = el('div', 'hud-clock', root);
-    this.clockTime = el('div', 'time', this.clock);
-    this.clockDay = el('div', 'day', this.clock);
-    this.clockTraffic = el('div', 'traffic', this.clock);
-    this.clockFps = el('div', 'fps', this.clock);
+    const co = el('div', 'oben', this.clock), cu = el('div', 'oben', this.clock);
+    this.clockTime = el('div', 'time', co);
+    this.clockDay = el('div', 'day', co);
+    this.clockTraffic = el('div', 'traffic', cu);
+    this.clockFps = el('div', 'fps', cu);
+    this.clockLive = el('div', 'live', this.clock);   // echtes Wetter, nur wenn eingeschaltet
     // Instrumente
     this.inst = el('div', 'hud-inst', root);
     this.tacho = el('canvas', 'tacho', this.inst);
@@ -118,7 +119,7 @@ export class HUD {
     this.frame++;
     if (!this.visible) return;
     const spec = car.spec;
-    if (spec !== this.lastSpec) { this.lastSpec = spec; this.carName.textContent = spec.maker + ' ' + spec.name; }
+    if (spec !== this.lastSpec) { this.lastSpec = spec; this.carName.textContent = spec.maker + ' ' + spec.name; this.carName.classList.remove('weg'); clearTimeout(this._nameT); this._nameT = setTimeout(() => this.carName.classList.add('weg'), 9000); }   // Name nur kurz nach dem Wechsel
     this._drawTacho(car, info); this.real.update(info.real, info.pad);
     if (this.frame % 2 === 0) this._drawMini(car, info);
     if (this.frame % 3 === 0) { this._updateNavi(info.navi, info); this._updateF1(info.f1); }
@@ -131,7 +132,7 @@ export class HUD {
       L.mode.textContent = info.opts.autoGear ? 'AUTO' : 'MAN';
       L.limit.classList.toggle('on', !!info.opts.limitKmh || car.limiterHit); L.limit.textContent = info.opts.limitKmh ? 'LIM ' + info.opts.limitKmh : 'LIM';
     }
-    if (this.frame % 15 === 0) {
+    if (this.frame % 15 === 1) {
       this.root.classList.add('da');
       // Ort
       const r = info.road;
@@ -144,14 +145,15 @@ export class HUD {
         this.locRoad.textContent = r.name || '';
       } else { this.locShield.style.display = 'none'; this.locRoad.textContent = info.surfaceText || ''; }
       this.locPlace.textContent = info.place || '';
-      this.locCoord.textContent = `${info.lat.toFixed(5)}°, ${info.lon.toFixed(5)}° · ${Math.round(car.y)} m ü. NN`;
       // Uhr
+      const [date, live] = info.dateText.split(' · ');
+      this.clockLive.textContent = live || '';
       const h = Math.floor(info.hour), m = Math.floor((info.hour - h) * 60);
       this.clockTime.textContent = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}` + (info.timeScale !== 1 ? `  ×${info.timeScale}` : '');
-      this.clockDay.textContent = WEEKDAYS[info.weekday] + ', ' + info.dateText;
-      this.clockTraffic.textContent = info.trafficOn ? `Verkehr: ${info.trafficCount} Fahrzeuge` : 'Verkehr: aus';
+      this.clockDay.textContent = WEEKDAYS[info.weekday].slice(0, 2) + ' ' + date.replace(/\d{4}$/, '');
+      this.clockTraffic.textContent = info.trafficOn ? `${info.trafficCount} Fahrzeuge` : 'Verkehr aus';
       this.clockTraffic.classList.toggle('off', !info.trafficOn);
-      this.clockFps.textContent = `${info.fps} FPS` + (info.res < 100 ? ` · ${info.res} % Auflösung` : '');
+      this.clockFps.textContent = `${info.fps} FPS` + (info.res < 100 ? ` · ${info.res} %` : '');
     }
   }
 
@@ -169,7 +171,7 @@ export class HUD {
     this.f1Pct.textContent = f.secret ? String(f.secret) : pct + ' %';
     this.f1Txt.textContent = f.off ? 'nur Verbrenner · H schaltet das ERS ein' : f.secret ? `Geheimmodus · MGU-K +${Math.max(0, Math.round(f.p))} kW` : f.p > 5 ? `MGU-K +${Math.round(f.p)} kW` : f.p < -5 ? `Laden ${Math.round(-f.p)} kW` : 'MGU-K bereit';
     const straight = f.aero > 0.5;
-    this.f1Aero.textContent = straight ? 'GERADE-MODUS' : 'KURVEN-MODUS';
+    this.f1Aero.textContent = straight ? 'GERADE' : 'KURVE';
     this.f1Aero.classList.toggle('on', straight);
     this.f1Ovr.classList.toggle('on', !!f.ovr);
   }
@@ -215,54 +217,42 @@ export class HUD {
     const maxRpm = Math.ceil(e.limiter * 1.04 / 1000) * 1000;
     const a0 = Math.PI * 0.75, a1 = Math.PI * 2.25;
     const ang = (r) => a0 + (a1 - a0) * Math.min(1, r / maxRpm);
-    // Hintergrund
-    c.beginPath(); c.arc(cx, cy, 268, 0, Math.PI * 2); c.fillStyle = 'rgba(21,24,26,0.8)'; c.fill();
-    // Skala: dunkles Band, roter Bereich, darüber die Drehzahl
-    const rB = 240, wB = 22;
-    c.lineWidth = wB; c.lineCap = 'butt';
-    c.beginPath(); c.arc(cx, cy, rB, a0, a1); c.strokeStyle = 'rgba(255,255,255,0.13)'; c.stroke();
-    if (!ev) { c.beginPath(); c.arc(cx, cy, rB, ang(e.redline), a1); c.strokeStyle = 'rgba(229,72,77,0.5)'; c.stroke(); }
+    // Hintergrund: weicher Schatten statt Scheibe
+    if (!this._tachoBg) { const g = this._tachoBg = c.createRadialGradient(cx, cy, 0, cx, cy, 280); g.addColorStop(0, 'rgba(14,17,19,0.74)'); g.addColorStop(0.8, 'rgba(14,17,19,0.6)'); g.addColorStop(1, 'rgba(14,17,19,0)'); }
+    c.fillStyle = this._tachoBg; c.fillRect(0, 0, W, W);
+    // Skala: schmales Band, roter Bereich, darüber die Drehzahl
+    const rB = 244;
+    c.lineWidth = 14; c.lineCap = 'round';
+    c.beginPath(); c.arc(cx, cy, rB, a0, a1); c.strokeStyle = 'rgba(255,255,255,0.2)'; c.stroke();
+    if (!ev) { c.beginPath(); c.arc(cx, cy, rB, ang(e.redline), a1); c.strokeStyle = 'rgba(240,80,85,0.75)'; c.stroke(); }
     const rpm = Math.max(0, car.rpm), rr = rpm / e.redline, an = ang(rpm);
-    c.beginPath(); c.arc(cx, cy, rB, a0, an); c.strokeStyle = rr > 0.92 ? '#ff4d4f' : rr > 0.8 ? '#ffcc00' : '#f3f4f2'; c.stroke();
-    // Striche + Zahlen
-    const step = maxRpm > 12000 ? 2000 : maxRpm > 3000 ? 1000 : 250;
-    c.font = `600 27px ${ZAHL}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    if (an > a0 + 0.01) { c.beginPath(); c.arc(cx, cy, rB, a0, an); c.strokeStyle = rr > 0.92 ? '#ff4d4f' : rr > 0.8 ? '#ffcc00' : '#ffffff'; c.stroke(); }
+    // Zahlen, ohne Striche; bei vielen Stufen nur jede zweite
+    let step = maxRpm > 12000 ? 2000 : maxRpm > 3000 ? 1000 : 250; if (maxRpm / step > 7) step *= 2;
+    c.font = `600 37px ${ZAHL}`; c.textAlign = 'center'; c.textBaseline = 'middle';
     for (let r = 0; r <= maxRpm; r += step) {
-      const a = ang(r), red = r >= e.redline && !ev;
-      c.beginPath(); c.moveTo(cx + Math.cos(a) * 219, cy + Math.sin(a) * 219); c.lineTo(cx + Math.cos(a) * 208, cy + Math.sin(a) * 208);
-      c.lineWidth = 3; c.strokeStyle = c.fillStyle = red ? '#ff7a7c' : '#c6cccd'; c.stroke();
-      const lbl = step >= 1000 ? String(r / 1000) : (r / 1000).toFixed(r % 1000 === 0 ? 0 : 2);
-      c.fillText(lbl, cx + Math.cos(a) * 184, cy + Math.sin(a) * 184);
+      const a = ang(r); c.fillStyle = r >= e.redline && !ev ? '#ff8a8c' : '#c6cccd';
+      c.fillText(step >= 1000 ? String(r / 1000) : (r / 1000).toFixed(r % 1000 === 0 ? 0 : 2), cx + Math.cos(a) * 205, cy + Math.sin(a) * 205);
     }
-    // Zeiger: kurzer Strich quer über das Band
-    c.beginPath(); c.moveTo(cx + Math.cos(an) * 222, cy + Math.sin(an) * 222); c.lineTo(cx + Math.cos(an) * 258, cy + Math.sin(an) * 258);
-    c.lineWidth = 7; c.strokeStyle = '#ffcc00'; c.stroke();
     // Geschwindigkeit
     const v = Math.abs(car.u) * 3.6;
     const sp = this.units === 'mph' ? v / 1.609344 : v, sTxt = String(Math.round(sp));
-    c.fillStyle = '#ffffff'; c.font = `700 ${sTxt.length > 4 ? 104 : 142}px ${ZAHL}`;
-    c.fillText(sTxt, cx, cy - 26);
-    c.font = `600 28px ${ZAHL}`; c.fillStyle = '#c6cccd';
-    c.fillText(this.units === 'mph' ? 'mph' : 'km/h', cx, cy + 50);
-    // Gang
+    c.fillStyle = '#ffffff'; c.font = `700 ${sTxt.length > 4 ? 112 : sTxt.length > 3 ? 140 : 168}px ${ZAHL}`;
+    c.fillText(sTxt, cx, cy - 22);
+    c.font = `600 37px ${ZAHL}`; c.fillStyle = '#c6cccd';
+    c.fillText(this.units === 'mph' ? 'mph' : 'km/h', cx, cy + 66);
+    // Gang: gelb, rot am Begrenzer
     const g = car.shiftT > 0 ? car.nextGear : car.gear;
     const gtxt = g === -1 ? 'R' : g === 0 ? 'N' : String(g);
-    // im gelben Feld (rot am Begrenzer)
-    c.fillStyle = car.limiterHit ? '#e5484d' : '#ffcc00'; c.beginPath(); c.roundRect(cx - 36, cy + 80, 72, 72, 14); c.fill();
-    c.font = `700 58px ${ZAHL}`; c.fillStyle = car.limiterHit ? '#fff' : '#15181a';
-    c.fillText(ev ? (g === -1 ? 'R' : 'D') : gtxt, cx, cy + 118);
-    // Ladedruck
-    if (e.turbos > 0) {
-      const bar = (car.boost || 0) * e.maxBoost;
-      const bw = 150, bx = cx - bw / 2, by = cy + 172;
-      c.fillStyle = 'rgba(255,255,255,0.12)'; c.fillRect(bx, by, bw, 8);
-      c.fillStyle = '#6fb1f5'; c.fillRect(bx, by, bw * Math.min(1, car.boost || 0), 8);
-      c.font = `600 22px ${ZAHL}`; c.fillStyle = '#b8c4cf';
-      c.fillText(`${bar.toFixed(2).replace('.', ',')} bar`, cx, by + 28);
-    } else if (ev) {
-      const kw = Math.max(0, car.throttle) * Math.min(e.powerKW, (e.peakTorque * rpm * 2 * Math.PI / 60) / 1000);
-      c.font = `600 22px ${ZAHL}`; c.fillStyle = '#b8c4cf';
-      c.fillText(`${Math.round(kw)} kW`, cx, cy + 184);
+    c.font = `700 84px ${ZAHL}`; c.fillStyle = car.limiterHit ? '#ff5a5c' : '#ffcc00';
+    c.fillText(ev ? (g === -1 ? 'R' : 'D') : gtxt, cx, cy + 142);
+    // Ladedruck (E-Auto: Leistung) als blauer Bogen unten in der Lücke
+    const load = ev ? Math.min(1, Math.max(0, car.throttle) * (e.peakTorque * rpm * 2 * Math.PI / 60000) / e.powerKW) : e.turbos > 0 ? Math.min(1, car.boost || 0) : -1;
+    if (load >= 0) {
+      const b0 = Math.PI * 0.66, b1 = Math.PI * 0.34;
+      c.lineWidth = 9;
+      c.beginPath(); c.arc(cx, cy, rB, b0, b1, true); c.strokeStyle = 'rgba(255,255,255,0.2)'; c.stroke();
+      if (load > 0.02) { c.beginPath(); c.arc(cx, cy, rB, b0, b0 + (b1 - b0) * load, true); c.strokeStyle = '#6fb1f5'; c.stroke(); }
     }
   }
 
@@ -352,20 +342,20 @@ export class HUD {
         c.beginPath(); c.arc(x, y, edge ? 8 : 11, 0, Math.PI * 2);
         c.fillStyle = m.c; c.fill(); c.lineWidth = 3; c.strokeStyle = '#fff'; c.stroke();
         if (m.far && edge) {   // angezeigter Spieler außerhalb der Karte: Entfernung danebenschreiben
-          c.font = `700 26px ${ZAHL}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineWidth = 5; c.strokeStyle = 'rgba(0,0,0,0.8)'; c.fillStyle = '#fff';
+          c.font = `700 33px ${ZAHL}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineWidth = 5; c.strokeStyle = 'rgba(0,0,0,0.8)'; c.fillStyle = '#fff';
           const t = fmtDist(d / k), tx = R + dx / d * (R - 58), ty = R + dy / d * (R - 46); c.strokeText(t, tx, ty); c.fillText(t, tx, ty);
         }
       }
     }
     // Spieler
-    c.translate(R, R);
+    c.translate(R, R); c.scale(1.35, 1.35);
     c.beginPath(); c.moveTo(0, -16); c.lineTo(11, 12); c.lineTo(0, 6); c.lineTo(-11, 12); c.closePath();
     c.fillStyle = '#ffcc00'; c.fill(); c.lineWidth = 3; c.strokeStyle = '#15181a'; c.stroke();
     c.restore();
     // Rand + Norden
-    c.beginPath(); c.arc(R, R, R - 4, 0, Math.PI * 2); c.lineWidth = 4; c.strokeStyle = 'rgba(255,255,255,0.25)'; c.stroke();
-    const nx = R + Math.sin(rot) * (R - 24), ny = R - Math.cos(rot) * (R - 24);
-    c.fillStyle = '#fff'; c.font = `700 26px ${ZAHL}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.beginPath(); c.arc(R, R, R - 4, 0, Math.PI * 2); c.lineWidth = 3; c.strokeStyle = 'rgba(255,255,255,0.16)'; c.stroke();
+    const nx = R + Math.sin(rot) * (R - 30), ny = R - Math.cos(rot) * (R - 30);
+    c.fillStyle = '#fff'; c.font = `700 34px ${ZAHL}`; c.textAlign = 'center'; c.textBaseline = 'middle';
     c.fillText('N', nx, ny);
   }
 }

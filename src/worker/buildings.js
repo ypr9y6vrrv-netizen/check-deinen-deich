@@ -148,6 +148,8 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
     const S = stil(b);
     // Basis: niedrigste Geländehöhe unter dem Grundriss; Bauteile über einer Straße lassen die Durchfahrt frei
     const o = b.outer; boden(b); b.low0 = b.base = b.minH > 0.5 ? sohle(b) : b.tief; b.lat = lat; if (b.deck !== undefined && b.cap === undefined && b.deck - b.base > 4 && (b.H === 5 || b.H < b.deck - b.base + 2 || b.deckLen > 20)) b.cap = b.deck - 1.6;   // mehr als 20 m Hochstraße: Das Haus steht unter ihr
+    // Große Flughafengebäude: In den Höhendaten steht oft ein Buckel, wo das Haus steht. Das Dach liegt immer über dem Gelände im Grundriss
+    if (b.flug && b.minH < 0.5 && b.area > 1200) { const d = Math.max(8, Math.sqrt(b.area / 120)); let m = -Infinity; for (let z = b.z0 + d / 2; z < b.z1; z += d) for (let x = b.x0 + d / 2; x < b.x1; x += d) if (inRing(o, x, z)) m = Math.max(m, hAt(x, z)); if (m + 1.5 > b.base + b.H) b.H = Math.min(b.H + 16, m + 1.5 - b.base); }
     // Liegt die Hochstraße dafür zu niedrig, hat die Karte ihre Plattform oder ihr Vordach als Haus geführt (Vorfahrt am Flughafen): Es stünde mitten auf der Fahrbahn
     if ((b.deckLen > 20 || (b.H === 5 && b.deckRand > 20 && b.area < b.deckRand * 15)) && b.cap === undefined && b.deck - b.base > -0.5 && b.H < b.deck - b.base + 7 && !(bruecke && bruecke(b))) return false;
     if (b.cap !== undefined) { b.H = Math.max(2.4, b.cap - b.base); if (Math.abs(b.H - 5) < 0.01) b.H = 4.98; b.flat = true; }   // Haus unter Gleisen oder einer Brücke
@@ -279,7 +281,7 @@ export function buildBuildings(plots, { hAt, region: R, culture: K = cultureAt(1
       for (let i = 0; i < n; i++) { const j = (i + 1) % n, l = Math.hypot(P[j * 2] - P[i * 2], P[j * 2 + 1] - P[i * 2 + 1]), F = frame(P[i * 2], P[i * 2 + 1], P[j * 2], P[j * 2 + 1]); for (let k = 0; k < K; k++) { const a = k / K, c = (k + 1) / K; face(mb, [Q(i, a), Q(j, a), Q(j, c), Q(i, c)], [[0, a * (yt - y0)], [l, a * (yt - y0)], [l, c * (yt - y0)], [0, c * (yt - y0)]], D.wall, F.nx, 0, F.nz); } }
       return;
     }
-    if (far) { D.gf = 0; if (!D.up) D.up = /^(church|faith|garage|barn|shed)$/.test(D.type) ? 0 : M.F_HALL; }
+    if (far) { D.gf = 0; if (!D.up && !/^(parkhaus|kontrollturm)$/.test(D.type)) D.up = /^(church|faith|garage|barn|shed)$/.test(D.type) ? 0 : M.F_HALL; }
     let bx = b.box, ring = useBox ? corners(bx).flat() : b.outer; const rr = b.round ? Math.min(bx.hl, bx.hw) : 0;
     if (b.round) { ring = []; for (let i = 0; i < 14; i++) { const a = i / 7 * Math.PI; ring.push(bx.cx + Math.cos(a) * rr, bx.cz + Math.sin(a) * rr); } }
     const n = ring.length / 2;

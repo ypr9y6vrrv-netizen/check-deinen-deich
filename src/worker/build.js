@@ -43,6 +43,7 @@ import { railSystem } from '../transit/cities.js';
 import { planLimits, landOf } from '../shared/limits.js';
 import { placeRadar } from './radar.js';
 import { einebnen, bauFlugfeld, flugBauten } from './flugfeld.js';
+import { flughafenBau } from './flughafenbau.js';
 
 export async function buildTile(req) {
   const { x, y, s, opts } = req;
@@ -137,7 +138,7 @@ export async function buildTile(req) {
   if (R) { const pit = tro && tro.cuts.length ? new RectGrid(24) : null; if (pit) for (const C of tro.cuts) pit.add(C.x0, C.z0, C.x1, C.z1, C); const sunk = (x, z) => { const L = pit && pit.at(x, z); return !!L && L.some(C => inQuad(C.q, x, z)); }; for (let i = 0, L = R.lamps; i < L.length; i += 4) L[i + 1] = sunk(L[i], L[i + 2]) ? L[i + 1] - 0.05 : Math.max(L[i + 1] - 0.05, hAt(L[i], L[i + 2])); }
 
   // Tankstellen, Supermärkte, Kirchen … festlegen, dann alle Häuser bauen
-  const laeden = far ? null : shopIndex(T, plots); if (flug) tolerant('Flughafengebäude', () => flugBauten(T, k, plots, laeden, flug));   // vor den Kirchen: Eine Flughafenkapelle macht das Terminal nicht zum Gotteshaus
+  const laeden = far ? null : shopIndex(T, plots); if (flug) tolerant('Flughafengebäude', () => flugBauten(T, k, plots, laeden, flug, { mx0, my0, s }));   // vor den Kirchen: Eine Flughafenkapelle macht das Terminal nicht zum Gotteshaus
   const plan = far ? { marks: weltMarken(plots, new Map()) } : planPlaces(T, plots, region, culture), roadsNear = far ? null : new RoadNear(edges);
   // Steht das Haus auf einer Brücke? Höhe ihrer Fahrbahn und des Wassers darunter, sonst null
   let ketten = null; const bruecke = !far && R && water && levels ? (b) => {
@@ -166,6 +167,8 @@ export async function buildTile(req) {
 
   // Flughafen: Bahnen, Rollwege, Vorfelder, Standplätze, Fluggastbrücken
   const air = R && flug && tolerant('Flughafen', () => bauFlugfeld({ T, k, size: E * k, mx0, my0, s, felder: flug, hAt, drape, plots, wide: R.wide, marks: R.marks, struct: halls.struct, glass: halls.glass, signs, coll: bld.coll, paved: R.paved, detail: opts.detail !== false }));
+
+  if (flug) tolerant('Terminals und Parkhäuser', () => flughafenBau({ plots, wide: R && R.wide, hAt, mb: bld.mb, struct: halls.struct, lights: R && R.lights, marks: R && R.marks, signs, coll: bld.coll, parked: R && R.parked, size: E * k, far: !R || far, cc: culture.cc }));
 
   // Gewässer: Wasserfläche, Böschungen, Kaimauern
   const shore = R ? R.soil : new MeshBuf(); if (dikes && !R) tolerant('Deiche', () => dikes.build({ soil: shore }));

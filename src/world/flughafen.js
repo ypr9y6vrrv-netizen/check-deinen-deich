@@ -2,12 +2,21 @@
 // Einmal entpacken, dann je Kachel die Flughäfen in ihrer Nähe heraussuchen; der Kachelbau (src/worker/flugfeld.js) baut daraus Bahnen,
 // der Flugbetrieb (src/air/air.js) lässt dort Flugzeuge starten und landen.
 import DATEN from './flugdaten.js';
+import BAU from './flugbaudaten.js';
 import { TILE_M } from '../shared/geo.js';
 
 const Q = 8192, FACH = 4 * Q, M = TILE_M / Q;   // Gitter 2^27 je Erdumfang: Schritte je Kachel, Kantenlänge eines Suchfachs, Mercatormeter je Schritt
-let D = null, warten = null; const fertig = new Map();
+let D = null, B3 = null, warten = null; const fertig = new Map();
+
+// Gebäude an Verkehrsflughäfen (tools/flugbau.mjs) je Kachel: [x, y (Mercatormeter), Art, Geschosse, Höhe, Name]
+async function bauten() {
+  const b = atob(BAU), z = new Uint8Array(b.length); for (let i = 0; i < z.length; i++) z[i] = b.charCodeAt(i); const t = await new Response(new Blob([z]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+  let x = 0, y = 0; B3 = new Map(); for (const l of t.split('\n')) { const q = l.split('\t'); x += +q[0]; y += +q[1]; const k = Math.floor(x / Q) * 16384 + Math.floor(y / Q), e = [x * M, y * M, +q[2], +q[3], +q[4], q[5] || ''], a = B3.get(k); if (a) a.push(e); else B3.set(k, [e]); }
+}
+const bauIn = (tx, ty) => { const L = []; if (B3) for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) for (const e of B3.get((tx + i) * 16384 + ty + j) || []) L.push(e); return L; };
 
 async function entpacken() {
+  await bauten().catch((e) => console.warn('Flughafengebäude nicht lesbar', e));
   const b = atob(DATEN), z = new Uint8Array(b.length); for (let i = 0; i < z.length; i++) z[i] = b.charCodeAt(i);
   const r = new Uint8Array(await new Response(new Blob([z]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()), v = new DataView(r.buffer), n = v.getUint32(0, true), L = [1, 2, 3, 4, 5].map(i => v.getUint32(i * 4, true));
   const lesen = (p) => () => { let a = 0, m = 1, c; do { c = r[p++]; a += (c & 127) * m; m *= 128; } while (c > 127); return a % 2 ? -(a + 1) / 2 : a / 2; };
@@ -47,5 +56,5 @@ export function flughafenIn(x0, y0, x1, y1) {
 export function flughafenNahe(tx, ty) {
   const cy = 1 / Math.cosh(Math.PI * (1 - 2 * (ty + 0.5) / 16384)), r = TILE_M * 1.1 + 1100 / cy, L = flughafenIn(tx * TILE_M - r, ty * TILE_M - r, (tx + 1) * TILE_M + r, (ty + 1) * TILE_M + r); if (!L.length) return null;
   const x0 = tx * TILE_M - 90 / cy, y0 = ty * TILE_M - 90 / cy, x1 = (tx + 1) * TILE_M + 90 / cy, y1 = (ty + 1) * TILE_M + 90 / cy;
-  return L.map(i => { const f = flughafen(i); return { ...f, st: f.st.filter(q => { const e = q.p[q.p.length - 1]; return e[0] > x0 && e[0] < x1 && e[1] > y0 && e[1] < y1; }) }; });
+  const bau = bauIn(tx, ty); return L.map((i, n) => { const f = flughafen(i); return { ...f, bau: n ? null : bau, st: f.st.filter(q => { const e = q.p[q.p.length - 1]; return e[0] > x0 && e[0] < x1 && e[1] > y0 && e[1] < y1; }) }; });
 }

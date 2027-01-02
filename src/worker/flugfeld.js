@@ -212,7 +212,8 @@ export function bauFlugfeld(c) {
     if (glass) for (const e of [-1, 1]) { const px = -best.rz * e, pz = best.rx * e, n = glass.count, u = X(m * 0.56), v = X(m * 0.94), yy = (t) => T0[1] + (hoch - T0[1]) * t + 0.95, o = 1.52; glass.mat = M.PLAIN; for (const [q, y] of [[u, yy(0.56)], [v, yy(0.94)], [v, yy(0.94) + 1.15], [u, yy(0.56) + 1.15]]) glass.v(q[0] + px * o, y, q[1] + pz * o, px, 0, pz, 0, 0, 0.35, 0.45, 0.52); glass.i.push(n, n + 1, n + 2, n, n + 2, n + 3); }
     return 1;
   }
-  function fest2(x, z, r) { coll.off.push(coll.pts.length / 2); for (const [a, b] of [[-r, -r], [r, -r], [r, r], [-r, r]]) coll.pts.push(x + a, z + b); const y = hAt(x, z); coll.h.push(y - 0.5, y + 3); }
+  function fest2(x, z, r) { let auf = false; if (c.wide) c.wide.each(x, z, (e, i, u, d, h) => { if (d < e.prof.width / 2 + r && Math.abs(h - hAt(x, z)) < 3) auf = true; }); if (auf) return;   // nie mitten auf einer Betriebsstraße
+    coll.off.push(coll.pts.length / 2); for (const [a, b] of [[-r, -r], [r, -r], [r, r], [-r, r]]) coll.pts.push(x + a, z + b); const y = hAt(x, z); coll.h.push(y - 0.5, y + 3); }
   // Hubschrauberlandeplätze: Kreis mit H
   if (L) for (const Q of HK) { const x = (Q.x0 + Q.x1) / 2, z = (Q.z0 + Q.z1) / 2, r = Math.min(9, Math.max(3.5, Math.min(Q.x1 - Q.x0, Q.z1 - Q.z0) * 0.42)); if (!own(x, z, r) || plots.at(x, z)) continue; flaeche(Q, M.ASPHALT, teer, 0.03); for (let i = 0; i < 24; i++) { const u = i / 24 * 6.2832, v = (i + 1) / 24 * 6.2832; strich(x + Math.cos(u) * r, z + Math.sin(u) * r, x + Math.cos(v) * r, z + Math.sin(v) * r, 0.3, WEISS, 0.07); } const h = r * 0.42; for (const e of [-1, 1]) strich(x + e * h * 0.7, z - h, x + e * h * 0.7, z + h, r * 0.1, WEISS, 0.07); strich(x - h * 0.7, z, x + h * 0.7, z, r * 0.1, WEISS, 0.075); for (let i = 0; i < 8; i++) lampe(x + Math.cos(i * 0.7854) * (r + 0.6), z + Math.sin(i * 0.7854) * (r + 0.6), 0.2, 1); stand.push({ x, y: hAt(x, z), z, dx: 0, dz: 1, k: 9, br: 0, id: Math.round(x) * 7 + Math.round(z) }); }
 
@@ -221,11 +222,28 @@ export function bauFlugfeld(c) {
 }
 
 // Häuser auf dem Flughafen: Abfertigungsgebäude (Flugsteige oder viele Läden) und Hangars (große Häuser am Vorfeld) bekommen ihre eigene Bauart
-export function flugBauten(T, k, plots, shops, felder) {
-  const L = T.layers.aeroway, gross = Math.max(...felder.map(f => f.k)); if (!L || gross < 1) return; const V = [], G = []; for (const f of L.features) if (f.geom) { if (f.type === 3 && f.props.class === 'apron') for (const p of classifyRings(f.geom)) V.push(p.outer.map(v => v * k)); else if (f.type === 1 && f.props.class === 'gate') for (const g of f.geom) for (let i = 0; i < g.length; i += 2) G.push([g[i] * k, g[i + 1] * k]); }
+// Liegt ein Punkt der Kachel auf dem Flughafengelände (Hülle um Bahnen und Standplätze)?
+const flughafenLand = (felder, { mx0, my0, s }, x, z) => felder.some(f => f.k > 1 && innen(f.h, mx0 + x / s, my0 + z / s));
+// bau: Gebäude aus flugbaudaten.js [x, y, Art, Geschosse, Höhe, Name] in Mercatormetern; lage: { mx0, my0, s } der Kachel
+export function flugBauten(T, k, plots, shops, felder, lage) {
+  const L = T.layers.aeroway, gross = Math.max(...felder.map(f => f.k)), terminals = [], parken = [];
+  for (const f of felder) for (const [mx, my, art, st, hoehe, name] of f.bau || []) {
+    const x = (mx - lage.mx0) * lage.s, z = (my - lage.my0) * lage.s, hier = plots.all(x, z).filter(b => !b.skip && b.minH < 2.6).sort((p, q) => q.area - p.area), groesstes = hier[0] || plots.around(x, z, 5).filter(b => !b.skip && b.minH < 2.6 && b.area > 250)[0]; if (!groesstes) continue;
+    const H = hoehe > 3 ? hoehe : st ? st * 3.2 + 0.8 : 0, kurz = name && (name.replace(/\s*[([].*$|,.*$|\s+(modernization|renovation|construction).*$/i, '').trim() || name);
+    for (const b of [groesstes, ...hier.slice(1).filter(o => o.area > groesstes.area * 0.6)]) {   // manche Häuser stehen doppelt in der Karte (Umriss und Gebäudeteil)
+      if ((b.flug && b.fname) || b.area < 120) continue; if (kurz && b === groesstes) b.fname = kurz; b.miet = art === 4;
+      if (art === 1) { b.flug = 'terminal'; terminals.push(b); if (b.H === 5 && (H > 7 || b.area > 1500)) b.H = H > 7 ? H : 11.5; }
+      else if (art === 2 || (art === 4 && b.area > 2500)) { b.flug = 'parkhaus'; parken.push(b); if (b.H < 5.5) b.H = Math.max(H, b.area > 5000 ? 12.8 : 9.7); }
+      else if (art === 3) { b.flug = 'hotel'; if (b.H === 5) b.H = H || (b.area > 500 ? 16.5 : 7); } else if (art === 4) b.flug = 'miet'; else if (art === 5) b.flug = 'station';
+    }
+  }
+  if (gross > 1) for (const b of plots.list) if (!b.flug && !b.skip && b.H !== 5 && b.area < 900 && b.minH < 3) {   // Kontrolltürme; Treppen- und Aufzugtürme an Parkhäusern und Terminals
+    const w = Math.sqrt(b.area), nah = [...terminals, ...parken].some(t => b.cx > t.x0 - 30 && b.cx < t.x1 + 30 && b.cz > t.z0 - 30 && b.cz < t.z1 + 30);
+    if (b.H > 30 && b.H < 125 && b.H > w * 2.2 && b.area > 40 && flughafenLand(felder, lage, b.cx, b.cz)) b.flug = 'kontrollturm'; else if (nah && b.area < 260 && b.H > 7 && b.H < 45) b.flug = 'huette'; }
+  if (!L || gross < 1) return; const V = [], G = []; for (const f of L.features) if (f.geom) { if (f.type === 3 && f.props.class === 'apron') for (const p of classifyRings(f.geom)) V.push(p.outer.map(v => v * k)); else if (f.type === 1 && f.props.class === 'gate') for (const g of f.geom) for (let i = 0; i < g.length; i += 2) G.push([g[i] * k, g[i + 1] * k]); }
   if (!V.length && !G.length) return; const nah = (b, m) => { for (const o of V) for (let i = 0; i < o.length; i += 2) { const j = (i + 2) % o.length, dx = o[j] - o[i], dz = o[j + 1] - o[i + 1], l = dx * dx + dz * dz; if (Math.max(o[i], o[j]) < b.x0 - m || Math.min(o[i], o[j]) > b.x1 + m || Math.max(o[i + 1], o[j + 1]) < b.z0 - m || Math.min(o[i + 1], o[j + 1]) > b.z1 + m) continue; for (let q = 0; q < b.outer.length; q += 2) { const t = l ? Math.max(0, Math.min(1, ((b.outer[q] - o[i]) * dx + (b.outer[q + 1] - o[i + 1]) * dz) / l)) : 0; if (Math.hypot(o[i] + dx * t - b.outer[q], o[i + 1] + dz * t - b.outer[q + 1]) < m) return true; } } return false; };
-  const drin = (x, z) => V.some(o => inPoly({ outer: o, holes: [] }, x, z)), terminals = [];
-  for (const b of plots.list) { if (b.skip || b.minH > 2.5 || (b.H !== 5 && b.H > 45)) continue; if (b.area < 350) { if (gross > 1 && b.area > 8 && (drin(b.cx, b.cz) || nah(b, 14))) b.flug = 'huette'; continue; } const g = gross > 1 && b.area > 900 ? G.filter(q => q[0] > b.x0 - 12 && q[0] < b.x1 + 12 && q[1] > b.z0 - 12 && q[1] < b.z1 + 12).length : 0; if (g > 0 || (gross > 1 && b.area > 1500 && shops && shops(b) > 2 && nah(b, 90))) { b.flug = 'terminal'; terminals.push(b); } else if (nah(b, 45)) b.flug = 'hall'; }
+  const drin = (x, z) => V.some(o => inPoly({ outer: o, holes: [] }, x, z));
+  for (const b of plots.list) { if (b.flug || b.skip || b.minH > 2.5 || (b.H !== 5 && b.H > 45)) continue; if (b.area < 350) { if (gross > 1 && b.area > 8 && (drin(b.cx, b.cz) || nah(b, 14))) b.flug = 'huette'; continue; } const g = gross > 1 && b.area > 900 ? G.filter(q => q[0] > b.x0 - 12 && q[0] < b.x1 + 12 && q[1] > b.z0 - 12 && q[1] < b.z1 + 12).length : 0; if (g > 0 || (gross > 1 && b.area > 1500 && shops && shops(b) > 2 && nah(b, 90))) { b.flug = 'terminal'; terminals.push(b); } else if (nah(b, 45)) b.flug = 'hall'; }
   // Aufbauten und Gebäudeteile auf dem Terminal gehören dazu
   if (terminals.length) for (const b of plots.list) if (!b.flug && !b.skip && b.minH > 2.5 && (nah(b, 40) || terminals.some(t => b.x0 > t.x0 - 6 && b.x1 < t.x1 + 6 && b.z0 > t.z0 - 6 && b.z1 < t.z1 + 6 && inPoly(t, b.cx, b.cz)))) b.flug = 'terminal';
 }

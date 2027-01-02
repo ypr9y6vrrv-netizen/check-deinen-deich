@@ -461,8 +461,12 @@ async function buildChain(NL, tx, ty, T, ri, pi, s, onMembers, stack) {
   // Hochhäuser stehen in den Höhendaten als Buckel: sie heben weder die Enden noch die Fahrbahn dazwischen an.
   const ground = openTerrain(terr, step, 60);
   let hA = terr[0], hB = terr[ns - 1];
-  if (!endA.branch) hA = await portalGround(NL, chain[0], E, unitM, hA);
-  if (!endB.branch) hB = await portalGround(NL, chain[chain.length - 1], E, unitM, hB);
+  // Endet ein Tunnel im Untergrund (Tiefgarage, oder an weiteren Tunneln, deren Höhe noch nicht feststeht), bleibt er unten; nur wo eine Straße
+  // anschließt, kommt er heraus
+  const tief = r.brunnel === 'tunnel' && !rail ? (r.prof.cls === 'service' ? 4.5 : r.prof.rank <= 4 ? 5.6 : 6.8) : 0, zu = [false, false];
+  if (tief) for (const [i, p, e] of [[0, chain[0], endA], [1, chain[chain.length - 1], endB]]) if (!await strasseAn(NL, p, E)) { zu[i] = true; if (i) hB = ground[ns - 1] - tief; else hA = ground[0] - tief; }
+  if (!endA.branch && !zu[0]) hA = await portalGround(NL, chain[0], E, unitM, hA);
+  if (!endB.branch && !zu[1]) hB = await portalGround(NL, chain[chain.length - 1], E, unitM, hB);
   const pins = new Array(ns).fill(null), anC = [null, null];
   for (const [br, set, fromA] of [[endA.branch, (h) => { hA = h; }, true], [endB.branch, (h) => { hB = h; }, false]]) {
     if (!br) continue;
@@ -519,7 +523,7 @@ async function buildChain(NL, tx, ty, T, ri, pi, s, onMembers, stack) {
       prof[i] = Math.min(hA + (hB - hA) * t - dip * Math.sin(Math.PI * t), (shore && ground[i] - shore[i] < 14 ? Math.min(ground[i], shore[i]) : ground[i]) - clear);
     }
     // Beginnt der Tunnel dicht am Ufer, darf seine Rampe steiler sein: Sonst ragte die Röhre aus dem Wasser (Alter Elbtunnel, in Wirklichkeit mit Fahrkörben)
-    const svc = !rail && r.prof.cls === 'service', cap = rail ? 0.04 : svc ? 0.22 : Math.max(0.05, maxSlope(r.prof) * 0.75), roof = rail ? 6 : svc ? 4.4 : 6; let g = G;
+    const svc = !rail && r.prof.cls === 'service', cap = rail ? 0.04 : svc ? 0.22 : Math.max(0.05, maxSlope(r.prof) * 0.75), roof = rail ? 6 : svc ? 4.4 : 6; let g = rail ? G : svc ? 0.12 : r.prof.ramp || r.prof.rank <= 4 ? 0.09 : r.prof.rank < 8 ? 0.075 : 0.06;
     for (const q of water.runs) {
       const W = q.d1 - q.d0, pond = q.kind === 3, deep = pond ? (svc ? 5.2 : 7.3) : svc ? 9.5 : q.kind === 1 ? (W > 150 ? 24 : W > 50 ? 15 : 10.5) : 9.5;   // Teiche und Zierbecken sind flach
       for (let i = 0; i < ns; i++) if (i * step > q.d0 - 10 && i * step < q.d1 + 10) prof[i] = Math.min(prof[i], q.level - deep);
@@ -678,6 +682,13 @@ async function portalGround(NL, P, E, unitM, h0) {
     }
   }
   return h;
+}
+
+// Schließt an diesem Punkt eine Straße außerhalb des Tunnels an?
+async function strasseAn(NL, P, E) {
+  const tx = Math.floor(P[0] / E), ty = Math.floor(P[1] / E); let T; try { T = await getNetTile(tx, ty); } catch (e) { return true; } if (!T || T.extent !== E) return true;
+  const x = P[0] - tx * E, y = P[1] - ty * E; for (const q of T[NL]) if (q.prof && q.brunnel !== 'tunnel') for (const p of q.parts) if (nearestOnLine(p, x, y).d2 <= TOUCH2) return true;
+  return false;
 }
 
 // Höhe aus einem Profil an Kettendistanz d

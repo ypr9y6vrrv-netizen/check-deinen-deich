@@ -52,6 +52,8 @@ const VIERTEL = [[53.5480, 10.0032, 270, 'ziegel'], [53.5441, 9.9895, 300, 'zieg
 export const viertelIn = (plots) => { const S = plots.size, L = []; if (plots.tx === undefined) return L; for (const [la, lo, r, stoff] of VIERTEL) { const s = Math.sin(la * Math.PI / 180), x = ((lo + 180) / 360 * 16384 - plots.tx) * S, z = ((0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * 16384 - plots.ty) * S; if (x > -r && z > -r && x < S + r && z < S + r) L.push({ x, z, r, stoff }); } return L; };
 
 // Bauart, Geschosse und Dach festlegen. ctx: { plots, R (regionOf), K (cultureAt), roads, shops, marks }
+// Gebäude am Flughafen (flugfeld.js) → Bauart
+const FLUGBAU = { parkhaus: 'parkhaus', kontrollturm: 'kontrollturm', hotel: 'hotel', station: 'terminal', miet: 'terminal' };
 export function design(b, S, ctx) {
   const { R, K } = ctx, h = (n) => hash32(S.a, S.b, n), a = b.area, g = (n) => hash32(S.g, 91, n);
   // Nachbarschaft (Zelle von 170 m): Siedlungen entstehen meist in einem Stil
@@ -130,6 +132,7 @@ export function design(b, S, ctx) {
 
   let type;
   if (mark && mark.kind) type = mark.kind === 'faithpart' ? 'part' : mark.kind === 'schloss' ? 'block' : mark.kind;
+  else if (FLUGBAU[b.flug] && !part) type = b.flug === 'hotel' ? (b.H >= 36 ? 'tower' : b.H > 9 ? 'office' : 'block') : FLUGBAU[b.flug];   // vor den Türmen: Flughafengebäude aus der Karte
   else if (part || b.H > 60 ? funkturm() : 0) type = 'funk';
   else if (schlank()) type = paar() ? 'pfeiler' : 'turm';
   else if (!b.flug && rundhalle()) type = 'rundhalle';
@@ -182,6 +185,10 @@ export function design(b, S, ctx) {
     case 'terminal': {   // Abfertigungsgebäude: hohe Glasfassade, flaches helles Dach
       D.W = known ? Math.max(5.5, b.H - b.minH) : a > 9000 ? 17 + h(3) * 4 : a > 3000 ? 13 + h(3) * 3 : 8.5 + h(3) * 2; D.n = Math.max(1, Math.round(D.W / 4.4)); D.sh = D.W / D.n; D.up = M.F_GLASS; D.gf = M.G_OFFICE; D.gh = 4.2; D.ax = 3.6; D.wall = pick([[0.86, 0.87, 0.88], [0.78, 0.8, 0.82], [0.9, 0.89, 0.86], [0.7, 0.73, 0.76]], h(5)); D.roofCol = pick([[0.74, 0.75, 0.75], [0.82, 0.82, 0.8], [0.62, 0.64, 0.66]], h(19)); D.solar = 0; if (part) { D.gf = 0; D.gh = 0; } break;
     }
+    case 'parkhaus': {   // offenes Parkhaus: dunkles Inneres, Brüstungen und Stützen baut flughafenbau.js davor
+      D.W = Math.max(3.1, b.H - b.minH); D.n = Math.max(1, Math.round(D.W / 3.1)); D.sh = D.W / D.n; D.up = D.gf = 0; D.plain = M.PLAIN; D.raw = true; D.wall = [0.13, 0.13, 0.14]; D.roofLay = M.CONCRETE; D.roofCol = [0.64, 0.63, 0.61]; D.solar = D.ch = 0; D.eo = D.vo = 0; break;
+    }
+    case 'kontrollturm': { D.W = Math.max(8, b.H - b.minH - 5); D.n = 1; D.sh = D.W; D.up = D.gf = 0; D.plain = M.CONCRETE; D.wall = [0.84, 0.84, 0.82]; D.roofCol = [0.6, 0.6, 0.6]; D.solar = D.ch = 0; break; }
     case 'funk': {   // Fernsehturm: Schaft aus Beton, Kanzeln mit Fensterband, Kugel, Antennenmast
       const w0 = funkturm(), w = 2 * Math.sqrt(a / Math.PI), H = b.H - b.minH, kanzel = w > w0 * 1.2 && b.minH > 20; D.W = Math.max(0.6, H); D.n = 1; D.sh = D.W; D.solar = D.ch = 0; D.eo = 0.1; D.up = D.gf = 0; D.plain = M.CONCRETE; D.wall = [0.82, 0.82, 0.79]; D.roofLay = M.CONCRETE; D.roofCol = [0.62, 0.62, 0.6]; D.type = 'part'; D.funk = true;
       if (kanzel && H > w * 0.7 && H < w * 1.4) { D.cap = { art: 'kugel', h: H - 0.3, lay: M.METAL, col: [0.8, 0.82, 0.85] }; D.W = 0.3; D.plain = M.METAL; }

@@ -24,6 +24,8 @@ export const FILTERS = { poi: (p) => PLACE_POI.has(p.class) || SHOP_POI.has(p.cl
 const RAIL_KINDS = new Set(['rail', 'light_rail', 'subway', 'tram']);
 // 0 Fernbahn/Regionalbahn · 1 S-Bahn/Stadtbahn · 2 U-Bahn · 3 Straßenbahn
 export const railKind = (p) => p.subclass === 'subway' ? 2 : p.subclass === 'tram' ? 3 : p.subclass === 'light_rail' ? 1 : 0;
+// „Tunnel“ über dem Boden (layer 1 und mehr): Rampen und Fahrgassen im Parkhaus, Busbahnhof im Obergeschoss. Sie liegen auf Decken, nicht unter der Erde
+const isCovered = (p) => p.brunnel === 'tunnel' && p.layer > 0 && /^(service|minor|tertiary|busway)/.test(p.class);
 // Durchfahrt durch ein Haus (Stadttor, Hofeinfahrt): in der Karte ein kurzer „Tunnel“ ohne Ebene. Sie liegt auf Straßenhöhe (passages.js)
 const isPassage = (f) => {
   if (f.props.brunnel !== 'tunnel' || f.props.layer) return false; const k = 2446 / 4096 * 0.62;   // Meter je Einheit (mittlere Breiten)
@@ -103,7 +105,7 @@ function prepare(buf, wanted = WANTED, lrt = false) {
         continue;
       }
       const pass = isPassage(f); if (pass) prof.passage = true;
-      roads.push({ parts: f.geom, props: p, prof, brunnel: !pass && (p.brunnel === 'bridge' || p.brunnel === 'tunnel') ? p.brunnel : '' });
+      roads.push({ parts: f.geom, props: p, prof, brunnel: isCovered(p) ? 'bridge' : !pass && (p.brunnel === 'bridge' || p.brunnel === 'tunnel') ? p.brunnel : '' });
     }
   }
   // Beim Glätten verlorene Knoten der Straßen und Weichen wiederherstellen
